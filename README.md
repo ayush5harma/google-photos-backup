@@ -103,6 +103,22 @@ The source behavior comes from
 adapted to this app's native upload flow. Its emulator controls and destructive
 iCloud offload are not part of this app.
 
+## Messages archive
+
+The optional Messages archive keeps readable conversations and attachments in
+a local folder. Photos Backup does not upload the archive. A folder inside a
+cloud sync service also syncs the archive through that service.
+
+Messages deleted from the Messages database stay in the archive. When a message
+is edited or unsent after an archive run, the next run shows its current state
+and keeps the text from the first archived version under **Original** or
+**Archived before it was unsent**. Edits made before the first archive run
+cannot be recovered from the archive.
+
+The in-app conversation preview shows the last 200 messages. It currently
+decodes the full conversation file to find them, so opening an unusually large
+chat may use substantial memory; its browser page contains the full transcript.
+
 ## Data and privacy
 
 Credentials stay in Keychain and reach the uploader over a pipe. Backup state
