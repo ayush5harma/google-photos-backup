@@ -1,22 +1,34 @@
 # App icon
 
-The finalized F palette combines mint, turquoise, lavender and blue in individually translucent aperture blades, with subdued gradients. The mark combines a muted camera aperture with a prominent opaque white infinity ribbon. Its rising stroke passes in front; an aperture blade covers part of the descending stroke so the loop appears woven around the shutter. Restrained gradients give the blades depth without the earlier bright flower treatment. Light and charcoal tiles support the two appearances.
+The mark is a camera aperture folded from paper: six blades around a hexagonal opening. Each blade has two facets, and the one tucked under its neighbour is in shade, which is what makes the wheel read as folded and turning. The colours run once round the wheel, from mint through turquoise, sky, blue and lavender to orchid: the palette the app has used since its first icon. The tile is black.
 
-The canonical artwork is `docs/app-icon.png` and `docs/app-icon-dark.png`, both 1024-pixel RGBA PNGs. The F light and dark designs were generated, compared with the owner and finalized on 2026-10-16. Blade translucency is rendered into the artwork (a visual approximation of 55–60% transparency), not stored as editable layers. A precise rounded-square alpha mask removes generated edge artifacts without changing the central artwork. Preserve these PNGs as source assets; the old procedural flower generator is no longer the source of truth.
+The folded-facet treatment on a black tile follows the icon of [Eider](https://github.com/ayush5harma/eider), a sibling project, so the two sit together in a Dock. The subject and the palette are this app's own. The icon evokes photography; it does not imply Apple or Google affiliation.
 
-`scripts/make-icon.swift` exports the canonical light or dark artwork for the macOS build. The build generates both appearance PNGs and a full-resolution ICNS. AppMark follows the SwiftUI color scheme, and the running app updates its Dock image with its effective appearance. Finder and the app before launch use the static light ICNS for compatibility with macOS 14 and later. Both tiles keep a transparent outer margin.
+## Source
 
-Windows uses the same light/dark PNGs for its header and multi-resolution ICOs for its running window. The checked-in ICOs contain 16, 24, 32, 48, 64, 128, and 256-pixel representations. Regenerate both after changing the canonical PNGs, for example with Pillow:
+`scripts/draw-icon.swift` is the source of truth. It draws the mark from a few numbers (the radius of the wheel, the radius of the opening, the palette) and writes every checked-in copy:
 
-```python
-from PIL import Image
-for suffix in ("", "-dark"):
-    Image.open(f"docs/app-icon{suffix}.png").save(
-        f"Windows/GooglePhotosBackup.App/Assets/app-icon{suffix}.ico",
-        sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)],
-    )
+```sh
+swift scripts/draw-icon.swift
 ```
 
-The title bar follows the window theme; Explorer and the executable use the static light ICO. The README selects the appropriate artwork using the browser color scheme. Both appearances were inspected at 256 and 32 pixels before packaging.
+| File | What it is |
+| --- | --- |
+| `docs/app-icon.png`, `docs/app-icon-dark.png` | 1024-pixel masters with a transparent margin, used by the macOS build, the README and the site |
+| `Android/app/src/main/res/drawable/app_icon.png`, `drawable-night/app_icon.png` | the same tiles at 512 pixels, for the header inside the app |
+| `Android/app/src/main/res/drawable/launcher_mark.png` | the mark alone, sized to stay inside the part of an adaptive icon that no launcher mask cuts |
+| `Windows/GooglePhotosBackup.App/Assets/app-icon.ico`, `app-icon-dark.ico` | 16, 24, 32, 48, 64, 128 and 256 pixels, each drawn at its own size with the tile out to the edge |
 
-The icon evokes photography and continuous backup; it does not imply Apple or Google affiliation or guarantee storage accounting.
+Do not edit those files by hand: change the script and run it again.
+
+## The two appearances
+
+Both tiles are black. The dark one is slightly deeper and its colours are held back to 88%, so the icon does not glare in a dark Dock or title bar.
+
+- macOS: the build turns the masters into `AppIcon-light.png`, `AppIcon-dark.png` and a full-resolution ICNS (`scripts/build-app.sh`, through `scripts/make-icon.swift`). Finder and the app before launch show the light one; the running app sets its Dock image from its effective appearance.
+- Windows: Explorer and the executable use `app-icon.ico`; the title bar follows the window theme.
+- Android: the adaptive icon is the mark on `launcher_background` (`values/colors.xml` and `values-night/colors.xml`).
+
+## After changing it
+
+Look at the result before committing: the 1024-pixel masters in both appearances, the 32 and 16 pixel entries of the ICO (below 48 pixels the script leaves out the facet highlights, which are thinner than a pixel there), and the Android mark under a circular mask.

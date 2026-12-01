@@ -1,2 +1,2 @@
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/app_icon" android:gravity="fill" android:filter="true"/>
+    android:src="@drawable/launcher_mark" android:gravity="fill" android:filter="true"/>
