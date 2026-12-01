@@ -1,0 +1,35 @@
+title: Credits and licence: Photos Backup
+description: The open-source projects Photos Backup is built on, led by gpmc and gotohp by xob0t, with links to the full acknowledgements and the MIT licence.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Credits</p>
+    <h1>Built on other people's work</h1>
+    <p class="lede">Photos Backup exists because of a small set of open-source projects. Thank you to their authors and contributors.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="core">The ones it depends on most</h2>
+    <ul>
+      <li><a href="https://github.com/xob0t/gpmc">gpmc</a> by xob0t is the Google Photos upload engine behind all three apps.</li>
+      <li><a href="https://github.com/xob0t/gotohp">gotohp</a> by xob0t is where the Google sign-in approach comes from.</li>
+      <li><a href="https://github.com/icloud-photos-downloader/icloud_photos_downloader">iCloud Photos Downloader</a> provides the iCloud sign-in and media access on Mac and Windows.</li>
+    </ul>
+
+    <h2 id="platforms">Platforms and tools</h2>
+    <ul>
+      <li>Mac: Swift, SwiftUI and PhotoKit.</li>
+      <li>Windows: .NET, WinUI and the Windows App SDK, with Inno Setup for the installer.</li>
+      <li>Android: Kotlin, Jetpack Compose, Material 3, WorkManager and Chaquopy, which runs Python inside the app.</li>
+      <li>Python, Requests, Rich and Blackbox Protobuf for the uploader, and python-build-standalone and uv to bundle and install the Python the desktop apps carry.</li>
+      <li>GitHub Actions and GitHub Pages for the builds, the releases and this website. The site is plain HTML and CSS with no third-party code, fonts or analytics.</li>
+    </ul>
+    <p>The complete list, with what each project is used for and its licence, is in <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/ACKNOWLEDGEMENTS.md">ACKNOWLEDGEMENTS.md</a>.</p>
+
+    <h2 id="licence">Licence</h2>
+    <p>Photos Backup's own code is <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/LICENSE">MIT licensed</a>. The projects above keep their own licences and notices. Attribution does not imply endorsement by them, by Apple, Microsoft or Google.</p>
+
+    <h2 id="contribute">Contributing</h2>
+    <p>Bug reports, fixes and documentation are welcome. <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> explains how to build and test each app, and the <a href="https://github.com/ayush5harma/google-photos-backup/issues">issue tracker</a> is the place to start.</p>
+  </div>
+</div>

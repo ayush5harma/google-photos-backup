@@ -1,0 +1,55 @@
+title: Photos Backup for Android
+description: Install and use Photos Backup on Android 8 or later: pick photos and videos or whole device folders, back them up to Google Photos, and how installs and updates work.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Android 8 or later</p>
+    <h1>Photos Backup for Android</h1>
+    <p class="lede">A native Kotlin and Compose app for the photos and videos you choose. Nothing uploads until you start a backup.</p>
+  </div>
+
+  <div class="hero">
+    <div class="prose">
+      <h2 id="install">Install</h2>
+      <p>Download <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/Photos-Backup-__ANDROID_VERSION__-Android.apk">Photos-Backup-__ANDROID_VERSION__-Android.apk</a> on your phone or tablet and open it. It is one universal APK for ARM64 and x86_64 devices, with its own Python inside. Check it against the <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> of the same release if you like.</p>
+      <p>If Android asks, allow your browser or file manager to install apps. The APK is signed with the same key as 0.5.0, so it installs over 0.5.0 as an update.</p>
+
+      <h2 id="first-run">First run</h2>
+      <ol class="steps">
+        <li>Tap <strong>Connect Google Photos</strong> and sign in. Google's page opens inside the app; the app never reads your password or the form fields.</li>
+        <li>Tap <strong>Select media</strong> to pick photos and videos with Android's photo picker, which needs no permission. Or tap <strong>Device folders</strong> to back up whole folders.</li>
+        <li>Review the list and tap <strong>Start backup</strong>. A notification shows how many items are done and the speed in MB/s, and you can cancel from it.</li>
+      </ol>
+    </div>
+    <figure class="shot phone">
+      <img src="assets/android-overview-dark.png" alt="The Android backup screen in dark mode with a full-width Start backup button and no account connected">
+      <figcaption>The Android app, dark mode, with demo data.</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <h2 id="sources">What it can back up</h2>
+    <ul>
+      <li><strong>Media you pick.</strong> Individual photos and videos chosen in Android's photo picker. The app keeps access only to what you chose.</li>
+      <li><strong>Device folders.</strong> The folders Android's media store can see, with each folder's name mirrored as a Google Photos album. This asks for photo and video access. If you allow access to only some photos, only those appear. A device folder is a storage grouping on the phone, not an album in Google Photos.</li>
+    </ul>
+    <p>There is no scan of your whole camera roll, no iCloud, and no upload you did not start.</p>
+
+    <h2 id="speed">Speed</h2>
+    <p><strong>Settings > Uploads at once</strong> has two modes. <strong>Automatic</strong> (the default) starts at 4, adds one per batch while each step is at least 10% faster, halves when Google answers HTTP 429 and takes one off after repeated failures. A <strong>chosen number</strong> is exactly that many. Either way the app stays within 8 uploads on Wi-Fi and other unmetered networks and 2 on a metered one, to spare the battery and keep the phone cool. Quality is never changed by these settings.</p>
+
+    <h2 id="limits">Good to know</h2>
+    <ul>
+      <li>Nothing runs in the background by itself. Android's foreground-service limits and some phones' battery savers can stop a long backup. If it stops, start it again: confirmed items are kept and Google's hash check skips what it already has.</li>
+      <li>Cancel stops later items from starting. Uploads already in flight can still finish at Google; they are found on the next run.</li>
+      <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
+      <li>The Android version can trail the desktop version, because the APK is signed outside the automated build.</li>
+    </ul>
+
+    <h2 id="update">Updating</h2>
+    <p><strong>Settings > About your connection > Check for updates.</strong> The app hands the new APK to Android's own installer, which asks you first. Android needs <strong>Install unknown apps</strong> allowed for Photos Backup once. Details on the <a href="updating.html#android">Updating</a> page.</p>
+
+    <h2 id="data">Where your data is</h2>
+    <p>The Google credential is encrypted with a non-exportable Android Keystore key and stored where Android does not back it up. Screens that show a credential block screenshots. Disconnecting clears the account and the local history. See <a href="privacy.html#android">Privacy and security</a>.</p>
+  </div>
+</div>

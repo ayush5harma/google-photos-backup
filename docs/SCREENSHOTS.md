@@ -66,7 +66,7 @@ Images narrower than that, such as the menu bar panel, are used as rendered.
 
 `windows-navigation-collapsed.png` captures the same fixture after collapsing the pane. The smoke test checks that rendered icons remain visible, labels are hidden, and reopening restores them.
 
-The finalized F aperture-and-infinity icon uses translucent mint and violet blades with matching light and dark assets. macOS screenshots were regenerated from fixtures on 2026-10-16. See [icon source and appearance behavior](ICON.md).
+The app icon has matching light and dark assets; see [icon source and appearance behavior](ICON.md). macOS screenshots were regenerated from fixtures on 2026-10-16.
 
 The `icloud-setup-light.png` and `icloud-setup-dark.png` images show the signed-out iCloud form with synthetic state. Generate them through the fixture `sections` group; the form-only render forces active control styling without activating the application.
 
@@ -82,7 +82,7 @@ The Windows light and dark connected-device images are `ui-smoke.png` and
 [run 38890780067](https://github.com/ayush5harma/google-photos-backup/actions/runs/38890780067),
 also built from `3d1b3c6`. Despite their generic output names, these captures
 show Connected devices, not Overview. The website no longer uses the older
-Parallels overview capture.
+Windows overview capture.
 
 The Android image is retained from the v0.5.0 device validation in `0f7fd37`;
 it already shows the current release's full-width backup action.
@@ -104,7 +104,14 @@ downscaled with `sips --resampleWidth 1400`.
 `windows-overview.png`, `windows-overview-dark.png`, `windows-navigation-collapsed.png`,
 `windows-connected-device-light.png` and `windows-connected-device-dark.png` were
 rendered by the 0.6.4 ARM64 build's `--smoke-test ... --screenshot` mode in a
-Windows 11 ARM64 Parallels VM, with synthetic data and Windows' default accent.
+Windows 11 ARM64 virtual machine, with synthetic data and Windows' default accent.
 They show the 0.6 progress line (MB/s, time left, uploads at a time). The smoke
 mode can capture a frame before WinUI's animations settle (#76), so check each
 image for half-drawn buttons before publishing; these were checked.
+
+## Icon refresh: 2026-12-01
+
+The app icon changed (see [ICON.md](ICON.md)), and nine published images show it: the four menu bar panel images, `welcome-guide-light.png`, `windows-overview.png`, `windows-overview-dark.png`, `windows-navigation-collapsed.png` and `android-overview-dark.png`. Only the icon in them was replaced; the rest of each image is the earlier render.
+
+- The five macOS images took the icon's pixels from a fresh fixture render of the same screen at the same size. The fresh renders themselves were not used: they were made while another app had the keyboard, so their switches, bars and prominent buttons were grey, the artefact described under "Choosing images".
+- The Windows and Android images could not be rendered again without those systems. The new icon was drawn into them at the place and size of the old one from the icon files the apps load (`docs/app-icon.png`, `docs/app-icon-dark.png` and the Android night tile). Replace them with real captures the next time those apps are rendered.

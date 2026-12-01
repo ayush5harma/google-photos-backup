@@ -1,0 +1,59 @@
+title: Updating Photos Backup
+description: How Check for Updates works on Mac, Windows and Android: manual, stable releases only, checked against GitHub's SHA-256, and the honest limits of an unsigned app.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Updating</p>
+    <h1>Check for Updates</h1>
+    <p class="lede">All three apps can update themselves from this project's GitHub releases. You always start it: nothing contacts GitHub until you ask.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="where">Where to find it</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>Platform</th><th>Where</th><th>What the update does</th></tr></thead>
+      <tbody>
+        <tr><td>Mac</td><td><strong>Settings > Advanced</strong>, or <strong>Check for Updates...</strong> in the app menu</td><td><strong>Update and Relaunch</strong> swaps the app and reopens it. The old copy goes to the Trash.</td></tr>
+        <tr><td>Windows</td><td><strong>Settings > About</strong></td><td><strong>Update and Restart</strong> runs the installer and reopens the app.</td></tr>
+        <tr><td>Android</td><td><strong>Settings > About your connection</strong></td><td><strong>Update</strong> hands the APK to Android's own installer.</td></tr>
+      </tbody>
+    </table></div>
+    <p><strong>What's New</strong> opens the release page for the version on offer.</p>
+
+    <h2 id="rules">The rules, on every platform</h2>
+    <ul>
+      <li><strong>Manual.</strong> There is no check at launch and no background job.</li>
+      <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
+      <li><strong>Taken from this project's GitHub release.</strong> The download comes over HTTPS from GitHub's release files.</li>
+      <li><strong>Checked before it is used.</strong> The app compares the download's SHA-256 with the digest GitHub lists for that file. If they differ, the download is deleted and nothing is installed. If a release carries no file the app can check, it offers only the release page.</li>
+      <li><strong>Never during a backup.</strong> An update is refused while a backup runs, because replacing the app would pull the uploader out from under it. Finish or stop the backup first.</li>
+    </ul>
+
+    <h2 id="mac">On the Mac</h2>
+    <p><strong>Update and Relaunch</strong> downloads the disk image for your Mac's architecture, checks it, and copies the new app out of it. It then checks that the new bundle is Photos Backup, at the expected version, built for your Mac and with a valid signature. Only then does it move the running copy to the Trash, put the new one in its place and reopen it. If any check fails, nothing is changed, and if the swap itself fails the old copy is put back.</p>
+    <p>The app must be somewhere you can write to, normally Applications. A freshly downloaded app that has never been moved runs from a temporary read-only copy; move it to Applications and open it from there first.</p>
+
+    <h2 id="windows">On Windows</h2>
+    <p><strong>Update and Restart</strong> downloads the installer for your architecture, checks it, runs it without its wizard pages and opens the app again when it finishes. Your settings, history and sign-in are kept. The installer is the same unsigned per-user installer you would download yourself, so SmartScreen may ask before it runs.</p>
+    <p>If you run a portable ZIP copy, the update installs the per-user copy under <code>%LOCALAPPDATA%\Programs\Google Photos Backup</code>, and that copy is what opens afterwards.</p>
+
+    <h2 id="android">On Android</h2>
+    <p>Android's version can trail the desktop version, so the app offers the newest stable release that carries an Android APK. <strong>Update</strong> downloads it into the app's private cache, checks it, and hands it to Android's installer. Nothing installs by itself:</p>
+    <ul>
+      <li>Android asks you to allow <strong>Install unknown apps</strong> for Photos Backup once, in Settings.</li>
+      <li>Android then asks you to confirm every update.</li>
+      <li>Android accepts only an APK signed with the same key as the installed app, and the app shows the reason if it refuses.</li>
+      <li>A debug build has a different application id, so a release APK never replaces it. Rebuild a debug build instead.</li>
+    </ul>
+
+    <h2 id="limits">Honest limits</h2>
+    <div class="warn">
+      <p>The checksum is the one GitHub publishes with the release. It protects against a damaged or swapped download in transit, but it is the same trust as downloading the file from the release page yourself and comparing the checksum by hand. There is no separate signature behind it on Mac or Windows.</p>
+    </div>
+    <ul>
+      <li><strong>Mac releases are not signed with an Apple developer certificate.</strong> After an update, macOS may ask again for Photos access and for access to the app's keychain item. Choose <strong>Always Allow</strong> for the keychain item.</li>
+      <li><strong>Windows releases are unsigned</strong>, so SmartScreen may warn.</li>
+      <li>You can always download a new release by hand from the <a href="https://github.com/ayush5harma/google-photos-backup/releases">releases page</a> and install it over the old one.</li>
+    </ul>
+  </div>
+</div>
