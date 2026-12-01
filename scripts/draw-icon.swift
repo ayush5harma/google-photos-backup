@@ -4,14 +4,16 @@
 //
 //   docs/app-icon.png, docs/app-icon-dark.png          1024 px masters
 //   Android/.../drawable/app_icon.png (+ -night)       the same tiles, for the in-app header
-//   Android/.../drawable/launcher_mark.png             the mark alone, for the adaptive icon
+//   Android/.../drawable/launcher_mark.png (+ -night)  the mark alone, for the adaptive icon
 //   Windows/.../Assets/app-icon.ico, app-icon-dark.ico 16 to 256 px, each size drawn, not scaled
 //
 // The mark is a camera aperture folded from paper: six blades around a
 // hexagonal opening, each blade two facets, the one tucked under its
-// neighbour in shade. The colours run once round the wheel from mint to
-// orchid. The tile is black in both appearances; the dark one is a little
-// deeper and its colours are held back so the Dock does not glare at night.
+// neighbour in shade. The colours are a dawn sky, from peach through rose
+// and violet to morning blue. The tile follows the appearance: white paper
+// in light mode, black in dark mode, and the opening shows the tile through.
+// On white the colours are fuller, because pale paper facets vanish against
+// a pale tile; on black they are held back so the Dock does not glare at night.
 //
 // docs/ICON.md describes the design and what to check after changing it.
 import CoreGraphics
@@ -47,18 +49,27 @@ func poly(_ points: [CGPoint]) -> CGPath {
 struct Facet { var path: CGPath; var from: UInt32; var to: UInt32 }
 typealias Blade = [Facet]
 
-// (lit from, lit to, shade from, shade to) per blade, clockwise from the top.
-let palette: [(UInt32, UInt32, UInt32, UInt32)] = [
-    (0xB6FFE4, 0x74F0C8, 0x34C9A0, 0x129C7C), // mint
-    (0x9CF3F7, 0x52DCEA, 0x1FB2CC, 0x0C86A6), // turquoise
-    (0x9FD4FF, 0x5CAEFF, 0x2F86F0, 0x1560C8), // sky
-    (0xA9B4FF, 0x7586FF, 0x4A58E8, 0x2D36BC), // blue
-    (0xCDB8FF, 0xA88BFF, 0x7C5AEE, 0x5936C4), // lavender
-    (0xF0C2FF, 0xDC96FA, 0xB45FE0, 0x8A3BB8), // orchid
-]
+/// A colour from hue (degrees), saturation and brightness.
+func hsb(_ hue: CGFloat, _ saturation: CGFloat, _ brightness: CGFloat) -> UInt32 {
+    let sector = hue.truncatingRemainder(dividingBy: 360) / 60
+    let i = Int(sector), f = sector - CGFloat(i)
+    let low = brightness * (1 - saturation), falling = brightness * (1 - saturation * f), rising = brightness * (1 - saturation * (1 - f))
+    let (r, g, b) = [(brightness, rising, low), (falling, brightness, low), (low, brightness, rising), (low, falling, brightness), (rising, low, brightness), (brightness, low, falling)][i % 6]
+    func byte(_ v: CGFloat) -> UInt32 { UInt32((max(0, min(1, v)) * 255).rounded()) }
+    return byte(r) << 16 | byte(g) << 8 | byte(b)
+}
 
-func dimmed(_ hex: UInt32) -> UInt32 {
-    [16, 8, 0].reduce(0) { acc, shift in acc | UInt32((CGFloat((hex >> shift) & 0xFF) * 0.88).rounded()) << shift }
+// One hue per blade: peach, rose, pink, violet, indigo, morning blue.
+let hues: [CGFloat] = [28, 352, 322, 285, 250, 214]
+
+/// (lit from, lit to, shade from, shade to) for one blade.
+func tones(_ hue: CGFloat, dark: Bool) -> (UInt32, UInt32, UInt32, UInt32) {
+    if dark {
+        // 7% off full brightness: at full strength the wheel was the brightest thing in a dark Dock.
+        func held(_ s: CGFloat, _ b: CGFloat) -> UInt32 { hsb(hue, s, b * 0.93) }
+        return (held(0.36, 1.0), held(0.62, 0.98), held(0.78, 0.84), held(0.90, 0.64))
+    }
+    return (hsb(hue, 0.40, 1.0), hsb(hue, 0.66, 0.97), hsb(hue, 0.80, 0.86), hsb(hue, 0.92, 0.68))
 }
 
 /// The six blades on a 1024 canvas, the mark centred and reaching radius 452.
@@ -82,11 +93,10 @@ func mark(dark: Bool) -> [Blade] {
     let silhouette = roundConvex(poly(rim), 26).subtracting(poly(inner))
     return (0..<6).map { k in
         let i0 = inner[k], i1 = inner[(k + 1) % 6], p1 = rim[k], p0 = rim[(k + 5) % 6]
-        let (lf, lt, sf, st) = palette[k]
-        func tone(_ hex: UInt32) -> UInt32 { dark ? dimmed(hex) : hex }
+        let (lf, lt, sf, st) = tones(hues[k], dark: dark)
         return [
-            Facet(path: poly([i0, i1, p0]).intersection(silhouette), from: tone(sf), to: tone(st)),
-            Facet(path: poly([i1, p1, p0]).intersection(silhouette), from: tone(lf), to: tone(lt)),
+            Facet(path: poly([i0, i1, p0]).intersection(silhouette), from: sf, to: st),
+            Facet(path: poly([i1, p1, p0]).intersection(silhouette), from: lf, to: lt),
         ]
     }
 }
@@ -140,7 +150,7 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
     if style != .markOnly {
         if style == .tile {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -s * 10 / 1024), blur: s * 22 / 1024, color: rgb(0, 0.32))
+            ctx.setShadow(offset: CGSize(width: 0, height: -s * 10 / 1024), blur: s * 22 / 1024, color: rgb(0, dark ? 0.32 : 0.24))
             ctx.addPath(tilePath)
             ctx.setFillColor(rgb(0))
             ctx.fillPath()
@@ -149,7 +159,11 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
         ctx.saveGState()
         ctx.addPath(tilePath)
         ctx.clip()
-        ctx.drawLinearGradient(gradient([(0, rgb(dark ? 0x141416 : 0x1C1C1F)), (1, rgb(0))]), start: p(0, tile.maxY), end: p(0, tile.maxY - tile.height * 0.7), options: [.drawsAfterEndLocation])
+        if dark {
+            ctx.drawLinearGradient(gradient([(0, rgb(0x141416)), (1, rgb(0))]), start: p(0, tile.maxY), end: p(0, tile.maxY - tile.height * 0.7), options: [.drawsAfterEndLocation])
+        } else {
+            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF)), (1, rgb(0xE9EAF0))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+        }
         ctx.restoreGState()
     }
 
@@ -165,7 +179,7 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
         // Each blade casts onto the one before it, which is what folds the wheel.
         let outline = blade.dropFirst().reduce(blade[0].path) { $0.union($1.path) }
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -tile.width * 8 / 824), blur: tile.width * 22 / 824, color: rgb(0, 0.55))
+        ctx.setShadow(offset: CGSize(width: 0, height: -tile.width * 8 / 824), blur: tile.width * 22 / 824, color: dark ? rgb(0, 0.55) : rgb(0x101030, 0.34))
         ctx.addPath(outline)
         ctx.setFillColor(rgb(0))
         ctx.fillPath()
@@ -192,14 +206,21 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
         ctx.saveGState()
         ctx.addPath(tilePath)
         ctx.clip()
-        ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.08)), (1, rgb(0xFFFFFF, 0))]), start: p(0, tile.maxY), end: p(0, tile.midY + tile.height * 0.12), options: [])
+        if dark {
+            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.08)), (1, rgb(0xFFFFFF, 0))]), start: p(0, tile.maxY), end: p(0, tile.midY + tile.height * 0.12), options: [])
+        }
         ctx.restoreGState()
         ctx.saveGState()
         ctx.addPath(tilePath)
         ctx.setLineWidth(max(tile.width * 6 / 824, 1))
         ctx.replacePathWithStrokedPath()
         ctx.clip()
-        ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, small ? 0.3 : 0.4)), (0.5, rgb(0xFFFFFF, 0.1)), (1, rgb(0xFFFFFF, 0.22))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+        if dark {
+            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, small ? 0.3 : 0.4)), (0.5, rgb(0xFFFFFF, 0.1)), (1, rgb(0xFFFFFF, 0.22))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+        } else {
+            // A white tile needs its lower edge drawn, or it melts into a white window.
+            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.9)), (0.5, rgb(0, 0.04)), (1, rgb(0, 0.12))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+        }
         ctx.restoreGState()
     }
     return ctx.makeImage()!
@@ -252,5 +273,6 @@ write(png(render(size: 512, dark: false, style: .tile)), "Android/app/src/main/r
 write(png(render(size: 512, dark: true, style: .tile)), "Android/app/src/main/res/drawable-night/app_icon.png")
 // 108 dp at xxxhdpi.
 write(png(render(size: 432, dark: false, style: .markOnly)), "Android/app/src/main/res/drawable/launcher_mark.png")
+write(png(render(size: 432, dark: true, style: .markOnly)), "Android/app/src/main/res/drawable-night/launcher_mark.png")
 write(ico(dark: false), "Windows/GooglePhotosBackup.App/Assets/app-icon.ico")
 write(ico(dark: true), "Windows/GooglePhotosBackup.App/Assets/app-icon-dark.ico")
