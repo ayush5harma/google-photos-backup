@@ -108,3 +108,10 @@ Windows 11 ARM64 virtual machine, with synthetic data and Windows' default accen
 They show the 0.6 progress line (MB/s, time left, uploads at a time). The smoke
 mode can capture a frame before WinUI's animations settle (#76), so check each
 image for half-drawn buttons before publishing; these were checked.
+
+## Icon refresh: 2026-12-01
+
+The app icon changed (see [ICON.md](ICON.md)), and nine published images show it: the four menu bar panel images, `welcome-guide-light.png`, `windows-overview.png`, `windows-overview-dark.png`, `windows-navigation-collapsed.png` and `android-overview-dark.png`. Only the icon in them was replaced; the rest of each image is the earlier render.
+
+- The five macOS images took the icon's pixels from a fresh fixture render of the same screen at the same size. The fresh renders themselves were not used: they were made while another app had the keyboard, so their switches, bars and prominent buttons were grey, the artefact described under "Choosing images".
+- The Windows and Android images could not be rendered again without those systems. The new icon was drawn into them at the place and size of the old one from the icon files the apps load (`docs/app-icon.png`, `docs/app-icon-dark.png` and the Android night tile). Replace them with real captures the next time those apps are rendered.
