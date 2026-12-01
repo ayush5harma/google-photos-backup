@@ -70,11 +70,40 @@ your own team under Signing to run it on a device.
 
 ## Install
 
-The IPA is unsigned, so iOS installs it only after a sideloading tool signs it
-with your Apple ID: [AltStore](https://altstore.io),
-[SideStore](https://sidestore.io), [Feather](https://github.com/khcrysalis/Feather)
-or a signing service. Apps signed with a free Apple ID stop opening after 7
-days until they are signed again; a paid developer account lasts a year.
+The IPA is unsigned, so iOS installs it only after a signing tool signs it
+with a certificate of your own. The suggested one is
+[Eider](https://github.com/ayush5harma/eider), a sibling project:
+
+1. Install [Eider for iOS](https://github.com/ayush5harma/eider#eider-for-ios)
+   and add your signing certificate under Certificates.
+2. Add this project's source in Eider's Sources. On the device, the
+   [iPhone and iPad page](https://ayush5harma.github.io/google-photos-backup/ios.html#install)
+   has a link that does it; or paste the address:
+   `https://ayush5harma.github.io/google-photos-backup/apps.json`
+3. Install Photos Backup from Browse. Eider checks the download against the
+   SHA-256 in the source, signs it and installs it.
+
+Eider's Updates tab then shows each new version the source lists. The iOS app
+has no update button of its own: iOS only lets a signed build replace it.
+
+The source is `site/src/apps.json`, in the AltStore format, so
+[AltStore](https://altstore.io), [SideStore](https://sidestore.io),
+[Feather](https://github.com/khcrysalis/Feather) and similar tools can follow
+it or install the IPA from the release directly. Apps signed with a free Apple
+ID stop opening after 7 days until they are signed again; a paid developer
+certificate lasts a year.
+
+### Recording a release in the source
+
+CI builds the IPA on the release tag, so the source is updated after the
+release is published: download the IPA from the release and run
+
+```sh
+scripts/ios-source.py --ipa Photos-Backup-<version>-iOS.ipa --notes "What changed"
+```
+
+then merge the change to `site/src/apps.json`. The site build refuses a source
+whose download is not one of this project's release files or lacks a SHA-256.
 
 ## Not on iOS
 
