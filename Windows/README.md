@@ -17,6 +17,14 @@ The installer is unsigned, so SmartScreen may warn: choose **More info > Run any
 
 The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64 and for the native Mica appearance. ARM64 packages contain native ARM64 app and provider binaries. Google sign-in requires Microsoft Edge WebView2 Runtime. Follow Microsoft's [Windows App SDK runtime prerequisites](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/deployment-architecture), including the Visual C++ Redistributable for your package's architecture (x64 or ARM64). A clean installation without that redistributable has not been tested. The app and installer are unsigned, so Windows may warn when opening them; inspect the source and build provenance before trusting a preview.
 
+## Updating
+
+**Settings > About** shows the version you are running. **Check for Updates** asks GitHub for the newest stable release; the app never checks on its own. If a newer one exists, **What's New** opens its release page and **Update and Restart** downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Previews and drafts are never offered.
+
+The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. Your settings, history and sign-in are kept.
+
+The installer is unsigned, so SmartScreen may ask before it runs. Before running it the app compares the download's SHA-256 with the checksum GitHub lists for that release asset; if they differ it deletes the file and installs nothing. That is the same trust as downloading the installer from the release page yourself and comparing the checksum by hand, with no separate signature behind it. If a release has no installer the app can verify, it offers only the release page.
+
 ## A look at the preview
 
 <picture>
