@@ -4,6 +4,14 @@ A native Kotlin / Compose app for explicitly selected photos and videos. Connect
 
 Download `Photos-Backup-0.6.4-Android.apk` and verify it with `SHA256SUMS.txt` from the [v0.6.4 release](https://github.com/ayush5harma/google-photos-backup/releases/tag/v0.6.4). It is signed with the same key as 0.5.0, so it installs over 0.5.0 as an update. The app uses the unofficial [gpmc](https://github.com/xob0t/gpmc) API; Google can change authentication, upload behavior, or storage accounting at any time.
 
+## Updating
+
+**Settings > About your connection > Check for updates** asks GitHub for the release list and looks at stable releases only (tags like `v0.6.5`; previews are ignored). Android's version can trail the desktop's, so it takes the newest release that carries `Photos-Backup-<version>-Android.apk` and offers it only if it is newer than the running version. **What's new** opens that release page; **Update** downloads the APK into the app's private cache, checks its SHA-256 against the digest GitHub lists for that file, and hands it to Android's installer. Nothing runs by itself: there is no check at launch and no background job, and an update will not start while a backup is running.
+
+The checksum is the one GitHub publishes for the release, so it protects against a damaged or swapped download but is the same trust as downloading the APK from the release page yourself. Android asks you to allow installs from Photos Backup once (Settings > Install unknown apps), and then asks you to confirm every update; the app never installs silently. Android only accepts an APK signed with the key the installed app was signed with, and reports the reason in the app if it refuses. A debug build has a different application id (`com.photosbackup.debug`), so a release APK never replaces it: Android refuses the install and the app says so. Update a debug build by building it again.
+
+`versionCode` is computed from `Android/VERSION` as `major*10000 + minor*100 + patch` (0.6.4 is 604) and the build fails if the file is not three numbers, with minor and patch below 100.
+
 ## Preview
 
 <img src="../docs/android-overview-dark.png" alt="Android backup overview in dark mode with no account connected" width="320">
@@ -39,7 +47,7 @@ Each batch goes to the bridge as one request with several uploads at once. **Set
 
 ## Verification
 
-Host unit tests check navigation boundaries, confirmation requirements, malformed account data, the parallelism controller, the staging window, failure classification and the speed meter. Python adapter tests use mocked bridge execution to check malformed requests and cancellation ordering without network or credentials, and a fake gpmc client to check that a run signs in once and reuses its connections, that uploads really run in parallel, and the Original-quality flags at every thread count.
+Host unit tests check navigation boundaries, the update checker (version order, which releases and assets are accepted, the checksum check), confirmation requirements, malformed account data, the parallelism controller, the staging window, failure classification and the speed meter. Python adapter tests use mocked bridge execution to check malformed requests and cancellation ordering without network or credentials, and a fake gpmc client to check that a run signs in once and reuses its connections, that uploads really run in parallel, and the Original-quality flags at every thread count.
 
 `src/debug` alone contains `DebugBackupWorker` and `debug_backend.py`. The instrumentation smoke tests generate a 2×2 PNG and synthetic credentials, then run the real staging/queue/Keystore/bridge path with a synthetic backend for success, failure and cancellation, and reject stale-account callbacks. No fixture backend, fixture worker, exported test activity, or hidden settings switch is packaged in release.
 
