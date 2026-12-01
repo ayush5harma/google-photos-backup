@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.8.0",
+          "buildVersion": "33",
+          "date": "2026-12-02",
+          "localizedDescription": "The first full release for iPhone and iPad, with the dawn icon. Tested in the iOS Simulator against a fake Google server, not yet on a device.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.8.0/Photos-Backup-0.8.0-iOS.ipa",
+          "size": 4024572,
+          "sha256": "5c1ce46ac0939526ff733260d7b28714b9848aa6d49bda2a38a6412c3d2f86e9",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.6.4",
           "buildVersion": "5",
           "date": "2026-11-26",
