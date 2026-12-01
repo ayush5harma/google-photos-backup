@@ -1,0 +1,555 @@
+import AppKit
+import CryptoKit
+import Foundation
+import PhotosBackupCore
+
+enum AppUpdateFailure: Error, Equatable, CustomStringConvertible {
+    case notAnAppBundle(String)
+    case translocated
+    case folderNotWritable(String)
+    case downloadFailed(String)
+    case hashMismatch(expected: String, actual: String)
+    case imageFailed(String)
+    case wrongApp(String)
+    case wrongVersion(expected: String, found: String)
+    case wrongArchitecture(String)
+    case signatureInvalid(String)
+    case replaceFailed(String)
+    case backupStarted
+
+    var description: String {
+        switch self {
+        case .notAnAppBundle(let path):
+            "This copy of Photos Backup is not inside an app bundle (\(path)), so it cannot replace itself."
+        case .translocated:
+            "macOS is running Photos Backup from a temporary read-only copy. Move Photos Backup to the Applications folder, open it from there and try again."
+        case .folderNotWritable(let path):
+            "Photos Backup cannot write to \(path). Move the app to a folder you own, or update it by hand."
+        case .downloadFailed(let reason):
+            "The update could not be downloaded: \(reason)"
+        case .hashMismatch(let expected, let actual):
+            "The download does not match the checksum GitHub lists for it (expected \(expected.prefix(12))..., got \(actual.prefix(12))...). Nothing was changed."
+        case .imageFailed(let reason):
+            "The update's disk image could not be opened: \(reason). Nothing was changed."
+        case .wrongApp(let found):
+            "The update holds a different app (\(found)). Nothing was changed."
+        case .wrongVersion(let expected, let found):
+            "The update holds version \(found), not \(expected). Nothing was changed."
+        case .wrongArchitecture(let wanted):
+            "The update is not built for this Mac (\(wanted)). Nothing was changed."
+        case .signatureInvalid(let reason):
+            "The new version's signature does not verify: \(reason). Nothing was changed."
+        case .replaceFailed(let reason):
+            "The new version could not be put in place: \(reason)"
+        case .backupStarted:
+            "A backup started while the update was downloading. Nothing was changed; update when it has finished."
+        }
+    }
+}
+
+/// Replaces the running Photos Backup.app with a newer release: download the
+/// release's disk image, check its checksum, copy the app out of it, check it
+/// is Photos Backup at the expected version for this Mac with a valid
+/// signature, move the old bundle to the Trash and the new one into its place.
+///
+/// What this can and cannot promise: releases are ad hoc signed, so there is
+/// no developer identity to pin. The checks tie the image to what GitHub lists
+/// for the release (github.com over https, and the SHA-256 GitHub recorded at
+/// upload), the same trust as downloading the image from the release page.
+struct AppUpdateInstaller: Sendable {
+    static let bundleIdentifier = "io.github.ayush5harma.PhotosBackup"
+    static let appName = "Photos Backup.app"
+    static let workPrefix = ".photos-backup-update-"
+    /// Photos-Backup-0.6.4-macOS-arm64.dmg is 42 MB; the cap only stops a runaway answer.
+    static let maxBytes: Int64 = 600 * 1024 * 1024
+
+    enum Step: Equatable, Sendable {
+        case downloading(Double?)
+        case verifying
+        case installing
+    }
+
+    typealias Fetch = @Sendable (_ asset: AppUpdateAsset, _ progress: @escaping @Sendable (Double?) -> Void) async throws -> URL
+    typealias SignatureCheck = @Sendable (_ bundle: URL) throws -> Void
+    typealias TrashMove = @Sendable (_ bundle: URL) throws -> URL?
+
+    var fetch: Fetch = AppUpdateDownload.fetch
+    var checkSignature: SignatureCheck = AppUpdateInstaller.codesignVerify
+    var trash: TrashMove = AppUpdateInstaller.moveToTrash
+    var architecture = AppUpdateFeed.architecture
+
+    /// Refusals that need no download to find out.
+    static func checkReplaceable(_ bundle: URL) throws {
+        guard bundle.pathExtension == "app" else { throw AppUpdateFailure.notAnAppBundle(bundle.path) }
+        // Gatekeeper runs a quarantined app that was never moved from a randomised
+        // read-only mount; replacing that copy would change nothing the person keeps.
+        guard !bundle.path.contains("/AppTranslocation/") else { throw AppUpdateFailure.translocated }
+        let folder = bundle.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: folder.path) else {
+            throw AppUpdateFailure.folderNotWritable(folder.path)
+        }
+    }
+
+    /// Returns once the new version is in place at `bundle`. The caller relaunches.
+    /// `stillIdle` is asked right before the swap: a backup that started during
+    /// the download runs the Python inside the bundle about to be replaced.
+    func install(
+        version: String, asset: AppUpdateAsset, replacing bundle: URL,
+        stillIdle: @Sendable () async -> Bool = { true },
+        report: @escaping @Sendable (Step) -> Void = { _ in }
+    ) async throws {
+        try Self.checkReplaceable(bundle)
+        report(.downloading(0))
+        let image = try await fetch(asset) { report(.downloading($0)) }
+        defer { try? FileManager.default.removeItem(at: image) }
+
+        report(.verifying)
+        let actual = try Self.sha256(of: image)
+        guard actual == asset.sha256.lowercased() else {
+            throw AppUpdateFailure.hashMismatch(expected: asset.sha256, actual: actual)
+        }
+        // Copied out beside the bundle it replaces: the last step is then a
+        // rename on one volume, which cannot leave half an app behind.
+        let folder = bundle.deletingLastPathComponent()
+        // A copy left by an update that was cut off (a crash, a power cut) would
+        // otherwise sit hidden beside the app for good.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(Self.workPrefix) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let work = folder.appendingPathComponent("\(Self.workPrefix)\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fresh = try Self.copyApp(from: image, into: work)
+        try Self.checkIdentity(of: fresh, version: version, architecture: architecture)
+        try checkSignature(fresh)
+
+        guard await stillIdle() else { throw AppUpdateFailure.backupStarted }
+        report(.installing)
+        let trashed: URL?
+        do {
+            trashed = try trash(bundle)
+        } catch {
+            throw AppUpdateFailure.replaceFailed("the current version could not be moved to the Trash (\(error.localizedDescription))")
+        }
+        do {
+            try FileManager.default.moveItem(at: fresh, to: bundle)
+        } catch {
+            // Put the old one back, so a failure never leaves the person without the app.
+            if let trashed { try? FileManager.default.moveItem(at: trashed, to: bundle) }
+            throw AppUpdateFailure.replaceFailed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Steps
+
+    static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Mounts the image where Finder does not show it, copies the app out and
+    /// unmounts again. scripts/package-release.sh makes the image: an HFS+
+    /// volume holding "Photos Backup.app" and a link to /Applications.
+    static func copyApp(from image: URL, into work: URL) throws -> URL {
+        let mount = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-update-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: mount) }
+        let attach = try run("/usr/bin/hdiutil", ["attach", image.path, "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", mount.path])
+        guard attach.status == 0 else { throw AppUpdateFailure.imageFailed(attach.errorLine) }
+        defer { _ = try? run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }
+        let source = mount.appendingPathComponent(appName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: source.appendingPathComponent("Contents/Info.plist").path) else {
+            throw AppUpdateFailure.imageFailed("it holds no \(appName)")
+        }
+        let fresh = work.appendingPathComponent(appName, isDirectory: true)
+        // ditto keeps symlinks, permissions and extended attributes, which the
+        // signature of the bundled Python covers.
+        let copy = try run("/usr/bin/ditto", [source.path, fresh.path])
+        guard copy.status == 0 else { throw AppUpdateFailure.imageFailed(copy.errorLine) }
+        return fresh
+    }
+
+    static func checkIdentity(of bundle: URL, version: String, architecture: String) throws {
+        guard let found = Bundle(url: bundle), let info = found.infoDictionary else {
+            throw AppUpdateFailure.wrongApp("an app without a readable Info.plist")
+        }
+        let identifier = info["CFBundleIdentifier"] as? String ?? "no bundle id"
+        guard identifier == bundleIdentifier else { throw AppUpdateFailure.wrongApp(identifier) }
+        let short = info["CFBundleShortVersionString"] as? String ?? "none"
+        guard short == version else { throw AppUpdateFailure.wrongVersion(expected: version, found: short) }
+        // An architecture this code does not know is refused, not read as Intel.
+        let known = ["arm64": NSBundleExecutableArchitectureARM64, "x86_64": NSBundleExecutableArchitectureX86_64]
+        guard let wanted = known[architecture], (found.executableArchitectures ?? []).contains(NSNumber(value: wanted)) else {
+            throw AppUpdateFailure.wrongArchitecture(architecture)
+        }
+    }
+
+    static let moveToTrash: TrashMove = { bundle in
+        var resulting: NSURL?
+        try FileManager.default.trashItem(at: bundle, resultingItemURL: &resulting)
+        return resulting as URL?
+    }
+
+    static let codesignVerify: SignatureCheck = { bundle in
+        let result = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.path])
+        guard result.status == 0 else { throw AppUpdateFailure.signatureInvalid(result.errorLine) }
+    }
+
+    struct ToolResult {
+        let status: Int32
+        let errorLine: String
+    }
+
+    static func run(_ tool: String, _ arguments: [String]) throws -> ToolResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        let errors = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errors
+        try process.run()
+        // Read before waiting: a tool that fills the pipe would otherwise never exit.
+        let data = errors.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? "exit \(process.terminationStatus)"
+        return ToolResult(status: process.terminationStatus, errorLine: text)
+    }
+}
+
+/// The live download: https on every redirect, a size cap, progress as a
+/// fraction when the server says how much is coming.
+enum AppUpdateDownload {
+    static let fetch: AppUpdateInstaller.Fetch = { asset, progress in
+        try await Delegate(asset: asset, progress: progress, allowInsecureHost: nil).download()
+    }
+
+    /// A debug build's fixture on loopback is plain http; nothing else may be.
+    static func fetch(allowingInsecureHost host: String) -> AppUpdateInstaller.Fetch {
+        { asset, progress in try await Delegate(asset: asset, progress: progress, allowInsecureHost: host).download() }
+    }
+
+    private final class Delegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        private let asset: AppUpdateAsset
+        private let progress: @Sendable (Double?) -> Void
+        private let allowInsecureHost: String?
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<URL, Error>?
+        private var result: Result<URL, Error>?
+
+        init(asset: AppUpdateAsset, progress: @escaping @Sendable (Double?) -> Void, allowInsecureHost: String?) {
+            self.asset = asset
+            self.progress = progress
+            self.allowInsecureHost = allowInsecureHost
+        }
+
+        func download() async throws -> URL {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 60
+            configuration.timeoutIntervalForResource = 30 * 60
+            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    lock.withLock { self.continuation = continuation }
+                    session.downloadTask(with: asset.url).resume()
+                }
+            } onCancel: {
+                session.invalidateAndCancel()
+            }
+        }
+
+        private func allowed(_ url: URL?) -> Bool {
+            guard let url else { return false }
+            if url.scheme == "https" { return true }
+            return allowInsecureHost != nil && url.scheme == "http" && url.host == allowInsecureHost
+        }
+
+        private func finish(_ outcome: Result<URL, Error>) {
+            let waiting: CheckedContinuation<URL, Error>? = lock.withLock {
+                guard result == nil else { return nil }
+                result = outcome
+                defer { continuation = nil }
+                return continuation
+            }
+            waiting?.resume(with: outcome)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(allowed(request.url) ? request : nil)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            if totalBytesWritten > AppUpdateInstaller.maxBytes {
+                downloadTask.cancel()
+                finish(.failure(AppUpdateFailure.downloadFailed("it is larger than \(AppUpdateInstaller.maxBytes / 1024 / 1024) MB")))
+                return
+            }
+            let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (asset.size ?? 0)
+            progress(expected > 0 ? min(1, Double(totalBytesWritten) / Double(expected)) : nil)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+            guard let response = downloadTask.response as? HTTPURLResponse, response.statusCode == 200, allowed(response.url) else {
+                let status = (downloadTask.response as? HTTPURLResponse)?.statusCode
+                finish(.failure(AppUpdateFailure.downloadFailed(status.map { "the server answered \($0)" } ?? "no answer")))
+                return
+            }
+            // The system deletes `location` when this method returns.
+            let kept = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-update-\(UUID().uuidString).dmg")
+            do {
+                try FileManager.default.moveItem(at: location, to: kept)
+                finish(.success(kept))
+            } catch {
+                finish(.failure(AppUpdateFailure.downloadFailed(error.localizedDescription)))
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error { finish(.failure(AppUpdateFailure.downloadFailed(error.localizedDescription))) }
+        }
+    }
+}
+
+/// What Settings shows about updates, and the steps behind its two buttons.
+/// Checks are made only when the person asks: nothing runs at launch.
+@MainActor
+@Observable
+final class AppUpdateModel {
+    enum Phase: Equatable {
+        case idle
+        case checking
+        case upToDate(String)
+        /// `canInstall` is false when the release lists no disk image for this
+        /// Mac that can be checked; the row then only links to the release.
+        case available(version: String, page: URL, canInstall: Bool)
+        case downloading(Double?)
+        case verifying
+        case installing
+        /// The new version is in place; the running process is still the old one.
+        case installed(String)
+        case failed(String)
+    }
+
+    private(set) var phase = Phase.idle
+    @ObservationIgnored private var offer: (version: String, asset: AppUpdateAsset)?
+    @ObservationIgnored private let source: Source
+
+    /// Where the release list comes from. Releases always ask GitHub; a debug
+    /// build inside a PHOTOS_BACKUP_SANDBOX run may name a fixture on loopback
+    /// (scripts/update-e2e.sh), so the whole path can be run before a release
+    /// that carries the updater exists.
+    struct Source {
+        var list = AppUpdateFeed.releases
+        var assetScheme = "https"
+        var assetHost = AppUpdateFeed.assetHost
+        var installer = AppUpdateInstaller()
+
+        static var current: Source {
+            #if DEBUG
+            if AppEnvironment.isSandboxed, let raw = ProcessInfo.processInfo.environment["PHOTOS_BACKUP_UPDATE_FEED"],
+               let url = URL(string: raw), url.scheme == "http", let host = url.host, host == "127.0.0.1" {
+                var installer = AppUpdateInstaller()
+                installer.fetch = AppUpdateDownload.fetch(allowingInsecureHost: host)
+                return Source(list: url, assetScheme: "http", assetHost: host, installer: installer)
+            }
+            #endif
+            return Source()
+        }
+    }
+
+    init(source: Source = .current) {
+        self.source = source
+    }
+
+    /// The relaunch after a finished install failed: the new version is in
+    /// place, and the person has to open it themselves.
+    func report(failure message: String) {
+        phase = .failed(message)
+    }
+
+    var isWorking: Bool {
+        switch phase {
+        case .checking, .downloading, .verifying, .installing: true
+        case .idle, .upToDate, .available, .installed, .failed: false
+        }
+    }
+
+    static var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Development build"
+    }
+
+    func check() async {
+        guard !isWorking else { return }
+        phase = .checking
+        offer = nil
+        do {
+            var request = URLRequest(url: source.list, timeoutInterval: 20)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
+                phase = .failed("Could not check for updates: GitHub answered \((response as? HTTPURLResponse)?.statusCode ?? 0).")
+                return
+            }
+            switch try AppUpdateFeed.evaluate(data, current: Self.currentVersion, assetScheme: source.assetScheme, assetHost: source.assetHost) {
+            case .upToDate(let current):
+                phase = .upToDate(current)
+            case .available(let version, let page, let download):
+                offer = download.map { (version, $0) }
+                phase = .available(version: version, page: page, canInstall: download != nil)
+            }
+        } catch let error as AppUpdateCheckError {
+            phase = .failed("Could not check for updates: \(error.description)")
+        } catch {
+            phase = .failed("Could not check for updates: \(error.localizedDescription)")
+        }
+    }
+
+    /// Downloads, checks and installs the offered version over `bundle`.
+    /// True when the new version is in place and the app should relaunch.
+    /// `busy` says whether a backup or archive is running: a swap under one
+    /// would pull the bundled Python out from under the uploader process.
+    @discardableResult
+    func install(busy: @escaping @MainActor @Sendable () -> Bool, replacing bundle: URL = Bundle.main.bundleURL) async -> Bool {
+        guard !isWorking, let offer else { return false }
+        guard !busy() else {
+            phase = .failed("Wait for the backup to finish, or stop it, then update.")
+            return false
+        }
+        phase = .downloading(nil)
+        do {
+            try await source.installer.install(
+                version: offer.version, asset: offer.asset, replacing: bundle,
+                stillIdle: {
+                    await MainActor.run {
+                        // Checked and closed in one step on the main actor: the
+                        // swap runs off it, and the half-hourly timer could
+                        // otherwise start a backup in the bundle being moved.
+                        guard !busy() else { return false }
+                        AppUpdateHold.active = true
+                        return true
+                    }
+                },
+                report: { step in
+                    Task { @MainActor [weak self] in
+                        // Reports hop here one by one; one that lands after the
+                        // final state must not overwrite it.
+                        guard let self, self.isWorking else { return }
+                        switch step {
+                        case .downloading(let fraction): self.phase = .downloading(fraction)
+                        case .verifying: self.phase = .verifying
+                        case .installing: self.phase = .installing
+                        }
+                    }
+                })
+            phase = .installed(offer.version)
+            return true
+        } catch let failure as AppUpdateFailure {
+            phase = .failed(failure.description)
+        } catch {
+            phase = .failed("The update could not be installed: \(error.localizedDescription)")
+        }
+        // The old app is still in place, so it may work again.
+        AppUpdateHold.active = false
+        return false
+    }
+}
+
+/// Opens the bundle now on disk as a new process and ends this one.
+/// Set from the moment an update has found the app idle and is about to
+/// replace it, until the process ends: every way a run starts checks it, so
+/// nothing begins in a bundle that is being moved or has been replaced. It is
+/// cleared only when the update fails with the old app still in place.
+@MainActor
+enum AppUpdateHold {
+    static var active = false
+}
+
+@MainActor
+enum AppRelauncher {
+    /// `activates` is false only for the verification run, which must not take
+    /// the keyboard from whoever is working.
+    static func relaunch(_ bundle: URL = Bundle.main.bundleURL, activates: Bool = true, onFailure: @escaping @MainActor (String) -> Void) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        // Without this LaunchServices only activates the process already running
+        // under this bundle id: the old one.
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = activates
+        #if DEBUG
+        // A sandboxed debug run reopens inside the same sandbox, never on the real data.
+        let inherited = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("PHOTOS_BACKUP_") }
+        if !inherited.isEmpty { configuration.environment = inherited }
+        #endif
+        NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, error in
+            Task { @MainActor in
+                if let error {
+                    onFailure("Photos Backup was updated but could not reopen itself: \(error.localizedDescription) Quit and open it again.")
+                    return
+                }
+                NSApp.terminate(nil)
+                // Reached only when the quit was refused or put off. The new copy
+                // is running, so two must not stay: Eider's updater, built the
+                // same way, kept its old copy open beside the new one when AppKit
+                // refused terminate: with a sheet attached (measured 2026-12-01).
+                // The wait is longer than the 15 s the quit path gives a run to
+                // stop; the delegate's last work (stop the helpers, save the
+                // records) is then asked for directly.
+                try? await Task.sleep(for: .seconds(20))
+                NSApp.delegate?.applicationWillTerminate?(Notification(name: NSApplication.willTerminateNotification))
+                exit(0)
+            }
+        }
+    }
+}
+
+#if DEBUG
+/// `--update-now <status file>`: check, install and relaunch with no clicks,
+/// writing one line to the status file: what Check for Updates followed by
+/// Update and Relaunch does, for scripts/update-e2e.sh. Debug builds inside a
+/// PHOTOS_BACKUP_SANDBOX run only, like every other test hook: a copy on the
+/// real data would read the real accounts and keychain as it starts.
+@MainActor
+enum AppUpdateRun {
+    static func statusFile(from arguments: [String]) -> URL? {
+        guard AppEnvironment.isSandboxed, let index = arguments.firstIndex(of: "--update-now"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1])
+    }
+
+    static func run(_ model: AppUpdateModel, status: URL) async {
+        func finish(_ text: String) {
+            try? Data((text + "\n").utf8).write(to: status, options: .atomic)
+        }
+        let current = AppUpdateModel.currentVersion
+        await model.check()
+        switch model.phase {
+        case .available(let version, _, true):
+            if await model.install(busy: { false }) {
+                finish("updated \(current) -> \(version)")
+                // The real-release run: the release build it installed ignores
+                // the sandbox, so it must not be started.
+                if ProcessInfo.processInfo.environment["PHOTOS_BACKUP_UPDATE_NO_RELAUNCH"] == "1" { exit(0) }
+                AppRelauncher.relaunch(activates: false) { message in
+                    finish("failed: \(message)")
+                    exit(1)
+                }
+                return
+            }
+            if case .failed(let message) = model.phase { finish("failed: \(message)") } else { finish("failed: the update did not finish") }
+        case .available(let version, _, false):
+            finish("failed: release \(version) lists no disk image for this Mac with a checksum")
+        case .upToDate(let version):
+            finish("up to date at \(version)")
+        case .failed(let message):
+            finish("failed: \(message)")
+        default:
+            finish("failed: the check did not finish")
+        }
+        exit(0)
+    }
+}
+#endif

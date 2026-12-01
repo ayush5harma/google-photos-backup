@@ -58,6 +58,8 @@ final class AccountRunner {
     ///   - messages: Messages media goes along to the primary account.
     ///   - destination: the saved choice, or a one-off.
     func start(trigger: RunTrigger, messages: Bool, to destination: Destination = .chosen) {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         // A run asked for in person goes ahead on a metered network or on
         // battery, as it would have had it started the pass.
         if trigger.overridesConditions, model.engine.isActive { model.engine.start(trigger: trigger) }

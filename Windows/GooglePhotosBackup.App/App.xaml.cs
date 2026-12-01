@@ -72,7 +72,7 @@ public partial class App : Application
                     File.WriteAllText(reportPath, JsonSerializer.Serialize(new
                     {
                         status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, lightIconSource, darkIconSource,
-                        navigationCollapsed, navigationReopened, collapsedScreenshot
+                        navigationCollapsed, navigationReopened, collapsedScreenshot, versionText = window.ShownVersionText
                     }));
                 }
                 Environment.Exit(0);

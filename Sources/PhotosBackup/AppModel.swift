@@ -206,6 +206,8 @@ private enum Verification {
 @Observable
 final class AppModel {
     let library = PhotoLibrary()
+    /// Check for Updates and Update and Relaunch (AppUpdater.swift).
+    let updates = AppUpdateModel()
     let paths = AppPaths.standard
     /// accounts.json and each account's record file.
     @ObservationIgnored private let accountsStore: AccountsStore
@@ -774,6 +776,9 @@ final class AppModel {
 
     /// A busy engine, or a pass between two accounts.
     var isBackingUp: Bool { engine.isActive || runner.isRunning }
+    /// Anything that runs the bundled Python or writes a record: an update
+    /// waits for all of it, the same list a quit waits for.
+    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning }
 
     /// False while a pass is on an added account: picks and device imports,
     /// which only the primary account takes, wait for it to come back.
@@ -854,6 +859,8 @@ final class AppModel {
     /// Scans Messages and hands what the primary account lacks to the
     /// engine; returns once the engine has it (or nothing is to be done).
     func scanMessages(includingPhotos: Bool, trigger: RunTrigger) async {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         #if DEBUG
         // Snapshot runs must never inherit a real user's Messages access from
         // persisted settings. They render the UI without touching private data.

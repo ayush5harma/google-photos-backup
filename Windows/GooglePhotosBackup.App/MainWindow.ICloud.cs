@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     private int? _icloudSelectedPhoneId;
     private bool _icloudDeviceCodeAvailable;
     private bool _icloudConnecting;
+    private bool _icloudReclaiming;
     private bool _icloudSignedIn;
     private bool _icloudPaused;
     private int _icloudAuthGeneration;
@@ -323,11 +324,12 @@ public sealed partial class MainWindow
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {
+            _icloudReclaiming = true;
             var result = await GetICloudCoordinator().ReclaimAsync(account, _credential, _icloudReclaimPreview.Token, CancellationToken.None);
             ICloudReclaimStatus.Text = $"Recently Deleted: {result.SoftDeleted}; retained: {result.Retained}; needs review: {result.Uncertain}.";
         }
         catch { ICloudReclaimStatus.Text = "Reclaim was not fully confirmed. Check iCloud Recently Deleted before taking further action."; }
-        finally { ClearICloudReclaimPreview(); }
+        finally { _icloudReclaiming = false; ClearICloudReclaimPreview(); }
     }
 
     private void ClearICloudReclaimPreview()

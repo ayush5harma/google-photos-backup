@@ -508,6 +508,7 @@ class MainActivity : ComponentActivity() {
                                 "Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                             )
+                            UpdateSection(backingUp)
                         }
                     }
                     if (state.notice.isNotBlank()) item { Text(state.notice) }

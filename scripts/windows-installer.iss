@@ -33,6 +33,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 LicenseFile={#BundleDir}\LICENSE
+; The in-app updater exits the app and then runs this installer, so a slow exit
+; must not fail the copy: Restart Manager closes whatever still holds a file.
+; Its own restart of closed apps is off so the only relaunch is the explicit
+; [Run] entry below, which happens only when the updater asks.
+CloseApplications=yes
+RestartApplications=no
 
 [InstallDelete]
 ; Replace bundled providers on upgrade, including when switching architectures.
@@ -47,3 +53,12 @@ Name: "{group}\Google Photos Backup"; Filename: "{app}\GooglePhotosBackup.exe"
 
 [Run]
 Filename: "{app}\GooglePhotosBackup.exe"; Description: "Open Google Photos Backup"; Flags: nowait postinstall skipifsilent
+; Started by the in-app updater with /relaunch=1 so the person lands back in the
+; app. A silent install without it (CI, scripted installs) starts nothing.
+Filename: "{app}\GooglePhotosBackup.exe"; Flags: nowait; Check: RelaunchRequested
+
+[Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

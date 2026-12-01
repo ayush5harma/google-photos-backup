@@ -97,6 +97,8 @@ final class MessagesArchiveController {
     /// 2026-10-15: Archive now, whatever the schedule says. While a run is still
     /// finishing, the start waits for it and happens then.
     func start(trigger: RunTrigger) {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         guard model.settings.messagesArchive else {
             status = .off
             return

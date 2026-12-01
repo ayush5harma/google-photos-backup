@@ -141,6 +141,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if let status = AppUpdateRun.statusFile(from: CommandLine.arguments) {
+            Task { await AppUpdateRun.run(model.updates, status: status) }
+            return
+        }
+        #endif
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.updateDockIcon() }
         }
@@ -380,6 +386,14 @@ struct BackupCommands: Commands {
                 .disabled(!model.settings.messagesArchive || model.archive.isRunning)
             Button("Retry Failed Items") { model.retryFailed() }
                 .disabled(model.engine.failedCount == 0 || model.engine.isActive || !model.canRetryFailures)
+        }
+        CommandGroup(after: .appInfo) {
+            // The result shows where the version does, in Settings > Advanced.
+            Button("Check for Updates…") {
+                AppRouter.shared.openSettings(.advanced)
+                Task { await model.updates.check() }
+            }
+            .disabled(model.updates.isWorking)
         }
         CommandGroup(after: .appSettings) {
             Button("Show Welcome Guide…") { AppRouter.shared.showWelcome() }

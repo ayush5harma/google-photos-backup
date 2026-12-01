@@ -195,6 +195,8 @@ final class ICloudSource {
     private var stagingDirectory: URL { model.paths.staging.deletingLastPathComponent().appendingPathComponent("iCloud Source", isDirectory: true) }
 
     private func start(_ request: ICloudRequest) {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         reclaimSummaryReceived = false
         operation = Task {
             defer { operation = nil }
