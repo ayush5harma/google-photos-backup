@@ -18,6 +18,8 @@ swift scripts/draw-icon.swift
 | `Android/app/src/main/res/drawable/app_icon.png`, `drawable-night/app_icon.png` | the same tiles at 512 pixels, for the header inside the app |
 | `Android/app/src/main/res/drawable/launcher_mark.png`, `drawable-night/launcher_mark.png` | the mark alone, sized to stay inside the part of an adaptive icon that no launcher mask cuts |
 | `Windows/GooglePhotosBackup.App/Assets/app-icon.ico`, `app-icon-dark.ico` | 16, 24, 32, 48, 64, 128 and 256 pixels, each drawn at its own size with the tile out to the edge |
+| `iOS/PhotosBackup/Assets.xcassets/AppIcon.appiconset/AppIcon.png`, `AppIcon-dark.png` | opaque 1024-pixel squares with the tile's fill out to every edge and no rim: iOS cuts the corners itself and rejects an alpha channel |
+| `iOS/PhotosBackup/Assets.xcassets/AppMark.imageset/AppMark.png`, `AppMark-dark.png` | the macOS tile at 300 pixels, for the welcome guide and About |
 
 Do not edit those files by hand: change the script and run it again.
 
@@ -27,6 +29,7 @@ The light tile is white and the dark tile is black. Each has its own tones for t
 
 - macOS: the build turns the masters into `AppIcon-light.png`, `AppIcon-dark.png` and a full-resolution ICNS (`scripts/build-app.sh`, through `scripts/make-icon.swift`). Finder and the app before launch show the light one; the running app sets its Dock image from its effective appearance.
 - Windows: Explorer and the executable use `app-icon.ico`; the title bar follows the window theme.
+- iOS: the asset catalog carries the light and the dark icon, and iOS picks by the Home Screen's appearance.
 - Android: the adaptive icon is the mark on `launcher_background`, light by day and black at night (`values/colors.xml` and `values-night/colors.xml`, with the matching mark in `drawable` and `drawable-night`).
 
 ## After changing it
