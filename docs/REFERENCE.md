@@ -258,6 +258,56 @@ On first launch the seven-page welcome guide walks through Photos access, Google
 sign-in, choosing albums (All Photos starts selected), Messages, and menu bar and
 startup choices. **Settings > General > Show Welcome Guide** reopens it.
 
+## Updating
+
+Check for Updates is in all three apps and is always manual: nothing contacts
+GitHub until you ask, there is no check at launch and no background job.
+
+| Platform | Where | What an update does |
+| --- | --- | --- |
+| macOS | **Settings > Advanced**, or **Check for Updates...** in the app menu | **Update and Relaunch** downloads the disk image for this Mac's architecture, checks it, copies the app out, moves the running copy to the Trash, puts the new one in its place and reopens it. |
+| Windows | **Settings > About** | **Update and Restart** downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
+| Android | **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
+
+In every app:
+
+- Only stable releases are offered, tagged exactly `v<major>.<minor>.<patch>`.
+  Drafts, pre-releases and previews (such as `v0.6.1-preview.2`) are ignored,
+  and a release is offered only if it is newer than the running version.
+- The file comes from this project's GitHub release over HTTPS. Before it is
+  installed, its SHA-256 is compared with the digest GitHub lists for that
+  file. A mismatch deletes the download and installs nothing. If a release has
+  no file the app can check, it offers only the release page.
+- **What's New** opens the release page.
+- An update is refused while a backup runs, because replacing the app would pull
+  the bundled uploader out from under it. Stop or finish the backup first.
+
+Platform details:
+
+- **macOS.** The new bundle is also checked: it must be Photos Backup, at the
+  expected version, built for this Mac, with a valid signature. If any check
+  fails nothing is changed, and if the swap itself fails the old copy is put
+  back. The app must live somewhere you can write to; macOS runs a freshly
+  downloaded app from a temporary read-only copy until you move it, so move it
+  to Applications first.
+- **Windows.** The installer is the same per-user installer you would download
+  yourself and is unsigned. A portable ZIP copy therefore becomes the per-user
+  installation under `%LOCALAPPDATA%\Programs\Google Photos Backup` after an
+  update.
+- **Android.** The first time, Android asks you to allow installs from Photos
+  Backup (**Install unknown apps**); it then asks you to confirm every update.
+  The app never installs silently, and Android refuses an APK signed with a
+  different key than the installed app. A debug build has a different
+  application id, so a release APK never replaces it.
+
+Honest limits. The checksum is the one GitHub publishes, so it guards against a
+damaged or swapped download but is no stronger than fetching the file from the
+release page yourself. Mac releases are not signed with an Apple developer
+certificate, so after an update macOS may ask again for Photos access and for
+the keychain item. Windows releases are unsigned too, so SmartScreen may ask.
+Android's version can trail the desktop's: it offers the newest release that
+carries an Android APK.
+
 ## Settings
 
 Settings are stored as one JSON value under the key `settings` in the app's
@@ -475,8 +525,8 @@ shortcuts.
   until Messages has downloaded them to this Mac.
 - Google caps an album at 20,000 items. gpmc splits a larger new album into
   "Name 1", "Name 2" and so on, but the app only remembers the first.
-- macOS release builds are signed ad hoc and are not notarized, so macOS asks
-  for Photos access again after each update. Windows remains an unsigned
+- macOS release builds are signed ad hoc and are not notarized, so macOS may ask
+  for Photos access again after an update (see [Updating](#updating)). Windows remains an unsigned
   preview.
 - If the response to creating a Google album is lost (a timeout, a crash, or
   a quit that outlasts the 15-second stop), the album exists but the app never

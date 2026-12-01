@@ -7,7 +7,12 @@ Messages attachments, Messages archives, or unredacted logs in public issues.
 
 Include the affected version or commit, the steps to reproduce with synthetic
 data, and the expected impact. Share only the minimum information needed to
-understand the issue. There is no guaranteed response time.
+understand the issue. There is no guaranteed response time. Please check the
+latest release first, because a problem may already be fixed there.
+
+The apps talk to Google through an unofficial API that this project does not
+control. A change on Google's side is not a vulnerability in this repository,
+but a way to leak or misuse the credential on your device is.
 
 ## What the app holds
 
@@ -16,6 +21,11 @@ understand the issue. There is no guaranteed response time.
   unlock) and handed to the uploader over a pipe, never in arguments or the
   environment. Treat a leaked token as a leaked password and sign out of the
   device in your Google account.
+- **The Windows and Android credential.** On Windows it is encrypted with the
+  Windows account's DPAPI key and sent to the uploader on standard input. On
+  Android it is encrypted with a non-exportable Android Keystore key, kept
+  where Android does not back it up, and the screens that show it block
+  screenshots.
 - **The Messages archive.** When you turn it on, the app writes private message
   text, attachments and dated copies of Messages' own database to a folder you
   choose (default `~/Messages Archive`). Folders are created 0700 and
@@ -25,5 +35,15 @@ understand the issue. There is no guaranteed response time.
 - **Logs and reports.** The timeline and the diagnostic report redact tokens,
   addresses, phone numbers, staging paths and your home folder's name, but read a
   report before you attach it.
+
+## Updates
+
+Check for Updates in each app is manual and only talks to GitHub. The download
+is taken from this project's GitHub release over HTTPS and compared with the
+SHA-256 that GitHub lists for the file before anything is installed. That
+protects against a damaged or swapped download; it is the same trust as
+downloading the file from the release page yourself, because Mac and Windows
+releases carry no developer-certificate signature. Android accepts only an APK
+signed with the key the installed app already has. See [Updating](docs/REFERENCE.md#updating).
 
 The uploader is an unofficial Google Photos client; see the README.
