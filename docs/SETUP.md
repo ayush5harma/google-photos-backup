@@ -48,6 +48,10 @@ On macOS, an unlocked and trusted iPhone or camera can supply selected originals
 The shared provider replaces the earlier iCloud-to-Google-Photos pipeline, using [iCloud Photos Downloader](https://github.com/icloud-photos-downloader/icloud_photos_downloader) for iCloud access and this app's existing Google uploader.
 
 
+## Updating
+
+Use **Check for Updates** in the app (Mac: **Settings > Advanced** or the app menu; Windows: **Settings > About**; Android: **Settings > About your connection**). It is manual and only offers stable releases. Details, and what an update cannot promise, are in the [reference](REFERENCE.md#updating).
+
 ## More help
 
 - [Windows setup](../Windows/README.md#set-up-and-back-up)

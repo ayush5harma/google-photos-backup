@@ -4,6 +4,14 @@ A native Kotlin / Compose app for explicitly selected photos and videos. Connect
 
 Download `Photos-Backup-0.6.4-Android.apk` and verify it with `SHA256SUMS.txt` from the [v0.6.4 release](https://github.com/ayush5harma/google-photos-backup/releases/tag/v0.6.4). It is signed with the same key as 0.5.0, so it installs over 0.5.0 as an update. The app uses the unofficial [gpmc](https://github.com/xob0t/gpmc) API; Google can change authentication, upload behavior, or storage accounting at any time.
 
+## Updating
+
+**Settings > About your connection > Check for updates** asks GitHub for the release list and looks at stable releases only (tags like `v0.6.5`; previews are ignored). Android's version can trail the desktop's, so it takes the newest release that carries `Photos-Backup-<version>-Android.apk` and offers it only if it is newer than the running version. **What's new** opens that release page; **Update** downloads the APK into the app's private cache, checks its SHA-256 against the digest GitHub lists for that file, and hands it to Android's installer. Nothing runs by itself: there is no check at launch and no background job, and an update will not start while a backup is running.
+
+The checksum is the one GitHub publishes for the release, so it protects against a damaged or swapped download but is the same trust as downloading the APK from the release page yourself. Android asks you to allow installs from Photos Backup once (Settings > Install unknown apps), and then asks you to confirm every update; the app never installs silently. Android only accepts an APK signed with the key the installed app was signed with, and reports the reason in the app if it refuses. A debug build has a different application id (`com.photosbackup.debug`), so a release APK never replaces it: Android refuses the install and the app says so. Update a debug build by building it again.
+
+`versionCode` is computed from `Android/VERSION` as `major*10000 + minor*100 + patch` (0.6.4 is 604) and the build fails if the file is not three numbers, with minor and patch below 100.
+
 ## Preview
 
 <img src="../docs/android-overview-dark.png" alt="Android backup overview in dark mode with no account connected" width="320">
@@ -19,7 +27,7 @@ python3 -m unittest discover -s tests -v
 
 The Gradle 8.11.1 wrapper verifies its distribution checksum. AGP 8.9.2, Kotlin 2.1.20 and Chaquopy 17.0.0 are pinned. The universal APK includes arm64-v8a and x86_64, embedded Python 3.11 and gpmc 0.9.0. The Gradle `syncSharedBridge` task copies only `Bridge/gpmc_bridge.py` into generated build sources before every Python merge: the engine has one source of truth, no unmanaged fork or desktop test/iCloud modules in the APK. The Android Python adapter suppresses all Python logging so auth responses never reach logcat. At application startup it eagerly imports pinned gpmc while suppressing only `gpmc.client`'s terminal-only `signal.signal(SIGINT, SIG_DFL)` call; Android uses WorkManager/StopSignal cancellation instead and the original Python signal API is immediately restored.
 
-APKs: `app/build/outputs/apk/debug/app-debug.apk` and `app/build/outputs/apk/release/app-release-unsigned.apk`. Release is unsigned unless all signing environment variables are provided: `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Do not store signing credentials in this tree. Version reads `Android/VERSION`, not the root `VERSION`: the APK is signed with the owner's release key outside CI, so Android moves to a new version only when a signed package is published (the root went to 0.5.1 for a desktop-only fix while Android stayed at 0.5.0).
+APKs: `app/build/outputs/apk/debug/app-debug.apk` and `app/build/outputs/apk/release/app-release-unsigned.apk`. Release is unsigned unless all signing environment variables are provided: `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Do not store signing credentials in this tree. Version reads `Android/VERSION`, not the root `VERSION`: the APK is signed with the maintainer's release key outside CI, so Android moves to a new version only when a signed package is published (the root went to 0.5.1 for a desktop-only fix while Android stayed at 0.5.0).
 
 ## Authentication and privacy
 
@@ -39,7 +47,7 @@ Each batch goes to the bridge as one request with several uploads at once. **Set
 
 ## Verification
 
-Host unit tests check navigation boundaries, confirmation requirements, malformed account data, the parallelism controller, the staging window, failure classification and the speed meter. Python adapter tests use mocked bridge execution to check malformed requests and cancellation ordering without network or credentials, and a fake gpmc client to check that a run signs in once and reuses its connections, that uploads really run in parallel, and the Original-quality flags at every thread count.
+Host unit tests check navigation boundaries, the update checker (version order, which releases and assets are accepted, the checksum check), confirmation requirements, malformed account data, the parallelism controller, the staging window, failure classification and the speed meter. Python adapter tests use mocked bridge execution to check malformed requests and cancellation ordering without network or credentials, and a fake gpmc client to check that a run signs in once and reuses its connections, that uploads really run in parallel, and the Original-quality flags at every thread count.
 
 `src/debug` alone contains `DebugBackupWorker` and `debug_backend.py`. The instrumentation smoke tests generate a 2×2 PNG and synthetic credentials, then run the real staging/queue/Keystore/bridge path with a synthetic backend for success, failure and cancellation, and reject stale-account callbacks. No fixture backend, fixture worker, exported test activity, or hidden settings switch is packaged in release.
 
@@ -47,9 +55,9 @@ Host unit tests check navigation boundaries, confirmation requirements, malforme
 ./gradlew connectedDebugAndroidTest
 ```
 
-Run that command only on an explicitly authorized test device: the tests clear this app's local account/queue and never use owner media or Google credentials. Real Google sign-in and one explicitly selected photo/video still require an owner-assisted live acceptance test.
+Run that command only on an explicitly authorized test device: the tests clear this app's local account/queue and never use personal media or Google credentials. Real Google sign-in and one explicitly selected photo/video still require a live acceptance test by a person with a Google account.
 
-On 2026-10-16, the release APK installed and launched on a Pixel 9 Pro (Android API 37). Eight device tests passed, including the real bundled engine import, synthetic upload/failure/cancellation, account isolation, interrupted persistence, and cancelled sign-in validation. The adaptive launcher icon and a real Google sign-in/upload were checked on-device.
+On 2026-10-16, the release APK installed and launched on a physical Android device (API 37). Eight device tests passed, including the real bundled engine import, synthetic upload/failure/cancellation, account isolation, interrupted persistence, and cancelled sign-in validation. The adaptive launcher icon and a real Google sign-in/upload were checked on-device.
 
 ## Credits
 

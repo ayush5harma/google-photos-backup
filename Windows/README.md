@@ -17,6 +17,14 @@ The installer is unsigned, so SmartScreen may warn: choose **More info > Run any
 
 The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64 and for the native Mica appearance. ARM64 packages contain native ARM64 app and provider binaries. Google sign-in requires Microsoft Edge WebView2 Runtime. Follow Microsoft's [Windows App SDK runtime prerequisites](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/deployment-architecture), including the Visual C++ Redistributable for your package's architecture (x64 or ARM64). A clean installation without that redistributable has not been tested. The app and installer are unsigned, so Windows may warn when opening them; inspect the source and build provenance before trusting a preview.
 
+## Updating
+
+**Settings > About** shows the version you are running. **Check for Updates** asks GitHub for the newest stable release; the app never checks on its own. If a newer one exists, **What's New** opens its release page and **Update and Restart** downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Previews and drafts are never offered.
+
+The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. Your settings, history and sign-in are kept.
+
+The installer is unsigned, so SmartScreen may ask before it runs. Before running it the app compares the download's SHA-256 with the checksum GitHub lists for that release asset; if they differ it deletes the file and installs nothing. That is the same trust as downloading the installer from the release page yourself and comparing the checksum by hand, with no separate signature behind it. If a release has no installer the app can verify, it offers only the release page.
+
 ## A look at the preview
 
 <picture>
@@ -50,7 +58,7 @@ This preview does not yet provide automatic scheduling, a tray app, Windows Phot
 
 ## Windows verification
 
-Both v0.4.0 installers passed native architecture CI. ARM64 was also installed and exercised in Parallels on Windows 11 ARM64. On 2026-10-16, a real Google sign-in and selected photo/video upload were checked against Google Photos: items reported Original quality and no account-storage use, downloaded originals matched source SHA-256 hashes, and mirrored albums kept their source name and contents. This is evidence for those fixtures, not a promise that future uploads have unlimited storage. See the [live validation report](https://github.com/ayush5harma/google-photos-backup/releases/download/v0.4.0/live-validation.md).
+Both v0.4.0 installers passed native architecture CI. ARM64 was also installed and exercised in a Windows 11 ARM64 virtual machine. On 2026-10-16, a real Google sign-in and selected photo/video upload were checked against Google Photos: items reported Original quality and no account-storage use, downloaded originals matched source SHA-256 hashes, and mirrored albums kept their source name and contents. This is evidence for those fixtures, not a promise that future uploads have unlimited storage. See the [live validation report](https://github.com/ayush5harma/google-photos-backup/releases/download/v0.4.0/live-validation.md).
 
 CI also verifies PE architecture, application version, provider imports, package relocation, and a silent installer installation with synthetic UI checks. It cannot cover every Windows configuration.
 

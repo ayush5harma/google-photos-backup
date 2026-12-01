@@ -1,0 +1,82 @@
+title: Photos Backup for Windows
+description: Install and use Photos Backup on Windows 10 and 11: choose folders, sign in to Google, back up iCloud Photos and connected devices, and what the preview does not do yet.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Windows 10 (1809) or later</p>
+    <h1>Photos Backup for Windows</h1>
+    <p class="lede">A native WinUI 3 app that backs up the photo and video folders you choose to Google Photos. It is an unsigned preview: it works, but it has fewer features than the Mac app.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="install">Install</h2>
+    <p>Download the installer for your PC from the <a href="index.html#download">download section</a>. Not sure which? Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 means Intel or AMD, ARM64 means ARM. Use Windows 11 for ARM64 and for the native Mica look.</p>
+    <ol class="steps">
+      <li>Run the <code>Setup.exe</code>. The installer is unsigned, so SmartScreen may warn: choose <strong>More info > Run anyway</strong>.</li>
+      <li>It installs for your Windows account only, under <code>%LOCALAPPDATA%\Programs\Google Photos Backup</code>, and needs no administrator rights. Uninstall it from Windows Settings.</li>
+      <li>The installer includes .NET, the Windows App SDK and its own Python. Google sign-in needs the Microsoft Edge WebView2 Runtime. The Visual C++ Redistributable for your architecture is also required; a clean install without it has not been tested.</li>
+    </ol>
+
+    <h2 id="first-run">First run</h2>
+    <ol class="steps">
+      <li>Open <strong>Settings</strong> and choose <strong>Sign in with Google</strong>. Complete Google's sign-in in the embedded window. The app checks the credential before saving it, encrypted with Windows DPAPI for your Windows account.</li>
+      <li>Open <strong>Folders</strong> and add the folders you want. Subfolders are included. Symbolic links and reparse points inside a folder are skipped, so pick a real folder as the root.</li>
+      <li>Turn on <strong>Create Google Photos albums for folders</strong> if you want an album per selected folder.</li>
+      <li>Open <strong>Overview</strong> and choose <strong>Back Up Now</strong>. Keep the app open while it runs. You can pause between batches, resume or stop. <strong>Activity</strong> shows finished runs and failure counts.</li>
+    </ol>
+    <p>Only confirmed uploads are remembered. A later run skips unchanged files that Google confirmed and retries the rest. Overlapping folder selections are not uploaded twice. The app uploads copies and never deletes your files or Google Photos media. Check a small first backup in Google Photos before you back up everything.</p>
+  </div>
+
+  <div class="shot-row">
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/windows-overview-dark.png">
+        <img src="assets/windows-overview.png" alt="The Windows Overview during a backup, showing the speed and the uploads at a time">
+      </picture>
+      <figcaption>The Overview during a backup, with demo data.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="assets/windows-navigation-collapsed.png" alt="The Windows window with the navigation collapsed to icons">
+      <figcaption>The navigation collapsed to an icon rail. Hover an icon for its label.</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <h2 id="sources">What it can back up</h2>
+    <ul>
+      <li><strong>Folders.</strong> Any folders you add, with an optional Google album for each.</li>
+      <li><strong>iCloud Photos.</strong> Connect Google first, then open <strong>iCloud Photos</strong> and follow the Apple Account password and verification-code prompts. iCloud for Windows is not needed. Apple two-factor authentication is supported; an expired session returns you to sign-in. It retains the iCloud originals.</li>
+      <li><strong>Connected phones and cameras.</strong> Media a device exposes through Windows portable storage (DCIM) can be imported. Importing through the app's window on physical Windows hardware has not been verified yet.</li>
+      <li><strong>An Android phone over wireless ADB.</strong> Optional, and only for a connection you have set up yourself.</li>
+    </ul>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/windows-connected-device-dark.png">
+        <img src="assets/windows-connected-device-light.png" alt="The Windows connected-device import page with demo files">
+      </picture>
+      <figcaption>Importing from a connected device.</figcaption>
+    </figure>
+
+    <h2 id="speed">Speed and settings</h2>
+    <ul>
+      <li><strong>Upload quality.</strong> Original quality by default; Storage saver and Original quality that counts against your storage are the alternatives. Google alone decides storage accounting.</li>
+      <li><strong>Parallel uploads.</strong> <strong>Choose parallel uploads automatically</strong> starts with 4 at once and adds one whenever a measurement shows it is at least 10% faster, up to 32. When Google asks the app to slow down it halves the number, and repeated server errors take one off. Turn it off to use exactly the number you choose.</li>
+      <li><strong>Items per batch.</strong> 5 to 100, default 50: how many files go to the uploader in one request.</li>
+      <li>One uploader process serves the whole run, so start-up, sign-in and connections to Google are paid once.</li>
+    </ul>
+
+    <h2 id="limits">What it does not do yet</h2>
+    <ul>
+      <li>No automatic or scheduled backups and no tray icon: you start a backup and keep the app open.</li>
+      <li>No Windows Photos library integration.</li>
+      <li>None of the Mac-only Messages features.</li>
+      <li>Several Google accounts side by side: that is a Mac feature for now.</li>
+    </ul>
+
+    <h2 id="data">Where your data is</h2>
+    <p>Settings, history and resume state live in <code>%LOCALAPPDATA%\GooglePhotosBackup</code>. The Google credential is encrypted with DPAPI for the current user and sent to the uploader on standard input, never on a command line. Disconnecting removes it. Deleting the resume state makes the next run reconsider every file, which is safe because Google's hash check skips what it already has. More on the <a href="privacy.html">Privacy and security</a> page.</p>
+
+    <h2 id="update">Updating</h2>
+    <p><strong>Settings > About > Check for Updates.</strong> The app never checks by itself. Details on the <a href="updating.html#windows">Updating</a> page.</p>
+  </div>
+</div>

@@ -1,0 +1,100 @@
+title: FAQ and troubleshooting: Photos Backup
+description: Answers about storage, first-launch warnings on Mac and Windows, sign-in problems, Android installs, missing photos and albums, and what to include in a bug report.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">FAQ and troubleshooting</p>
+    <h1>Questions and fixes</h1>
+    <p class="lede">If your question is not here, search the <a href="https://github.com/ayush5harma/google-photos-backup/issues">issues</a>, or open one without personal data in it.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="general">General</h2>
+    <details id="official"><summary>Is this an official Google app?</summary>
+      <p>No. It uses <a href="https://github.com/xob0t/gpmc">gpmc</a>, an open-source client for the API Google Photos' mobile app uses. Google may change sign-in, uploads or storage accounting at any time.</p>
+    </details>
+    <details id="storage"><summary>Does it really use no Google storage? How do I check?</summary>
+      <p>Uploads at original quality made this way have not counted against account storage in the project's tests, but only Google decides, and it can change. To check your own account: note your storage at <a href="https://one.google.com/storage">one.google.com/storage</a>, back up one large video at original quality, and look again the next day. Do this before you back up your whole library.</p>
+    </details>
+    <details id="delete"><summary>Will it delete my photos?</summary>
+      <p>No. It copies. Deleting a photo on your device does not delete it from Google Photos, and nothing comes back down. The one exception is the experimental, opt-in iCloud clean-up on Mac and Windows, which is off by default. When on, it downloads each original from iCloud and from Google Photos again, checks they match byte for byte, and only then moves the iCloud item to Recently Deleted, after a preview you confirm or in automatic runs of up to 100 items. It has not yet been tested end to end with real deletions, so leave it off unless you want to help test.</p>
+    </details>
+    <details id="twice"><summary>Will a file be uploaded twice?</summary>
+      <p>Not the same bytes. Each file's hash is checked with Google first, so repeated or interrupted backups skip what Google has. An edited photo is a different file: on the Mac it is uploaded again when <strong>Back up edits again</strong> is on, so Google Photos can hold both versions.</p>
+    </details>
+    <details id="missing"><summary>Some photos did not upload. Why?</summary>
+      <ul>
+        <li>Live Photos upload as their still image only.</li>
+        <li>Shared albums and other people's items are skipped on the Mac.</li>
+        <li>Hidden photos go up only when you pick them with <strong>Choose Photos</strong>.</li>
+        <li>On Windows, symbolic links and reparse points inside a folder are skipped.</li>
+        <li>A full Google account shows up as failed items. Check your storage, then use <strong>Retry Failed</strong>.</li>
+        <li>On Android, with partial photo access only the media you allowed appears.</li>
+      </ul>
+    </details>
+    <details id="albums"><summary>An album did not appear, or appeared twice.</summary>
+      <p>Albums are created by the first batch that contains them. If you delete a mirrored album in Google Photos, use <strong>Forget Album Links</strong> in Settings > Account on the Mac, so the next run creates a fresh one. Rarely, if the answer to creating an album is lost (a timeout or a crash), the album exists but the app never learns its id, and the next run creates another; the app cannot list albums to find the orphan, so delete the extra one by hand. Google caps an album at 20,000 items.</p>
+    </details>
+    <details id="removed"><summary>I removed a photo from a Google album. Will it come back?</summary>
+      <p>No. The app never puts back a photo it once added. If more than 25 photos are about to be added to an existing album, it waits for you to add or skip them.</p>
+    </details>
+
+    <h2 id="mac">Mac</h2>
+    <details id="blocked"><summary>macOS says the app cannot be opened.</summary>
+      <p>The app is signed ad hoc and not notarized. Open <strong>System Settings > Privacy &amp; Security</strong>, scroll to the message about Photos Backup and choose <strong>Open Anyway</strong>, after checking you trust the download (compare it with SHA256SUMS.txt).</p>
+    </details>
+    <details id="asks-again"><summary>macOS asks for Photos or keychain access again after an update.</summary>
+      <p>macOS ties both to the app's signature, and release builds have no developer certificate to keep it stable. Allow Photos access again. If you update from a version before 0.6.0, macOS may also ask whether the app may use its keychain item: choose <strong>Always Allow</strong>.</p>
+    </details>
+    <details id="nothing"><summary>Nothing is backing up automatically.</summary>
+      <p>Automatic backups need the welcome guide to be finished or skipped, and wait while a pause condition applies: a metered network, Low Data Mode, Low Power Mode, and battery power if you chose that. The window says why it is waiting. <strong>Back Up Now</strong> ignores those conditions.</p>
+    </details>
+    <details id="icloud"><summary>The iCloud source will not sign in.</summary>
+      <p>It supports Apple two-factor authentication and not the legacy two-step verification. It may not work with Advanced Data Protection. A sign-in from another iCloud tool does not give this app a session, so sign in inside the app, and sign in again if the session expires.</p>
+    </details>
+    <details id="report"><summary>How do I get a diagnostic report?</summary>
+      <p><strong>Settings > Advanced > Export Report</strong> (or Copy Report). It begins with what stands out. Tokens, email addresses, phone numbers and your user name are removed, but read it before you share it. <strong>Show Logs in Finder</strong> opens the logs.</p>
+    </details>
+
+    <h2 id="windows">Windows</h2>
+    <details id="smartscreen"><summary>SmartScreen warns about the installer.</summary>
+      <p>The installer is unsigned. Choose <strong>More info > Run anyway</strong> after checking the download against SHA256SUMS.txt.</p>
+    </details>
+    <details id="webview"><summary>The sign-in window stays blank or will not open.</summary>
+      <p>Google sign-in needs the Microsoft Edge WebView2 Runtime and the Visual C++ Redistributable for your architecture (x64 or ARM64). Install both from Microsoft and try again.</p>
+    </details>
+    <details id="arch"><summary>Which installer do I need?</summary>
+      <p>Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 for Intel or AMD, ARM64 for ARM.</p>
+    </details>
+    <details id="schedule"><summary>Can Windows back up on a schedule?</summary>
+      <p>Not yet. You start a backup and keep the app open.</p>
+    </details>
+
+    <h2 id="android">Android</h2>
+    <details id="install-unknown"><summary>Android will not install the APK.</summary>
+      <p>Allow your browser or file manager to install apps when Android asks (<strong>Install unknown apps</strong>). If Android says the package conflicts, you probably have a build signed with a different key, such as a debug build; remove it first.</p>
+    </details>
+    <details id="stops"><summary>A long backup stops by itself.</summary>
+      <p>Android's foreground-service limits and some phones' battery savers can stop it. Start the backup again: confirmed items are kept and the rest continue.</p>
+    </details>
+    <details id="no-auto"><summary>Does Android back up automatically?</summary>
+      <p>No. Nothing uploads until you tap <strong>Start backup</strong>.</p>
+    </details>
+
+    <h2 id="signin">Sign-in</h2>
+    <details id="signin-loading"><summary>The Google page keeps loading after I agreed.</summary>
+      <p>That is normal. The app has already noticed the sign-in and closes the window once Google Photos accepts the account.</p>
+    </details>
+    <details id="signin-fails"><summary>Sign-in is rejected.</summary>
+      <p>Google may turn away sign-ins it takes for an embedded browser, and may change this at any time. On the Mac, <strong>Other ways to connect</strong> in Settings > Account accepts the <code>oauth_token</code> cookie copied from Safari's Web Inspector, or a whole <code>auth_data</code> line produced by gpmc's own methods. On Android an obscured <strong>auth_data</strong> field in Settings is the same fallback. Treat that line like a password.</p>
+    </details>
+
+    <h2 id="help">Getting help</h2>
+    <details id="bug"><summary>How do I report a bug?</summary>
+      <p>Open an issue on <a href="https://github.com/ayush5harma/google-photos-backup/issues">GitHub</a> with your operating system version, the app version, what you did and what you expected. Use sample media. Never attach tokens, <code>auth_data</code>, personal photos, Messages databases or unredacted logs. Security problems go through <a href="privacy.html#report">private reporting</a>, not an issue.</p>
+    </details>
+    <details id="uninstall"><summary>How do I remove the app?</summary>
+      <p>Mac: quit it, drag Photos Backup to the Trash, and use <strong>Remove</strong> on each account in Settings first if you want its keychain item deleted. Windows: uninstall from Windows Settings. Android: uninstall as usual. Your photos and Google Photos are untouched.</p>
+    </details>
+  </div>
+</div>

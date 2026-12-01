@@ -925,8 +925,8 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
     #
     # A deleted album answers 404 too. Until 0.6.0 the app sent up to three
     # keys the album already held, and the bridge re-added one to tell the
-    # two apart; a photo the owner had taken out of a shared album by hand
-    # went back in. Now only this request's own adds decide: the album is
+    # two apart; a photo the person using the app had taken out of a shared
+    # album by hand went back in. Now only this request's own adds decide: the album is
     # alive once one of them goes in, and only then are keys refused on
     # their own reported missing. If none goes in (album gone, or every key
     # dead) each key refused on its own is looked up read-only instead

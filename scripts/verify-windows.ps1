@@ -131,6 +131,9 @@ try {
             if ($UIReport.icloudPageRendered -ne $true) { throw 'The iCloud sign-in page failed its native UI check.' }
             if ($UIReport.devicePageRendered -ne $true) { throw 'The synthetic connected-device page failed its native UI check.' }
             if ($UIReport.encryptedCredentialRoundTrip -ne $true) { throw 'Synthetic DPAPI credential round-trip failed.' }
+            if ($UIReport.versionText -ne "Version $ReleaseVersion") {
+                throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
+            }
             if ($UIReport.navigationCollapsed -ne $true -or $UIReport.navigationReopened -ne $true) {
                 throw 'Navigation pane collapse and reopen failed its rendered UI check.'
             }
@@ -147,6 +150,7 @@ try {
             $Report.appearanceIcons = 'passed: decoded light and dark assets after changing the window theme'
             $Report.navigationPane = 'passed: icons rendered without labels in compact mode; labels returned when reopened'
             $Report.encryptedCredentialRoundTrip = $true
+            $Report.versionShown = $UIReport.versionText
             $Report.uiSmoke = 'passed: constructed MainWindow and exited without authentication or network access'
         } finally { $Process.Dispose() }
     }

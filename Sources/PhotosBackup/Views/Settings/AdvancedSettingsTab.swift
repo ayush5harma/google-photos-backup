@@ -56,6 +56,7 @@ struct AdvancedSettingsTab: View {
 
             Section {
                 LabeledContent("Version", value: Self.version)
+                UpdateRow()
                 LabeledContent("Uploader", value: model.runtimeDescription)
                 LabeledContent("Upload engine") {
                     Link("gpmc by xob0t", destination: Self.gpmc)
@@ -107,6 +108,90 @@ struct AdvancedSettingsTab: View {
         Task {
             try? await Task.sleep(for: .seconds(2))
             copied = false
+        }
+    }
+}
+
+/// Check for Updates and what came of it, under the version it compares with.
+private struct UpdateRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let updates = model.updates
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                status(updates.phase)
+                Spacer()
+                buttons(updates)
+            }
+            if case .available(_, _, true) = updates.phase {
+                FormNote("Photos Backup downloads the release from GitHub, checks it against the checksum GitHub lists, moves this version to the Trash and reopens. macOS may then ask again for access to Photos and to the keychain: releases are not signed with an Apple developer certificate, so each one is a new app to it.")
+            }
+        }
+        .accessibilityIdentifier("settings.updates")
+    }
+
+    @ViewBuilder
+    private func status(_ phase: AppUpdateModel.Phase) -> some View {
+        switch phase {
+        case .idle:
+            Text("Updates").foregroundStyle(.secondary)
+        case .checking:
+            working("Checking for updates...")
+        case .upToDate(let version):
+            Label("Photos Backup \(version) is the newest version", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+        case .available(let version, _, _):
+            Label("Photos Backup \(version) is available", systemImage: "arrow.down.circle")
+        case .downloading(let fraction):
+            if let fraction {
+                ProgressView(value: fraction) { Text("Downloading...") }.frame(maxWidth: 220)
+            } else {
+                working("Downloading...")
+            }
+        case .verifying:
+            working("Checking the download...")
+        case .installing:
+            working("Installing...")
+        case .installed(let version):
+            working("Opening Photos Backup \(version)...")
+        case .failed(let message):
+            Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func working(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func buttons(_ updates: AppUpdateModel) -> some View {
+        switch updates.phase {
+        case .available(_, let page, let canInstall):
+            Link("What's New", destination: page)
+            if canInstall {
+                Button("Update and Relaunch") { update(updates) }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("settings.updates.install")
+            } else {
+                Link("Open the Release", destination: page)
+            }
+        case .checking, .downloading, .verifying, .installing, .installed:
+            EmptyView()
+        case .idle, .upToDate, .failed:
+            Button("Check for Updates") { Task { await updates.check() } }
+                .accessibilityIdentifier("settings.updates.check")
+        }
+    }
+
+    private func update(_ updates: AppUpdateModel) {
+        Task {
+            guard await updates.install(busy: { model.hasRunningWork }) else { return }
+            AppRelauncher.relaunch { message in
+                model.updates.report(failure: message)
+            }
         }
     }
 }

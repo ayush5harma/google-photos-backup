@@ -1,0 +1,58 @@
+title: Privacy and security: Photos Backup
+description: What Photos Backup keeps on your device, what it sends and to whom, how the Google sign-in is protected, and how to report a security problem privately.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Privacy and security</p>
+    <h1>What stays, what is sent</h1>
+    <p class="lede">Photos Backup has no server and no analytics. It talks to Google to back up your media, to Apple only if you use the iCloud source, and to GitHub only when you ask it to check for an update.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="summary">In short</h2>
+    <ul>
+      <li><strong>Your sign-in stays on your device</strong>, in the macOS Keychain, encrypted with Windows DPAPI, or encrypted with an Android Keystore key. On Mac and Windows it reaches the uploader through a pipe, never on a command line.</li>
+      <li><strong>Your media goes only to your Google account.</strong> The iCloud source also talks to Apple to download your originals. There are no analytics and no telemetry.</li>
+      <li><strong>History and logs stay on your device.</strong></li>
+      <li><strong>Nothing contacts GitHub until you choose Check for Updates.</strong></li>
+      <li><strong>The apps make copies.</strong> They never delete from your device or from Google Photos.</li>
+    </ul>
+
+    <h2 id="credential">The Google credential is a password</h2>
+    <p>Signing in produces <code>auth_data</code>, which holds a long-lived Google master token for a device the app generates. Treat it like a password: never paste it into an issue, a chat or a log. If you think it leaked, remove that device from your Google account's security settings and sign in again. Removing an account or disconnecting in the app deletes the stored credential.</p>
+    <p>The sign-in page is Google's own, shown inside the app. The app does not read your password. It takes only the single-use cookie Google sets when you agree, exchanges it for the token, and clears the web view's session. <a href="how-it-works.html#signin">How the sign-in works</a>.</p>
+
+    <h2 id="android">Per platform</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>Platform</th><th>How the credential is protected</th></tr></thead>
+      <tbody>
+        <tr><td>Mac</td><td>Login Keychain, readable on this device only after the first unlock. Handed to the uploader over a pipe. One keychain item per account.</td></tr>
+        <tr><td>Windows</td><td>Encrypted with DPAPI for your Windows account. Sent to the uploader on standard input. Disconnecting removes it.</td></tr>
+        <tr><td>Android</td><td>AES-GCM encrypted with a non-exportable Android Keystore key, kept where Android does not back it up. The sign-in web view allows only Google's hosts, rejects invalid certificates and has no script bridge. Screens that show a credential block screenshots. App cloud backup and device transfer are disabled.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="sent">What leaves your device</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>To</th><th>What</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td>Google</td><td>The photos and videos you back up, their capture dates, and album names if mirroring is on</td><td>During a backup</td></tr>
+        <tr><td>Apple</td><td>Your Apple Account sign-in, to download originals</td><td>Only with the iCloud Photos source, on Mac and Windows</td></tr>
+        <tr><td>GitHub</td><td>A request for the release list, and the update file</td><td>Only when you choose Check for Updates, then Update</td></tr>
+      </tbody>
+    </table></div>
+    <p>The Mac app asks for macOS permissions only for what you turn on: Photos access to read your library; Full Disk Access for Messages media and the Messages archive (off by default); Contacts access for names in the archive (optional); notifications (optional).</p>
+
+    <h2 id="logs">History, logs and reports</h2>
+    <p>On the Mac the run history keeps the last 40 runs and the timeline keeps up to 400 events from the last 14 days. Everything written to them passes through a redactor that removes tokens, email addresses, phone numbers, staging paths and your home folder's name. The diagnostic report (<strong>Settings > Advanced > Export Report</strong>) is built the same way and masks the account address. It is still worth reading a report before you share it.</p>
+
+    <h2 id="messages">The Messages archive</h2>
+    <p>Off by default. When on, the app writes message text, attachments and dated copies of the Messages database to a folder you choose, with folders private to you (0700) and files readable only by you (0600). The app never uploads it. But it is an ordinary folder: if you point it at iCloud Drive or another synced location, that service gets it, and whoever can read the folder can read your messages.</p>
+
+    <h2 id="unofficial">An unofficial API</h2>
+    <p>Photos Backup is not a supported Google integration. It uses the API Google Photos' mobile app uses, through gpmc. Google may reject the sign-in or the uploads, or change how storage is counted, at any time. A 16 October 2026 check on all three platforms found that a photo and a video from each uploaded at original quality, showed as not using account storage, and downloaded back with matching SHA-256 hashes (<a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v0.4.0/live-validation.md">the report</a>). That was a small test with a few files, not a guarantee.</p>
+
+    <h2 id="report">Reporting a security problem</h2>
+    <p>Please report suspected vulnerabilities privately through <a href="https://github.com/ayush5harma/google-photos-backup/security/advisories/new">GitHub's private vulnerability reporting</a>, not in a public issue. Include the version, steps to reproduce with made-up data, and the impact. Never post tokens, credentials, photos, Messages content or unredacted logs. The full policy is <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+  </div>
+</div>

@@ -121,8 +121,8 @@ storage accounting are external dependencies.
 | `docs/REFERENCE.md` | limitations, signing, and operational detail |
 
 The Messages scanner, the archive and the private staging area are
-intentionally separate from the Photos permission boundary. See the README
-before enabling either Messages feature.
+intentionally separate from the Photos permission boundary. See the
+[reference](REFERENCE.md#messages-media) before enabling either Messages feature.
 
 ## Messages media scan lifecycle
 

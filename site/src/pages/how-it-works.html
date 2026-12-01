@@ -1,0 +1,67 @@
+title: How Photos Backup works
+description: The upload path from your photos to Google Photos, the gpmc bridge between the app and Google, retries and rate limits, and what is stored where on each platform.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">Architecture</p>
+    <h1>How it works</h1>
+    <p class="lede">Each app reads your photos, stages a batch, and hands it to a small uploader that talks to Google Photos. This page follows one backup from start to finish.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="overview">The path</h2>
+    <pre class="flow"><code>Your photos ──▶ the app ──── JSON over a pipe ────▶ gpmc bridge ──▶ gpmc ──▶ Google Photos
+(albums,        plans, exports a batch,          (Python,          (Google Photos
+ folders,       records what Google              bundled           mobile API,
+ picked files)  confirmed                        with the app)     "Pixel XL")</code></pre>
+    <p>The app is native on each platform (SwiftUI, WinUI 3, Compose). The uploading is done by <a href="https://github.com/xob0t/gpmc">gpmc</a> (by xob0t), an open-source client for the API Google Photos' own mobile app uses. All three apps share one bridge script, <code>Bridge/gpmc_bridge.py</code>, so the upload logic has a single source of truth.</p>
+
+    <h2 id="steps">One backup, step by step</h2>
+    <ol class="steps">
+      <li><strong>Plan.</strong> On a Mac the app reads the selected albums through PhotoKit. Each item Google has not confirmed yet is uploaded once, even if it sits in several albums. Your own albums go first, so a photo lands straight in its Google album, then smart albums, then everything else.</li>
+      <li><strong>Export.</strong> For each batch the app writes the version Photos shows (the edited rendition if there is one, otherwise the original) into a private staging folder, downloading originals from iCloud first if needed. While one batch uploads, the next is prepared, up to a limit on disk, so the network does not wait on the library. On Android the app streams the picked files into private cache files and hashes them in batches.</li>
+      <li><strong>Upload.</strong> One bridge process serves the whole run. It hands each batch to gpmc, several files at once. gpmc hashes each file and asks Google whether it already has those bytes. Files Google has are reported as already backed up; the rest are uploaded, and Google returns a media key for each one.</li>
+      <li><strong>Albums.</strong> If album mirroring is on, an album with the same name is created by its first batch, and later batches and runs add to it.</li>
+      <li><strong>Record.</strong> The app saves each media key as soon as Google confirms it, and deletes the staging copies. A backup counts as done only on a confirmed media key.</li>
+    </ol>
+    <p>Because Google's hash check decides what is new, resetting the app's history never uploads anything twice. And because only confirmed keys are recorded, an interrupted run loses nothing: the next one carries on.</p>
+
+    <h2 id="bridge">The gpmc bridge</h2>
+    <p>The bridge is the boundary between the native app and gpmc. The app writes one JSON request per line to the bridge's standard input, and the bridge answers with one JSON event per line on its standard output, with logs on standard error. On desktop one bridge process lives for the whole run, and it keeps its connections to Google open between files and batches. The Google credential reaches it over that pipe, never in a command line or an environment variable, where other programs of yours could read it. On Android the same script runs inside the app through an embedded Python.</p>
+    <p>Quality is a choice of two flags passed to gpmc for every upload, whatever the number of parallel uploads. <strong>Original quality</strong> is <code>saver=False, use_quota=False</code> and presents the upload as coming from a Pixel XL phone; <strong>Storage saver</strong> is a lower-quality option; and <strong>Original quality that counts against storage</strong> keeps the original but is charged to your storage. Tests check these flags on every path. Only Google decides what counts against your storage.</p>
+
+    <h2 id="signin">How sign-in works</h2>
+    <p>The sign-in follows <a href="https://github.com/xob0t/gotohp">gotohp</a>, another project by xob0t.</p>
+    <ol class="steps">
+      <li>The app shows Google's Embedded Setup page, the one Android's setup wizard shows, inside a web view with a throwaway session. After you choose <strong>I agree</strong>, Google leaves a single-use <code>oauth_token</code> cookie.</li>
+      <li>The app sends that cookie to Google's Android auth endpoint, as Google Play services would, for a newly generated Android device ID. Google returns a long-lived master token for that device.</li>
+      <li>The app builds the request Google Photos for Android would make with that token, which is gpmc's <code>auth_data</code>, and checks it with Google Photos before storing it.</li>
+    </ol>
+    <p>Only the resulting <code>auth_data</code> is kept, in your system's protected storage. It works like a password.</p>
+
+    <h2 id="retries">Retries, rate limits and parallel uploads</h2>
+    <ul>
+      <li><strong>Retries.</strong> A failure is classified from Google's answer. Timeouts, HTTP 5xx and network errors are retried, three attempts in all, after 1 s and then 2 s. Other 4xx answers are permanent and not retried. The next run gives a failed item fresh attempts.</li>
+      <li><strong>HTTP 429.</strong> When Google says slow down, every upload waits, not only the one that hit it. The wait starts at 60 s, doubles while Google keeps refusing, and is capped at 10 minutes. After five holds in a row with nothing getting through, the run ends as failed instead of waiting forever.</li>
+      <li><strong>Parallel uploads.</strong> Automatic mode starts at 4 and steps up to 32 while each step is at least 10% faster, and steps back when Google pushes back or requests fail. A chosen number stays fixed.</li>
+      <li><strong>Conditions.</strong> On the Mac, automatic runs wait for a metered network, Low Data Mode, Low Power Mode or battery power if you have asked for that. Runs you start yourself go ahead.</li>
+    </ul>
+
+    <h2 id="stored">What is stored where</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>What</th><th>Mac</th><th>Windows</th><th>Android</th></tr></thead>
+      <tbody>
+        <tr><td>Google credential</td><td>Login Keychain, this device only, after first unlock</td><td>Encrypted with DPAPI for your Windows account</td><td>AES-GCM with a non-exportable Android Keystore key, outside Android's backup</td></tr>
+        <tr><td>Backup record (media keys, album links)</td><td>JSON files in <code>~/Library/Application Support/io.github.ayush5harma.PhotosBackup/</code>, one per account</td><td><code>%LOCALAPPDATA%\GooglePhotosBackup</code></td><td>A durable queue in the app's private, non-backed-up storage</td></tr>
+        <tr><td>Settings</td><td>The app's preferences</td><td><code>%LOCALAPPDATA%\GooglePhotosBackup</code></td><td>The app's private storage</td></tr>
+        <tr><td>Run history and timeline</td><td>The same folder: 40 runs, and 400 events no older than 14 days, with secrets removed</td><td>The same folder</td><td>Activity screen, cleared on disconnect</td></tr>
+        <tr><td>Staged upload copies</td><td>Caches, deleted after each batch</td><td>Folder backups read your files in place. Device and iCloud imports are staged in folders under the same root</td><td>Private cache, deleted after each batch and at start-up</td></tr>
+        <tr><td>Logs</td><td><code>Logs/bridge.log</code> beside the record, rotated</td><td>Not documented separately</td><td>Python logging is switched off so credentials never reach the system log</td></tr>
+      </tbody>
+    </table></div>
+    <p>Nothing is stored on a server run by this project. There is none.</p>
+
+    <h2 id="read-more">Read more</h2>
+    <p>The code-level view is in <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/ARCHITECTURE.md">ARCHITECTURE.md</a>, every setting and its default in <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md">REFERENCE.md</a>, and the bridge's line protocol in the docstring at the top of <code>Bridge/gpmc_bridge.py</code>.</p>
+  </div>
+</div>

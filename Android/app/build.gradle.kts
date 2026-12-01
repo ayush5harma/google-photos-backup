@@ -5,6 +5,22 @@ plugins {
     id("com.chaquo.python")
 }
 
+// versionCode follows VERSION so the two cannot drift: 0.6.4 is 604, the code
+// already shipped, and every later version sorts above it. Two digits each for
+// minor and patch keep the order exact; a 100th minor or patch would collide
+// with the next one up, so the build refuses it.
+val appVersionName: String =
+    rootProject.file("VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.5.0"
+val appVersionCode: Int =
+    Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(appVersionName)?.destructured?.let { (major, minor, patch) ->
+        check(minor.toInt() < 100 && patch.toInt() < 100) {
+            "Android/VERSION '$appVersionName': minor and patch must stay below 100 for versionCode"
+        }
+        major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+    } ?: throw GradleException(
+        "Android/VERSION must be three numeric parts like 0.6.4, found '$appVersionName'"
+    )
+
 android {
     namespace = "com.photosbackup"
     compileSdk = 36
@@ -13,9 +29,8 @@ android {
         applicationId = "com.photosbackup"
         minSdk = 26
         targetSdk = 36
-        versionCode = 604
-        versionName =
-            rootProject.file("VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "0.5.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -76,6 +91,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    // The app uses Android's org.json, whose android.jar stubs throw in JVM unit
+    // tests; the same API from Maven Central runs there.
+    testImplementation("org.json:json:20250107")
     androidTestImplementation("androidx.work:work-testing:2.10.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

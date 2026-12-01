@@ -7,22 +7,23 @@ Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
 ## Development
 
-Use macOS 14+ and Xcode 26 or later. Building a complete app also requires
-[uv](https://docs.astral.sh/uv/); the Python dependencies are pinned in
-`Bridge/requirements.txt`.
+Each app builds and tests on its own platform. Use the one you are changing.
 
-```sh
-swift test
-python3 -B -m unittest discover -s Bridge/tests
-swift build
-scripts/build-app.sh --identity -
-```
+| App | You need | Build | Test |
+| --- | --- | --- | --- |
+| macOS | macOS 14+, Xcode 26 or later, [uv](https://docs.astral.sh/uv/) | `swift build`, or `scripts/build-app.sh --identity -` for a complete app | `swift test` and `python3 -B -m unittest discover -s Bridge/tests` |
+| Windows | Windows x64 or ARM64, PowerShell 7, .NET 10 SDK, WinUI build tools, uv, Inno Setup 6 | `./scripts/build-windows.ps1 -Architecture x64` | `dotnet test Windows/GooglePhotosBackup.Core.Tests/GooglePhotosBackup.Core.Tests.csproj -c Release` (also runs on macOS and Linux) |
+| Android | Java 17, Android SDK platform 36, a host Python 3.11 | `./gradlew assembleDebug` in `Android/` | `./gradlew testDebugUnitTest lintDebug` and `python3 -m unittest discover -s tests -v` in `Android/` |
 
-The last command builds an ad-hoc-signed app under `build/`; it does not install
-it. Do not run an installer or a real backup merely to verify a documentation
-change. The automated tests use fixture data, not a real Google account.
+The Python dependencies of the desktop uploader are pinned in
+`Bridge/requirements.txt`; a complete Mac app also needs uv to fetch them. The
+full Windows and Android steps are in [Windows development](Windows/README.md#build-on-windows)
+and [Android build](Android/README.md#build).
 
-For the native Windows preview, see [Windows development](Windows/README.md#build-on-windows). Its core tests run on either platform; compiling and smoke-testing WinUI requires Windows.
+`scripts/build-app.sh --identity -` builds an ad-hoc-signed app under `build/`;
+it does not install it. Do not run an installer or a real backup merely to
+verify a documentation change. The automated tests use fixture data, not a real
+Google account, and none of them needs one.
 
 ## Test layers
 
@@ -30,6 +31,8 @@ For the native Windows preview, see [Windows development](Windows/README.md#buil
 | --- | --- | --- |
 | Swift tests | `swift test` | Core rules: retry, rate limit, conditions, edit detection, history, timeline, report, links, status line, the Messages archive writer and decoding, the planner, the bridge protocol |
 | Bridge tests | `python3 -B -m unittest discover -s Bridge/tests` | The line protocol against a fake gpmc client, and real bridge runs against `Tests/E2E/fake_gpmc` |
+| .NET tests | `dotnet test Windows/GooglePhotosBackup.Core.Tests/...` | The Windows core library, including the update checker and downloader |
+| Android tests | `./gradlew testDebugUnitTest` in `Android/` | Navigation, the update checker, parallelism, the staging window and the speed meter; the instrumented tests (`connectedDebugAndroidTest`) need a device you are happy to wipe the app's data on |
 | Fixture screenshots | `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <out> [groups]` | Renders every screen from made-up data; groups are `sections`, `settings`, `onboarding`, `menubar` and `links` |
 | End-to-end | `scripts/e2e.py --app <bundle>` | The real app and the real bridge against a fake Google |
 | iOS end-to-end | `scripts/ios-e2e.sh` | The iOS app in a throwaway simulator, through its native client, against `Tests/E2E/fake_google_photos.py` (needs `ffmpeg`) |
@@ -103,4 +106,11 @@ Keep the README and release notes concise and focused on what a new user needs: 
 
 ## Project website
 
-Edit `site/index.html` and `site/styles.css`, then run `python3 scripts/build-site.py`. Serve `build/site` locally to preview it. The build reads `VERSION` and copies approved screenshots from `docs/`; it checks local links and assets. GitHub Pages deploys from `main` through `.github/workflows/pages.yml`. Keep downloads, limitations and upstream credits consistent with the README.
+The site is plain HTML and CSS with no scripts, fonts or third-party requests.
+Pages live in `site/src/pages/*.html` as a title, a description and the page body;
+`scripts/build-site.py` wraps them in the shared header and footer, fills in
+`__VERSION__` and `__ANDROID_VERSION__` from `VERSION` and `Android/VERSION`,
+copies the approved screenshots from `docs/` and fails on any broken local link,
+image or anchor. Run `python3 scripts/build-site.py` and read the pages under
+`build/site`. GitHub Pages deploys from `main` through `.github/workflows/pages.yml`.
+Keep downloads, limitations and upstream credits consistent with the README.

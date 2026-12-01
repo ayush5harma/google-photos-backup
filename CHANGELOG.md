@@ -2,13 +2,14 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
-## iOS preview 1, 0.6.4 (2026-11-26)
+## 0.7.0 (2026-12-01)
 
-- iOS: a native iPhone and iPad app (iOS 17 or later), released as an unsigned IPA for sideloading. It backs up the albums you choose to one or several Google accounts at once, mirrors your albums, and keeps the Mac app's design, settings and records.
-- iOS: uploads go through a native Swift client for the same Google Photos protocol gpmc uses, with up to 20 uploads confirmed per request. Its requests are checked byte for byte against gpmc 0.9.0.
-- iOS: a backup you start keeps going after you leave the app on iOS 26 and later; automatic backups run when iOS gives the app time.
-- iOS: tested in the iOS Simulator against a fake Google server; not yet on a phone or with a real Google account.
-- Mac: no change in behaviour. The keychain and Google sign-in exchange moved into the shared core so the iOS app uses the same code.
+- Check for Updates inside the app. Mac: **Settings > Advanced** or the app menu. Windows: **Settings > About**. Android: **Settings**. It is manual, offers only stable releases, and checks the download against the SHA-256 GitHub lists before installing (#80).
+- Mac: the update swaps the app and reopens it; the old copy goes to the Trash. Releases are not signed with an Apple developer certificate, so macOS may ask again for Photos and keychain access afterwards.
+- Windows: the update runs the installer without its wizard pages and reopens the app.
+- Android: the update is in the code but there is no 0.7.0 APK yet; 0.6.4 stays the current Android release.
+- A new icon: a folded-paper camera aperture on a black tile, drawn by `scripts/draw-icon.swift` (#81).
+- A rewritten README and a nine-page website, complete acknowledgements, and updated contributor and security guides.
 
 ## 0.6.4 (2026-11-06)
 
