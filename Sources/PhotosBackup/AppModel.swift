@@ -206,6 +206,8 @@ private enum Verification {
 @Observable
 final class AppModel {
     let library = PhotoLibrary()
+    /// Check for Updates and Update and Relaunch (AppUpdater.swift).
+    let updates = AppUpdateModel()
     let paths = AppPaths.standard
     /// accounts.json and each account's record file.
     @ObservationIgnored private let accountsStore: AccountsStore
@@ -774,6 +776,9 @@ final class AppModel {
 
     /// A busy engine, or a pass between two accounts.
     var isBackingUp: Bool { engine.isActive || runner.isRunning }
+    /// Anything that runs the bundled Python or writes a record: an update
+    /// waits for all of it, the same list a quit waits for.
+    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning }
 
     /// False while a pass is on an added account: picks and device imports,
     /// which only the primary account takes, wait for it to come back.
