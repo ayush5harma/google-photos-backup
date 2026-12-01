@@ -1,0 +1,144 @@
+title: Photos Backup for Mac
+description: Install and use Photos Backup on macOS: Apple Photos albums, several Google accounts, iCloud Photos, Messages, connected devices, automatic backups and every setting.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">macOS 14 or later</p>
+    <h1>Photos Backup for Mac</h1>
+    <p class="lede">A SwiftUI app with a window and a menu bar panel. It reads your Apple Photos library, uploads copies to Google Photos, and keeps running after you close the window.</p>
+  </div>
+
+  <div class="prose">
+    <h2 id="install">Install</h2>
+    <p>Download the disk image for your Mac from the <a href="index.html#download">download section</a>: Apple silicon or Intel.</p>
+    <ol class="steps">
+      <li>Open the DMG and drag <strong>Photos Backup</strong> to Applications.</li>
+      <li>Open the app. It is signed ad hoc and not notarized by Apple, so if macOS blocks it, open <strong>System Settings > Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> after checking that you trust the download.</li>
+      <li>Follow the welcome guide.</li>
+    </ol>
+    <p>The app bundles everything it needs, including its own Python. Nothing else has to be installed.</p>
+
+    <h2 id="first-run">First run</h2>
+    <p>The seven-page welcome guide walks through Photos access, Google sign-in, choosing albums (All Photos starts selected), Messages, and menu bar and startup choices. <strong>Settings > General > Show Welcome Guide</strong> opens it again.</p>
+    <ol class="steps">
+      <li>Allow Photos access so the app can read your library and albums.</li>
+      <li>Choose <strong>Sign In with Google</strong>. Google's own sign-in page opens inside the app. Sign in and choose <strong>I agree</strong>; the window closes once Google Photos accepts the account.</li>
+      <li>Choose <strong>All Photos</strong>, or pick albums in <strong>Albums</strong>. You can change this later.</li>
+      <li>Choose <strong>Back Up Now</strong> in the window or the menu bar. Progress shows in the menu bar, and <strong>Activity</strong> lists recent runs and failed items.</li>
+    </ol>
+    <p>Start with a small album and check the result in Google Photos before you back up everything.</p>
+  </div>
+
+  <div class="shot-row">
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/accounts-overview-dark.png">
+        <img src="assets/accounts-overview-light.png" alt="The Mac window during a backup to three Google accounts at once, each with its own count">
+      </picture>
+      <figcaption>The Overview during a backup to three accounts at once.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="assets/welcome-guide-light.png" alt="The first page of the welcome guide">
+      <figcaption>The first page of the welcome guide.</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <h2 id="sources">What it can back up</h2>
+    <ul>
+      <li><strong>Your Photos library or chosen albums.</strong> Photos kept only in iCloud ("Optimize Mac Storage") are downloaded by Photos when the app exports them. Edited photos go up as edited; a photo you edit later is uploaded again unless you turn <strong>Back up edits again</strong> off, so Google Photos may hold both versions.</li>
+      <li><strong>Hidden photos.</strong> They go up only when you pick them yourself with <strong>Choose Photos</strong>. They go to the first account only and never into an album.</li>
+      <li><strong>Messages media.</strong> Off by default. Locally available images and videos from Messages are uploaded like any other item. It needs Full Disk Access.</li>
+      <li><strong>A Messages archive.</strong> Off by default. A private, readable copy of your conversations in a folder on the Mac (default <code>~/Messages Archive</code>), refreshed once a day. It is never uploaded by the app. It needs Full Disk Access, and contact names need Contacts access. If you put the folder in a synced location, that service gets it too.</li>
+      <li><strong>iCloud Photos.</strong> Backs up straight from iCloud with your Apple Account, without signing in to iCloud on the Mac. It works with Apple two-factor authentication, may not work with Advanced Data Protection, and is started by hand.</li>
+      <li><strong>A connected iPhone or camera.</strong> Unlock and trust the device, and the app imports the originals it exposes through Image Capture. It does not browse your Photos albums or cloud-only items.</li>
+    </ul>
+    <div class="shot-row">
+      <figure class="shot">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/icloud-setup-dark.png">
+          <img src="assets/icloud-setup-light.png" alt="The iCloud Photos page asking for an Apple Account">
+        </picture>
+        <figcaption>The iCloud Photos source, signed out.</figcaption>
+      </figure>
+      <figure class="shot">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/macos-connected-device-dark.png">
+          <img src="assets/macos-connected-device-light.png" alt="Connected iPhone import listing a demo photo and video">
+        </picture>
+        <figcaption>Importing from a connected device.</figcaption>
+      </figure>
+    </div>
+
+    <h2 id="accounts">Several Google accounts</h2>
+    <p><strong>Add Account</strong> in Settings > Account signs in another account. Your selected albums then go to every account at the same time. Each account has its own uploader, its own pace and its own record of what is backed up, so a fast account never waits for a slow one and albums are never recreated when you switch.</p>
+    <ul>
+      <li><strong>Back up to</strong> decides where backups go: all accounts (the default) or only the accounts you tick. The arrow next to <strong>Back Up Now</strong> backs up once to one account without changing the choice.</li>
+      <li>An account added next to another waits for a storage check. Settings shows how many selected items it lacks, roughly how large they are, whether the chosen quality counts against its storage, and a link to Google One. Google does not tell the app an account's free space.</li>
+      <li>Messages media, chosen photos, device imports and iCloud go to the first (primary) account only.</li>
+      <li><strong>Remove</strong> signs one account out and deletes its keychain item without touching the others.</li>
+    </ul>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/accounts-settings-dark.png">
+        <img src="assets/accounts-settings-light.png" alt="Settings, Account tab, with several accounts and a choice of which ones to back up to">
+      </picture>
+      <figcaption>Settings > Account with the choice of accounts.</figcaption>
+    </figure>
+
+    <h2 id="albums">Albums and what is never put back</h2>
+    <p>With <strong>Recreate my albums in Google Photos</strong> on (the default), each of your own albums becomes a Google Photos album of the same name. Smart albums and All Photos only upload their items. Photos Backup cannot see what you take out of a Google album, so it never re-adds a member it once added: <strong>photos you remove from a Google album are never put back</strong>. If more than 25 photos are about to be added to an album that already exists, the app waits for you to add or skip them.</p>
+
+    <h2 id="automatic">Automatic backups</h2>
+    <p>Once the welcome guide is finished, automatic backups are on. A run starts at launch, 30 seconds after the Mac wakes, every 30 minutes, when Photos reports a change, and when a blocking condition clears. Turn it off in <strong>Settings > General</strong>. Four settings pause automatic runs only:</p>
+    <ul>
+      <li>on a metered network such as a phone hotspot (on by default)</li>
+      <li>in Low Data Mode (on)</li>
+      <li>in Low Power Mode (on)</li>
+      <li>on battery power (off)</li>
+    </ul>
+    <p>Back Up Now and links you start yourself go ahead regardless. <strong>Pause</strong> finishes the current batch first; <strong>Stop</strong> abandons files still uploading and keeps everything already confirmed. While a run uploads, the app holds off idle sleep.</p>
+
+    <h2 id="speed">Speed</h2>
+    <p>Google limits how fast a single account accepts uploads, so a fast connection alone does not make one account fast. The app uploads several files at once. With <strong>Choose parallel uploads automatically</strong> on, it starts at 4 and steps up to 32 while each step is at least 10% faster, halves the number when Google answers HTTP 429, and lowers it after repeated server errors. Or choose a fixed number from 1 to 32. <strong>Items per batch</strong> (5 to 100, default 20) sets how many files go in one request, and uploads are confirmed with Google up to 20 at a time. The window and the menu bar show the speed and the time left.</p>
+    <p>One measurement, made on 6 November 2026 on a 177 Mbit/s uplink: about 138 Mbit/s and 5.7 photos a second across three accounts at 16 uploads each.</p>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/backup-settings-dark.png">
+        <img src="assets/backup-settings-light.png" alt="Settings, Backup tab, with parallel uploads chosen automatically up to 32">
+      </picture>
+      <figcaption>Settings > Backup.</figcaption>
+    </figure>
+
+    <h2 id="settings">Settings at a glance</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th>Tab</th><th>What it holds</th></tr></thead>
+      <tbody>
+        <tr><td>General</td><td>Open at login, Show in Dock, progress in the menu bar, automatic backups, notifications, the welcome guide.</td></tr>
+        <tr><td>Backup</td><td>Upload quality, parallel uploads, items per batch, album mirroring, edits, the four pause conditions.</td></tr>
+        <tr><td>Messages</td><td>Messages media, the archive, its folder, daily runs, attachments, contact names, how many database copies to keep.</td></tr>
+        <tr><td>Account</td><td>Sign in, add or remove accounts, Back up to, other ways to connect, Forget Album Links, Re-check Backups.</td></tr>
+        <tr><td>Advanced</td><td>Storage use and Clean Up, Export Report, logs and timeline, Check for Updates, the version.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Upload quality is <strong>Original quality</strong> by default; the alternatives are Storage saver and Original quality that counts against your storage. Google alone decides what counts against storage. Every default is listed in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#settings">reference</a>.</p>
+
+    <h2 id="links">Shortcuts and links</h2>
+    <p>The menu bar panel offers Back Up Now, pause, stop and the accounts. Keyboard shortcuts: <kbd>Command-B</kbd> Back Up Now, <kbd>Shift-Command-P</kbd> pause or resume, <kbd>Command-.</kbd> stop, <kbd>Shift-Command-A</kbd> archive Messages now, <kbd>Command-,</kbd> Settings.</p>
+    <p>Links starting <code>photosbackup://</code> run the same code as the buttons, so Shortcuts, scripts and other apps can drive it: <code>photosbackup://backup</code>, <code>photosbackup://pause</code>, <code>photosbackup://open/activity</code> and more. The full table, including backing up to one account, is in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#links">reference</a>.</p>
+    <figure class="shot narrow">
+      <img src="assets/menu-bar-panel-backing-up-dark.png" alt="The menu bar panel during a backup to three accounts at once, in dark mode">
+      <figcaption>The menu bar panel during a backup.</figcaption>
+    </figure>
+
+    <h2 id="limits">What it does not do yet</h2>
+    <ul>
+      <li>Live Photos upload as their still image only; the motion part is not sent.</li>
+      <li>Shared albums and other people's items are skipped.</li>
+      <li>A full Google account shows up as failed items rather than a clear message.</li>
+      <li>Google caps an album at 20,000 items; the app remembers only the first part of a larger one.</li>
+      <li>Messages attachments that exist only in iCloud cannot be archived or uploaded until Messages has downloaded them.</li>
+    </ul>
+    <p>The complete list is in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#not-done-yet">reference</a>. Updating is covered on the <a href="updating.html">Updating</a> page, and warnings and sign-in problems in the <a href="faq.html">FAQ</a>.</p>
+  </div>
+</div>
