@@ -10,6 +10,8 @@ image, a missing alt text, a script, or a request to anyone but GitHub links.
 """
 from html.parser import HTMLParser
 from pathlib import Path
+import importlib.util
+import json
 import re
 import shutil
 import struct
@@ -27,6 +29,7 @@ PAGES = [
     ('mac', 'Mac'),
     ('windows', 'Windows'),
     ('android', 'Android'),
+    ('ios', 'iPhone and iPad'),
     ('how-it-works', 'How it works'),
     ('privacy', 'Privacy and security'),
     ('updating', 'Updating'),
@@ -34,6 +37,10 @@ PAGES = [
     ('credits', 'Credits'),
 ]
 VERSION_PATTERN = r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?'
+# The iOS app's source for Eider (scripts/ios-source.py writes it), and the one
+# link that is allowed to leave https: Eider's own scheme, pointing at it.
+SOURCE_NAME = 'apps.json'
+SOURCE_LINK = f'eider://source/{BASE_URL}{SOURCE_NAME}'
 
 
 class Document(HTMLParser):
@@ -125,6 +132,21 @@ def add_image_sizes(body, name):
     return re.sub(r'<img\b[^>]*>', size, body)
 
 
+def publish_source():
+    """Copies the Eider source, refusing one that would send a phone anywhere but this project's releases."""
+    source = json.loads((SITE / 'src' / SOURCE_NAME).read_text())
+    # One set of rules, kept beside the script that writes the file.
+    spec = importlib.util.spec_from_file_location('ios_source', ROOT / 'scripts' / 'ios-source.py')
+    ios_source = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ios_source)
+    ios_source.check(source)
+    apps = source['apps']
+    for url in [source.get('iconURL', ''), apps[0].get('iconURL', '')]:
+        if not url.startswith(BASE_URL) or not (OUTPUT / url[len(BASE_URL):]).is_file():
+            raise ValueError(f'{SOURCE_NAME}: the icon {url} is not a file of this site')
+    (OUTPUT / SOURCE_NAME).write_text(json.dumps(source, indent=2, ensure_ascii=False) + '\n')
+
+
 def main():
     version = (ROOT / 'VERSION').read_text().strip()
     # The APK is signed outside CI, so Android can lag the desktop release.
@@ -173,6 +195,7 @@ def main():
         if not source.is_file():
             raise ValueError(f'docs/{name} is used by the site but does not exist')
         shutil.copyfile(source, OUTPUT / 'assets' / name)
+    publish_source()
 
     documents = {}
     for slug in slugs:
@@ -198,6 +221,8 @@ def main():
         for tag, key, target in document.targets:
             parsed = urlsplit(target)
             checked += 1
+            if target == SOURCE_LINK and tag == 'a':
+                continue
             if parsed.scheme or parsed.netloc:
                 if parsed.scheme != 'https':
                     raise ValueError(f'{where}: unexpected external URL {target}')

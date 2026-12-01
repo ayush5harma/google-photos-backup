@@ -70,6 +70,14 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Not yet. You start a backup and keep the app open.</p>
     </details>
 
+    <h2 id="ios">iPhone and iPad</h2>
+    <details id="ios-install"><summary>How do I install the iOS app? It is not in the App Store.</summary>
+      <p>Each release has an unsigned IPA. iOS installs it only after a signing tool signs it with a certificate of your own. <a href="ios.html#install">Install with Eider</a> walks through it: add this project's source to Eider, and Eider signs, installs and later updates the app.</p>
+    </details>
+    <details id="ios-tested"><summary>Is the iOS app safe to rely on?</summary>
+      <p>Not yet as your only backup. It passes its tests in the iOS Simulator against a fake Google server, but a real sign-in and upload from a phone have not been verified. Back up a small album first and check it in Google Photos.</p>
+    </details>
+
     <h2 id="android">Android</h2>
     <details id="install-unknown"><summary>Android will not install the APK.</summary>
       <p>Allow your browser or file manager to install apps when Android asks (<strong>Install unknown apps</strong>). If Android says the package conflicts, you probably have a build signed with a different key, such as a debug build; remove it first.</p>

@@ -1,11 +1,11 @@
 title: Updating Photos Backup
-description: How Check for Updates works on Mac, Windows and Android: manual, stable releases only, checked against GitHub's SHA-256, and the honest limits of an unsigned app.
+description: How Check for Updates works on Mac, Windows and Android, and how the iOS app updates through Eider: manual, stable releases only, checked against GitHub's SHA-256, and the honest limits of an unsigned app.
 ---
 <div class="wrap">
   <div class="page-head">
     <p class="eyebrow">Updating</p>
     <h1>Check for Updates</h1>
-    <p class="lede">All three apps can update themselves from this project's GitHub releases. You always start it: nothing contacts GitHub until you ask.</p>
+    <p class="lede">The Mac, Windows and Android apps can update themselves from this project's GitHub releases. You always start it: nothing contacts GitHub until you ask.</p>
   </div>
 
   <div class="prose">
@@ -16,11 +16,12 @@ description: How Check for Updates works on Mac, Windows and Android: manual, st
         <tr><td>Mac</td><td><strong>Settings > Advanced</strong>, or <strong>Check for Updates...</strong> in the app menu</td><td><strong>Update and Relaunch</strong> swaps the app and reopens it. The old copy goes to the Trash.</td></tr>
         <tr><td>Windows</td><td><strong>Settings > About</strong></td><td><strong>Update and Restart</strong> runs the installer and reopens the app.</td></tr>
         <tr><td>Android</td><td><strong>Settings > About your connection</strong></td><td><strong>Update</strong> hands the APK to Android's own installer.</td></tr>
+        <tr><td>iPhone and iPad</td><td><a href="https://github.com/ayush5harma/eider">Eider</a>'s <strong>Updates</strong> tab, not the app itself</td><td><strong>Update</strong> in Eider signs the new IPA and installs it over the old one.</td></tr>
       </tbody>
     </table></div>
     <p><strong>What's New</strong> opens the release page for the version on offer.</p>
 
-    <h2 id="rules">The rules, on every platform</h2>
+    <h2 id="rules">The rules, on Mac, Windows and Android</h2>
     <ul>
       <li><strong>Manual.</strong> There is no check at launch and no background job.</li>
       <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
@@ -44,6 +45,16 @@ description: How Check for Updates works on Mac, Windows and Android: manual, st
       <li>Android then asks you to confirm every update.</li>
       <li>Android accepts only an APK signed with the same key as the installed app, and the app shows the reason if it refuses.</li>
       <li>A debug build has a different application id, so a release APK never replaces it. Rebuild a debug build instead.</li>
+    </ul>
+
+    <h2 id="ios">On iPhone and iPad</h2>
+    <p>iOS lets an app be replaced only by a build that is signed for your device, so the iOS app cannot update itself and has no update button. The update comes through the tool that installed it. This project publishes a source for that:</p>
+    <p><code>https://ayush5harma.github.io/google-photos-backup/apps.json</code></p>
+    <ul>
+      <li>With <a href="https://github.com/ayush5harma/eider">Eider</a>, add the source once (<a href="eider://source/https://ayush5harma.github.io/google-photos-backup/apps.json">tap here on the device</a>, or paste the address in <strong>Sources</strong>). Eider's <strong>Updates</strong> tab then shows each new version, and <strong>Update</strong> downloads the IPA, checks it against the SHA-256 in the source, signs it with your certificate and installs it over the old one. Use the same certificate each time: iOS ties the saved Google sign-ins to the signing team, so a build signed by a different one cannot read them and you sign in again.</li>
+      <li>This path has not yet been run on a device with this app: Eider reads the source and offers the version, but an install and an update of Photos Backup on a real iPhone are not verified.</li>
+      <li>The source lists the IPA of each release with its size and SHA-256. It is recorded after the release is published, so a new version can appear in Eider a little later than on the releases page.</li>
+      <li>The source is in the AltStore format, so other tools that read that format can follow it too.</li>
     </ul>
 
     <h2 id="limits">Honest limits</h2>

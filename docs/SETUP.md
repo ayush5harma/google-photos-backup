@@ -56,5 +56,6 @@ Use **Check for Updates** in the app (Mac: **Settings > Advanced** or the app me
 
 - [Windows setup](../Windows/README.md#set-up-and-back-up)
 - [Android setup and builds](../Android/README.md)
+- [iPhone and iPad setup and builds (preview)](../iOS/README.md)
 - [Messages, automation and settings](REFERENCE.md)
 - [Project credits](../ACKNOWLEDGEMENTS.md)

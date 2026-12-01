@@ -1,0 +1,31 @@
+{
+  "name": "Photos Backup",
+  "identifier": "io.github.ayush5harma.photosbackup.source",
+  "subtitle": "Photos Backup for iPhone and iPad",
+  "description": "The source for Photos Backup on iOS. It lists one app. The IPA is unsigned: Eider signs it with your own certificate when you install it, and offers each new version from this source.",
+  "website": "https://ayush5harma.github.io/google-photos-backup/ios.html",
+  "iconURL": "https://ayush5harma.github.io/google-photos-backup/assets/app-icon.png",
+  "apps": [
+    {
+      "name": "Photos Backup",
+      "bundleIdentifier": "io.github.ayush5harma.PhotosBackup",
+      "developerName": "Photos Backup contributors",
+      "subtitle": "Back up your Photos albums to Google Photos",
+      "localizedDescription": "Backs up the Photos albums you choose to Google Photos at original quality, to one or several Google accounts at once. Unofficial, open source, MIT licence: https://github.com/ayush5harma/google-photos-backup",
+      "iconURL": "https://ayush5harma.github.io/google-photos-backup/assets/app-icon.png",
+      "category": "photo-video",
+      "versions": [
+        {
+          "version": "0.6.4",
+          "buildVersion": "5",
+          "date": "2026-11-26",
+          "localizedDescription": "iOS preview 1: the first build for iPhone and iPad. Tested in the iOS Simulator against a fake Google server, not yet on a device.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.6.4-ios-preview.1/Photos-Backup-0.6.4-iOS.ipa",
+          "size": 6449678,
+          "sha256": "ef14d10fc74a91caea05be9ec7f7f1961d9d17bd698583aeace38d3b9d07984b",
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ]
+}

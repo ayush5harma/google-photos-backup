@@ -1,0 +1,68 @@
+title: Photos Backup for iPhone and iPad
+description: Install and use Photos Backup on iOS 17 or later: add its source to Eider, which signs and installs the unsigned IPA, then back up your Photos albums to Google Photos.
+---
+<div class="wrap">
+  <div class="page-head">
+    <p class="eyebrow">iOS and iPadOS 17 or later</p>
+    <h1>Photos Backup for iPhone and iPad</h1>
+    <p class="lede">A native Swift app for the Photos albums you choose, to one or several Google accounts at once. It is new: tested in the iOS Simulator, not yet on a phone.</p>
+  </div>
+
+  <div class="hero">
+    <div class="prose">
+      <h2 id="install">Install with Eider</h2>
+      <p>The app is not in the App Store. Each release carries an <strong>unsigned</strong> IPA, and iOS installs an IPA only after it is signed with a certificate of your own. <a href="https://github.com/ayush5harma/eider">Eider</a>, a sibling open-source project, does the signing and the install on the device, and then tells you when a new version is out.</p>
+      <ol class="steps">
+        <li>Install <a href="https://github.com/ayush5harma/eider#eider-for-ios">Eider for iOS</a> and add your signing certificate under <strong>Certificates</strong>: a <code>.p12</code>, its password and its provisioning profile.</li>
+        <li>On the iPhone or iPad, tap <a href="eider://source/https://ayush5harma.github.io/google-photos-backup/apps.json">Add the Photos Backup source to Eider</a>. Eider asks before it adds it. Or paste this address in <strong>Sources</strong>:<br><code>https://ayush5harma.github.io/google-photos-backup/apps.json</code></li>
+        <li>Open <strong>Photos Backup</strong> in Eider's <strong>Browse</strong> and tap <strong>Install</strong>. Eider downloads the IPA, checks it against the SHA-256 in the source, signs it and installs it. This install has not yet been run on a device with this app.</li>
+      </ol>
+      <p>Without Eider: download <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/Photos-Backup-__VERSION__-iOS.ipa">Photos-Backup-__VERSION__-iOS.ipa</a> and sign it with any tool you trust. The source is in the AltStore format, so apps that read that format can use the same address. Check the file against the <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> of the release if you like.</p>
+      <p class="muted small">An app signed with a free Apple ID stops opening after 7 days until it is signed again; a paid developer certificate lasts a year.</p>
+
+      <h2 id="first-run">First run</h2>
+      <ol class="steps">
+        <li>Follow the welcome guide: allow Photos access and sign in with Google. Google's page opens inside the app; the app never reads your password or the form fields.</li>
+        <li>Choose <strong>All Photos</strong> or the albums you want in <strong>Albums</strong>.</li>
+        <li>Tap <strong>Back Up Now</strong> on <strong>Overview</strong>. Start with a small album and check the result in Google Photos.</li>
+      </ol>
+    </div>
+    <figure class="shot phone">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/ios-overview-dark.png">
+        <img src="assets/ios-overview-light.png" alt="The iPhone Overview screen during a backup to three Google accounts, 41 percent done, with Pause and Stop buttons">
+      </picture>
+      <figcaption>The iPhone app, with demo data.</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <h2 id="sources">What it can back up</h2>
+    <ul>
+      <li><strong>Your Photos library or chosen albums</strong>: All Photos, smart albums such as Favorites and Videos, and your own albums, which are recreated in Google Photos with the same names.</li>
+      <li><strong>To several Google accounts at once.</strong> Each photo is exported from Photos once and sent to every account that needs it.</li>
+      <li><strong>Edited photos again</strong> as edited, unless you turn that off in <strong>Settings > Backup</strong>.</li>
+    </ul>
+    <p>If you give the app access to selected photos only, it backs up only those and says so. Messages media, iCloud Photos as a separate source and connected devices are on the Mac only.</p>
+
+    <h2 id="background">In the background</h2>
+    <ul>
+      <li>A backup you start keeps going after you leave the app on iOS 26 and later, with the system's progress indicator. On earlier versions iOS allows only a short time, so keep the app open until it finishes.</li>
+      <li>Automatic backups run when iOS gives the app time, and when Photos changes while the app is open. iOS decides when and for how long; a run it ends early is saved and the next one carries on.</li>
+      <li><strong>Settings > When to Back Up</strong> can hold automatic backups for Wi-Fi, charging, and outside Low Data Mode and Low Power Mode.</li>
+    </ul>
+
+    <h2 id="limits">Good to know</h2>
+    <ul>
+      <li><strong>Not yet run on a device.</strong> The app passes its end-to-end test in the iOS Simulator against a fake Google server: a first backup into an album, a repeat run that uploads nothing, a background launch, and a run against refused requests. A real Google sign-in and upload from a phone, and real background runs, have not been verified. Start small and check the result.</li>
+      <li>There is no Python on the phone. The app speaks the same Google Photos protocol as <a href="https://github.com/xob0t/gpmc">gpmc</a> in Swift, and its requests are checked byte for byte against gpmc's.</li>
+      <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
+    </ul>
+
+    <h2 id="update">Updating</h2>
+    <p>The iOS app has no update button of its own, because only a signing tool can install over it. Eider's <strong>Updates</strong> tab shows a new version when this project's source lists one, and signs and installs it over the old one. Sign each update with the same certificate: iOS ties the saved Google sign-ins to the signing team, so a build signed by a different one cannot read them and you sign in again. Details on the <a href="updating.html#ios">Updating</a> page.</p>
+
+    <h2 id="data">Where your data is</h2>
+    <p>Each Google credential is kept in the iOS Keychain on the device. History and the diagnostic report stay on the device, with addresses and tokens removed from the report. See <a href="privacy.html">Privacy and security</a>.</p>
+  </div>
+</div>

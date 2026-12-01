@@ -6,6 +6,8 @@
 //   Android/.../drawable/app_icon.png (+ -night)       the same tiles, for the in-app header
 //   Android/.../drawable/launcher_mark.png (+ -night)  the mark alone, for the adaptive icon
 //   Windows/.../Assets/app-icon.ico, app-icon-dark.ico 16 to 256 px, each size drawn, not scaled
+//   iOS/.../AppIcon.appiconset/AppIcon.png (+ -dark)   opaque and full-bleed: iOS cuts its own corners
+//   iOS/.../AppMark.imageset/AppMark.png (+ -dark)     the macOS tile, for the welcome and About screens
 //
 // The mark is a camera aperture folded from paper: six blades around a
 // hexagonal opening, each blade two facets, the one tucked under its
@@ -133,6 +135,9 @@ enum Style {
     /// The mark alone on a clear canvas, inside the part of an Android
     /// adaptive icon that no launcher mask cuts (the middle 61%).
     case markOnly
+    /// An opaque square with the tile's fill out to every edge and no rim,
+    /// for iOS, which masks the icon itself and rejects an alpha channel.
+    case fullBleed
 }
 
 func render(size: Int, dark: Bool, style: Style) -> CGImage {
@@ -145,8 +150,9 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
     case .tile: tile = CGRect(x: s * 100 / 1024, y: s * 100 / 1024, width: s * 824 / 1024, height: s * 824 / 1024)
     case .fullTile: tile = CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 0.02, dy: s * 0.02)
     case .markOnly: tile = CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 0.195, dy: s * 0.195)
+    case .fullBleed: tile = CGRect(x: 0, y: 0, width: s, height: s)
     }
-    let tilePath = squircle(tile, radius: tile.width * 0.225)
+    let tilePath = style == .fullBleed ? CGPath(rect: tile, transform: nil) : squircle(tile, radius: tile.width * 0.225)
     if style != .markOnly {
         if style == .tile {
             ctx.saveGState()
@@ -210,18 +216,20 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
             ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.08)), (1, rgb(0xFFFFFF, 0))]), start: p(0, tile.maxY), end: p(0, tile.midY + tile.height * 0.12), options: [])
         }
         ctx.restoreGState()
-        ctx.saveGState()
-        ctx.addPath(tilePath)
-        ctx.setLineWidth(max(tile.width * 6 / 824, 1))
-        ctx.replacePathWithStrokedPath()
-        ctx.clip()
-        if dark {
-            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, small ? 0.3 : 0.4)), (0.5, rgb(0xFFFFFF, 0.1)), (1, rgb(0xFFFFFF, 0.22))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
-        } else {
-            // A white tile needs its lower edge drawn, or it melts into a white window.
-            ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.9)), (0.5, rgb(0, 0.04)), (1, rgb(0, 0.12))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+        if style != .fullBleed {
+            ctx.saveGState()
+            ctx.addPath(tilePath)
+            ctx.setLineWidth(max(tile.width * 6 / 824, 1))
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
+            if dark {
+                ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, small ? 0.3 : 0.4)), (0.5, rgb(0xFFFFFF, 0.1)), (1, rgb(0xFFFFFF, 0.22))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+            } else {
+                // A white tile needs its lower edge drawn, or it melts into a white window.
+                ctx.drawLinearGradient(gradient([(0, rgb(0xFFFFFF, 0.9)), (0.5, rgb(0, 0.04)), (1, rgb(0, 0.12))]), start: p(0, tile.maxY), end: p(0, tile.minY), options: [])
+            }
+            ctx.restoreGState()
         }
-        ctx.restoreGState()
     }
     return ctx.makeImage()!
 }
@@ -232,6 +240,13 @@ func png(_ image: CGImage) -> Data {
     CGImageDestinationAddImage(destination, image, nil)
     guard CGImageDestinationFinalize(destination) else { fatalError("could not encode a PNG") }
     return data as Data
+}
+
+/// A PNG with no alpha channel, which is what an iOS app icon has to be.
+func opaquePNG(_ image: CGImage) -> Data {
+    let flat = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    flat.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return png(flat.makeImage()!)
 }
 
 /// An ICO whose entries are PNGs, which Windows has read at every size since Vista.
@@ -276,3 +291,9 @@ write(png(render(size: 432, dark: false, style: .markOnly)), "Android/app/src/ma
 write(png(render(size: 432, dark: true, style: .markOnly)), "Android/app/src/main/res/drawable-night/launcher_mark.png")
 write(ico(dark: false), "Windows/GooglePhotosBackup.App/Assets/app-icon.ico")
 write(ico(dark: true), "Windows/GooglePhotosBackup.App/Assets/app-icon-dark.ico")
+let iosAssets = "iOS/PhotosBackup/Assets.xcassets"
+write(opaquePNG(render(size: 1024, dark: false, style: .fullBleed)), "\(iosAssets)/AppIcon.appiconset/AppIcon.png")
+write(opaquePNG(render(size: 1024, dark: true, style: .fullBleed)), "\(iosAssets)/AppIcon.appiconset/AppIcon-dark.png")
+// Drawn at 92 pt at most; 300 px covers that at 3x.
+write(png(render(size: 300, dark: false, style: .tile)), "\(iosAssets)/AppMark.imageset/AppMark.png")
+write(png(render(size: 300, dark: true, style: .tile)), "\(iosAssets)/AppMark.imageset/AppMark-dark.png")
