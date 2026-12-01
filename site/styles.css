@@ -110,7 +110,7 @@ th { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color:
 .shot-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.4rem; align-items: start; margin-bottom: 1rem; }
 .shot-row .shot { margin-bottom: 0; }
 
-.platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); background: var(--line); margin-bottom: 1rem; }
+.platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); background: var(--line); margin-bottom: 1rem; }
 .platform { padding: 1.4rem; background: var(--surface); display: flex; flex-direction: column; }
 .platform h3 { margin-top: 0; }
 .platform p { color: var(--muted); }
