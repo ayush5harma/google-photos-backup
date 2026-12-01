@@ -2,6 +2,15 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.7.0 (2026-12-01)
+
+- Check for Updates inside the app. Mac: **Settings > Advanced** or the app menu. Windows: **Settings > About**. Android: **Settings**. It is manual, offers only stable releases, and checks the download against the SHA-256 GitHub lists before installing (#80).
+- Mac: the update swaps the app and reopens it; the old copy goes to the Trash. Releases are not signed with an Apple developer certificate, so macOS may ask again for Photos and keychain access afterwards.
+- Windows: the update runs the installer without its wizard pages and reopens the app.
+- Android: the update is in the code but there is no 0.7.0 APK yet; 0.6.4 stays the current Android release.
+- A new icon: a folded-paper camera aperture on a black tile, drawn by `scripts/draw-icon.swift` (#81).
+- A rewritten README and a nine-page website, complete acknowledgements, and updated contributor and security guides.
+
 ## 0.6.4 (2026-11-06)
 
 - Mac: uploads are confirmed with Google up to 20 at a time instead of one by one. One account went from about 1.1 to 2.2 photos a second (#72).
