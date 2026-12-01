@@ -112,8 +112,30 @@ function Invoke-Setup([string]$Executable, [string[]]$Arguments) {
 $Installed = Join-Path ([System.IO.Path]::GetTempPath()) ('google-photos-backup-install-' + [guid]::NewGuid().ToString('N'))
 try {
     Invoke-Setup $Installer @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS', "/DIR=$Installed")
+    # Scripted installs must stay silent: only the updater's /relaunch=1 may start the app. Nothing else on the
+    # runner is the app at this point, so any GooglePhotosBackup process is one the installer started.
+    Start-Sleep -Seconds 3
+    if (@(Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw 'A silent install without /relaunch=1 started the app.'
+    }
     & (Join-Path $PSScriptRoot 'verify-windows.ps1') -Bundle $Installed -Architecture $Architecture -ReportDirectory (Join-Path $Verification 'installed') -SmokeTest:(-not $SkipSmokeTest)
+
+    # The in-app updater's own flags over the installed copy. The relaunch is recorded rather than enforced:
+    # starting the real window on a runner has not been measured, and this must not fail a build for a slow start.
+    Invoke-Setup $Installer @('/CURRENTUSER', '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', '/NOICONS', "/DIR=$Installed", '/relaunch=1')
+    $Relaunched = $null
+    for ($Attempt = 0; $Attempt -lt 30 -and -not $Relaunched; $Attempt++) {
+        $Relaunched = Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $Relaunched) { Start-Sleep -Seconds 1 }
+    }
+    if (-not $Relaunched) { Write-Warning 'The installer did not start the app within 30 seconds of /relaunch=1.' }
+    [ordered]@{
+        silentInstallWithoutRelaunchStartedApp = $false
+        relaunchWithParameter = if ($Relaunched) { 'observed' } else { 'not observed within 30 seconds' }
+    } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'relaunch.json')
 } finally {
+    Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     $Uninstaller = Join-Path $Installed 'unins000.exe'
     if (Test-Path $Uninstaller) { Invoke-Setup $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
     # Inno's temporary uninstaller may still be releasing unins000.exe after
