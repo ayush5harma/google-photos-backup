@@ -11,7 +11,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
   <div class="prose">
     <h2 id="summary">In short</h2>
     <ul>
-      <li><strong>Your sign-in stays on your device</strong>, in the macOS Keychain, encrypted with Windows DPAPI, or encrypted with an Android Keystore key. On Mac and Windows it reaches the uploader through a pipe, never on a command line.</li>
+      <li><strong>Your sign-in stays on your device</strong>, in the macOS or iOS Keychain, encrypted with Windows DPAPI, or encrypted with an Android Keystore key. On Mac and Windows it reaches the uploader through a pipe, never on a command line.</li>
       <li><strong>Your media goes only to your Google account.</strong> The iCloud source also talks to Apple to download your originals. There are no analytics and no telemetry.</li>
       <li><strong>History and logs stay on your device.</strong></li>
       <li><strong>Nothing contacts GitHub until you choose Check for Updates.</strong></li>
@@ -29,6 +29,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
         <tr><td>Mac</td><td>Login Keychain, readable on this device only after the first unlock. Handed to the uploader over a pipe. One keychain item per account.</td></tr>
         <tr><td>Windows</td><td>Encrypted with DPAPI for your Windows account. Sent to the uploader on standard input. Disconnecting removes it.</td></tr>
         <tr><td>Android</td><td>AES-GCM encrypted with a non-exportable Android Keystore key, kept where Android does not back it up. The sign-in web view allows only Google's hosts, rejects invalid certificates and has no script bridge. Screens that show a credential block screenshots. App cloud backup and device transfer are disabled.</td></tr>
+        <tr><td>iPhone and iPad</td><td>The iOS Keychain, on this device only, one item per account. There is no separate uploader process: the app talks to Google itself.</td></tr>
       </tbody>
     </table></div>
 

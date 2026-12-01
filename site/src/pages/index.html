@@ -1,17 +1,17 @@
 title: Photos Backup: back up photos and videos to Google Photos
-description: A native app for macOS, Windows and Android that backs up photos and videos to Google Photos at original quality. Unofficial, open source, built on gpmc.
+description: A native app for macOS, Windows, Android and iOS that backs up photos and videos to Google Photos at original quality. Unofficial, open source, built on gpmc.
 ---
 <div class="wrap">
   <section class="hero" aria-labelledby="hero-heading">
     <div>
-      <p class="eyebrow">macOS, Windows and Android</p>
+      <p class="eyebrow">macOS, Windows, Android and iOS</p>
       <h1 id="hero-heading">Back up your photos to Google Photos.</h1>
       <p class="lede">Photos Backup is a native app that copies the photos and videos you choose to your Google Photos account at original quality. It never deletes anything from your device or from Google Photos.</p>
       <div class="hero-actions">
         <a class="button" href="#download">Download version __VERSION__</a>
         <a href="how-it-works.html">How it works</a>
       </div>
-      <p class="muted small">macOS 14 or later, Windows 10 (1809) or later, Android 8 or later.</p>
+      <p class="muted small">macOS 14 or later, Windows 10 (1809) or later, Android 8 or later, iOS 17 or later.</p>
     </div>
     <figure class="shot narrow">
       <picture>
@@ -30,7 +30,7 @@ description: A native app for macOS, Windows and Android that backs up photos an
 <section class="block" id="download" aria-labelledby="download-heading">
   <div class="wrap">
     <h2 id="download-heading">Download</h2>
-    <p class="prose">Version __VERSION__ for desktop and __ANDROID_VERSION__ for Android. Every release has a <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> so you can check a download. Older versions and release notes are on the <a href="https://github.com/ayush5harma/google-photos-backup/releases">releases page</a>.</p>
+    <p class="prose">Version __VERSION__ for Mac, Windows and iOS, and __ANDROID_VERSION__ for Android. Every release has a <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> so you can check a download. Older versions and release notes are on the <a href="https://github.com/ayush5harma/google-photos-backup/releases">releases page</a>.</p>
     <div class="platforms">
       <article class="platform">
         <h3>Mac</h3>
@@ -55,8 +55,16 @@ description: A native app for macOS, Windows and Android that backs up photos an
           <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/Photos-Backup-__ANDROID_VERSION__-Android.apk">Phone or tablet <span>APK</span></a>
         </div>
       </article>
+      <article class="platform">
+        <h3>iPhone and iPad</h3>
+        <p>Your Photos library or chosen albums, to several Google accounts at once. New, and not yet run on a device. Needs iOS 17 or later and a signing tool.</p>
+        <div class="links">
+          <a href="ios.html#install">Install with Eider <span>source</span></a>
+          <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/Photos-Backup-__VERSION__-iOS.ipa">iPhone or iPad <span>unsigned IPA</span></a>
+        </div>
+      </article>
     </div>
-    <p class="muted small prose">The Mac app is not signed with an Apple developer certificate and the Windows installers are unsigned, so macOS and Windows will warn before the first launch. The <a href="mac.html#install">Mac</a> and <a href="windows.html#install">Windows</a> pages say what to click. The Android APK is checked against <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/SHA256SUMS.txt">the checksums of its own release</a>.</p>
+    <p class="muted small prose">The Mac app is not signed with an Apple developer certificate and the Windows installers are unsigned, so macOS and Windows will warn before the first launch. The <a href="mac.html#install">Mac</a> and <a href="windows.html#install">Windows</a> pages say what to click. The iOS IPA is unsigned: <a href="ios.html#install">Eider</a> or another signing tool signs it with your own certificate before iOS will install it. The Android APK is checked against <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/SHA256SUMS.txt">the checksums of its own release</a>.</p>
   </div>
 </section>
 
@@ -64,7 +72,7 @@ description: A native app for macOS, Windows and Android that backs up photos an
   <div class="wrap">
     <h2 id="start-heading">Start small</h2>
     <ol class="steps">
-      <li><strong>Choose what to back up.</strong> Albums or the whole library on a Mac, folders on Windows, picked photos or device folders on Android.</li>
+      <li><strong>Choose what to back up.</strong> Albums or the whole library on a Mac, folders on Windows, picked photos or device folders on Android, albums on an iPhone or iPad.</li>
       <li><strong>Sign in to Google in the app.</strong> The sign-in stays on your device, in the system's own protected storage.</li>
       <li><strong>Back up a little first.</strong> Then open Google Photos and check the quality and your storage before you back up everything.</li>
     </ol>
@@ -80,9 +88,9 @@ description: A native app for macOS, Windows and Android that backs up photos an
       <div class="card"><h3>No repeats</h3><p>Checks each file's hash with Google first, so an interrupted or repeated backup never uploads the same file twice.</p></div>
       <div class="card"><h3>Fast on a good line</h3><p>Runs several uploads at once, finds the fastest level by itself, and waits when Google asks it to slow down.</p></div>
       <div class="card"><h3>Albums</h3><p>Mac albums and Windows folders can be recreated as Google Photos albums with the same names. Photos you remove from a Google album are never put back.</p></div>
-      <div class="card"><h3>Several accounts</h3><p>On the Mac, back up to several Google accounts side by side, each at its own pace.</p></div>
+      <div class="card"><h3>Several accounts</h3><p>On the Mac, iPhone and iPad, back up to several Google accounts side by side, each at its own pace.</p></div>
     </div>
-    <p>Each platform has its own page: <a href="mac.html">Mac</a>, <a href="windows.html">Windows</a> and <a href="android.html">Android</a>.</p>
+    <p>Each platform has its own page: <a href="mac.html">Mac</a>, <a href="windows.html">Windows</a>, <a href="android.html">Android</a> and <a href="ios.html">iPhone and iPad</a>.</p>
   </div>
 </section>
 
