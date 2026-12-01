@@ -59,6 +59,7 @@ enum AppUpdateFailure: Error, Equatable, CustomStringConvertible {
 struct AppUpdateInstaller: Sendable {
     static let bundleIdentifier = "io.github.ayush5harma.PhotosBackup"
     static let appName = "Photos Backup.app"
+    static let workPrefix = ".photos-backup-update-"
     /// Photos-Backup-0.6.4-macOS-arm64.dmg is 42 MB; the cap only stops a runaway answer.
     static let maxBytes: Int64 = 600 * 1024 * 1024
 
@@ -110,7 +111,12 @@ struct AppUpdateInstaller: Sendable {
         // Copied out beside the bundle it replaces: the last step is then a
         // rename on one volume, which cannot leave half an app behind.
         let folder = bundle.deletingLastPathComponent()
-        let work = folder.appendingPathComponent(".photos-backup-update-\(UUID().uuidString)", isDirectory: true)
+        // A copy left by an update that was cut off (a crash, a power cut) would
+        // otherwise sit hidden beside the app for good.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(Self.workPrefix) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let work = folder.appendingPathComponent("\(Self.workPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: work) }
         let fresh = try Self.copyApp(from: image, into: work)
@@ -418,7 +424,16 @@ final class AppUpdateModel {
         do {
             try await source.installer.install(
                 version: offer.version, asset: offer.asset, replacing: bundle,
-                stillIdle: { await !busy() },
+                stillIdle: {
+                    await MainActor.run {
+                        // Checked and closed in one step on the main actor: the
+                        // swap runs off it, and the half-hourly timer could
+                        // otherwise start a backup in the bundle being moved.
+                        guard !busy() else { return false }
+                        AppUpdateHold.active = true
+                        return true
+                    }
+                },
                 report: { step in
                     Task { @MainActor [weak self] in
                         // Reports hop here one by one; one that lands after the
@@ -438,11 +453,22 @@ final class AppUpdateModel {
         } catch {
             phase = .failed("The update could not be installed: \(error.localizedDescription)")
         }
+        // The old app is still in place, so it may work again.
+        AppUpdateHold.active = false
         return false
     }
 }
 
 /// Opens the bundle now on disk as a new process and ends this one.
+/// Set from the moment an update has found the app idle and is about to
+/// replace it, until the process ends: every way a run starts checks it, so
+/// nothing begins in a bundle that is being moved or has been replaced. It is
+/// cleared only when the update fails with the old app still in place.
+@MainActor
+enum AppUpdateHold {
+    static var active = false
+}
+
 @MainActor
 enum AppRelauncher {
     /// `activates` is false only for the verification run, which must not take
@@ -470,9 +496,10 @@ enum AppRelauncher {
                 // same way, kept its old copy open beside the new one when AppKit
                 // refused terminate: with a sheet attached (measured 2026-12-01).
                 // The wait is longer than the 15 s the quit path gives a run to
-                // stop; applicationWillTerminate's work is then done by hand.
+                // stop; the delegate's last work (stop the helpers, save the
+                // records) is then asked for directly.
                 try? await Task.sleep(for: .seconds(20))
-                BridgeProcess.terminateAll()
+                NSApp.delegate?.applicationWillTerminate?(Notification(name: NSApplication.willTerminateNotification))
                 exit(0)
             }
         }

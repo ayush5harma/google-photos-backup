@@ -61,11 +61,29 @@ object UpdateController {
     val state: StateFlow<UpdateUi> = mutable.asStateFlow()
     private var verified: File? = null
 
+    /** The installer session waiting on the person's answer, so it can be dropped rather than left behind. */
+    private var session: Int? = null
+
     private fun busy() =
         mutable.value.let {
             it is UpdateUi.Checking || it is UpdateUi.Downloading || it is UpdateUi.Verifying ||
-                it is UpdateUi.Verified || it is UpdateUi.Installing
+                it is UpdateUi.Verified
         }
+
+    /**
+     * Drops an install the person never answered. Android may refuse to show its
+     * confirm screen once the app is in the background; without this the state
+     * would stay on Installing and Check for updates would stay switched off.
+     */
+    private fun abandonPending(context: Context) {
+        val id = session ?: return
+        session = null
+        try {
+            context.packageManager.packageInstaller.abandonSession(id)
+        } catch (_: Exception) {
+            // Already finished or already gone: nothing is left to drop.
+        }
+    }
 
     private fun updatesDir(context: Context) = File(context.cacheDir, "updates")
 
@@ -75,8 +93,10 @@ object UpdateController {
     @Synchronized
     fun check(context: Context) {
         if (busy()) return
-        mutable.value = UpdateUi.Checking
         val app = context.applicationContext
+        // Checking again while an install waits on an answer starts over.
+        abandonPending(app)
+        mutable.value = UpdateUi.Checking
         scope.launch {
             mutable.value =
                 try {
@@ -170,6 +190,7 @@ object UpdateController {
                             setSize(file.length())
                         }
                 val id = installer.createSession(params)
+                session = id
                 installer.openSession(id).use { session ->
                     file.inputStream().use { input ->
                         session.openWrite("update.apk", 0, file.length()).use { out ->
@@ -186,10 +207,13 @@ object UpdateController {
                             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     session.commit(PendingIntent.getBroadcast(app, id, result, flags).intentSender)
                 }
-            } catch (error: IOException) {
+            } catch (error: Exception) {
+                // IOException and SecurityException are the documented ones; the
+                // installer also throws IllegalStateException (no room for a
+                // session, a session already sealed), and nothing uncaught may
+                // leave this scope: it would end the app.
+                abandonPending(app)
                 finish(app, "Android did not install the update: ${error.message ?: "it could not be handed over"}.")
-            } catch (error: SecurityException) {
-                finish(app, "Android did not install the update: ${error.message ?: "permission was refused"}.")
             }
         }
     }
@@ -197,6 +221,7 @@ object UpdateController {
     internal fun installStatus(context: Context, status: Int, message: String?) {
         when (status) {
             PackageInstaller.STATUS_SUCCESS -> {
+                session = null
                 updatesDir(context).deleteRecursively()
                 mutable.value = UpdateUi.Idle
             }
@@ -210,7 +235,14 @@ object UpdateController {
         }
     }
 
+    /** The confirm screen could not be shown: drop the session and say so, rather than wait for an answer that cannot come. */
+    internal fun confirmNotShown(context: Context) {
+        abandonPending(context)
+        finish(context, "Android could not show its install screen. Keep Photos Backup open and try again.")
+    }
+
     private fun finish(context: Context, message: String) {
+        session = null
         verified = null
         updatesDir(context).deleteRecursively()
         mutable.value = UpdateUi.Failed(message)

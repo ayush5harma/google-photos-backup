@@ -859,6 +859,8 @@ final class AppModel {
     /// Scans Messages and hands what the primary account lacks to the
     /// engine; returns once the engine has it (or nothing is to be done).
     func scanMessages(includingPhotos: Bool, trigger: RunTrigger) async {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         #if DEBUG
         // Snapshot runs must never inherit a real user's Messages access from
         // persisted settings. They render the UI without touching private data.

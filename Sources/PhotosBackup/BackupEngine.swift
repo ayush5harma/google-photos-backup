@@ -378,6 +378,8 @@ final class BackupEngine {
     }
 
     func start(trigger: RunTrigger = .manual) {
+        // Nothing starts while an update is replacing the app under it.
+        guard !AppUpdateHold.active else { return }
         guard task == nil else {
             if phase == .pausing { phase = .running }
             // Asked for in person while an automatic run holds for battery

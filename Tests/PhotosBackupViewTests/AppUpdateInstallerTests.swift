@@ -131,6 +131,9 @@ import Testing
     @Test func aGoodImageReplacesTheAppAndTheOldOneGoesToTheTrash() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let image = try makeImage(version: "0.7.0")
+        // What an update that was cut off leaves beside the app.
+        let stale = installed.deletingLastPathComponent().appendingPathComponent("\(AppUpdateInstaller.workPrefix)cut-off/Photos Backup.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
         let steps = Steps()
         try await installer(serving: image.file).install(version: "0.7.0", asset: image.asset, replacing: installed) { steps.add($0) }
 
