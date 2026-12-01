@@ -10,6 +10,7 @@ image, a missing alt text, a script, or a request to anyone but GitHub links.
 """
 from html.parser import HTMLParser
 from pathlib import Path
+import importlib.util
 import json
 import re
 import shutil
@@ -40,7 +41,6 @@ VERSION_PATTERN = r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?'
 # link that is allowed to leave https: Eider's own scheme, pointing at it.
 SOURCE_NAME = 'apps.json'
 SOURCE_LINK = f'eider://source/{BASE_URL}{SOURCE_NAME}'
-RELEASE_FILES = 'https://github.com/ayush5harma/google-photos-backup/releases/download/v'
 
 
 class Document(HTMLParser):
@@ -135,14 +135,12 @@ def add_image_sizes(body, name):
 def publish_source():
     """Copies the Eider source, refusing one that would send a phone anywhere but this project's releases."""
     source = json.loads((SITE / 'src' / SOURCE_NAME).read_text())
-    apps = source.get('apps', [])
-    if len(apps) != 1 or not apps[0].get('versions'):
-        raise ValueError(f'{SOURCE_NAME} must list one app with at least one version')
-    for entry in apps[0]['versions']:
-        if not entry.get('downloadURL', '').startswith(RELEASE_FILES):
-            raise ValueError(f'{SOURCE_NAME}: {entry.get("downloadURL")} is not a release file of this project')
-        if not re.fullmatch(r'[0-9a-f]{64}', entry.get('sha256', '')) or not entry.get('size'):
-            raise ValueError(f'{SOURCE_NAME}: version {entry.get("version")} needs a SHA-256 and a size')
+    # One set of rules, kept beside the script that writes the file.
+    spec = importlib.util.spec_from_file_location('ios_source', ROOT / 'scripts' / 'ios-source.py')
+    ios_source = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ios_source)
+    ios_source.check(source)
+    apps = source['apps']
     for url in [source.get('iconURL', ''), apps[0].get('iconURL', '')]:
         if not url.startswith(BASE_URL) or not (OUTPUT / url[len(BASE_URL):]).is_file():
             raise ValueError(f'{SOURCE_NAME}: the icon {url} is not a file of this site')

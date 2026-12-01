@@ -84,7 +84,11 @@ with a certificate of your own. The suggested one is
    SHA-256 in the source, signs it and installs it.
 
 Eider's Updates tab then shows each new version the source lists. The iOS app
-has no update button of its own: iOS only lets a signed build replace it.
+has no update button of its own: iOS only lets a signed build replace it. Sign
+each update with the same certificate: the Keychain items that hold the Google
+sign-ins belong to the signing team, so a build signed by a different one
+cannot read them and you sign in again. Installing and updating through Eider
+has not yet been run on a device with this app.
 
 The source is `site/src/apps.json`, in the AltStore format, so
 [AltStore](https://altstore.io), [SideStore](https://sidestore.io),

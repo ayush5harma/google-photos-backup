@@ -89,7 +89,7 @@ The download is taken from this project's GitHub release, checked against the SH
 - **Mac:** the app is swapped and reopened, and the old copy goes to the Trash.
 - **Windows:** the installer runs without its wizard pages and the app reopens.
 - **Android:** the APK goes to Android's own installer, which asks first. Allow **Install unknown apps** for Photos Backup once.
-- **iPhone and iPad:** the app cannot replace itself, so the update comes through Eider: its **Updates** tab shows a new version once this project's source lists it, and signs and installs it over the old one.
+- **iPhone and iPad:** the app cannot replace itself, so the update comes through Eider: its **Updates** tab shows a new version once this project's source lists it, checks the IPA against the SHA-256 recorded in the source, and signs and installs it over the old one. Not yet run on a device.
 
 An update is refused while a backup runs. Limits: Mac releases are not signed with an Apple developer certificate, so after an update macOS may ask again for Photos and keychain access, and a Windows portable ZIP copy becomes the per-user install when it updates. The checksum is the one GitHub publishes, so it is the same trust as downloading from the release page yourself. Details: [Updating](docs/REFERENCE.md#updating).
 

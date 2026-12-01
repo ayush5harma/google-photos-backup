@@ -15,7 +15,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
       <ol class="steps">
         <li>Install <a href="https://github.com/ayush5harma/eider#eider-for-ios">Eider for iOS</a> and add your signing certificate under <strong>Certificates</strong>: a <code>.p12</code>, its password and its provisioning profile.</li>
         <li>On the iPhone or iPad, tap <a href="eider://source/https://ayush5harma.github.io/google-photos-backup/apps.json">Add the Photos Backup source to Eider</a>. Eider asks before it adds it. Or paste this address in <strong>Sources</strong>:<br><code>https://ayush5harma.github.io/google-photos-backup/apps.json</code></li>
-        <li>Open <strong>Photos Backup</strong> in Eider's <strong>Browse</strong> and tap <strong>Install</strong>. Eider downloads the IPA, checks it against the SHA-256 in the source, signs it and installs it.</li>
+        <li>Open <strong>Photos Backup</strong> in Eider's <strong>Browse</strong> and tap <strong>Install</strong>. Eider downloads the IPA, checks it against the SHA-256 in the source, signs it and installs it. This install has not yet been run on a device with this app.</li>
       </ol>
       <p>Without Eider: download <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/Photos-Backup-__VERSION__-iOS.ipa">Photos-Backup-__VERSION__-iOS.ipa</a> and sign it with any tool you trust. The source is in the AltStore format, so apps that read that format can use the same address. Check the file against the <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> of the release if you like.</p>
       <p class="muted small">An app signed with a free Apple ID stops opening after 7 days until it is signed again; a paid developer certificate lasts a year.</p>
@@ -60,7 +60,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
     </ul>
 
     <h2 id="update">Updating</h2>
-    <p>The iOS app has no update button of its own, because only a signing tool can install over it. Eider's <strong>Updates</strong> tab shows a new version when this project's source lists one, and signs and installs it over the old one with your settings kept. Details on the <a href="updating.html#ios">Updating</a> page.</p>
+    <p>The iOS app has no update button of its own, because only a signing tool can install over it. Eider's <strong>Updates</strong> tab shows a new version when this project's source lists one, and signs and installs it over the old one. Sign each update with the same certificate: iOS ties the saved Google sign-ins to the signing team, so a build signed by a different one cannot read them and you sign in again. Details on the <a href="updating.html#ios">Updating</a> page.</p>
 
     <h2 id="data">Where your data is</h2>
     <p>Each Google credential is kept in the iOS Keychain on the device. History and the diagnostic report stay on the device, with addresses and tokens removed from the report. See <a href="privacy.html">Privacy and security</a>.</p>

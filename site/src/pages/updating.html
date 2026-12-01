@@ -21,7 +21,7 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
     </table></div>
     <p><strong>What's New</strong> opens the release page for the version on offer.</p>
 
-    <h2 id="rules">The rules, on every platform</h2>
+    <h2 id="rules">The rules, on Mac, Windows and Android</h2>
     <ul>
       <li><strong>Manual.</strong> There is no check at launch and no background job.</li>
       <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
@@ -51,7 +51,8 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
     <p>iOS lets an app be replaced only by a build that is signed for your device, so the iOS app cannot update itself and has no update button. The update comes through the tool that installed it. This project publishes a source for that:</p>
     <p><code>https://ayush5harma.github.io/google-photos-backup/apps.json</code></p>
     <ul>
-      <li>With <a href="https://github.com/ayush5harma/eider">Eider</a>, add the source once (<a href="eider://source/https://ayush5harma.github.io/google-photos-backup/apps.json">tap here on the device</a>, or paste the address in <strong>Sources</strong>). Eider's <strong>Updates</strong> tab then shows each new version, and <strong>Update</strong> downloads the IPA, checks it against the SHA-256 in the source, signs it with your certificate and installs it over the old one. Your accounts and records are kept.</li>
+      <li>With <a href="https://github.com/ayush5harma/eider">Eider</a>, add the source once (<a href="eider://source/https://ayush5harma.github.io/google-photos-backup/apps.json">tap here on the device</a>, or paste the address in <strong>Sources</strong>). Eider's <strong>Updates</strong> tab then shows each new version, and <strong>Update</strong> downloads the IPA, checks it against the SHA-256 in the source, signs it with your certificate and installs it over the old one. Use the same certificate each time: iOS ties the saved Google sign-ins to the signing team, so a build signed by a different one cannot read them and you sign in again.</li>
+      <li>This path has not yet been run on a device with this app: Eider reads the source and offers the version, but an install and an update of Photos Backup on a real iPhone are not verified.</li>
       <li>The source lists the IPA of each release with its size and SHA-256. It is recorded after the release is published, so a new version can appear in Eider a little later than on the releases page.</li>
       <li>The source is in the AltStore format, so other tools that read that format can follow it too.</li>
     </ul>
