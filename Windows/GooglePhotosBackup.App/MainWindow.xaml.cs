@@ -57,6 +57,7 @@ public sealed partial class MainWindow : Window
             + "for the rest of the backup. Otherwise every batch uses exactly the number you choose. Larger batches keep more "
             + "uploads busy; each batch is one request to the uploader.";
         ShowUploadSettings(_preferences);
+        InitializeUpdates();
 
         if (smokeTest)
         {
@@ -154,6 +155,7 @@ public sealed partial class MainWindow : Window
         try
         {
             StageDeviceMediaButton.IsEnabled = false;
+            _stagingDeviceMedia = true;
             var staging = new DeviceMediaStager(Path.Combine(_store.Root, "Device staging"));
             staging.CleanupIncomplete();
             var source = DevicesList.SelectedItem is DeviceDescriptor { Kind: "Android (ADB)" } ? (IDeviceMediaSource)_adbMedia : _portableMedia;
@@ -165,7 +167,7 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) { ShowDeviceNotice("Device import canceled. Incomplete copies were removed.", InfoBarSeverity.Warning); }
         catch (Exception) { ShowDeviceNotice("Media was not added. Keep the device connected and unlocked, then retry.", InfoBarSeverity.Error); }
-        finally { StageDeviceMediaButton.IsEnabled = true; }
+        finally { StageDeviceMediaButton.IsEnabled = true; _stagingDeviceMedia = false; }
     }
 
     private void ShowDeviceNotice(string message, InfoBarSeverity severity)
