@@ -58,7 +58,7 @@ This preview does not yet provide automatic scheduling, a tray app, Windows Phot
 
 ## Windows verification
 
-Both v0.4.0 installers passed native architecture CI. ARM64 was also installed and exercised in Parallels on Windows 11 ARM64. On 2026-10-16, a real Google sign-in and selected photo/video upload were checked against Google Photos: items reported Original quality and no account-storage use, downloaded originals matched source SHA-256 hashes, and mirrored albums kept their source name and contents. This is evidence for those fixtures, not a promise that future uploads have unlimited storage. See the [live validation report](https://github.com/ayush5harma/google-photos-backup/releases/download/v0.4.0/live-validation.md).
+Both v0.4.0 installers passed native architecture CI. ARM64 was also installed and exercised in a Windows 11 ARM64 virtual machine. On 2026-10-16, a real Google sign-in and selected photo/video upload were checked against Google Photos: items reported Original quality and no account-storage use, downloaded originals matched source SHA-256 hashes, and mirrored albums kept their source name and contents. This is evidence for those fixtures, not a promise that future uploads have unlimited storage. See the [live validation report](https://github.com/ayush5harma/google-photos-backup/releases/download/v0.4.0/live-validation.md).
 
 CI also verifies PE architecture, application version, provider imports, package relocation, and a silent installer installation with synthetic UI checks. It cannot cover every Windows configuration.
 
