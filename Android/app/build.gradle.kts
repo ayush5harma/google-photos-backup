@@ -91,6 +91,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    // The app uses Android's org.json, whose android.jar stubs throw in JVM unit
+    // tests; the same API from Maven Central runs there.
+    testImplementation("org.json:json:20250107")
     androidTestImplementation("androidx.work:work-testing:2.10.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
