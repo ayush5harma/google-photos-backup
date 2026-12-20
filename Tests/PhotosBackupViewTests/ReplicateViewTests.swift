@@ -106,6 +106,25 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertFalse(noTarget.canPreview)
     }
 
+    func testTheHeldBackMessagesSayWhy() {
+        XCTAssertTrue(ReplicateView.removalsHeld.contains("nothing to confirm"))
+        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetIncomplete).contains("could not all be read"))
+        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetUntitled).contains("without a title"))
+        XCTAssertTrue(ReplicateView.albumCreateHeld(.other).hasPrefix("No albums will be created on this account in this run"))
+    }
+
+    func testAPlanWithAlbumTitlesDrawsMoreThanThePlanWithout() {
+        let accounts = [reference, target]
+        var withTitles = plan(trash: 0)
+        withTitles.albums = [ReplicatePlanAlbum(title: "Family", creates: false, adds: 38), ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3)]
+        let without = controller(accounts)
+        without.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)])
+        let listed = controller(accounts)
+        listed.applyFixture(stage: .planned, plans: [target.id: withTitles])
+        let page = CGSize(width: 760, height: 1_200)
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: listed), size: page), ink(ReplicateView(replicate: without), size: page))
+    }
+
     func testTheConfirmingActionStatesTheNumberAndTheAccount() {
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 12, account: "jane@example.com"), "Move 12 items to the trash on jane@example.com")
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1, account: "jane@example.com"), "Move 1 item to the trash on jane@example.com")

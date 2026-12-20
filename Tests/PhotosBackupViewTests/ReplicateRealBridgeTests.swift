@@ -137,6 +137,13 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(plan.summary.favourite, 1)
         XCTAssertEqual(plan.summary.trash, 0)
         XCTAssertFalse(plan.alarm)
+        // The album titles the owner reads before running, from the real plan file; nothing is held back.
+        XCTAssertEqual(plan.albumsToCreate, [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3)])
+        XCTAssertEqual(plan.albumsToFill, [])
+        XCTAssertFalse(plan.albumsUnlisted)
+        XCTAssertTrue(plan.held.isEmpty)
+        XCTAssertEqual(controller.reads[reference.id]?.locked, 0)
+        XCTAssertEqual(controller.reads[reference.id]?.undecoded, 0)
         XCTAssertEqual(controller.reads[reference.id]?.items, 3)
         XCTAssertEqual(controller.reads[reference.id]?.complete, true)
         XCTAssertEqual(controller.reads[reference.id]?.unhashed, 0)

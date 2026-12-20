@@ -86,9 +86,9 @@ enum SnapshotFixture {
                 await captureMain(section: .albums, query: "Ice", to: output.appendingPathComponent("section-albums-search-\(name).png"))
             }
             if wanted("replicate") {
-                for (scene, file, height) in [(ReplicateScene.start, "replicate-start", 1000), (.planned, "replicate-plan", 1500),
+                for (scene, file, height) in [(ReplicateScene.start, "replicate-start", 1000), (.planned, "replicate-plan", 1700),
                                               (.finished, "replicate-finished", 1500), (.applying, "replicate-applying", 1300), (.holding, "replicate-holding", 1300),
-                                              (.incomplete, "replicate-incomplete", 1500)] {
+                                              (.incomplete, "replicate-incomplete", 1900)] {
                     applyReplicate(to: model, scene)
                     await render(ReplicateView(replicate: model.replicate).environment(\.controlActiveState, .active),
                                  size: CGSize(width: 820, height: CGFloat(height)), appearance: appearance,
@@ -355,7 +355,11 @@ enum SnapshotFixture {
             var report = SnapshotReport()
             report.items = items; report.albums = albums; report.complete = scene != .incomplete || id != GoogleSignIn.normalizedEmail(accountEmail)
             // What the owner checks first on a real account.
-            if id == GoogleSignIn.normalizedEmail(accountEmail) { report.untitled = 3; report.unhashed = 14 }
+            if id == GoogleSignIn.normalizedEmail(accountEmail) {
+                report.untitled = 3; report.unhashed = 14; report.locked = 12
+                if scene == .incomplete { report.undecoded = 2 }
+            }
+            if id == work && scene == .incomplete { report.complete = false }
             reads[id] = report
         }
         guard scene != .start else {
@@ -376,12 +380,22 @@ enum SnapshotFixture {
                                         album: [.init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "x", name: "IMG_3310.HEIC"),
                                                 .init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "y", name: "IMG_3311.HEIC"),
                                                 .init(source: "a2", target: "b2", title: "Family", dedup: "z", name: "IMG_0412.MOV")],
-                                        albumsDeleted: ["Old trip"], alarm: false))
+                                        albumsDeleted: ["Old trip"], alarm: false),
+            albums: [ReplicatePlanAlbum(title: "Iceland, June 2025", creates: true, adds: 212), ReplicatePlanAlbum(title: "Winter 2025", creates: true, adds: 41),
+                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38), ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6),
+                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14)])
         var workSummary = ReplicatePlanSummary()
         workSummary.copy = 25_214; workSummary.copyBytes = 61_400_000_000; workSummary.albumsCreate = 109; workSummary.albumsFill = 9
         workSummary.albumAdds = 9_820; workSummary.archive = 1_204; workSummary.favourite = 311; workSummary.trash = 120
-        let workPlan = ReplicateTargetPlan(summary: workSummary, skipped: ReplicatePlanSkipped(), alarm: true,
+        var workPlan = ReplicateTargetPlan(summary: workSummary, skipped: ReplicatePlanSkipped(), alarm: true,
                                            removals: ReplicateRemovals(trash: names(120, from: 5_001), alarm: true))
+        if scene == .incomplete {
+            // A reference that could not be read completely: no removals, and no albums created on a target whose own albums were not all read.
+            workPlan.held = ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete)
+            workPlan.summary.trash = 0
+            workPlan.summary.albumsCreate = 0
+            workPlan.removals = ReplicateRemovals(alarm: true)
+        }
         let plans = [family: familyPlan, work: workPlan]
         if scene == .holding || scene == .applying {
             var progress = ReplicateApplyProgress(account: workEmail, index: 2, count: 2, phase: .copy, done: 8_410, total: 25_214,
@@ -393,7 +407,7 @@ enum SnapshotFixture {
             return
         }
         guard scene == .finished else {
-            model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, confirm: [work])
+            model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, confirm: scene == .incomplete ? [] : [work])
             return
         }
         var familyTotals = ReplicateTotals()
@@ -401,6 +415,8 @@ enum SnapshotFixture {
         familyTotals.albumAdds = 311; familyTotals.archived = 18; familyTotals.favourited = 4; familyTotals.removalsUnconfirmed = 12
         familyTotals.albumRemovalsUnsupported = 3
         familyTotals.albumsFailed = 1
+        familyTotals.albumsAdopted = 1
+        familyTotals.removalsStillInReference = 2
         var workTotals = ReplicateTotals()
         workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
         workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120

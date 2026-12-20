@@ -458,6 +458,55 @@ final class ReplicateControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - What the preview shows before anything runs
+
+    func testTheAlbumTitlesAreReadFromThePlanFileAndStayOutOfTheTimeline() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(plan.albumsToCreate.map(\.title), ["Summer in Jibhi"])
+        XCTAssertEqual(plan.albumsToCreate.map(\.adds), [3])
+        XCTAssertEqual(plan.albumsToFill.map(\.title), ["Family"])
+        XCTAssertFalse(plan.albumsUnlisted)
+        XCTAssertEqual(controller.plans[second.id]?.albums, [])
+        for line in host.logged.map(\.message) {
+            for title in ["Jibhi", "Family"] { XCTAssertFalse(line.contains(title), line) }
+        }
+    }
+
+    func testAPlanFileThatCannotBeReadSaysSoRatherThanListingNothing() async throws {
+        bridge.writesPlanFile = false
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[first.id]?.albumsUnlisted, true)
+    }
+
+    func testWhatThePlanHeldBackAndTheReadsCountsReachThePage() async throws {
+        bridge.planHeld = ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete)
+        bridge.snapshotLocked = 4
+        bridge.snapshotUndecoded = 2
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[first.id]?.held, ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete))
+        XCTAssertEqual(controller.reads[reference.id]?.locked, 4)
+        XCTAssertEqual(controller.reads[reference.id]?.undecoded, 2)
+        XCTAssertEqual(controller.reads[reference.id]?.complete, false)
+        XCTAssertTrue(host.logged.contains { $0.message.contains("removals held back") && $0.problem })
+    }
+
+    func testAPlanTheBridgeRefusesMeansPreviewAgain() async throws {
+        bridge.applyFatal = (.request, "the plan does not belong to these snapshots")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("Preview again"))
+        XCTAssertFalse(text.contains("bad request"), "not shown as a crash")
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1, "no retry")
+        XCTAssertTrue(controller.canPreview)
+    }
+
     // MARK: - Albums that failed
 
     func testAFailedAlbumIsCountedShownAndItsTitleStaysOutOfTheTimeline() async throws {
@@ -569,6 +618,9 @@ final class StubBridge: ReplicateBridge {
     var afterFatal: (@MainActor () -> Void)?
     var firstTrash: [(String, String)] = [("d7", "IMG_2.HEIC"), ("d8", "IMG_9.HEIC")]
     var albumFailures: [(String, String)] = []
+    var planHeld = ReplicatePlanHeld()
+    var snapshotLocked = 0
+    var snapshotUndecoded = 0
     private var fatalsFired = 0
     var applyFailures: [(String, String)] = []
     var applyProgress: [(ReplicatePhase, Int64, Int64, Int64, Int64)] = []
@@ -602,7 +654,9 @@ final class StubBridge: ReplicateBridge {
             var report = SnapshotReport()
             report.items = who == "reference" ? 10 : 6
             report.albums = 2
-            report.complete = true
+            report.locked = snapshotLocked
+            report.undecoded = snapshotUndecoded
+            report.complete = snapshotUndecoded == 0
             onEvent(.snapshot(report))
             return 0
         case "replicate-plan":
@@ -612,7 +666,7 @@ final class StubBridge: ReplicateBridge {
             let fresh = applied.contains(target)
             let summary = fresh ? ReplicatePlanSummary() : planSummary(second: isSecond)
             if writesPlanFile { try planFile(second: isSecond, fresh: fresh).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8) }
-            onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? "", held: ReplicatePlanHeld()))
+            onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? "", held: planHeld))
             return 0
         case "replicate-apply":
             for (phase, done, total, down, up) in applyProgress {
@@ -668,7 +722,8 @@ final class StubBridge: ReplicateBridge {
         let trash = firstTrash.map { #"{"dedup":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
         let removals = second || fresh ? #"{"trash":[],"album":[],"albums_deleted":[],"alarm":false}"#
             : #"{"trash":[\#(trash)],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
-        return #"{"v":1,"copy":[],"albums":[],"removals":\#(removals),"skipped":{},"summary":{}}"#
+        let albums = second ? "[]" : #"[{"source":"s1","title":"Summer in Jibhi","target":null,"add":["d1","d2","d3"],"partial":false},{"source":"s2","title":"Family","target":"t2","add":["d4"],"partial":false},{"source":"s3","title":"Nothing to add","target":"t3","add":[],"partial":false}]"#
+        return #"{"v":1,"copy":[],"albums":\#(albums),"removals":\#(removals),"skipped":{},"summary":{}}"#
     }
 
     private func snapshotFile(who: String, charged: Bool) -> String {

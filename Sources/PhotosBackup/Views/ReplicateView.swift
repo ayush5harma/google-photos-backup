@@ -155,9 +155,13 @@ struct ReplicateView: View {
     /// Counts the read could not use, stated plainly; nothing when there are none.
     @ViewBuilder
     private func readFacts(_ read: SnapshotReport, isReference: Bool) -> some View {
-        if read.untitled > 0 || read.unhashed > 0 || (!isReference && !read.complete) {
+        if read.untitled > 0 || read.unhashed > 0 || read.locked > 0 || read.undecoded > 0 || (!isReference && !read.complete) {
             VStack(alignment: .leading, spacing: 2) {
                 if !isReference && !read.complete { Text("This account was not read completely.") }
+                if read.undecoded > 0 {
+                    Text("\(read.undecoded.formatted()) row\(read.undecoded == 1 ? "" : "s") Google sent could not be read, so the read counts as incomplete")
+                }
+                if read.locked > 0 { Text("\(read.locked.formatted()) in the Locked Folder, left alone") }
                 if read.untitled > 0 { Text("\(read.untitled.formatted()) album\(read.untitled == 1 ? "" : "s") without a title, which Replicate skips") }
                 if read.unhashed > 0 { Text("\(read.unhashed.formatted()) item\(read.unhashed == 1 ? "" : "s") with no content hash, which Replicate cannot match and skips") }
             }
@@ -283,6 +287,7 @@ struct ReplicateView: View {
                 } else {
                     Text("Nothing to copy or change.").foregroundStyle(.secondary)
                 }
+                albumNotes(plan)
                 removalsRow(account, plan)
                 if plan.skipped.targetTrashed > 0 || plan.skipped.untitledAlbums > 0 || plan.skipped.unhashed > 0 {
                     Divider()
@@ -299,13 +304,68 @@ struct ReplicateView: View {
         }
     }
 
+    /// Why no album is created on this account this run, and the album titles
+    /// the run would create or fill: the owner reads them before running,
+    /// because an existing album of the same title is filled whoever it is
+    /// shared with.
+    @ViewBuilder
+    private func albumNotes(_ plan: ReplicateTargetPlan) -> some View {
+        if let hold = plan.held.albumCreate {
+            Label(Self.albumCreateHeld(hold), systemImage: "rectangle.stack.badge.minus")
+                .font(.callout).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if plan.albumsUnlisted && (plan.summary.albumsCreate > 0 || plan.summary.albumsFill > 0) {
+            Text("The list of album titles could not be read.").font(.callout).foregroundStyle(.secondary)
+        }
+        let create = plan.albumsToCreate
+        let fill = plan.albumsToFill
+        if !create.isEmpty || !fill.isEmpty {
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                if !create.isEmpty {
+                    AlbumDisclosure(title: "Albums to create (\(create.count.formatted()))", albums: create, open: false)
+                }
+                if !fill.isEmpty {
+                    // Open on a short list: these are the titles to read before running.
+                    AlbumDisclosure(title: "Existing albums that get photos added (\(fill.count.formatted()))", albums: fill,
+                                    open: fill.count <= Self.albumListOpenLimit)
+                    Text("An album shared from this account shares whatever is added to it with the people it is shared with.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    /// Past this many the list says "and N more": a plan can hold hundreds.
+    static let albumListLimit = 500
+    static let albumListOpenLimit = 12
+
+    static func albumCreateHeld(_ hold: ReplicatePlanHeld.AlbumCreate) -> String {
+        let why: String
+        switch hold {
+        case .targetIncomplete: why = "because its own albums could not all be read"
+        case .targetUntitled: why = "because it has albums without a title, so one of the same name cannot be ruled out"
+        case .other: why = "because Replicate could not rule out that an album of that name exists"
+        }
+        return "No albums will be created on this account in this run, \(why)."
+    }
+
+    static let removalsHeld = "No removals are proposed, because the reference account could not be read completely. There is nothing to confirm."
+
     @ViewBuilder
     private func removalsRow(_ account: BackupAccount, _ plan: ReplicateTargetPlan) -> some View {
         let summary = plan.summary
-        if summary.trash > 0 || summary.albumRemovals > 0 {
+        if summary.trash > 0 || summary.albumRemovals > 0 || plan.held.removals != nil {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 Label("Removals", systemImage: "trash").font(.subheadline.weight(.semibold))
+                if plan.held.removals != nil {
+                    Text(Self.removalsHeld)
+                        .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if summary.trash > 0 {
                     if replicate.removalsConfirmed(for: account.id) {
                         HStack {
@@ -368,6 +428,16 @@ struct ReplicateView: View {
                 if result.confirmationLapsed {
                     Text("Google asked the app to slow down and the plan was made again. It listed removals you had not seen, so this account went on without removals. Preview again to review them.")
                         .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if totals.removalsStillInReference > 0 {
+                    Text("\(totals.removalsStillInReference.formatted()) item\(totals.removalsStillInReference == 1 ? "" : "s") planned for the trash turned out to be in the reference account still, so \(totals.removalsStillInReference == 1 ? "it was" : "they were") left alone and stay\(totals.removalsStillInReference == 1 ? "s" : "") pending.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if totals.albumsAdopted > 0 {
+                    Text("Google made \(totals.albumsAdopted.formatted()) album\(totals.albumsAdopted == 1 ? "" : "s") although it answered with an error. Replicate kept \(totals.albumsAdopted == 1 ? "it" : "them") instead of creating another.")
+                        .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if totals.albumRemovalsUnsupported > 0 {
@@ -464,6 +534,40 @@ struct ReplicateView: View {
                     .foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A titled list of album names with their item counts.
+private struct AlbumDisclosure: View {
+    let title: String
+    let albums: [ReplicatePlanAlbum]
+    @State private var isOpen: Bool
+
+    init(title: String, albums: [ReplicatePlanAlbum], open: Bool) {
+        self.title = title
+        self.albums = albums
+        _isOpen = State(initialValue: open)
+    }
+
+    var body: some View {
+        DisclosureGroup(title, isExpanded: $isOpen) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(albums.prefix(ReplicateView.albumListLimit).enumerated()), id: \.offset) { _, album in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(album.title.isEmpty ? "Untitled" : album.title)
+                        Spacer()
+                        Text("\(album.adds.formatted()) item\(album.adds == 1 ? "" : "s")").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .font(.callout)
+                }
+                if albums.count > ReplicateView.albumListLimit {
+                    Text("and \((albums.count - ReplicateView.albumListLimit).formatted()) more").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .padding(.top, 4)
         }
     }
 }
