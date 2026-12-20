@@ -22,7 +22,21 @@ On a gpmc library cache of a real account (2026-11-30, 109,993 rows):
   key; the other 158 are items that exist only inside an album, such as other
   people's photos in a shared album).
 - `is_archived` matched the account's archive exactly (6,412). The row also
-  carries `is_favorite`, `trash_timestamp` and `quota_charged_bytes`.
+  carries `is_favorite`, `trash_timestamp` and `quota_charged_bytes`
+  (zero on every row of this account, which only ever received Pixel XL
+  uploads).
+- 248 canonical rows have `is_locked` set: Locked Folder items are in the
+  sync like any other.
+- 589 rows have no content hash; gpmc falls back to the media key for them.
+  An account always has some, so this alone says nothing is wrong.
+
+Measured on gpmc 0.9.0's decoder with real protobuf bytes (the review of this
+feature): gpmc pins only the file name when it decodes a library page, and
+blackboxprotobuf guesses every other field from the first entry of the page.
+A dedup key that happens to parse as protobuf came back as a dict on 108 of
+20,000 pages, and a short album title ("Hi", "P1") did the same and pushed
+every later title on its page under another key. Read loosely, the first
+makes a photo look gone from the reference and the second hides albums.
 
 So the mobile sync gpmc already speaks is enough to read a whole account. Not
 yet measured on a live account: the album list with titles (sync field 3,
@@ -55,7 +69,20 @@ lists album removals but cannot apply them; trashing is supported.
    target overlap: an item starts uploading as soon as it is on disk.
 6. **Resumable.** The ledger is rewritten after every album the run creates,
    so a stopped run never creates the same album twice.
-7. **Private data stays local.** Snapshots, plans and ledgers are 0600 files
+7. **Read strictly, and hold back when the read is not whole.** The library
+   pages are decoded with the fields Replicate reads pinned to their types
+   (`LIBRARY_PAGE_TYPE` in `gpmc_bridge.py`). Whatever still does not have
+   the pinned type is counted as `undecoded`, and a snapshot with any is not
+   `complete`. No removal is planned or applied from a reference snapshot
+   that is not complete, and no album is created on a target whose snapshot
+   is not complete or has albums without a title.
+8. **The Locked Folder is left alone.** A locked item is never copied, never
+   added to an album, never has a flag changed and never becomes a removal,
+   on either side.
+9. **A trash is confirmed twice.** By the owner, and by the reference: just
+   before an item is trashed on a target the reference is asked for it by
+   content hash, and an item it still holds is not trashed.
+10. **Private data stays local.** Snapshots, plans and ledgers are 0600 files
    under the app's Application Support folder; snapshots are deleted when a
    run ends. Titles, file names and addresses are redacted before they reach
    the timeline or a diagnostic report.
@@ -77,18 +104,22 @@ Walks `Api.get_library_state("")` and then `Api.get_library_page_init(token)`
 until no resume token is left. Writes `out` atomically with mode 0600:
 
 ```json
-{"v": 1, "taken_at": "2026-12-20T01:02:03Z", "complete": true,
+{"v": 1, "taken_at": "2026-12-20T01:02:03Z", "complete": true, "account": "0123456789abcdef",
  "items": {"<dedup_key>": {"k": "<media key>", "n": "IMG_1.HEIC", "s": 123, "t": 1700000000000,
-                          "a": 0, "f": 0, "x": 0, "q": 0}},
+                          "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}},
  "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1, "key": "<collection id>",
+                           "fields": ["1", "2", "4"],
                            "members": {"<dedup_key>": "<album entry media key>"}}},
  "album_only": {"<dedup_key>": {"n": "IMG_9.JPG", "s": 456, "t": 1700000000000}},
- "untitled": 0, "unhashed": 0}
+ "untitled": 0, "unhashed": 0, "undecoded": 0, "locked": 0}
 ```
 
+- `account` is the first 16 hex digits of the SHA-256 of the signed-in
+  address, lower-cased; it ties a snapshot, a plan and a ledger to their
+  accounts without writing an address anywhere.
 - `items` holds canonical items only, keyed by `dedup_key`. `a` archived, `f`
-  favourite, `x` trashed, `q` quota charged bytes, `t` capture time in
-  milliseconds. An item whose dedup key is not a content hash (gpmc falls
+  favourite, `x` trashed, `l` in the Locked Folder, `q` quota charged bytes,
+  `t` capture time in milliseconds. An item whose dedup key is not a content hash (gpmc falls
   back to the media key) is left out and counted in `unhashed`.
 - `albums` is built from the non-canonical items grouped by `collection_id`,
   with title, total and type from the collection list (sync field 3). The
@@ -98,12 +129,18 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   counted in `untitled`. `albums` is keyed by the id the entries carry;
   `key` is the collection's own id (`d["1"]`), the one `create_album`
   returns and `add_media_to_album` takes, so the two may differ.
+- `fields` lists the field numbers of the album's collection entry, and
+  `type` its type. Nothing acts on either yet: they are kept so that a
+  shared album can be told from a private one once that is measured.
+- `undecoded` counts items and collections that did not have the pinned
+  types, and keys of blackboxprotobuf's alternate-type form (`5-1`) where
+  the snapshot reads. Any makes `complete` false.
 - `album_only` gives the name, size and time of every album member that has
   no canonical item in this account: a copy needs them and `members` does
   not carry them.
 - Events: `snapshot_progress {pages, items}` at most twice a second, then
   `snapshot {items, albums, entries, archived, favourites, trashed, untitled,
-  unhashed, complete, quota_bytes}` and `done`.
+  unhashed, undecoded, locked, complete, quota_bytes}` and `done`.
 
 ### `replicate-plan`
 
@@ -118,6 +155,8 @@ Writes `out` (0600):
 
 ```json
 {"v": 1, "source_taken_at": "...", "target_taken_at": "...",
+ "source_account": "0123456789abcdef", "target_account": "fedcba9876543210",
+ "held": {"removals": null, "album_create": null},
  "copy": [{"dedup": "...", "key": "<source media key>", "name": "IMG_1.HEIC", "size": 123,
            "time": 1700000000000, "album_only": false}],
  "albums": [{"source": "<album id>", "title": "Trip", "target": "<album id>" , "add": ["<dedup>"],
@@ -128,13 +167,24 @@ Writes `out` (0600):
               "album": [{"source": "<album id>", "target": "<album id>", "title": "Trip",
                          "dedup": "...", "name": "IMG_3.HEIC"}],
               "albums_deleted": ["Old trip"], "alarm": false},
- "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0},
+ "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0, "locked": 0},
  "summary": {"copy": 1, "copy_bytes": 123, "albums_create": 0, "albums_fill": 1, "album_adds": 1,
              "archive": 1, "favourite": 0, "trash": 1, "album_removals": 1}}
 ```
 
-With S the source's canonical items that are not trashed, T the same for the
-target, and X the target's trashed items:
+With S the source's canonical items that are not trashed and not locked, T
+the same for the target, and X the target's trashed items:
+
+- **held**: `removals` is `"source_incomplete"` when the source snapshot is
+  not complete, and then no removal is planned. `album_create` is
+  `"target_incomplete"` or `"target_untitled"` when the target snapshot is
+  not complete or has albums without a title, and then no album is planned
+  for creation (an existing album can still be filled). A locked item on
+  either side is in no part of the plan; the reference's are counted in
+  `skipped.locked`, and for removals a locked reference item counts as
+  still there.
+- A ledger that names other accounts than the two snapshots is refused
+  (`fatal`, kind `request`).
 
 - **copy** (`photos`): every key in S that is in neither T nor X. With
   `albums`, also every album member that has no canonical item in the source
@@ -162,13 +212,12 @@ target, and X the target's trashed items:
   source album (still existing, not `partial`) no longer has and the target
   album still has, unless that member is already in `trash`: trashing takes
   it out of the album, and it is listed once. `albums_deleted` names ledger albums the source no longer
-  has; nothing is done about them. `alarm` is true when the source snapshot
-  is not `complete`, or `trash` is more than the larger of 50 and 5 percent
-  of the ledger's library.
+  has; nothing is done about them. `alarm` is true when `trash` is more than
+  the larger of 50 and 5 percent of the ledger's library.
 - A scope that is false leaves its part of the plan empty. `scopes` left out
   means every scope.
 
-Events: `plan {summary, skipped, alarm, path}` and `done`.
+Events: `plan {summary, skipped, alarm, held, path}` and `done`.
 
 ### `replicate-apply`
 
@@ -179,8 +228,12 @@ Events: `plan {summary, skipped, alarm, path}` and `done`.
  "confirm_removals": false, "max_temp_bytes": 2147483648, "timeout": 60}
 ```
 
-`threads` defaults to 4 and `max_temp_bytes` to 2 GiB. A request whose two
-credentials are the same account is refused (`fatal`, kind `request`).
+`threads` defaults to 4 and `max_temp_bytes` to 2 GiB. Refused before any
+sign-in (`fatal`, kind `request`): two credentials of the same account; a
+plan whose `source_taken_at`, `target_taken_at` or accounts differ from the
+snapshot files given; a ledger of another pair; a credential whose address
+does not match the plan's account for its side. A plan is therefore only ever
+applied to the account it was made for, from the read it was made from.
 
 In this order:
 
@@ -194,12 +247,24 @@ In this order:
    exceed `max_temp_bytes` (a single larger file still goes, alone).
 2. **Albums.** Create (`create_album`) or fill (`add_media_to_album`, 500
    keys a call, the existing retry and refusal handling). The ledger is
-   rewritten after every album. An album Google refuses for a reason other
+   rewritten after every album. A create is never retried in place: Google
+   can make the album and still answer 500, and a retry then makes a second
+   one. A create that fails that way is put aside; when the other albums
+   are done the target is read once more, an album with that title that the
+   target snapshot did not have is adopted (`albums_adopted`), and only what
+   is still missing is created once more. An album Google refuses for a reason other
    than the rate limit, the network or the sign-in is reported
    (`replicate_album_failed`) and the next album goes on.
 3. **Archive and favourites.** `set_archived` in batches of 500,
    `set_favorite` one key at a time on the thread pool.
-4. **Removals.** Only with `confirm_removals: true`:
+4. **Removals.** Only with `confirm_removals: true`, and never from a source
+   snapshot that is not complete. Each candidate is first looked up in the
+   reference by content hash (`find_remote_media_by_hash`): one the
+   reference still holds, and that its snapshot does not list as trashed, is
+   not trashed and stays pending (`removals_still_in_reference`); one whose
+   lookup fails stays pending too (`removals_unchecked`). Whether Google
+   answers that lookup for an item in the trash is not measured, which is
+   why the snapshot's own trash flag is consulted. Then
    `move_remote_media_to_trash` in batches of 500. Album removals cannot be
    applied; on a confirmed run they are counted in
    `album_removals_unsupported`. Without confirmation every planned removal
@@ -226,10 +291,11 @@ Events:
 - `replicate_item {dedup, media_key, status}` with status `uploaded` or
   `existing`, as Google confirms each copy.
 - `replicate_item_failed {dedup, name, message, retryable}`.
-- `replicate_album {source, target, title, created, added}` after each album.
+- `replicate_album {source, target, title, created, added, adopted?}` after each album.
 - `replicate_album_failed {source, title, message, retryable}`.
-- `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed, album_adds,
-  archived, unarchived, favourited, unfavourited, trashed, removals_unconfirmed,
+- `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed,
+  albums_adopted, album_adds, archived, unarchived, favourited, unfavourited, trashed,
+  removals_unconfirmed, removals_still_in_reference, removals_unchecked,
   album_removals_unsupported}` and `done`.
 
 An HTTP 429 anywhere ends the request with `fatal {kind: "rate_limit"}`, as an
@@ -254,6 +320,15 @@ command.
   target (`replicate-plan`) and shows per target: photos to copy and their
   size, albums to create and to fill, archive and favourite changes, and
   removals.
+- **Albums** to create, and existing albums that get photos added, are listed
+  by title per target before a run. The second list matters: Replicate adds
+  to a target's album with the same title, and if that album is shared from
+  the target account, its members see what is added. The bridge cannot tell
+  a shared album yet (see `fields`), so the page says so in words.
+- **Held back.** The page says when no removals are proposed because the
+  reference could not be read whole, and when no albums are created on a
+  target because its own albums could not all be read. It shows the Locked
+  Folder count and the unreadable count of every read.
 - **Removals** are listed by name in a warning sheet per target. They are
   applied only after the owner confirms that sheet; without it the run is
   additive. Album removals are shown as "do by hand".
