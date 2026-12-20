@@ -48,8 +48,11 @@ class Account:
         self.data[dedup] = content
         return dedup
 
-    def add_album(self, title, members, only=(), total=None):
-        """`members` are dedup keys of items here; `only` are names of album-only items."""
+    def add_album(self, title, members, only=(), total=None, paired=()):
+        """`members` are dedup keys of items here; `only` are names of album-only items
+        (other people's photos), except the names in `paired`: this account's own photos
+        that carry a hash on the album entry while its canonical row is unhashed, which
+        a snapshot must not count as someone else's."""
         self.counter += 1
         album_id = f"{self.email}-album-{self.counter}"
         entries = {dedup: f"entry-{album_id}-{dedup[:6]}" for dedup in members}
@@ -59,14 +62,16 @@ class Account:
             self.only[dedup] = {"n": name, "s": len(content), "t": 1_600_000_000_000}
             self.only_data[dedup] = content
             entries[dedup] = f"only-{album_id}-{dedup[:6]}"
-        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries,
+        # Stated, not derived: the number a snapshot of this album must report.
+        others = sum(1 for name in only if name not in paired)
+        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries, "others": others,
                                  "total": len(entries) if total is None else total}
         return album_id
 
     def snapshot(self, complete=True):
         return {"v": 1, "taken_at": "2026-12-20T00:00:00Z", "complete": complete,
                 "account": replicate.account_id(self.email), "items": {k: dict(v) for k, v in self.items.items()},
-                "albums": {a: {**v, "members": dict(v["members"]), "others": sum(1 for d in v["members"] if d not in self.items)}
+                "albums": {a: {**v, "members": dict(v["members"]), "others": v.get("others", 0)}
                            for a, v in self.albums.items()},
                 "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0, "undecoded": 0,
                 "locked": sum(1 for v in self.items.values() if v.get("l"))}
@@ -215,9 +220,27 @@ class _TargetApi:
     def _collections_page(self):
         if self.client.library_error:
             raise self.client.library_error
+        account = self.client.account
         entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"]}, "4": {"2": {"3": group}}}
-                   for group, album in self.client.account.albums.items()]
-        return {"1": {"1": "", "3": entries}}
+                   for group, album in account.albums.items()]
+        return {"1": {"1": "", "3": entries}, "_items": self._rows()}
+
+    def _rows(self):
+        """The library's item rows in the shape parse_world hands the bridge: a
+        canonical row per item, an album-entry row per album member."""
+        account = self.client.account
+
+        def row(media_key, name, dedup, canonical, collection, size, time, trashed=0, locked=0):
+            return SimpleNamespace(media_key=media_key, file_name=name, dedup_key=dedup, is_canonical=canonical, collection_id=collection,
+                                   size_bytes=size, utc_timestamp=time, is_archived=False, is_favorite=False, trash_timestamp=trashed,
+                                   quota_charged_bytes=0, is_locked=bool(locked))
+
+        rows = [row(item["k"], item["n"], dedup, True, "", item["s"], item["t"], item["x"], item.get("l", 0)) for dedup, item in account.items.items()]
+        for group, album in account.albums.items():
+            for dedup, entry_key in album["members"].items():
+                meta = account.items.get(dedup) or account.only.get(dedup) or {"n": dedup, "s": 0, "t": 0}
+                rows.append(row(entry_key, meta["n"], dedup, False, group, meta["s"], meta["t"]))
+        return rows
 
     def add_media_to_album(self, album_media_key, media_keys):
         if self.client.add_errors:
@@ -320,6 +343,11 @@ class TargetClient:
         self.account.counter += 1
         return {"k": f"{self.account.email}-mk-{self.account.counter}", "n": name, "s": len(data), "t": int(path.stat().st_mtime * 1000),
                 "a": 0, "f": 0, "x": 0, "q": 0}
+
+
+def parse_world(raw):
+    """Stand-in for gpmc's parse_db_update over the fake pages."""
+    return "", "", list(raw.get("_items", [])), []
 
 
 class LateError:

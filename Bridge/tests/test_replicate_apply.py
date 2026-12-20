@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gpmc_bridge  # noqa: E402
 import replicate  # noqa: E402
-from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, wait_for  # noqa: E402
+from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, parse_world, wait_for  # noqa: E402
 
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
@@ -64,7 +64,7 @@ class ApplyCase(unittest.TestCase):
 
     def apply(self, request, stop=None):
         events = []
-        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None):
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: parse_world):
             code = gpmc_bridge.run(request, events.append, client_factory=self.factory, stop=stop)
         return code, events
 
@@ -549,6 +549,41 @@ class AdoptionGuardTests(ApplyCase):
         self.assertEqual(sorted(len(a["members"]) for a in self.dst.albums.values()), [1, 2])
         self.assertEqual(of_type(events, "replicate_done")[0]["albums_adopted"], 2)
 
+    def foreign_or_large_album_appears(self, make):
+        """The create fails with a 503 that made nothing, and an album of that title the
+        snapshot did not know appears meanwhile (made by `make`, after the plan)."""
+        self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [next(iter(self.src.items))])
+
+        def on_album(number, title):
+            make()
+            raise HTTPError(503)
+
+        request = self.prepare()
+        self.target.on_album = on_album
+        code, events = self.apply(request)
+        self.assertEqual(code, 0, events[-1])
+        self.assertEqual(self.target.creates, 1, "no second create beside somebody's album")
+        (failed,) = of_type(events, "replicate_album_failed")
+        self.assertTrue(failed["retryable"])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_adopted"], done["albums_created"], done["albums_failed"], done["album_adds"]), (0, 0, 1, 0))
+        self.assertEqual(self.ledger()["albums"], {}, "nothing is paired")
+
+    def test_an_album_of_that_title_holding_somebody_elses_photo_is_never_adopted(self):
+        self.foreign_or_large_album_appears(lambda: self.dst.add_album("Trip", [], only=("theirs.jpg",)))
+        (album,) = self.dst.albums.values()
+        self.assertEqual(list(album["members"]), [next(iter(self.dst.only))], "left exactly as it was")
+
+    def test_an_album_of_that_title_larger_than_what_the_create_sent_is_never_adopted(self):
+        def make():
+            members = [self.dst.add_item(f"mine{n}.jpg") for n in range(3)]
+            self.dst.add_album("Trip", members)
+
+        self.foreign_or_large_album_appears(make)
+        (album,) = self.dst.albums.values()
+        self.assertEqual(len(album["members"]), 3)
+
     def unsound_walk(self, make_pages):
         self.src.add_item("a.jpg")
         self.src.add_album("Trip", [next(iter(self.src.items))])
@@ -575,6 +610,38 @@ class AdoptionGuardTests(ApplyCase):
             api.get_library_page_init = lambda token="": {"1": {"1": "r1", "3": []}}
 
         self.unsound_walk(pages)
+
+
+class RefusedBatchTests(ApplyCase):
+    def setUp(self):
+        super().setUp()
+        self.keys = [self.src.add_item(f"i{n}.jpg", archived=1) for n in range(40)]
+        for key in self.keys:
+            self.dst.items[key] = dict(self.src.items[key], k=f"d-{key}", a=0)
+            self.dst.data[key] = self.src.data[key]
+
+    def test_a_batch_google_refuses_key_by_key_fails_as_a_whole_after_a_few_calls(self):
+        self.target.bad_flag_keys = set(self.keys)
+        code, events = self.apply(self.prepare(threads=1))
+        self.assertEqual(code, 0, events[-1])
+        # the batch, its two halves and three single keys: not one call per key
+        self.assertLessEqual(len(self.calls("set_archived")), 6)
+        batch = [e for e in of_type(events, "replicate_flag_failed") if e["count"] > 1]
+        self.assertEqual([(e["count"], e["dedup"]) for e in batch], [(40, None)])
+        self.assertTrue(all(self.dst.items[k]["a"] == 0 for k in self.keys))
+        self.assertNotIn("hidden", json.dumps(events))
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual(done["archived"], 0)
+        self.assertEqual(done["flags_failed"], 40)
+
+    def test_two_bad_keys_in_different_halves_still_fail_alone(self):
+        self.target.bad_flag_keys = {self.keys[1], self.keys[30]}
+        code, events = self.apply(self.prepare(threads=1, scopes={"favourites": False}))
+        self.assertEqual(code, 0, events[-1])
+        failed = of_type(events, "replicate_flag_failed")
+        self.assertEqual({e["dedup"] for e in failed}, {self.keys[1], self.keys[30]})
+        self.assertTrue(all(e["count"] == 1 for e in failed))
+        self.assertEqual(of_type(events, "replicate_done")[0]["archived"], 38)
 
 
 class FlagFailureTests(ApplyCase):
@@ -668,6 +735,20 @@ class SameAccountTests(ApplyCase):
         self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
         self.assertIn("same account", events[-1]["message"])
         self.assertEqual(self.factory_calls, [])
+
+    def test_two_spellings_of_one_gmail_mailbox_are_the_same_account(self):
+        spellings = ["first.last@gmail.com", "FirstLast@gmail.com", "first.last+photos@gmail.com", "firstlast@googlemail.com", "f.i.r.s.t.l.a.s.t+x+y@GoogleMail.com"]
+        self.assertEqual(len({replicate.account_id(address) for address in spellings}), 1)
+        # Other domains keep dots and plus tags: they are different mailboxes there.
+        self.assertNotEqual(replicate.account_id("first.last@example.com"), replicate.account_id("firstlast@example.com"))
+        self.assertNotEqual(replicate.account_id("a+b@example.com"), replicate.account_id("a@example.com"))
+        request = self.prepare()
+        for target_spelling in ("dstx@googlemail.com", "DST.X+tag@gmail.com"):
+            other = {**request, "auth_data": f"androidId=abc&Email={target_spelling.replace('+', '%2B')}&lang=en_US&Token=t1",
+                     "source_auth_data": "androidId=abc&Email=dst.x%40gmail.com&lang=en_US&Token=t2"}
+            code, events = self.apply(other)
+            self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"), target_spelling)
+            self.assertIn("same account", events[-1]["message"])
 
 
 class BindingTests(ApplyCase):
@@ -908,6 +989,7 @@ class TitleFillTests(ApplyCase):
 
     def test_a_shared_target_album_is_never_filled_even_when_allowed(self):
         self.dst.albums[self.old]["members"] = {"somebody-elses": "entry-x"}
+        self.dst.albums[self.old]["others"] = 1
         self.dst.only["somebody-elses"] = {"n": "theirs.jpg", "s": 1, "t": 1}
         request = self.prepare(allow_title_fills=True)
         (entry,) = self.plan["albums"]
@@ -915,6 +997,19 @@ class TitleFillTests(ApplyCase):
         self.apply(request)
         self.assertEqual(sorted(len(a["members"]) for a in self.dst.albums.values()), [1, 1])
         self.assertEqual(self.dst.albums[self.old]["members"], {"somebody-elses": "entry-x"})
+
+    def test_a_target_album_holding_only_the_accounts_own_unhashed_photos_is_not_shared(self):
+        # Its entries carry a hash while the canonical rows are unhashed: the snapshot
+        # says others == 0 (the fake states it), so the album is a title candidate.
+        del self.dst.albums[self.old]
+        mine = self.dst.add_album("Trip", [], only=("own.jpg",), paired=("own.jpg",))
+        self.assertEqual(self.dst.snapshot()["albums"][mine]["others"], 0)
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["matched"], entry["target"], entry["held"]), ("title", mine, None))
+        self.apply(request)
+        self.assertEqual(len(self.dst.albums), 1, "no duplicate private album beside it")
+        self.assertIn(self.a, self.dst.albums[mine]["members"])
 
     def test_the_allowance_must_be_a_boolean(self):
         code, events = self.apply({**self.prepare(), "allow_title_fills": "yes"})
@@ -1246,7 +1341,7 @@ class ServeTests(ApplyCase):
 
         events = []
         text = "".join(json.dumps(r) + "\n" for r in (request, request))
-        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None):
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: parse_world):
             code = gpmc_bridge.serve(io.StringIO(text), events.append, gpmc_bridge.StopSignal(), client_factory=factory)
         self.assertEqual(code, 0)
         # Each credential signs in once for the session, not once per request,
@@ -1277,7 +1372,7 @@ class ServeTests(ApplyCase):
 
         events = []
         text = "".join(json.dumps(r) + "\n" for r in (first, second, first))
-        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None), \
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: parse_world), \
                 mock.patch.object(gpmc_bridge, "_close_sessions", lambda client: closed.append(client)):
             code = gpmc_bridge.serve(io.StringIO(text), events.append, gpmc_bridge.StopSignal(), client_factory=factory)
         self.assertEqual(code, 0)

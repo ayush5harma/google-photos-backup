@@ -17,8 +17,11 @@ import replicate  # noqa: E402
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
 
-def item(key, *, archived=0, favourite=0, trashed=0, name=None, size=10, time=1000, locked=0):
-    return {"k": f"mk-{key}", "n": name or f"{key}.jpg", "s": size, "t": time, "a": archived, "f": favourite, "x": trashed, "q": 0, "l": locked}
+def item(key, *, archived=0, favourite=0, trashed=0, name=None, size=10, time=1000, locked=0, unreadable=0):
+    row = {"k": f"mk-{key}", "n": name or f"{key}.jpg", "s": size, "t": time, "a": archived, "f": favourite, "x": trashed, "q": 0, "l": locked}
+    if unreadable:
+        row["u"] = 1
+    return row
 
 
 def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, unhashed=0, taken="2026-12-20T00:00:00Z", undecoded=0):
@@ -736,3 +739,51 @@ def apply_to_target(result, source, target, confirm=False):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnreadableItemTests(unittest.TestCase):
+    """An item marked "u" is a row the decoder could not read as pinned: its
+    lock and trash flags are unknown, so it is treated as a locked one on both sides."""
+
+    def test_an_unreadable_reference_item_is_never_copied_added_flagged_or_trashed(self):
+        source = snapshot([("a", item("a", unreadable=1, archived=1, favourite=1)), ("b", item("b"))],
+                          albums={"s1": album("Trip", ["a", "b"])})
+        for target in (snapshot(), snapshot([("a", item("a")), ("b", item("b"))])):
+            result = plan(source, target, ledger(["a"]))
+            self.assertNotIn("a", copied(result))
+            self.assertEqual([e["add"] for e in result["albums"]], [["b"]])
+            self.assertEqual((result["archive"], result["favourite"]), ({"set": [], "clear": []}, {"set": [], "clear": []}))
+            self.assertEqual(result["removals"]["trash"], [])
+            self.assertEqual((result["skipped"]["unreadable"], result["skipped"]["locked"]), (1, 0))
+
+    def test_an_unreadable_reference_item_is_not_a_removal_candidate_whatever_its_flags(self):
+        target = snapshot([("a", item("a"))])
+        result = plan(snapshot([("a", item("a", unreadable=1))]), target, ledger(["a"]))
+        self.assertEqual(result["removals"]["trash"], [])
+
+    def test_an_unreadable_target_item_is_never_changed_filed_trashed_or_uploaded_over(self):
+        source = snapshot([("a", item("a", archived=1, favourite=1)), ("g", item("g"))], albums={"s1": album("Trip", ["a"])})
+        target = snapshot([("a", item("a", unreadable=1)), ("gone", item("gone", unreadable=1))])
+        result = plan(source, target, ledger(["gone"]))
+        self.assertEqual(copied(result), ["g"])
+        self.assertEqual((result["archive"]["set"], result["favourite"]["set"], result["albums"]), ([], [], []))
+        self.assertEqual(result["removals"]["trash"], [])
+
+    def test_an_album_with_an_unreadable_entry_is_partial_and_plans_no_album_removals(self):
+        source = snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": {**album("Trip", ["a"], total=2), "unreadable": 1}})
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", ["a", "b"])})
+        led = ledger("ab", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b"]}})
+        result = plan(source, target, led)
+        self.assertTrue(result["albums"][0]["partial"])
+        self.assertEqual(result["removals"]["album"], [])
+        partial_by_count = {**album("Trip", ["a"], total=1), "unreadable": 1}
+        self.assertTrue(plan(snapshot([("a", item("a"))], albums={"s1": partial_by_count}), snapshot())["albums"][0]["partial"])
+
+    def test_the_ledger_never_records_an_unreadable_item(self):
+        source = snapshot([("a", item("a", unreadable=1)), ("b", item("b"))])
+        result = plan(source, snapshot([("a", item("a")), ("b", item("b"))]))
+        written = replicate.build_ledger(source, result, None, {"a", "b"}, {}, {})
+        self.assertEqual(written["library"], ["b"])
+        # and its absence from a later source is a removal only if it was recorded: it never was
+        later = plan(snapshot(), snapshot([("a", item("a"))]), written)
+        self.assertEqual(later["removals"]["trash"], [])

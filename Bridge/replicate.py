@@ -27,7 +27,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 SCHEMA = 1
 SCOPES = ("photos", "albums", "archive", "favourites", "removals")
@@ -60,12 +60,24 @@ def is_content_hash(dedup_key: str, media_key: str = "") -> bool:
         return False
 
 
+def normalise_email(email: str) -> str:
+    """Lower case; for Gmail and Googlemail, which treat dots and a +suffix in
+    the local part as nothing, the canonical form of the same mailbox."""
+    address = email.strip().lower()
+    local, _, domain = address.rpartition("@")
+    if domain in ("gmail.com", "googlemail.com"):
+        return local.split("+", 1)[0].replace(".", "") + "@gmail.com"
+    return address
+
+
 def account_id(email: str | None) -> str:
-    """The first 16 hex of SHA-256 of the lower-cased address ("" when none):
-    enough to tell two accounts apart, nothing that names one."""
+    """The first 16 hex of SHA-256 of the normalised address ("" when none):
+    enough to tell two accounts apart, nothing that names one. Two spellings of
+    one Gmail mailbox give one id, so the same-account check cannot be passed
+    by writing the address with a dot."""
     if not email:
         return ""
-    return hashlib.sha256(email.lower().encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(normalise_email(email).encode("utf-8")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +130,10 @@ def _alternates(node: Any, fields: Iterable[str]) -> bool:
     return isinstance(node, dict) and any(_ALTERNATE.match(key) and key.split("-")[0] in fields for key in node)
 
 
+def _alternate_count(node: dict[str, Any], fields: Iterable[str]) -> int:
+    return sum(1 for key in node if _ALTERNATE.match(key) and key.split("-")[0] in fields)
+
+
 def _entries(value: Any) -> list[Any]:
     # A repeated group of one decodes as a dict, of several as a list.
     return [value] if isinstance(value, dict) else value if isinstance(value, list) else []
@@ -125,7 +141,9 @@ def _entries(value: Any) -> list[Any]:
 
 # Body fields of a media item the snapshot reads (the list is beside
 # gpmc_bridge.LIBRARY_PAGE_TYPE), the alternate-type check inside each, and the
-# paths that must hold an int.
+# paths that must hold an int. The scalars are not pinned in the typedef (a
+# fixed64 leaf would read as 0 under a pinned int), so the int test here is
+# what catches a scalar that came back as a dict or bytes.
 _ITEM_BODY = ("1", "4", "5", "7", "10", "13", "16", "21", "29", "31", "35", "39")
 _ITEM_INNER = {"1": ("1",), "13": ("1",), "21": ("1",), "16": ("3",), "29": ("1",), "31": ("1",), "35": ("2",), "39": ("1",)}
 _ITEM_INTS = (("7",), ("10",), ("16", "3"), ("29", "1"), ("31", "1"), ("35", "2"), ("39", "1"))
@@ -142,22 +160,94 @@ def _item_unreadable(entry: Any) -> bool:
     return any(value is not None and type(value) is not int for value in (_nested(body, *path) for path in _ITEM_INTS))
 
 
-def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
-    """The album list of one library page, and how many entries could not be read.
+def _media_key(entry: Any) -> str | None:
+    """The media key of a library row when it can be trusted as one."""
+    if not isinstance(entry, dict) or _alternates(entry, ("1",)):
+        return None
+    key = _utf8(entry.get("1"))
+    return key if _is_key(key) else None
+
+
+def _own_dedup(entry: Any) -> str | None:
+    """The row's dedup key read from the pinned paths: 21.1, else the content
+    hash at 13.1. gpmc takes the FIRST key of field 21 that starts with "1"
+    (measured on a probe: a row whose field 21 held a field 12 ahead of the
+    field 1 gave the unhashed value of 12), so this is read here instead."""
+    body = entry.get("2") if isinstance(entry, dict) else None
+    if not isinstance(body, dict):
+        return None
+    dedup = _utf8(_nested(body, "21", "1"))
+    if _is_key(dedup):
+        return dedup
+    digest = _nested(body, "13", "1")
+    return dedup_of_sha1(digest) if isinstance(digest, bytes) and digest else None
+
+
+def _deletion_unreadable(entry: Any) -> bool:
+    """A deletion row (field 9) whose type-1 shape (9.1.1 = 1, key at 9.1.2.1)
+    did not come back as pinned. Other types are ignored, as gpmc ignores them."""
+    first = entry.get("1") if isinstance(entry, dict) else None
+    if not isinstance(first, dict) or _alternates(entry, ("1",)) or _alternates(first, ("1",)):
+        return True
+    kind = first.get("1")
+    if type(kind) is not int:
+        return True
+    return kind == 1 and (_alternates(first, ("2",)) or _alternates(first.get("2"), ("1",)) or not _is_key(_utf8(_nested(first, "2", "1"))))
+
+
+class PageScan(NamedTuple):
+    collections: list[dict[str, Any]]
+    # Rows (items, collections, deletions) and page levels that could not be read.
+    undecoded: int
+    # The media keys of the item rows that could not be read but whose key could:
+    # the snapshot files them as unreadable instead of trusting gpmc's defaults.
+    unreadable: set[str]
+    # media key -> dedup key read from the pinned path, where gpmc's differs it is wrong.
+    dedups: dict[str, str]
+
+
+def scan_page(page: Any) -> PageScan:
+    """What gpmc's parser does not give for one library page: the albums, the
+    rows it mis-read, and the dedup keys it took from the wrong field.
 
     Collections are sync field 3 under root 1; gpmc 0.9.0 has the parser for
     them commented out, and the field numbers are the ones that comment
     records: key d["1"], album id d["4"]["2"]["3"], title d["2"]["5"], total
-    d["2"]["7"], type d["2"]["8"]. The second value counts, never guesses: an
-    item or collection whose key, id, title, total or type is not what the
+    d["2"]["7"], type d["2"]["8"]. `undecoded` counts, never guesses: an item,
+    collection or deletion whose key, id, title, total or type is not what the
     pinned schema (gpmc_bridge.LIBRARY_PAGE_TYPE) gives, or that carries an
-    alternate-type key at a level read here, is counted and left out of the
-    albums, so the snapshot says it is incomplete instead of mapping a
-    garbled title.
+    alternate-type key at a level read here, and so does an alternate-type key
+    on the page itself or on its sync root (a clash there renames the whole
+    root or the whole row list, and gpmc then sees an empty page). Such a
+    collection is left out of the albums. Such an item still reaches gpmc's
+    parser with gpmc's defaults (unlocked, not trashed, maybe the wrong
+    canonical flag), so its media key is returned in `unreadable` and the
+    snapshot files it as an item nothing may touch.
     """
-    undecoded = sum(1 for entry in _entries(_nested(page, "1", "2")) if _item_unreadable(entry))
+    root = page.get("1") if isinstance(page, dict) else None
+    if not isinstance(root, dict):
+        return PageScan([], 1, set(), {})
+    undecoded = _alternate_count(page, ("1",)) + _alternate_count(root, ("1", "2", "3", "9"))
+    unreadable: set[str] = set()
+    dedups: dict[str, str] = {}
+    rows = root.get("2")
+    if rows is not None and not isinstance(rows, (dict, list)):
+        undecoded += 1
+    for entry in _entries(rows):
+        key = _media_key(entry)
+        if _item_unreadable(entry):
+            undecoded += 1
+            if key:
+                unreadable.add(key)
+        own = _own_dedup(entry)
+        if key and own:
+            dedups[key] = own
+    deletions = root.get("9")
+    if deletions is not None and not isinstance(deletions, (dict, list)):
+        undecoded += 1
+    undecoded += sum(1 for entry in _entries(deletions) if _deletion_unreadable(entry))
     found = []
-    for entry in _entries(_nested(page, "1", "3")):
+    for entry in _entries(root.get("3")):
         details = _nested(entry, "2") or ({} if isinstance(entry, dict) else None)
         reference = _nested(entry, "4", "2")
         fields = details if isinstance(details, dict) else {}
@@ -177,7 +267,7 @@ def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
         # numbers of the entry, to learn later how a shared album differs.
         fields = sorted(entry, key=lambda name: (int(name.split("-")[0]) if name.split("-")[0].isdigit() else 0, name))
         found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind, "fields": fields})
-    return found, undecoded
+    return PageScan(found, undecoded, unreadable, dedups)
 
 
 class SnapshotBuilder:
@@ -188,9 +278,18 @@ class SnapshotBuilder:
         # collection id -> {dedup: [entry media key, name, size, time]}
         self._groups: dict[str, dict[str, list[Any]]] = {}
         self._collections: dict[str, dict[str, Any]] = {}
+        # Rows the guard could not read: dedup -> the row's own fields. They are
+        # filed as items marked "u" (nothing may touch them) unless a readable
+        # canonical item has the dedup key.
+        self._unreadable: dict[str, dict[str, Any]] = {}
+        # collection id -> unreadable rows that name it, so that album reads as partial
+        self._unreadable_in: dict[str, int] = {}
         # media key -> where it was filed, so a deletion in a later page can undo it
         self._filed: dict[str, tuple[str, ...]] = {}
         self._unhashed: set[str] = set()
+        # Unhashed canonical items (their dedup key is gpmc's media-key fallback),
+        # by media key: (name, size, time), to pair with album entries that carry a hash.
+        self._unhashed_own: dict[str, tuple[Any, int, int]] = {}
         self.undecoded = 0
         self.pages = 0
 
@@ -198,53 +297,82 @@ class SnapshotBuilder:
     def count(self) -> int:
         return len(self._items) + sum(len(group) for group in self._groups.values())
 
-    def add_page(self, items: Iterable[Any], deletions: Iterable[str], collections: Iterable[dict[str, Any]], undecoded: int = 0) -> None:
+    def add_page(self, items: Iterable[Any], deletions: Iterable[str], collections: Iterable[dict[str, Any]], undecoded: int = 0,
+                 unreadable: Iterable[str] = (), dedups: dict[str, str] | None = None) -> None:
         self.pages += 1
         self.undecoded += undecoded
+        unreadable = set(unreadable)
+        dedups = dedups or {}
         for collection in collections:
             for identifier in collection["ids"]:
                 self._collections[identifier] = collection
         for media_key in deletions:
             self._unfile(media_key)
         for entry in items:
-            self._file(entry)
+            self._file(entry, unreadable, dedups)
 
     def _unfile(self, media_key: str) -> None:
         where = self._filed.pop(media_key, None)
         self._unhashed.discard(media_key)
+        self._unhashed_own.pop(media_key, None)
         if where is None:
             return
         if where[0] == "item":
             self._items.pop(where[1], None)
+        elif where[0] == "unreadable":
+            if (self._unreadable.get(where[1]) or {}).get("k") == media_key:
+                del self._unreadable[where[1]]
         else:
             self._groups.get(where[1], {}).pop(where[2], None)
 
-    def _file(self, entry: Any) -> None:
+    def _file(self, entry: Any, unreadable: set[str], dedups: dict[str, str]) -> None:
         media_key = entry.media_key
-        if not _is_key(media_key) or not _is_key(entry.dedup_key):
+        # The dedup key read from the pinned path wins over gpmc's, which takes
+        # the first key of field 21 starting with "1".
+        dedup = (dedups.get(media_key) if isinstance(media_key, str) else None) or entry.dedup_key
+        if not _is_key(media_key) or not _is_key(dedup):
             # A dict gpmc stringified; with the pinned schema this does not
             # happen, and when it does the item is counted, not guessed at.
             self.undecoded += 1
             return
         self._unfile(media_key)
-        if not is_content_hash(entry.dedup_key, media_key):
+        name, size, time_ = entry.file_name, int(entry.size_bytes or 0), int(entry.utc_timestamp or 0)
+        if not is_content_hash(dedup, media_key):
             self._unhashed.add(media_key)
+            if media_key not in unreadable and entry.is_canonical:
+                self._unhashed_own[media_key] = (name, size, time_)
+            return
+        if media_key in unreadable:
+            # gpmc filed this row with its defaults (unlocked, not trashed, maybe
+            # the wrong canonical flag). Whatever it is, nothing may copy, flag,
+            # add or trash it, so it is kept as an item marked "u".
+            self._unreadable[dedup] = {"k": media_key, "n": name, "s": size, "t": time_}
+            self._filed[media_key] = ("unreadable", dedup)
+            if entry.collection_id:
+                self._unreadable_in[entry.collection_id] = self._unreadable_in.get(entry.collection_id, 0) + 1
             return
         if entry.is_canonical:
-            self._items[entry.dedup_key] = {
-                "k": media_key, "n": entry.file_name, "s": int(entry.size_bytes or 0), "t": int(entry.utc_timestamp or 0),
+            self._items[dedup] = {
+                "k": media_key, "n": name, "s": size, "t": time_,
                 "a": int(bool(entry.is_archived)), "f": int(bool(entry.is_favorite)), "x": int(bool(entry.trash_timestamp)),
                 "q": int(entry.quota_charged_bytes or 0), "l": int(bool(getattr(entry, "is_locked", False)))}
-            self._filed[media_key] = ("item", entry.dedup_key)
+            self._filed[media_key] = ("item", dedup)
         else:
             group = self._groups.setdefault(entry.collection_id or "", {})
-            group[entry.dedup_key] = [media_key, entry.file_name, int(entry.size_bytes or 0), int(entry.utc_timestamp or 0)]
-            self._filed[media_key] = ("entry", entry.collection_id or "", entry.dedup_key)
+            group[dedup] = [media_key, name, size, time_]
+            self._filed[media_key] = ("entry", entry.collection_id or "", dedup)
 
     def build(self, complete: bool, taken_at: str | None = None, account: str = "") -> dict[str, Any]:
         albums: dict[str, dict[str, Any]] = {}
         album_only: dict[str, dict[str, Any]] = {}
         untitled = 0
+        # An album entry with a hash whose file this account also holds as an
+        # unhashed canonical item (same name, size and time) is this account's
+        # own photo: gpmc gives such a canonical row the media key as its dedup
+        # key, so the hash never matches. Measured by the coordinator on a real
+        # account's cache: 7 entries in 5 private albums, 584 unhashed canonical
+        # rows in all.
+        own_unhashed = set(self._unhashed_own.values())
         for collection_id, group in self._groups.items():
             if not group:
                 continue
@@ -256,18 +384,31 @@ class SnapshotBuilder:
             # the group id above is whichever of the two ids the entries carry.
             albums[collection_id] = {"title": collection["title"], "total": collection["total"], "type": collection["type"],
                                      "key": collection["key"], "fields": collection["fields"],
-                                     # Members with no canonical item here are other people's photos: the album is shared.
-                                     "others": sum(1 for dedup in group if dedup not in self._items),
+                                     # Entries that are not this account's own photos: the album is shared (a joined
+                                     # album shows about 139 of 144 on a real account; an album the owner shared out
+                                     # shows 0 or 1, so the title confirmation stays the real gate).
+                                     "others": sum(1 for dedup, entry in group.items()
+                                                   if dedup not in self._items and (entry[1], entry[2], entry[3]) not in own_unhashed),
                                      "members": {dedup: entry[0] for dedup, entry in group.items()}}
+            if self._unreadable_in.get(collection_id):
+                # Rows that name this album and could not be read: it is partial whatever its total says.
+                albums[collection_id]["unreadable"] = self._unreadable_in[collection_id]
             for dedup, entry in group.items():
                 # Members with no canonical item (someone else's photo in a
-                # shared album): the copy needs a name, a size and a time, and
-                # the members map only keeps the album entry's media key.
+                # shared album, or this account's own unhashed one): the copy
+                # needs a name, a size and a time, and the members map only
+                # keeps the album entry's media key.
                 if dedup not in self._items and dedup not in album_only:
                     album_only[dedup] = {"n": entry[1], "s": entry[2], "t": entry[3]}
-        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "account": account, "items": dict(self._items),
+        items = dict(self._items)
+        unreadable = 0
+        for dedup, row in self._unreadable.items():
+            if dedup not in items:
+                items[dedup] = {**row, "a": 0, "f": 0, "x": 0, "q": 0, "l": 0, "u": 1}
+                unreadable += 1
+        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "account": account, "items": items,
                 "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed),
-                "undecoded": self.undecoded, "locked": sum(item["l"] for item in self._items.values())}
+                "undecoded": self.undecoded, "locked": sum(item["l"] for item in items.values()), "unreadable": unreadable}
 
 
 def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -276,7 +417,7 @@ def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
             "entries": sum(len(album["members"]) for album in snapshot["albums"].values()),
             "archived": sum(item["a"] for item in live), "favourites": sum(item["f"] for item in live),
             "trashed": len(snapshot["items"]) - len(live), "untitled": snapshot["untitled"], "unhashed": snapshot["unhashed"],
-            "undecoded": snapshot["undecoded"], "locked": snapshot["locked"],
+            "undecoded": snapshot["undecoded"], "locked": snapshot["locked"], "unreadable": snapshot["unreadable"],
             "shared_albums": sum(1 for album in snapshot["albums"].values() if album.get("others", 0) > 0),
             "complete": snapshot["complete"], "quota_bytes": sum(item["q"] for item in live)}
 
@@ -292,11 +433,13 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     Locked Folder items (flag "l") are the reference account's private
     material: a locked reference item is never copied, filed in an album,
     flagged or offered for removal (it counts as present, so its target copy is
-    kept), and a locked target item is never changed or trashed either.
+    kept), and a locked target item is never changed or trashed either. An
+    item marked unreadable ("u": the row did not decode as pinned, so its lock
+    and trash flags are unknown) is treated exactly the same way, on both sides.
     """
     src_items, tgt_items = source["items"], target["items"]
-    locked_source = {key for key, item in src_items.items() if item.get("l")}
-    locked_target = {key for key, item in tgt_items.items() if item.get("l")}
+    locked_source = {key for key, item in src_items.items() if item.get("l") or item.get("u")}
+    locked_target = {key for key, item in tgt_items.items() if item.get("l") or item.get("u")}
     live_source = {key: item for key, item in src_items.items() if not item["x"] and key not in locked_source}
     held = {key for key, item in tgt_items.items() if not item["x"]}
     target_trashed = {key for key, item in tgt_items.items() if item["x"]}
@@ -362,7 +505,8 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
         "copy": copy_entries, "albums": album_entries, "archive": archive, "favourite": favourite, "removals": removals,
         "held": {"removals": removals_hold, "album_create": album_hold},
         "skipped": {"target_trashed": len(trashed_skips), "untitled_albums": source.get("untitled", 0), "unhashed": source.get("unhashed", 0),
-                    "locked": len(locked_source)},
+                    "locked": sum(1 for key in locked_source if src_items[key].get("l")),
+                    "unreadable": sum(1 for key in locked_source if src_items[key].get("u") and not src_items[key].get("l"))},
         "summary": {
             "copy": len(copy_entries), "copy_bytes": sum(entry["size"] for entry in copy_entries),
             "albums_create": sum(1 for e in album_entries if e["target"] is None and e["add"]),
@@ -421,7 +565,7 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
         if tid is None and (not add or no_create):
             continue
         entry = {"source": sid, "title": album["title"], "target": tid, "add": add,
-                 "partial": len(album["members"]) != album["total"], "matched": matched[sid], "held": None}
+                 "partial": len(album["members"]) != album["total"] or album.get("unreadable", 0) > 0, "matched": matched[sid], "held": None}
         if tid in shared:
             entry.update(held="target_shared", add=[], would_add=len(add))
         entries.append(entry)
@@ -445,7 +589,7 @@ def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[
         still_there = target["albums"][entry["target"]]["members"]
         for key in recorded.get("members", []):
             if (key not in source_albums[sid]["members"] and key in still_there and key not in trashing
-                    and not target["items"].get(key, {}).get("l")):
+                    and not (target["items"].get(key, {}).get("l") or target["items"].get(key, {}).get("u"))):
                 album_removals.append({"source": sid, "target": entry["target"], "title": entry["title"], "dedup": key,
                                        "name": names.get(key, "")})
     deleted = [recorded.get("title", "") for sid, recorded in ledger.get("albums", {}).items() if sid not in source["albums"]]
@@ -486,7 +630,7 @@ def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[st
     albums: dict[str, Any] = {sid: recorded for sid, recorded in (previous.get("albums") or {}).items() if sid in source["albums"]}
     # What the source still has, a locked item included: a missing key is a
     # removal candidate, a key still there is not.
-    present = {key for key, item in source["items"].items() if not item["x"] or item.get("l")}
+    present = {key for key, item in source["items"].items() if not item["x"] or item.get("l") or item.get("u")}
     applied = set(trashed)
     for entry in plan["albums"]:
         tid = album_targets.get(entry["source"])
@@ -508,8 +652,8 @@ def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[st
     # holds it, and while it is a removal candidate the target still holds
     # (previous library keys the source dropped, and this run's trash list):
     # only a trash that happened or the target losing it retires it.
-    # A locked item is never recorded: its absence later must not read as a removal.
-    library = [key for key, item in source["items"].items() if not item["x"] and not item.get("l") and key in held]
+    # A locked or unreadable item is never recorded: its absence later must not read as a removal.
+    library = [key for key, item in source["items"].items() if not item["x"] and not item.get("l") and not item.get("u") and key in held]
     seen = set(library)
     for key in [*previous.get("library", []), *(removal["dedup"] for removal in plan["removals"]["trash"])]:
         if key not in present and key not in seen and key not in applied and (key in held or not target_complete):
@@ -571,6 +715,7 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
     data.setdefault("unhashed", 0)
     data.setdefault("undecoded", 0)
     data.setdefault("locked", 0)
+    data.setdefault("unreadable", 0)
     data.setdefault("account", "")
     data.setdefault("complete", False)
     return data
@@ -619,8 +764,8 @@ def run_snapshot(host: Any, request: dict[str, Any], client: Any, emit: Callable
 
     def absorb(page: Any) -> str:
         _, resume, items, deletions = parse(page)
-        collections, undecoded = scan_page(page)
-        builder.add_page(items, deletions, collections, undecoded)
+        scan = scan_page(page)
+        builder.add_page(items, deletions, scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
         if throttle.due():
             emit(host._event("snapshot_progress", pages=builder.pages, items=builder.count))
         return resume or ""
@@ -1144,7 +1289,7 @@ class _Applier:
         still missing, once, and leave a second failure for the next run."""
         host = self.host
         try:
-            collections, sound = self._read_collections()
+            collections, sound, built = self._read_collections()
         except (host.StopRequested, _RateLimited):
             raise
         except Exception as error:
@@ -1176,8 +1321,19 @@ class _Applier:
             # Not an album the snapshot had, nor one this run made or adopted
             # already (two source albums may share a title).
             known = snapshot_ids | set(self.album_targets.values()) | adopted_ids
-            match = next((c for c in collections if c["title"] == entry["title"] and not known.intersection(c["ids"])), None)
-            if match is not None:
+            same_title = [c for c in collections if c["title"] == entry["title"] and not known.intersection(c["ids"])]
+            # What a failed create can have left behind is an album of this
+            # title holding at most the keys it sent and none of anyone else's
+            # photos; anything else is somebody's album and is never filled.
+            match = [c for c in same_title if c["total"] <= len(keys) and not any((built.get(i) or {}).get("others", 0) > 0 for i in c["ids"])]
+            # Several fit (two source albums of one title): the one holding exactly what was sent is the one.
+            match = [c for c in match if c["total"] == len(keys)] if len([c for c in match if c["total"] == len(keys)]) == 1 else match
+            if same_title and len(match) != 1:
+                self.counts["albums_failed"] += 1
+                self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], retryable=True,
+                                      message="an album of this title exists that this run did not make and cannot be taken for it"))
+            elif match:
+                match = match[0]
                 adopted_ids.update(match["ids"])
                 self.counts["albums_adopted"] += 1
                 adopted_entry = {**entry, "target": match["key"]}
@@ -1186,26 +1342,28 @@ class _Applier:
                 self._record_album(entry, {"name": entry["title"], "split_missing": True}, keys, final_failure_retryable=True)
             self.progress("albums", number + 1, len(deferred))
 
-    def _read_collections(self) -> tuple[list[dict[str, Any]], bool]:
-        """Every collection the target has now (a read of the library's
-        collection list; no items are parsed), and whether the read is
-        trustworthy: False when an entry could not be decoded or the pager
-        repeated a token, in which case an album may have been missed."""
+    def _read_collections(self) -> tuple[list[dict[str, Any]], bool, dict[str, dict[str, Any]]]:
+        """Every collection the target has now, whether the read is trustworthy
+        (False when an entry could not be decoded or the pager repeated a
+        token, in which case an album may have been missed), and the albums as
+        a snapshot would build them, to see whose photos an album holds."""
         host = self.host
         found: list[dict[str, Any]] = []
         api = self.client.api
+        parse = host._db_update_parser()
+        builder = SnapshotBuilder()
         page = api.get_library_state("")
         seen: set[str] = set()
-        sound = True
         while True:
-            entries, undecoded = scan_page(page)
-            found.extend(entries)
-            sound = sound and undecoded == 0
+            scan = scan_page(page)
+            found.extend(scan.collections)
+            _, _, items, deletions = parse(page)
+            builder.add_page(items, deletions, scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
             resume = _utf8(_nested(page, "1", "1"))
             if not isinstance(resume, str) or not resume:
-                return found, sound
+                return found, builder.undecoded == 0, builder.build(True)["albums"]
             if resume in seen:
-                return found, False
+                return found, False, {}
             seen.add(resume)
             if self.stop.requested:
                 raise host.StopRequested
@@ -1248,12 +1406,20 @@ class _Applier:
         message, retryable, _ = _describe(self.host, error)
         name = (self.target["items"].get(dedup) or self.source["items"].get(dedup) or {}).get("n", "")
         self.counts["flags_failed"] += 1
-        self.emit(self.host._event("replicate_flag_failed", dedup=dedup, name=name, message=message, retryable=retryable))
+        self.emit(self.host._event("replicate_flag_failed", dedup=dedup, name=name, count=1, message=message, retryable=retryable))
 
     def _set_archived(self, call: Callable[..., Any], keys: list[str], flag: bool) -> int:
         """Archive or unarchive the keys; on a refusal that is not the end of the
         request, halve the batch down to single keys so one bad key does not
-        fail its neighbours. Returns how many went through."""
+        fail its neighbours. Returns how many went through.
+
+        When Google refuses every key (measured as a risk, not on a real run: a
+        first run carries about 28,000 archive keys), halving costs about 999
+        calls per 500-key batch. So after the whole batch and both halves have
+        been refused, three single keys (first, middle, last) are tried; if
+        those are refused too the refusal is systematic and the batch fails as
+        a whole, with one event carrying a count. Setting a flag twice is
+        harmless, so a probe that succeeds is simply sent again."""
         try:
             call(self.client.api.set_archived, dedup_keys=keys, is_archived=flag)
             return len(keys)
@@ -1263,10 +1429,45 @@ class _Applier:
             if len(keys) == 1:
                 self._flag_failed(keys[0], error)
                 return 0
+            return self._halve(call, keys, flag, error, first=True)
+
+    def _try_archived(self, call: Callable[..., Any], keys: list[str], flag: bool) -> BaseException | None:
         if self.stop.requested:
             raise self.host.StopRequested
+        try:
+            call(self.client.api.set_archived, dedup_keys=keys, is_archived=flag)
+            return None
+        except Exception as error:
+            if self._ends_request(error):
+                raise
+            return error
+
+    def _halve(self, call: Callable[..., Any], keys: list[str], flag: bool, error: BaseException, first: bool = False) -> int:
+        """`keys` as a batch was refused with `error`: settle each half."""
         half = len(keys) // 2
-        return self._set_archived(call, keys[:half], flag) + self._set_archived(call, keys[half:], flag)
+        parts = [keys[:half], keys[half:]]
+        attempts = [(part, self._try_archived(call, part, flag)) for part in parts]
+        if first and all(failure is not None for _, failure in attempts):
+            probes = [keys[0], keys[half], keys[-1]]
+            if all(self._try_archived(call, [key], flag) is not None for key in probes):
+                self._flag_batch_failed(keys, error)
+                return 0
+            attempts = [(part, None) if self._try_archived(call, part, flag) is None else (part, error) for part in parts]
+        done = 0
+        for part, failure in attempts:
+            if failure is None:
+                done += len(part)
+            elif len(part) == 1:
+                self._flag_failed(part[0], failure)
+            else:
+                done += self._halve(call, part, flag, failure)
+        return done
+
+    def _flag_batch_failed(self, keys: list[str], error: BaseException) -> None:
+        """A whole batch Google refused key by key: one event, with the count."""
+        message, retryable, _ = _describe(self.host, error)
+        self.counts["flags_failed"] += len(keys)
+        self.emit(self.host._event("replicate_flag_failed", dedup=None, name="", count=len(keys), message=message, retryable=retryable))
 
     def flags(self) -> None:
         host = self.host
@@ -1325,7 +1526,7 @@ class _Applier:
             return
         # Defence in depth, whatever the plan file says: a locked target item is
         # never trashed, and neither is a key the source snapshot has live.
-        trash = [key for key in trash if not (self.target["items"].get(key) or {}).get("l") and not self._live_in_source(key)]
+        trash = [key for key in trash if not self._untouchable(key) and not self._live_in_source(key)]
         trash = self._confirmed_gone(trash)
         call = host._album_caller(self.stop)
         done = 0
@@ -1348,6 +1549,10 @@ class _Applier:
         # gpmc 0.9.0 has no call that takes an item out of an album.
         self.counts["album_removals_unsupported"] = len(album)
         self.progress("removals", done, len(trash), force=True)
+
+    def _untouchable(self, dedup: str) -> bool:
+        item = self.target["items"].get(dedup) or {}
+        return bool(item.get("l") or item.get("u"))
 
     def _live_in_source(self, dedup: str) -> bool:
         item = self.source["items"].get(dedup)
