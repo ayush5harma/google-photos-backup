@@ -25,7 +25,7 @@ import test_bridge  # noqa: E402
 
 
 def _called_names():
-    source = (BRIDGE / "gpmc_bridge.py").read_text()
+    source = (BRIDGE / "gpmc_bridge.py").read_text() + (BRIDGE / "replicate.py").read_text()
     names = {"Client": set(), "Api": set()}
     for api, name in re.findall(r"\bclient\.(api\.)?([A-Za-z_]\w*)", source):
         if api:
@@ -58,6 +58,35 @@ class GpmcSurfaceTests(unittest.TestCase):
             sys.modules.pop("gpmc", None)
         # The end-to-end fake never runs verify-original; it does read keys back for albums.
         self.assertEqual([m for m in missing if m != "Api._new_session"], [])
+
+    def test_every_gpmc_function_the_bridge_imports_is_declared(self):
+        source = (BRIDGE / "gpmc_bridge.py").read_text() + (BRIDGE / "replicate.py").read_text()
+        imported = {f"{module}.{name.strip()}" for module, names in re.findall(r"from (gpmc\.\w+) import ([\w, ]+)", source)
+                    for name in names.split(",")}
+        declared = {f"{module}.{name}" for module, names in gpmc_bridge.GPMC_FUNCTIONS.items() for name in names}
+        self.assertEqual(imported, declared)
+
+    def test_end_to_end_fake_provides_the_declared_functions(self):
+        sys.path.insert(0, str(ROOT / "Tests" / "E2E" / "fake_gpmc"))
+        try:
+            self.assertEqual(gpmc_bridge.missing_gpmc_functions(), [])
+        finally:
+            sys.path.pop(0)
+            for name in [m for m in sys.modules if m == "gpmc" or m.startswith("gpmc.")]:
+                sys.modules.pop(name)
+
+    def test_a_missing_function_is_reported(self):
+        self.assertEqual(gpmc_bridge.missing_gpmc_functions(lambda name: object()), ["gpmc.db_update_parser.parse_db_update"])
+        self.assertEqual(gpmc_bridge.missing_gpmc_functions(lambda name: (_ for _ in ()).throw(ImportError(name))),
+                         ["gpmc.db_update_parser.parse_db_update"])
+
+    @unittest.skipUnless(os.environ.get("GPMC_SITE_PACKAGES"), "set GPMC_SITE_PACKAGES to a real gpmc install")
+    def test_real_gpmc_has_the_declared_functions(self):
+        sys.path.insert(0, os.environ["GPMC_SITE_PACKAGES"])
+        try:
+            self.assertEqual(gpmc_bridge.missing_gpmc_functions(), [])
+        finally:
+            sys.path.pop(0)
 
     @unittest.skipUnless(os.environ.get("GPMC_SITE_PACKAGES"), "set GPMC_SITE_PACKAGES to a real gpmc install")
     def test_real_gpmc_has_the_declared_surface(self):

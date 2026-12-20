@@ -1,0 +1,634 @@
+"""`replicate-apply` through run() and serve(), against in-memory accounts."""
+
+import json
+import logging
+import os
+import re
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import gpmc_bridge  # noqa: E402
+import replicate  # noqa: E402
+from replicate_world import Account, HTTPError, SourceClient, TargetClient, wait_for  # noqa: E402
+
+ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
+
+
+def of_type(events, kind):
+    return [event for event in events if event["type"] == kind]
+
+
+class ApplyCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.src = Account("ref@example.com")
+        self.dst = Account("dst@example.com")
+        self.source = SourceClient(self.src)
+        self.target = TargetClient(self.dst)
+        self.factory_calls = []
+
+    # -- plumbing
+
+    def path(self, name):
+        return str(self.dir / name)
+
+    def factory(self, auth_data, timeout):
+        self.factory_calls.append(auth_data)
+        return self.source if auth_data == self.src.auth else self.target
+
+    def prepare(self, scopes=None, ledger=None, **extra):
+        """Snapshot both accounts, plan, write the files, and return the request."""
+        source, target = self.src.snapshot(), self.dst.snapshot()
+        for name, data in (("source.json", source), ("target.json", target)):
+            Path(self.path(name)).write_text(json.dumps(data))
+        if ledger is not None:
+            Path(self.path("ledger.json")).write_text(json.dumps(ledger))
+        previous = json.loads(Path(self.path("ledger.json")).read_text()) if os.path.exists(self.path("ledger.json")) else None
+        plan = replicate.plan_replicate(source, target, previous, {**ALL, **(scopes or {})})
+        Path(self.path("plan.json")).write_text(json.dumps(plan))
+        self.plan = plan
+        return {"command": "replicate-apply", "auth_data": self.dst.auth, "source_auth_data": self.src.auth, "plan": self.path("plan.json"),
+                "source": self.path("source.json"), "target": self.path("target.json"), "ledger": self.path("ledger.json"),
+                "work_dir": self.path("work"), "threads": 4, **extra}
+
+    def apply(self, request, stop=None):
+        events = []
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None):
+            code = gpmc_bridge.run(request, events.append, client_factory=self.factory, stop=stop)
+        return code, events
+
+    def ledger(self):
+        return json.loads(Path(self.path("ledger.json")).read_text())
+
+    def leftovers(self):
+        work = Path(self.path("work"))
+        return sorted(p.name for p in work.iterdir()) if work.exists() else []
+
+    def calls(self, name):
+        return [detail for call, detail in self.target.calls if call == name]
+
+
+class RequestTests(ApplyCase):
+    def test_bad_requests_are_refused_before_any_sign_in(self):
+        request = self.prepare()
+        bad = [{"plan": "relative.json"}, {"work_dir": "work"}, {"ledger": 1}, {"threads": 0}, {"threads": 33}, {"threads": True},
+               {"confirm_removals": "yes"}, {"max_temp_bytes": 0}, {"max_temp_bytes": "big"}, {"source_auth_data": ""},
+               {"source_auth_data": request["auth_data"]}, {"source_auth_data": self.dst.auth.replace("Token=", "Token=other")},
+               {"plan": self.path("missing.json")}, {"source": self.path("missing.json")}]
+        for patch in bad:
+            code, events = self.apply({**request, **patch})
+            self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"), patch)
+        no_auth = dict(request)
+        del no_auth["auth_data"]
+        self.assertEqual(self.apply(no_auth)[0], gpmc_bridge.EXIT_REQUEST)
+        self.assertEqual(self.factory_calls, [])
+        self.assertEqual(self.target.upload_calls, [])
+
+    def test_a_plan_that_is_not_a_plan_is_refused(self):
+        request = self.prepare()
+        for broken in ({"hello": 1}, {"v": 1, "copy": "no"}, {"v": 1, "copy": [{"dedup": 1}], "albums": [], "archive": {}, "favourite": {}, "removals": {}}):
+            Path(request["plan"]).write_text(json.dumps(broken))
+            self.assertEqual(self.apply(request)[0], gpmc_bridge.EXIT_REQUEST)
+        Path(request["plan"]).write_text("{not json")
+        self.assertEqual(self.apply(request)[0], gpmc_bridge.EXIT_REQUEST)
+
+    def test_a_refused_reference_sign_in_is_named_and_nothing_is_copied(self):
+        self.src.add_item("a.jpg")
+        request = self.prepare()
+
+        def factory(auth_data, timeout):
+            if auth_data == self.src.auth:
+                raise HTTPError(403)
+            return self.target
+
+        events = []
+        code = gpmc_bridge.run(request, events.append, client_factory=factory)
+        self.assertEqual(code, gpmc_bridge.EXIT_AUTH)
+        self.assertEqual(events[-1]["type"], "fatal")
+        self.assertIn("reference account", events[-1]["message"])
+        self.assertNotIn("secret", json.dumps(events))
+        self.assertEqual(self.target.upload_calls, [])
+
+
+class CopyTests(ApplyCase):
+    def test_copies_albums_flags_and_writes_the_ledger_in_that_order(self):
+        a = self.src.add_item("a.jpg", time_ms=1_650_000_000_000, archived=1)
+        b = self.src.add_item("b.jpg", favourite=1)
+        self.src.add_album("Trip", [a, b], only=["theirs.jpg"])
+        code, events = self.apply(self.prepare())
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+        self.assertEqual(events[-1]["type"], "done")
+        names = {i["n"] for i in self.dst.items.values()}
+        self.assertEqual(names, {"a.jpg", "b.jpg", "theirs.jpg"})
+        (album,) = self.dst.albums.values()
+        self.assertEqual((album["title"], len(album["members"])), ("Trip", 3))
+        self.assertEqual({d: i["a"] for d, i in self.dst.items.items() if i["n"] == "a.jpg"}, {a: 1})
+        self.assertEqual(self.dst.items[b]["f"], 1)
+
+        order = [call for call, _ in self.target.calls]
+        self.assertEqual([c for c in order if c != "download"],
+                         ["upload"] * 3 + ["create_album", "set_archived", "set_favorite"])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual({k: v for k, v in done.items() if v and k not in ("type", "v")},
+                         {"copied": 3, "albums_created": 1, "album_adds": 3, "archived": 1, "favourited": 1})
+        statuses = {e["dedup"]: e["status"] for e in of_type(events, "replicate_item")}
+        self.assertEqual(set(statuses.values()), {"uploaded"})
+        self.assertEqual(len(statuses), 3)
+        created = of_type(events, "replicate_album")
+        self.assertEqual([(e["title"], e["created"], e["added"]) for e in created], [("Trip", True, 3)])
+
+        ledger = self.ledger()
+        self.assertEqual(sorted(ledger["library"]), sorted([a, b]))
+        (mapping,) = ledger["albums"].values()
+        self.assertEqual((mapping["target"], mapping["title"]), (next(iter(self.dst.albums)), "Trip"))
+        self.assertEqual(len(mapping["members"]), 3)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), 0o600)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_every_event_is_versioned_and_the_phases_each_end_with_a_progress_event(self):
+        a = self.src.add_item("a.jpg", archived=1, favourite=1)
+        self.src.add_album("Trip", [a])
+        _, events = self.apply(self.prepare())
+        for event in events:
+            self.assertEqual(event["v"], gpmc_bridge.PROTOCOL_VERSION)
+        last = {}
+        for event in of_type(events, "replicate_progress"):
+            last[event["phase"]] = event
+        self.assertEqual(set(last), {"copy", "albums", "archive", "favourite", "removals"})
+        for phase in ("copy", "albums", "archive", "favourite"):
+            self.assertEqual((last[phase]["done"], last[phase]["total"]), (1, 1), phase)
+        self.assertGreater(last["copy"]["bytes_down"], 0)
+        self.assertEqual(last["copy"]["bytes_down"], last["copy"]["bytes_up"])
+
+    def test_the_file_is_checked_downloaded_dated_uploaded_and_removed(self):
+        a = self.src.add_item("a.jpg", time_ms=1_650_000_123_000)
+        seen = []
+        self.target.on_upload = lambda name, path: seen.append((name, path.read_bytes(), path.parent, stat.S_IMODE(path.stat().st_mode)))
+        self.apply(self.prepare())
+        (name, data, parent, mode), = seen
+        self.assertEqual((name, data), ("a.jpg", self.src.data[a]))
+        self.assertEqual(parent, Path(self.path("work")))
+        self.assertEqual(mode, 0o600)
+        self.assertEqual(self.target.mtimes["a.jpg"], 1_650_000_123_000)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_download_whose_hash_differs_fails_the_item_and_uploads_nothing(self):
+        good = self.src.add_item("good.jpg")
+        bad = self.src.add_item("bad.jpg")
+        self.source.corrupt.add(self.src.items[bad]["k"])
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["dedup"], failed["name"], failed["retryable"]), (bad, "bad.jpg", True))
+        self.assertIn("content hash", failed["message"])
+        self.assertEqual(set(self.dst.items), {good})
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["copied"], done["failed"]), (1, 1))
+        self.assertNotIn(bad, self.ledger()["library"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_albums_and_flags_skip_items_whose_copy_failed(self):
+        good = self.src.add_item("good.jpg")
+        bad = self.src.add_item("bad.jpg", archived=1, favourite=1)
+        self.src.add_album("Trip", [good, bad])
+        self.source.corrupt.add(self.src.items[bad]["k"])
+        self.apply(self.prepare())
+        (album,) = self.dst.albums.values()
+        self.assertEqual(set(album["members"]), {good})
+        self.assertEqual(self.calls("set_archived"), [])
+        self.assertEqual(self.calls("set_favorite"), [])
+        self.assertEqual(self.ledger()["albums"][next(iter(self.src.albums))]["members"], [good])
+
+    def test_an_upload_gpmc_refuses_fails_that_item_with_a_sanitised_message(self):
+        self.src.add_item("big.jpg")
+        self.src.add_item("ok.jpg")
+        self.target.failing["big.jpg"] = "413 Client Error: Request Entity Too Large for url: https://photos.example/upload?token=hidden"
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["name"], failed["retryable"], failed["message"]), ("big.jpg", False, "Google refused the upload (HTTP 413)"))
+        self.assertNotIn("hidden", json.dumps(events))
+        self.assertEqual({i["n"] for i in self.dst.items.values()}, {"ok.jpg"})
+
+    def test_a_transient_upload_failure_is_marked_retryable(self):
+        self.src.add_item("a.jpg")
+        self.target.failing["a.jpg"] = "503 Server Error: Service Unavailable for url: https://x/y?token=hidden"
+        _, events = self.apply(self.prepare())
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertTrue(failed["retryable"])
+        self.assertNotIn("hidden", json.dumps(events))
+
+    def test_an_item_google_already_has_is_reported_existing(self):
+        a = self.src.add_item("a.jpg")
+        self.target.existing.add("a.jpg")
+        _, events = self.apply(self.prepare())
+        self.assertEqual([(e["dedup"], e["status"]) for e in of_type(events, "replicate_item")], [(a, "existing")])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["copied"], done["existing"]), (0, 1))
+        self.assertIn(a, self.ledger()["library"])
+
+    def test_a_missing_download_fails_that_item_only(self):
+        a = self.src.add_item("a.jpg")
+        self.src.add_item("b.jpg")
+        self.source.statuses[self.src.items[a]["k"]] = 404
+        _, events = self.apply(self.prepare())
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["name"], failed["retryable"]), ("a.jpg", False))
+
+    def test_provider_text_with_a_signed_url_never_reaches_an_event_or_the_log(self):
+        self.src.add_item("a.jpg")
+        self.source.url_errors[self.src.items[next(iter(self.src.items))]["k"]] = RuntimeError("boom for url https://lh3.googleusercontent.com/x?secret=signed")
+        with self.assertLogs(level="DEBUG") as logs:
+            logging.getLogger().debug("keep assertLogs happy")
+            _, events = self.apply(self.prepare())
+        self.assertNotIn("signed", json.dumps(events))
+        self.assertNotIn("signed", "\n".join(logs.output))
+        self.assertNotIn("secret-", json.dumps(events))
+
+    def test_a_reset_mid_download_is_retryable_and_names_no_url(self):
+        self.src.add_item("a.jpg")
+
+        class Reset(OSError):
+            pass
+
+        Reset.__name__ = "ConnectionError"
+
+        def broken():
+            raise Reset("Connection aborted: https://lh3.googleusercontent.com/dl/x?secret=signed")
+
+        self.source.on_chunk = broken
+        _, events = self.apply(self.prepare())
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertTrue(failed["retryable"])
+        self.assertNotIn("signed", json.dumps(events))
+        self.assertEqual(self.leftovers(), [])
+
+
+class RateLimitTests(ApplyCase):
+    def check_rate_limit(self, code, events):
+        self.assertEqual(code, gpmc_bridge.EXIT_RATE_LIMIT)
+        self.assertEqual((events[-1]["type"], events[-1]["kind"]), ("fatal", "rate_limit"))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_429_on_a_download_ends_the_request(self):
+        for name in "abc":
+            self.src.add_item(f"{name}.jpg")
+        for item in self.src.items.values():
+            self.source.statuses[item["k"]] = 429
+        code, events = self.apply(self.prepare(threads=2))
+        self.check_rate_limit(code, events)
+        self.assertEqual(of_type(events, "replicate_item_failed"), [], "a 429 is the run's, not the item's")
+        self.assertEqual(self.dst.albums, {})
+
+    def test_429_on_an_upload_ends_the_request_before_albums(self):
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [a])
+        self.target.failing["a.jpg"] = "429 Client Error: Too Many Requests for url: https://x/y"
+        code, events = self.apply(self.prepare())
+        self.check_rate_limit(code, events)
+        self.assertEqual(self.dst.albums, {})
+        self.assertEqual(self.target.creates, 0)
+
+    def test_429_raised_out_of_an_upload_ends_the_request(self):
+        self.src.add_item("a.jpg")
+        self.target.raising["a.jpg"] = HTTPError(429)
+        code, events = self.apply(self.prepare())
+        self.check_rate_limit(code, events)
+
+    def test_429_on_an_album_call_ends_the_request_and_the_ledger_so_far_stands(self):
+        a = self.src.add_item("a.jpg")
+        b = self.src.add_item("b.jpg")
+        self.src.add_album("One", [a, b])
+        self.src.add_album("Two", [a])
+        self.target.on_album = lambda n, title: (_ for _ in ()).throw(HTTPError(429)) if n == 2 else None
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "rate_limit"))
+        self.assertEqual(len(self.ledger()["albums"]), 1)
+
+    def test_429_on_the_flag_calls_ends_the_request(self):
+        self.src.add_item("a.jpg", archived=1)
+        self.target.flag_error = HTTPError(429)
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "rate_limit"))
+
+
+class AlbumTests(ApplyCase):
+    def test_an_existing_album_is_filled_by_its_key_in_batches_of_500(self):
+        keys = [self.src.add_item(f"i{n}.jpg") for n in range(1203)]
+        self.src.add_album("Big", keys)
+        album_id = self.dst.add_album("Big", [])
+        self.dst.albums[album_id]["key"] = "the-api-key"
+        code, events = self.apply(self.prepare(threads=8))
+        self.assertEqual(code, 0)
+        adds = self.calls("add_media_to_album")
+        self.assertEqual([len(call["keys"]) for call in adds], [500, 500, 203])
+        self.assertEqual({call["album"] for call in adds}, {"the-api-key"})
+        self.assertEqual(len(self.dst.albums[album_id]["members"]), 1203)
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_filled"], done["albums_created"], done["album_adds"]), (1, 0, 1203))
+        self.assertEqual(self.ledger()["albums"][next(iter(self.src.albums))]["target"], album_id)
+
+    def test_a_mapped_album_with_nothing_to_add_is_recorded_in_the_ledger(self):
+        a = self.src.add_item("a.jpg")
+        self.dst.items[a] = dict(self.src.items[a], k="dst-a")
+        self.dst.data[a] = self.src.data[a]
+        self.src.add_album("Trip", [a])
+        album_id = self.dst.add_album("Trip", [a])
+        self.apply(self.prepare())
+        self.assertEqual(self.ledger()["albums"][next(iter(self.src.albums))], {"target": album_id, "title": "Trip", "members": [a]})
+        self.assertEqual(self.target.calls, [])
+
+    def test_the_ledger_is_rewritten_after_every_album_so_a_kill_never_makes_a_second_copy(self):
+        keys = [self.src.add_item(f"i{n}.jpg") for n in range(4)]
+        self.src.add_album("One", keys[:2])
+        self.src.add_album("Two", keys[2:])
+
+        class Killed(BaseException):
+            pass
+
+        def kill_second(n, title):
+            if n == 2:
+                raise Killed
+
+        self.target.on_album = kill_second
+        request = self.prepare()
+        with self.assertRaises(Killed):
+            self.apply(request)
+        recorded = self.ledger()["albums"]
+        self.assertEqual([v["title"] for v in recorded.values()], ["One"])
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), 0o600)
+
+        # The next run reads both accounts again and plans with that ledger.
+        self.target.on_album = None
+        request = self.prepare()
+        self.assertEqual([(e["title"], e["target"] is None) for e in self.plan["albums"]], [("One", False), ("Two", True)])
+        code, _ = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.target.creates, 3, "two creates attempted in the first run (one killed) and one in the second")
+        self.assertEqual(sorted(a["title"] for a in self.dst.albums.values()), ["One", "Two"])
+        self.assertEqual({len(a["members"]) for a in self.dst.albums.values()}, {2})
+
+    def test_planning_again_after_a_full_apply_is_empty(self):
+        a = self.src.add_item("a.jpg", archived=1)
+        b = self.src.add_item("b.jpg", favourite=1)
+        self.src.add_album("Trip", [a, b], only=["theirs.jpg"])
+        self.src.add_album("Dup", [a])
+        self.src.add_album("Dup", [b])
+        self.apply(self.prepare())
+        self.prepare()
+        self.assertTrue(replicate.is_empty(self.plan), self.plan)
+
+    def test_an_album_failure_that_is_not_fatal_is_reported_and_the_next_album_goes_on(self):
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("Bad", [a, a][:1])
+        self.src.add_album("Good one", [a])
+        self.target.album_errors["Bad"] = HTTPError(400)
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        (failed,) = of_type(events, "replicate_album_failed")
+        self.assertEqual(failed["title"], "Bad")
+        self.assertNotIn("hidden", json.dumps(events))
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Good one"])
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_failed"], 1)
+
+    def test_a_network_failure_on_an_album_ends_the_request(self):
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [a])
+
+        class Down(OSError):
+            pass
+
+        Down.__name__ = "ConnectionError"
+        self.target.album_errors["Trip"] = Down("gone")
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_NETWORK, "network"))
+
+
+class FlagAndRemovalTests(ApplyCase):
+    def test_archive_goes_in_batches_of_500_and_favourites_one_key_at_a_time(self):
+        keys = [self.src.add_item(f"i{n}.jpg", archived=1, favourite=1 if n < 7 else 0) for n in range(1200)]
+        for key in keys:
+            self.dst.items[key] = dict(self.src.items[key], k=f"d-{key}", a=0, f=0)
+            self.dst.data[key] = self.src.data[key]
+        code, events = self.apply(self.prepare(threads=4))
+        self.assertEqual(code, 0)
+        self.assertEqual([len(c["keys"]) for c in self.calls("set_archived")], [500, 500, 200])
+        self.assertTrue(all(c["value"] for c in self.calls("set_archived")))
+        self.assertEqual(len(self.calls("set_favorite")), 7)
+        self.assertEqual(of_type(events, "replicate_done")[0]["archived"], 1200)
+        self.assertEqual(sum(i["a"] for i in self.dst.items.values()), 1200)
+
+    def test_flags_are_cleared_as_well_as_set(self):
+        a = self.src.add_item("a.jpg")
+        self.dst.items[a] = dict(self.src.items[a], k="d", a=1, f=1)
+        self.dst.data[a] = self.src.data[a]
+        _, events = self.apply(self.prepare())
+        self.assertEqual((self.dst.items[a]["a"], self.dst.items[a]["f"]), (0, 0))
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["unarchived"], done["unfavourited"]), (1, 1))
+
+    def removal_case(self):
+        kept = self.src.add_item("kept.jpg")
+        gone = self.src.add_item("gone.jpg")
+        self.src.add_album("Trip", [kept, gone])
+        self.apply(self.prepare())
+        del self.src.items[gone]
+        album = self.src.albums[next(iter(self.src.albums))]
+        album["members"].pop(gone)
+        album["total"] = 1
+        # Now the source dropped one: the target holds it, the ledger knows.
+        return kept, gone
+
+    def test_without_confirmation_nothing_is_trashed(self):
+        kept, gone = self.removal_case()
+        code, events = self.apply(self.prepare(confirm_removals=False))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("trash"), [])
+        self.assertEqual(self.dst.items[gone]["x"], 0)
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["trashed"], done["removals_unconfirmed"]), (0, 1 + 1))
+
+    def test_with_confirmation_the_target_item_is_trashed_and_the_ledger_forgets_it(self):
+        kept, gone = self.removal_case()
+        request = self.prepare(confirm_removals=True)
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual([c["keys"] for c in self.calls("trash")], [[gone]])
+        self.assertEqual(self.dst.items[gone]["x"], 1)
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["trashed"], done["album_removals_unsupported"]), (1, 1))
+        self.assertEqual(self.ledger()["library"], [kept])
+
+    def test_trashing_is_batched_by_500(self):
+        for n in range(1001):
+            self.src.add_item(f"i{n}.jpg")
+        self.apply(self.prepare())
+        self.src.items.clear()
+        request = self.prepare(confirm_removals=True)
+        # The alarm is for the app's sheet; it does not stop an applied removal.
+        self.assertTrue(self.plan["removals"]["alarm"])
+        self.apply(request)
+        self.assertEqual([len(c["keys"]) for c in self.calls("trash")], [500, 500, 1])
+
+
+class ConcurrencyTests(ApplyCase):
+    def test_uploads_start_while_downloads_are_still_going(self):
+        for n in range(3):
+            self.src.add_item(f"i{n}.jpg", time_ms=1000 + n)
+        first_upload_started = threading.Event()
+        last_key = self.src.items[sorted(self.src.items, key=lambda d: self.src.items[d]["t"])[-1]]["k"]
+        self.source.on_download = lambda key: wait_for(first_upload_started) if key == last_key else None
+        self.target.on_upload = lambda name, path: first_upload_started.set()
+        code, _ = self.apply(self.prepare(threads=2))
+        self.assertEqual((code, len(self.dst.items)), (0, 3))
+
+    def work_dir_bytes(self):
+        return sum(p.stat().st_size for p in Path(self.path("work")).iterdir())
+
+    def test_the_bytes_waiting_on_disk_stay_within_the_bound(self):
+        for n in range(12):
+            self.src.add_item(f"i{n}.jpg", size=10)
+        size = len(next(iter(self.src.data.values())))
+        peak = [0]
+        lock = threading.Lock()
+
+        def sample(*_):
+            with lock:
+                peak[0] = max(peak[0], self.work_dir_bytes())
+
+        self.source.on_chunk = sample
+        self.target.on_upload = lambda name, path: (sample(), time.sleep(0.02))
+        code, _ = self.apply(self.prepare(max_temp_bytes=size * 2 + 1, threads=6))
+        self.assertEqual((code, len(self.dst.items)), (0, 12))
+        self.assertLessEqual(peak[0], size * 2 + 1)
+        self.assertGreaterEqual(peak[0], size, "the sampler saw files")
+
+    def test_a_single_file_larger_than_the_bound_still_goes_alone(self):
+        big = self.src.add_item("big.jpg", size=50)
+        self.src.add_item("small.jpg", size=1)
+        seen = []
+        self.target.on_upload = lambda name, path: seen.append((name, self.work_dir_bytes()))
+        code, _ = self.apply(self.prepare(max_temp_bytes=100, threads=4))
+        self.assertEqual((code, len(self.dst.items)), (0, 2))
+        self.assertIn(big, self.dst.items)
+        sizes = dict(seen)
+        self.assertEqual(sizes["big.jpg"], len(self.src.data[big]), "nothing else was on disk beside it")
+
+    def test_a_stop_during_the_copy_ends_with_stopped_and_leaves_no_file(self):
+        for n in range(6):
+            self.src.add_item(f"i{n}.jpg")
+        stop = gpmc_bridge.StopSignal()
+
+        def on_upload(name, path):
+            stop.requested = True
+            time.sleep(0.05)
+
+        self.target.on_upload = on_upload
+        code, events = self.apply(self.prepare(threads=3), stop=stop)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_STOPPED, "stopped"))
+        time.sleep(0.3)
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.dst.albums, {})
+
+    def test_a_stop_during_an_album_call_lets_it_finish_and_records_it(self):
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("One", [a])
+        self.src.add_album("Two", [a])
+        stop = gpmc_bridge.StopSignal()
+        self.target.on_album = lambda n, title: setattr(stop, "requested", True) if n == 1 else None
+        code, events = self.apply(self.prepare(), stop=stop)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_STOPPED, "stopped"))
+        self.assertEqual(len(self.dst.albums), 1)
+        self.assertEqual(len(self.ledger()["albums"]), 1)
+
+    def test_stale_temp_files_of_a_killed_run_are_swept(self):
+        Path(self.path("work")).mkdir()
+        stale = Path(self.path("work")) / "replicate-dead.part"
+        stale.write_bytes(b"x")
+        other = Path(self.path("work")) / "keep.txt"
+        other.write_bytes(b"x")
+        self.src.add_item("a.jpg")
+        self.apply(self.prepare())
+        self.assertEqual(self.leftovers(), ["keep.txt"])
+
+
+class QualityGuardTests(ApplyCase):
+    def test_every_replicate_upload_is_the_free_pixel_xl_path(self):
+        for n in range(5):
+            self.src.add_item(f"i{n}.jpg")
+        for threads in (1, 2, 5, 32):
+            self.dst.items.clear()
+            request = self.prepare(threads=threads)
+            self.target.upload_calls.clear()
+            self.apply(request)
+            self.assertEqual(len(self.target.upload_calls), 5)
+            for call in self.target.upload_calls:
+                self.assertEqual((call["saver"], call["use_quota"]), (False, False), threads)
+                self.assertEqual((call["threads"], call["force_upload"]), (1, False))
+                (options,) = call["target"].values()
+                self.assertEqual(set(options), {"hash", "filename"})
+                self.assertIsNone(options["hash"])
+                self.assertLessEqual(set(call), {"saver", "use_quota", "threads", "force_upload", "target", "progress_callback"})
+
+    def test_the_guard_notices_the_paid_path(self):
+        self.src.add_item("a.jpg")
+        self.prepare()
+        calls = [{"saver": False, "use_quota": True}]
+        with self.assertRaises(AssertionError):
+            for call in calls:
+                self.assertEqual((call["saver"], call["use_quota"]), (False, False))
+
+    def test_one_call_site_builds_every_replicate_upload_from_upload_flags(self):
+        source = (Path(replicate.__file__)).read_text()
+        calls = re.findall(r"\.upload\((.*?)\n\s*\)", source, re.DOTALL)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("**flags,", calls[0])
+        self.assertEqual(re.findall(r"\b(?:saver|use_quota|quality|model|make)\s*=", calls[0]), [])
+        self.assertIn('flags = host.upload_flags("original")', source)
+        self.assertNotIn("add_to_existing_album", source)
+        for name in ("copy_media", "save_to_library", "save_to_account"):
+            self.assertNotIn(name, source, "no server-side copy exists in the code")
+
+
+class ServeTests(ApplyCase):
+    def test_in_a_serve_session_both_accounts_keep_their_clients(self):
+        import io
+
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [a])
+        request = self.prepare()
+        built = []
+
+        def factory(auth_data, timeout):
+            built.append(auth_data)
+            return self.source if auth_data == self.src.auth else self.target
+
+        events = []
+        text = "".join(json.dumps(r) + "\n" for r in (request, request))
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None):
+            code = gpmc_bridge.serve(io.StringIO(text), events.append, gpmc_bridge.StopSignal(), client_factory=factory)
+        self.assertEqual(code, 0)
+        # Each credential signs in once for the session, not once per request,
+        # and the reference does not displace the target's client.
+        self.assertEqual(sorted(built), sorted([self.dst.auth, self.src.auth]))
+        served = of_type(events, "served")
+        self.assertEqual([e["code"] for e in served], [0, 0])
+        self.assertEqual(len(of_type(events, "replicate_done")), 2)
+        self.assertEqual(len(self.dst.items), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

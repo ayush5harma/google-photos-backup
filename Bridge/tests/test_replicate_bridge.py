@@ -1,0 +1,380 @@
+"""`snapshot` and `replicate-plan` through the bridge's own run() and serve().
+
+The library pages are made by hand in gpmc's decoded shape (the collection list
+under root "1", field "3"); the parser gpmc ships is replaced by a stand-in that
+reads the parsed items from the page, because gpmc is not installed for these
+tests. tests/test_original_real_gpmc.py-style coverage of gpmc's own parser is
+in RealParserTests, skipped unless GPMC_SITE_PACKAGES names a real install.
+"""
+
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import gpmc_bridge  # noqa: E402
+import replicate  # noqa: E402
+
+AUTH = "androidId=abc&Email=someone%40example.com&lang=en_US&Token=t"
+
+
+def dedup(name):
+    return replicate.dedup_of_sha1(hashlib.sha1(name.encode()).digest())
+
+
+def row(name, *, canonical=True, collection="", archived=False, favourite=False, trashed=0, size=10, time=1000, quota=0, key=None, dedup_key=None):
+    return SimpleNamespace(media_key=key or (f"mk-{name}" if canonical else f"entry-{collection}-{name}"), file_name=name,
+                           dedup_key=dedup_key or dedup(name), is_canonical=canonical, collection_id=collection,
+                           size_bytes=size, utc_timestamp=time, is_archived=archived, is_favorite=favourite,
+                           trash_timestamp=trashed, quota_charged_bytes=quota)
+
+
+def collection(key, album_id, title, total, type_=1):
+    """A collection as gpmc decodes it: key d["1"], album id d["4"]["2"]["3"], title d["2"]["5"], total d["2"]["7"], type d["2"]["8"]."""
+    return {"1": key, "2": {"5": title, "7": total, "8": type_}, "4": {"2": {"3": album_id}}}
+
+
+def page(items=(), collections=(), resume="", deletions=()):
+    return {"1": {"3": list(collections)}, "_items": list(items), "_resume": resume, "_del": list(deletions)}
+
+
+def parse(raw):
+    return "", raw["_resume"], list(raw["_items"]), list(raw["_del"])
+
+
+class FakeLibraryApi:
+    def __init__(self, pages, error=None):
+        self.pages = list(pages)
+        self.calls = []
+        self.error = error
+
+    @property
+    def bearer_token(self):
+        return "token"
+
+    def get_library_state(self, sync_token=""):
+        self.calls.append(("state", sync_token))
+        return self._next(0)
+
+    def get_library_page_init(self, resume_token=""):
+        self.calls.append(("page", resume_token))
+        return self._next(len(self.calls) - 1)
+
+    def _next(self, index):
+        if self.error and index >= self.error[0]:
+            raise self.error[1]
+        return self.pages[index]
+
+
+class LibraryClient:
+    def __init__(self, pages, error=None):
+        self.api = FakeLibraryApi(pages, error)
+
+
+def run(request, client=None, stop=None):
+    events, calls = [], []
+
+    def factory(auth_data, timeout):
+        calls.append(auth_data)
+        return client
+
+    with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: parse):
+        code = gpmc_bridge.run(request, events.append, client_factory=factory, stop=stop)
+    return code, events, calls
+
+
+def of_type(events, kind):
+    return [event for event in events if event["type"] == kind]
+
+
+def mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+
+    def path(self, name):
+        return str(self.dir / name)
+
+    def write(self, name, data):
+        Path(self.path(name)).write_text(json.dumps(data))
+        return self.path(name)
+
+    def read(self, name):
+        return json.loads(Path(self.path(name)).read_text())
+
+
+class SnapshotTests(Scratch):
+    def snapshot(self, pages, **extra):
+        client = LibraryClient(pages)
+        code, events, calls = run({"command": "snapshot", "auth_data": AUTH, "out": self.path("s.json"), **extra}, client)
+        return code, events, client
+
+    def test_reads_every_page_and_writes_a_private_file(self):
+        pages = [page([row("a")], resume="r1"), page([row("b", archived=True, favourite=True, quota=5)], resume="r2"), page([row("c", trashed=99)])]
+        code, events, client = self.snapshot(pages)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(client.api.calls, [("state", ""), ("page", "r1"), ("page", "r2")])
+        data = self.read("s.json")
+        self.assertEqual(sorted(data["items"]), sorted(dedup(n) for n in "abc"))
+        self.assertEqual(data["items"][dedup("b")], {"k": "mk-b", "n": "b", "s": 10, "t": 1000, "a": 1, "f": 1, "x": 0, "q": 5})
+        self.assertEqual(data["items"][dedup("c")]["x"], 1)
+        self.assertTrue(data["complete"])
+        self.assertRegex(data["taken_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(mode(self.path("s.json")), 0o600)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["s.json"], "no temp file is left")
+        summary = of_type(events, "snapshot")[0]
+        self.assertEqual({k: summary[k] for k in ("items", "albums", "entries", "archived", "favourites", "trashed", "untitled", "unhashed", "complete", "quota_bytes")},
+                         {"items": 3, "albums": 0, "entries": 0, "archived": 1, "favourites": 1, "trashed": 1, "untitled": 0, "unhashed": 0, "complete": True, "quota_bytes": 5})
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertTrue(of_type(events, "snapshot_progress"))
+        for event in events:
+            self.assertEqual(event["v"], gpmc_bridge.PROTOCOL_VERSION)
+
+    def test_albums_are_grouped_by_collection_and_titled_from_the_list(self):
+        pages = [page([row("a"), row("a", canonical=False, collection="album-1"), row("b", canonical=False, collection="album-1")],
+                      [collection("ck-1", "album-1", "Trip", 2)])]
+        data = self.run_and_read(pages)
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1",
+                                                      "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
+        # "b" has no canonical item: it is the album-only case, with what a copy needs.
+        self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
+
+    def run_and_read(self, pages):
+        code, _, _ = self.snapshot(pages)
+        self.assertEqual(code, 0)
+        return self.read("s.json")
+
+    def test_a_collection_is_found_by_either_of_its_ids(self):
+        # Which id the album entries carry is not measured: d["1"] or d["4"]["2"]["3"].
+        pages = [page([row("a", canonical=False, collection="by-key"), row("b", canonical=False, collection="by-album-id")],
+                      [collection("by-key", "other-1", "First", 1), collection("other-2", "by-album-id", "Second", 1)])]
+        data = self.run_and_read(pages)
+        self.assertEqual({k: v["title"] for k, v in data["albums"].items()}, {"by-key": "First", "by-album-id": "Second"})
+
+    def test_a_collection_on_a_later_page_titles_an_earlier_group(self):
+        pages = [page([row("a", canonical=False, collection="c1")], resume="r"), page([], [collection("k", "c1", "Late", 1)])]
+        self.assertEqual(self.run_and_read(pages)["albums"]["c1"]["title"], "Late")
+
+    def test_a_single_collection_decodes_as_a_dict_not_a_list(self):
+        raw = page([row("a", canonical=False, collection="c1")])
+        raw["1"]["3"] = collection("k", "c1", "Solo", 1)
+        self.assertEqual(self.run_and_read([raw])["albums"]["c1"]["title"], "Solo")
+
+    def test_bytes_titles_are_decoded(self):
+        pages = [page([row("a", canonical=False, collection="c1")], [collection("k", "c1", "Caf\u00e9".encode(), 1)])]
+        self.assertEqual(self.run_and_read(pages)["albums"]["c1"]["title"], "Caf\u00e9")
+
+    def test_a_group_without_a_title_is_counted_and_not_written(self):
+        pages = [page([row("a", canonical=False, collection="c1"), row("b", canonical=False, collection="c2"), row("c", canonical=False, collection="c3")],
+                      [collection("k", "c1", "", 1), collection("k2", "c2", "Named", 1)])]
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        self.assertEqual(list(data["albums"]), ["c2"])
+        self.assertEqual(data["untitled"], 2)
+        self.assertEqual(of_type(events, "snapshot")[0]["untitled"], 2)
+
+    def test_items_whose_dedup_key_is_not_a_content_hash_are_left_out_and_counted(self):
+        pages = [page([row("a"), row("b", dedup_key="mk-b"), row("c", dedup_key="short"), row("d", canonical=False, collection="c1", dedup_key="mk-entry")],
+                      [collection("k", "c1", "T", 1)])]
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        self.assertEqual(list(data["items"]), [dedup("a")])
+        self.assertEqual(data["albums"], {})
+        self.assertEqual(data["unhashed"], 3)
+        self.assertEqual(of_type(events, "snapshot")[0]["unhashed"], 3)
+
+    def test_a_deletion_on_a_later_page_removes_the_item(self):
+        pages = [page([row("a"), row("b")], resume="r"), page([], deletions=["mk-a"])]
+        self.assertEqual(list(self.run_and_read(pages)["items"]), [dedup("b")])
+
+    def test_an_unpageable_library_is_marked_incomplete_not_looped_on(self):
+        pages = [page([row("a")], resume="r"), page([row("b")], resume="r")]
+        data = self.run_and_read(pages)
+        self.assertFalse(data["complete"])
+
+    def test_an_empty_library_is_a_valid_snapshot(self):
+        data = self.run_and_read([page()])
+        self.assertEqual((data["items"], data["albums"], data["complete"]), ({}, {}, True))
+
+    def test_the_request_is_checked_before_any_sign_in(self):
+        for request in ({"command": "snapshot", "auth_data": AUTH}, {"command": "snapshot", "auth_data": AUTH, "out": "relative.json"},
+                        {"command": "snapshot", "auth_data": AUTH, "out": ""}, {"command": "snapshot", "auth_data": AUTH, "out": 5}):
+            code, events, calls = run(request, LibraryClient([page()]))
+            self.assertEqual(code, gpmc_bridge.EXIT_REQUEST, request)
+            self.assertEqual(events[-1]["type"], "fatal")
+            self.assertEqual(events[-1]["kind"], "request")
+            self.assertEqual(calls, [])
+
+    def test_a_missing_auth_data_is_a_request_error(self):
+        code, events, _ = run({"command": "snapshot", "out": self.path("s.json")}, LibraryClient([page()]))
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
+
+    def test_nothing_is_written_when_a_page_fails(self):
+        client = LibraryClient([page([row("a")], resume="r")], error=(1, RuntimeError("boom")))
+        code, events, _ = run({"command": "snapshot", "auth_data": AUTH, "out": self.path("s.json")}, client)
+        self.assertEqual(code, gpmc_bridge.EXIT_INTERNAL)
+        self.assertEqual(events[-1]["type"], "fatal")
+        self.assertFalse(Path(self.path("s.json")).exists())
+
+    def test_a_429_ends_the_request_as_rate_limit(self):
+        class Http429(Exception):
+            response = SimpleNamespace(status_code=429)
+
+        client = LibraryClient([page([row("a")], resume="r")], error=(1, Http429("429")))
+        code, events, _ = run({"command": "snapshot", "auth_data": AUTH, "out": self.path("s.json")}, client)
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "rate_limit"))
+
+    def test_a_stop_between_pages_ends_with_stopped_and_writes_nothing(self):
+        stop = gpmc_bridge.StopSignal()
+        client = LibraryClient([page([row("a")], resume="r"), page([row("b")])])
+        original = client.api.get_library_state
+
+        def state(token=""):
+            result = original(token)
+            stop.requested = True
+            return result
+
+        client.api.get_library_state = state
+        code, events, _ = run({"command": "snapshot", "auth_data": AUTH, "out": self.path("s.json")}, client, stop=stop)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_STOPPED, "stopped"))
+        self.assertFalse(Path(self.path("s.json")).exists())
+
+    def test_the_snapshot_is_the_same_through_a_serve_session(self):
+        import test_uplink
+
+        pages = [page([row("a")], [])]
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: parse):
+            code, events, calls = test_uplink.serve(
+                [{"command": "snapshot", "auth_data": AUTH, "out": self.path("s.json")}], LibraryClient(pages))
+        self.assertEqual(code, 0)
+        (reply_code, reply), = test_uplink.answers(events)
+        self.assertEqual((reply_code, reply[-1]["type"]), (0, "done"))
+        self.assertEqual(list(self.read("s.json")["items"]), [dedup("a")])
+
+    def test_no_secret_reaches_an_event(self):
+        code, events, _ = self.snapshot([page([row("a")])])
+        self.assertNotIn("Token", json.dumps(events))
+        self.assertNotIn(AUTH, json.dumps(events))
+
+
+class PlanCommandTests(Scratch):
+    def files(self, source=None, target=None):
+        from test_replicate_plan import item, snapshot
+
+        self.write("source.json", source or snapshot([("a", item("a"))]))
+        self.write("target.json", target or snapshot())
+
+    def request(self, **extra):
+        return {"command": "replicate-plan", "source": self.path("source.json"), "target": self.path("target.json"),
+                "ledger": self.path("ledger.json"), "out": self.path("plan.json"), **extra}
+
+    def test_plans_from_files_without_auth_or_a_client(self):
+        self.files()
+        code, events, calls = run(self.request())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(calls, [], "no client is built")
+        plan = self.read("plan.json")
+        self.assertEqual([c["dedup"] for c in plan["copy"]], ["a"])
+        self.assertEqual(mode(self.path("plan.json")), 0o600)
+        event = of_type(events, "plan")[0]
+        self.assertEqual((event["summary"], event["alarm"], event["path"]), (plan["summary"], False, self.path("plan.json")))
+        self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed"})
+        self.assertEqual(events[-1]["type"], "done")
+
+    def test_a_missing_ledger_means_additive_only(self):
+        self.files()
+        run(self.request())
+        self.assertEqual(self.read("plan.json")["removals"]["trash"], [])
+
+    def test_a_ledger_enables_removals(self):
+        from test_replicate_plan import item, snapshot
+
+        self.files(snapshot(), snapshot([("gone", item("gone"))]))
+        self.write("ledger.json", {"v": 1, "written_at": "t", "library": ["gone"], "albums": {}})
+        run(self.request())
+        self.assertEqual([r["dedup"] for r in self.read("plan.json")["removals"]["trash"]], ["gone"])
+
+    def test_scopes_are_honoured_and_checked(self):
+        self.files()
+        run(self.request(scopes={"photos": False}))
+        self.assertEqual(self.read("plan.json")["copy"], [])
+        for bad in ({"photos": "yes"}, {"nonsense": True}, [], "all"):
+            code, events, _ = run(self.request(scopes=bad))
+            self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"), bad)
+
+    def test_bad_requests_are_refused_before_anything_is_written(self):
+        self.files()
+        for patch in ({"source": "relative.json"}, {"out": "plan.json"}, {"ledger": 3}, {"target": self.path("missing.json")}):
+            code, events, _ = run({**self.request(), **patch})
+            self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"), patch)
+        self.assertFalse(Path(self.path("plan.json")).exists())
+
+    def test_a_file_that_is_not_a_snapshot_is_refused(self):
+        self.files()
+        self.write("source.json", {"hello": "world"})
+        code, events, _ = run(self.request())
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
+        Path(self.path("source.json")).write_text("{not json")
+        self.assertEqual(run(self.request())[0], gpmc_bridge.EXIT_REQUEST)
+
+    def test_a_ledger_that_is_not_a_ledger_is_refused_rather_than_ignored(self):
+        self.files()
+        self.write("ledger.json", {"hello": "world"})
+        self.assertEqual(run(self.request())[0], gpmc_bridge.EXIT_REQUEST)
+
+    def test_it_runs_in_a_serve_session_without_a_client(self):
+        import test_uplink
+
+        self.files()
+        code, events, calls = test_uplink.serve([self.request()], clients=[AssertionError("a client must not be made")])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [])
+        (reply_code, reply), = test_uplink.answers(events)
+        self.assertEqual((reply_code, reply[-1]["type"]), (0, "done"))
+
+
+class RealParserTests(Scratch):
+    """gpmc's own parser fed a page shaped as gpmc decodes Google's reply."""
+
+    @unittest.skipUnless(os.environ.get("GPMC_SITE_PACKAGES"), "set GPMC_SITE_PACKAGES to a real gpmc install")
+    def test_a_real_parsed_page_builds_the_snapshot(self):
+        sys.path.insert(0, os.environ["GPMC_SITE_PACKAGES"])
+        try:
+            from gpmc.db_update_parser import parse_db_update
+        finally:
+            sys.path.pop(0)
+        digest = hashlib.sha1(b"x").digest()
+
+        def media(key, collection_id="", canonical=True, trashed=0):
+            props = [] if canonical else [{"1": 27}]
+            return {"1": key, "2": {"1": {"1": collection_id}, "4": "IMG.JPG", "5": props, "7": 1700000000000, "10": 321,
+                                    "13": {"1": digest}, "16": {"3": trashed}, "29": {"1": 1}, "31": {"1": 1}, "35": {"2": 77}}, "5": {"1": 1}}
+
+        raw = {"1": {"1": "", "2": [media("mk-1"), media("entry-1", "album-1", canonical=False)],
+                     "3": [collection("ck", "album-1", "Trip", 1)]}}
+        sync, resume, items, _ = parse_db_update(raw)
+        builder = replicate.SnapshotBuilder()
+        builder.add_page(items, [], replicate.page_collections(raw))
+        data = builder.build(True)
+        key = replicate.dedup_of_sha1(digest)
+        self.assertEqual(data["items"][key], {"k": "mk-1", "n": "IMG.JPG", "s": 321, "t": 1700000000000, "a": 1, "f": 1, "x": 0, "q": 77})
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 1, "type": 1, "key": "ck", "members": {key: "entry-1"}}})
+
+
+if __name__ == "__main__":
+    unittest.main()

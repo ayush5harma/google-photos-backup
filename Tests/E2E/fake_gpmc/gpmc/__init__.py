@@ -49,6 +49,25 @@ Scenario keys (all optional):
                                  its own media and albums, as separate Google
                                  accounts do, under "accounts" in the ledger
 
+  "page_size": N                 library sync pages of N rows (default 50)
+  "entry_collection": "album_id" | "key"   which of an album's two ids its
+                                 entries carry as collection_id (default
+                                 album_id; the real one is not measured)
+  "library_error": {"page": N, "status": "429"}   the library read answers
+                                 that status from page N on
+  "download_error": "429" | "403" | "corrupt" | "reset"   a download answers
+                                 429 or 403, serves flipped bytes, or drops
+
+Replicate (docs/REPLICATE.md) reads and changes what an account holds, so each
+account's space also keeps, beside "media" and "albums":
+  "items": {"<sha1 hex>": {"name", "size", "time" (ms), "archived", "favourite", "trash",
+                           "quota", "data" (base64 of the bytes, what a download serves)}}
+  "only": {"<entry key>": {"sha1", "name", "size", "time", "data"}}   items that exist
+                           only inside an album (someone else's photo in a shared album);
+                           the album lists them in "only": [entry key]
+A library read walks canonical rows (every item), then one entry row per album
+member, and sends the collection list (title, total, type) on the last page.
+
 Like gpmc 0.9.0, every call goes through `with self.api._new_session() as s:`
 and a session's close() ends its connection, so the bridge's kept sessions
 change what a run costs here exactly as they would against Google.
@@ -71,6 +90,7 @@ Ledger (JSON, written under an exclusive file lock):
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -88,6 +108,7 @@ AUTH_URL = "https://android.googleapis.com/auth"
 UPLOAD_URL = "https://photos.googleapis.com/data/upload/uploadmedia/interactive"
 COMMIT_URL = "https://photosdata-pa.googleapis.com/6439526531001121323/16538846908252377752"
 ALBUM_URL = "https://photosdata-pa.googleapis.com/6439526531001121323/484917746253879292"
+DOWNLOAD_URL = "https://lh3.googleusercontent.com/fake/"
 MB = 1024 * 1024
 
 _logger = logging.getLogger("gpmc")
@@ -164,7 +185,7 @@ def _ledger(scenario: dict[str, Any]) -> Iterator[dict[str, Any]]:
         handle.seek(0)
         text = handle.read()
         data = json.loads(text) if text.strip() else {}
-        for key in ("media", "counters", "albums"):
+        for key in ("media", "counters", "albums", "items", "only"):
             data.setdefault(key, {})
         data.setdefault("uploads", [])
         try:
@@ -192,8 +213,8 @@ def _space(data: dict[str, Any], scenario: dict[str, Any], account: str) -> dict
     if not scenario.get("per_account"):
         return data
     space = data.setdefault("accounts", {}).setdefault(account or "unknown", {})
-    space.setdefault("media", {})
-    space.setdefault("albums", {})
+    for key in ("media", "albums", "items", "only"):
+        space.setdefault(key, {})
     return space
 
 
@@ -293,6 +314,30 @@ class Session:
         results = [{"1": item["1"], "2": 0, "3": {"1": self.api.media_key(bytes.fromhex(item["3"]["hex"]))}} for item in body["1"]]
         return _Response(200, encode_message({"1": results}, None))
 
+    def get(self, url: str, headers: dict[str, str] | None = None, stream: bool = False, allow_redirects: bool = True,
+            timeout: Any = 60) -> "_DownloadResponse":
+        """A signed original download, answered from what the accounts hold.
+
+        Like Google's, it needs no credential: the key in the URL is all it
+        has. Anything but the fake's own host is a test bug, never served."""
+        if not url.startswith(DOWNLOAD_URL):
+            raise AssertionError(f"unexpected GET to {url}")
+        self.call()
+        scenario = _scenario()
+        failure = scenario.get("download_error")
+        if failure == "reset":
+            raise ConnectionError(f"('Connection aborted.', ConnectionResetError(54, 'reset')) for url: {url}")
+        if failure in ("429", "403"):
+            return _DownloadResponse(int(failure), b"")
+        media_key = url[len(DOWNLOAD_URL):].split("=")[0]
+        with _ledger(scenario) as data:
+            blob = _blob_of(data, media_key)
+        if blob is None:
+            return _DownloadResponse(404, b"")
+        if failure == "corrupt":
+            blob = bytes(byte ^ 1 for byte in blob)
+        return _DownloadResponse(200, blob)
+
     def call(self, upload_bytes: int = 0, server: float = 0.0) -> None:
         """One request on this session's connection, timed by the scenario."""
         net = _network()
@@ -320,6 +365,36 @@ class _Response:
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
             raise _error(str(self.status_code), COMMIT_URL)
+
+
+class _DownloadResponse:
+    """Shaped like the streamed requests.Response the bridge downloads with."""
+
+    def __init__(self, status: int, content: bytes) -> None:
+        self.status_code, self.content, self.headers = status, content, {}
+        self.closed = False
+
+    def iter_content(self, size: int) -> Iterator[bytes]:
+        for start in range(0, len(self.content), size):
+            yield self.content[start:start + size]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _spaces(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [data, *data.get("accounts", {}).values()]
+
+
+def _blob_of(data: dict[str, Any], media_key: str) -> bytes | None:
+    for space in _spaces(data):
+        for sha1, key in space.get("media", {}).items():
+            if key == media_key and sha1 in space.get("items", {}):
+                return base64.b64decode(space["items"][sha1]["data"])
+        entry = space.get("only", {}).get(media_key)
+        if entry:
+            return base64.b64decode(entry["data"])
+    return None
 
 
 # gpmc.api's protobuf surface, with JSON standing in for protobuf: the bridge
@@ -407,7 +482,57 @@ class Api:
             session.call()
         if media_key in _scenario().get("dead_media_keys", []):
             raise _error("404", "https://photosdata-pa.googleapis.com/$rpc/PhotosPrepareDownload")
-        return {"1": {"5": {"2": {"6": f"https://lh3.googleusercontent.com/fake/{media_key}=d"}}}}
+        return {"1": {"5": {"2": {"6": f"{DOWNLOAD_URL}{media_key}=d"}}}}
+
+    def get_library_state(self, sync_token: str = "") -> dict:
+        with self._new_session() as session:
+            session.call()
+        return self._library_page(0)
+
+    def get_library_page_init(self, resume_token: str = "") -> dict:
+        with self._new_session() as session:
+            session.call()
+        return self._library_page(int(resume_token.removeprefix("page-")))
+
+    def _library_page(self, number: int) -> dict:
+        scenario = _scenario()
+        failure = scenario.get("library_error")
+        if failure and number >= failure.get("page", 0):
+            raise _error(str(failure.get("status", "500")), "https://photosdata-pa.googleapis.com/6439526531001121323/18047484249733410717")
+        with _ledger(scenario) as data:
+            space = _space(data, scenario, self.account)
+            media_rows, collections = _library_rows(space, scenario)
+        size = int(scenario.get("page_size", 50))
+        pages = max(1, -(-len(media_rows) // size))
+        number = min(number, pages - 1)
+        root: dict[str, Any] = {"1": f"page-{number + 1}" if number + 1 < pages else "", "2": media_rows[number * size:(number + 1) * size], "6": "sync"}
+        if number == pages - 1:
+            root["3"] = collections
+        return {"1": root}
+
+    def set_archived(self, dedup_keys: list[str], is_archived: bool) -> dict:
+        return self._flag(dedup_keys, "archived", is_archived)
+
+    def set_favorite(self, dedup_key: str, is_favorite: bool) -> dict:
+        return self._flag([dedup_key], "favourite", is_favorite)
+
+    def move_remote_media_to_trash(self, dedup_keys: list[str]) -> dict:
+        return self._flag(dedup_keys, "trash", int(time.time() * 1000))
+
+    def _flag(self, dedup_keys: list[str], name: str, value: Any) -> dict:
+        with self._new_session() as session:
+            session.call()
+        scenario = _scenario()
+        if scenario.get("flag_error"):
+            raise _error(str(scenario["flag_error"]), "https://photosdata-pa.googleapis.com/6439526531001121323/6715446385130606868")
+        with _ledger(scenario) as data:
+            _count(data, "flag_calls")
+            items = _space(data, scenario, self.account)["items"]
+            for key in dedup_keys:
+                sha1 = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4)).hex()
+                if sha1 in items:
+                    items[sha1][name] = int(value) if name != "trash" else value
+        return {}
 
     def find_remote_media_by_hash(self, sha1_hash: bytes) -> str | None:
         with self._new_session() as session:
@@ -529,7 +654,11 @@ class Client:
             model = "Pixel 8"
         media_key = self.api.commit_upload(uploaded, filename, bytes.fromhex(sha1), quality=quality, model=model)
         with _ledger(scenario) as data:
-            _space(data, scenario, self.account)["media"][sha1] = media_key
+            space = _space(data, scenario, self.account)
+            space["media"][sha1] = media_key
+            space["items"][sha1] = {"name": filename, "size": size, "time": int(path.stat().st_mtime * 1000), "archived": 0,
+                                    "favourite": 0, "trash": 0, "quota": size if use_quota else 0,
+                                    "data": base64.b64encode(path.read_bytes()).decode()}
             data["uploads"].append({"filename": filename, "sha1": sha1, "status": "uploaded", **tags,
                                     "quality": quality, "model": model,
                                     "pid": os.getpid(), "connections": _connections_so_far()})
@@ -544,6 +673,45 @@ class Client:
 
     def add_to_album(self, media_keys: list[str], album_name: str, show_progress: bool) -> list[str]:
         return [self.api.create_album(album_name, media_keys)]
+
+
+def _dedup(sha1_hex: str) -> str:
+    return base64.urlsafe_b64encode(bytes.fromhex(sha1_hex)).decode().rstrip("=")
+
+
+def _library_rows(space: dict[str, Any], scenario: dict[str, Any]) -> tuple[list[dict], list[dict]]:
+    """The rows a library read returns, in gpmc's decoded shape (the field
+    numbers db_update_parser reads), and the collection list."""
+
+    def row(media_key: str, name: str, size: int, when: int, sha1: str, collection: str, canonical: bool,
+            archived: int = 0, favourite: int = 0, trash: int = 0, quota: int = 0) -> dict:
+        return {"1": media_key, "2": {"1": {"1": collection}, "4": name, "5": [] if canonical else [{"1": 27}], "7": when, "10": size,
+                                      "21": {"1": _dedup(sha1)}, "16": {"3": trash}, "29": {"1": archived}, "31": {"1": favourite},
+                                      "35": {"2": quota}}, "5": {"1": 1}}
+
+    rows, collections = [], []
+    by_key = {key: sha1 for sha1, key in space["media"].items()}
+    for sha1, item in space["items"].items():
+        rows.append(row(space["media"][sha1], item["name"], item["size"], item["time"], sha1, "", True,
+                        item["archived"], item["favourite"], item["trash"], item["quota"]))
+    for album_id, album in space["albums"].items():
+        # The collection's own key is the id create_album returns; the album id
+        # is the second id every entry may carry instead.
+        album_ref = f"aid-{album_id}"
+        carried = album_id if scenario.get("entry_collection") == "key" else album_ref
+        members = 0
+        for key in album["media_keys"]:
+            sha1 = by_key.get(key)
+            item = space["items"].get(sha1) if sha1 else None
+            if item:
+                members += 1
+                rows.append(row(f"entry-{album_id}-{sha1[:12]}", item["name"], item["size"], item["time"], sha1, carried, False))
+        for key in album.get("only", []):
+            entry = space["only"][key]
+            members += 1
+            rows.append(row(key, entry["name"], entry["size"], entry["time"], entry["sha1"], carried, False))
+        collections.append({"1": album_id, "2": {"5": album["name"], "7": members, "8": 1}, "4": {"2": {"3": album_ref}}})
+    return rows, collections
 
 
 def _album(media_keys: list[str], name: str | None = None, album_id: str | None = None, account: str = "") -> str:
