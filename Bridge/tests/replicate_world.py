@@ -48,8 +48,11 @@ class Account:
         self.data[dedup] = content
         return dedup
 
-    def add_album(self, title, members, only=(), total=None):
-        """`members` are dedup keys of items here; `only` are names of album-only items."""
+    def add_album(self, title, members, only=(), total=None, paired=()):
+        """`members` are dedup keys of items here; `only` are names of album-only items
+        (other people's photos), except the names in `paired`: this account's own photos
+        that carry a hash on the album entry while its canonical row is unhashed, which
+        a snapshot must not count as someone else's."""
         self.counter += 1
         album_id = f"{self.email}-album-{self.counter}"
         entries = {dedup: f"entry-{album_id}-{dedup[:6]}" for dedup in members}
@@ -59,14 +62,16 @@ class Account:
             self.only[dedup] = {"n": name, "s": len(content), "t": 1_600_000_000_000}
             self.only_data[dedup] = content
             entries[dedup] = f"only-{album_id}-{dedup[:6]}"
-        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries,
+        # Stated, not derived: the number a snapshot of this album must report.
+        others = sum(1 for name in only if name not in paired)
+        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries, "others": others,
                                  "total": len(entries) if total is None else total}
         return album_id
 
     def snapshot(self, complete=True):
         return {"v": 1, "taken_at": "2026-12-20T00:00:00Z", "complete": complete,
                 "account": replicate.account_id(self.email), "items": {k: dict(v) for k, v in self.items.items()},
-                "albums": {a: {**v, "members": dict(v["members"]), "others": sum(1 for d in v["members"] if d not in self.items)}
+                "albums": {a: {**v, "members": dict(v["members"]), "others": v.get("others", 0)}
                            for a, v in self.albums.items()},
                 "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0, "undecoded": 0,
                 "locked": sum(1 for v in self.items.values() if v.get("l"))}

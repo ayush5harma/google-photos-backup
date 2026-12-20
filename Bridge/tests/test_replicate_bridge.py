@@ -223,6 +223,27 @@ class SnapshotTests(Scratch):
         self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Shared": 2, "Mine": 0})
         self.assertEqual(of_type(events, "snapshot")[0]["shared_albums"], 1)
 
+    def test_an_album_entry_paired_with_an_unhashed_canonical_item_is_the_accounts_own(self):
+        # gpmc gives a canonical row with no hash its media key as dedup key, so an album
+        # entry that carries the hash never matches it; name, size and time pair them.
+        own = row("p", dedup_key="mk-p")
+        pages = [page([own, row("p", canonical=False, collection="c1"), row("q", canonical=False, collection="c1"),
+                       row("r", canonical=False, collection="c2", size=99)],
+                      [collection("k1", "c1", "Mine", 2), collection("k2", "c2", "Other", 1)])]
+        pages[0]["_items"].append(row("r", dedup_key="mk-r"))
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        # q has no canonical item: someone else's; r differs in size from its unhashed canonical row, so it is not paired
+        self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Mine": 1, "Other": 1})
+        self.assertIn(dedup("p"), data["album_only"], "still copyable")
+        self.assertEqual(data["unhashed"], 2)
+
+    def test_an_album_of_only_paired_entries_is_not_shared(self):
+        pages = [page([row("p", dedup_key="mk-p"), row("p", canonical=False, collection="c1")], [collection("k1", "c1", "Mine", 1)])]
+        code, events, _ = self.snapshot(pages)
+        self.assertEqual(self.read("s.json")["albums"]["c1"]["others"], 0)
+        self.assertEqual(of_type(events, "snapshot")[0]["shared_albums"], 0)
+
     def undecoded_snapshot(self, raw_pages):
         code, events, _ = self.snapshot(raw_pages)
         self.assertEqual(code, 0)

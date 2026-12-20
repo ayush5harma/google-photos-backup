@@ -908,6 +908,7 @@ class TitleFillTests(ApplyCase):
 
     def test_a_shared_target_album_is_never_filled_even_when_allowed(self):
         self.dst.albums[self.old]["members"] = {"somebody-elses": "entry-x"}
+        self.dst.albums[self.old]["others"] = 1
         self.dst.only["somebody-elses"] = {"n": "theirs.jpg", "s": 1, "t": 1}
         request = self.prepare(allow_title_fills=True)
         (entry,) = self.plan["albums"]
@@ -915,6 +916,19 @@ class TitleFillTests(ApplyCase):
         self.apply(request)
         self.assertEqual(sorted(len(a["members"]) for a in self.dst.albums.values()), [1, 1])
         self.assertEqual(self.dst.albums[self.old]["members"], {"somebody-elses": "entry-x"})
+
+    def test_a_target_album_holding_only_the_accounts_own_unhashed_photos_is_not_shared(self):
+        # Its entries carry a hash while the canonical rows are unhashed: the snapshot
+        # says others == 0 (the fake states it), so the album is a title candidate.
+        del self.dst.albums[self.old]
+        mine = self.dst.add_album("Trip", [], only=("own.jpg",), paired=("own.jpg",))
+        self.assertEqual(self.dst.snapshot()["albums"][mine]["others"], 0)
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["matched"], entry["target"], entry["held"]), ("title", mine, None))
+        self.apply(request)
+        self.assertEqual(len(self.dst.albums), 1, "no duplicate private album beside it")
+        self.assertIn(self.a, self.dst.albums[mine]["members"])
 
     def test_the_allowance_must_be_a_boolean(self):
         code, events = self.apply({**self.prepare(), "allow_title_fills": "yes"})
