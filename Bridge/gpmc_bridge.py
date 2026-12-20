@@ -997,7 +997,7 @@ class AlbumIncomplete(Exception):
 
 
 def _add_to_album(client: Any, media_keys: list[str], album: Event,
-                  stop: StopSignal | None = None) -> tuple[str | None, list[str], list[str]]:
+                  stop: StopSignal | None = None, retry_create: bool = True) -> tuple[str | None, list[str], list[str]]:
     """Add the keys to the album, creating it first when it has no id yet.
 
     Returns the album's id (None when no key was left to create it with), the
@@ -1005,6 +1005,9 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
     `split_missing` (the Mac app) looks for those; any other keeps the
     behaviour the Windows and Android apps read the album event by, where
     `album` means every key went in.
+
+    `retry_create=False` (Replicate) lets a create fail on its first 5xx: Google
+    may have made the album before it answered, and a retry would make a second.
     """
     call = _album_caller(stop)
     if not album.get("split_missing"):
@@ -1020,11 +1023,15 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
         # add_to_album splits past 20,000 items into "<name> 1", "<name> 2"...;
         # the first is the one the app remembers and appends to next time.
         return client.add_to_album(media_keys, album["name"], False)[0], list(media_keys), []
-    return _add_splitting_missing(client, media_keys, album, stop, call)
+    return _add_splitting_missing(client, media_keys, album, stop, call, call if retry_create else _once)
+
+
+def _once(method: Callable[..., Any], **kwargs: Any) -> Any:
+    return method(**kwargs)
 
 
 def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, stop: StopSignal | None,
-                           call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
+                           call: Callable[..., Any], create_call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
     # Google refuses a whole create_album or add_media_to_album call with a
     # 404 when any key in it no longer resolves. Measured 2026-10-27, a day
     # after a 25,954-item run: 1 of 72 sampled keys, and 3 of the 4 waiting
@@ -1094,7 +1101,8 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
         try:
             # Retried like an append: a 5xx after Google made the album risks
             # a second one either way, now or when the app tries next.
-            album_id = call(client.api.create_album, album_name=album["name"], media_keys=keys)
+            # Replicate passes retry_create=False and reconciles by title.
+            album_id = create_call(client.api.create_album, album_name=album["name"], media_keys=keys)
         except Exception as error:
             if not refused(error):
                 raise

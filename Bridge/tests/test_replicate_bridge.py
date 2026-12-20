@@ -201,6 +201,18 @@ class SnapshotTests(Scratch):
         data = self.undecoded_snapshot([page([row("a", canonical=False, collection="album-1")], [entry])])[0]
         self.assertEqual((data["albums"]["album-1"]["type"], data["albums"]["album-1"]["fields"]), (7, ["1", "2", "4", "9", "12"]))
 
+    def test_the_snapshot_names_the_account_by_a_hash_of_its_lower_cased_address(self):
+        import hashlib
+
+        code, events, _ = self.snapshot([page([row("a")])], auth_data="androidId=abc&Email=Someone%40Example.COM&Token=t")
+        expected = hashlib.sha256(b"someone@example.com").hexdigest()[:16]
+        self.assertEqual(self.read("s.json")["account"], expected)
+        self.assertNotIn("someone", json.dumps(self.read("s.json")).lower())
+
+    def test_a_credential_without_an_address_gives_an_empty_account(self):
+        self.snapshot([page([row("a")])], auth_data="androidId=abc&Token=t")
+        self.assertEqual(self.read("s.json")["account"], "")
+
     def undecoded_snapshot(self, raw_pages):
         code, events, _ = self.snapshot(raw_pages)
         self.assertEqual(code, 0)
@@ -351,6 +363,28 @@ class PlanCommandTests(Scratch):
         self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed", "locked"})
         self.assertEqual(event["held"], {"removals": None, "album_create": None})
         self.assertEqual(events[-1]["type"], "done")
+
+    def test_the_plan_carries_both_accounts_and_a_ledger_of_another_pair_is_refused(self):
+        from test_replicate_plan import item, snapshot
+
+        self.files({**snapshot([("a", item("a"))]), "account": "aaaaaaaaaaaaaaaa"}, {**snapshot(), "account": "bbbbbbbbbbbbbbbb"})
+        self.write("ledger.json", {"v": 1, "written_at": "t", "library": [], "albums": {}, "source_account": "aaaaaaaaaaaaaaaa",
+                                   "target_account": "bbbbbbbbbbbbbbbb"})
+        code, events, _ = run(self.request())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+        plan = self.read("plan.json")
+        self.assertEqual((plan["source_account"], plan["target_account"]), ("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"))
+        for side in ("source", "target"):
+            with self.subTest(side):
+                self.write("ledger.json", {"v": 1, "written_at": "t", "library": [], "albums": {}, f"{side}_account": "cccccccccccccccc"})
+                code, events, _ = run(self.request())
+                self.assertEqual((code, events[-1]["type"], events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+                self.assertIn(side, events[-1]["message"])
+
+    def test_a_ledger_with_no_accounts_is_planned_against_any_pair(self):
+        self.files()
+        self.write("ledger.json", {"v": 1, "written_at": "t", "library": [], "albums": {}})
+        self.assertEqual(run(self.request())[0], gpmc_bridge.EXIT_OK)
 
     def test_a_missing_ledger_means_additive_only(self):
         self.files()

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gpmc_bridge  # noqa: E402
 import replicate  # noqa: E402
-from replicate_world import Account, HTTPError, SourceClient, TargetClient, wait_for  # noqa: E402
+from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, wait_for  # noqa: E402
 
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
@@ -414,6 +414,285 @@ class AlbumTests(ApplyCase):
         self.target.album_errors["Trip"] = Down("gone")
         code, events = self.apply(self.prepare())
         self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_NETWORK, "network"))
+
+
+class AlbumCreateTests(ApplyCase):
+    """A create is never retried in place: Google may have made the album
+    before it answered 5xx, and a retry would make a second."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(gpmc_bridge, "_sleep", lambda seconds: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [a])
+
+    def test_a_create_that_succeeds_then_answers_503_yields_exactly_one_album(self):
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503))
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+        self.assertEqual(self.target.creates, 1, "the create was not retried")
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Trip"])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_adopted"], done["albums_created"], done["albums_failed"]), (1, 0, 0))
+        (album,) = of_type(events, "replicate_album")
+        self.assertEqual((album["created"], album["adopted"]), (False, True))
+        (album_id,) = self.dst.albums
+        self.assertEqual(self.ledger()["albums"][next(iter(self.src.albums))]["target"], album_id)
+        self.assertEqual(len(self.calls("get_library_state")), 1, "the target was walked once")
+
+    def test_a_create_that_fails_before_anything_exists_is_created_once_more_after_the_walk(self):
+        self.target.on_album = lambda n, title: (_ for _ in ()).throw(HTTPError(503)) if n == 1 else None
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(self.target.creates, 2)
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Trip"])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_created"], done["albums_adopted"], done["albums_failed"]), (1, 0, 0))
+        self.assertEqual(of_type(events, "replicate_album")[0]["created"], True)
+
+    def test_a_second_failure_is_reported_retryable_and_left_for_the_next_run(self):
+        self.target.album_errors["Trip"] = HTTPError(503)
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(self.target.creates, 2, "one attempt, one retry after the walk, no more")
+        (failed,) = of_type(events, "replicate_album_failed")
+        self.assertEqual((failed["title"], failed["retryable"]), ("Trip", True))
+        self.assertEqual(self.dst.albums, {})
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_failed"], 1)
+        self.assertNotIn("hidden", json.dumps(events))
+
+    def test_only_an_album_the_target_snapshot_did_not_have_is_adopted(self):
+        # Two source albums called Trip, one paired with the target's own: the
+        # walk sees two Trips and adopts only the one the snapshot lacked.
+        b = self.src.add_item("b.jpg")
+        self.src.add_album("Trip", [b])
+        a = next(iter(self.src.items))
+        self.dst.items[a] = dict(self.src.items[a], k="dst-a")
+        self.dst.data[a] = self.src.data[a]
+        old = self.dst.add_album("Trip", [a])
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503))
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+        self.assertEqual(self.target.creates, 1)
+        self.assertEqual(sorted(a["title"] for a in self.dst.albums.values()), ["Trip", "Trip"])
+        self.assertEqual(len(self.dst.albums[old]["members"]), 1, "the existing album was left as it was")
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_adopted"], done["albums_created"]), (1, 0))
+
+    def test_the_walk_that_cannot_run_creates_nothing_and_reports_retryable(self):
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503))
+        self.target.library_error = HTTPError(500)
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+        self.assertEqual(self.target.creates, 1)
+        (failed,) = of_type(events, "replicate_album_failed")
+        self.assertTrue(failed["retryable"])
+        self.assertNotIn("hidden", json.dumps(events))
+
+    def test_a_fill_still_waits_out_a_passing_5xx(self):
+        album_id = self.dst.add_album("Trip", [])
+        self.target.add_errors = [HTTPError(503)]
+        request = self.prepare()
+        code, events = self.apply(request)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(len(self.calls("add_media_to_album")), 1)
+        self.assertEqual(len(self.dst.albums[album_id]["members"]), 1)
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_failed"], 0)
+
+    def test_a_stop_during_the_walk_ends_the_request_without_a_second_create(self):
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503))
+        stop = gpmc_bridge.StopSignal()
+
+        original = self.target.api.get_library_state
+
+        def stopping(token=""):
+            stop.request()
+            return original(token)
+
+        self.target.api.get_library_state = stopping
+        code, events = self.apply(self.prepare(), stop=stop)
+        self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
+        self.assertEqual(self.target.creates, 1)
+
+
+class BindingTests(ApplyCase):
+    """The plan, both snapshots, the ledger and both sign-ins describe one pair of accounts."""
+
+    def setUp(self):
+        super().setUp()
+        self.src.add_item("a.jpg")
+
+    def rewrite(self, name, change):
+        path = self.path(name)
+        data = json.loads(Path(path).read_text())
+        change(data)
+        Path(path).write_text(json.dumps(data))
+
+    def refused(self, request, what):
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"), what)
+        self.assertEqual(self.factory_calls, [], f"{what}: refused before any sign-in")
+        self.assertEqual(self.target.upload_calls, [])
+        return events[-1]["message"]
+
+    def test_the_snapshots_carry_the_account_and_the_plan_and_ledger_copy_it(self):
+        request = self.prepare()
+        self.assertEqual(self.plan["source_account"], replicate.account_id("ref@example.com"))
+        self.assertEqual(self.plan["target_account"], replicate.account_id("dst@example.com"))
+        self.assertEqual(self.apply(request)[0], 0)
+        ledger = self.ledger()
+        self.assertEqual((ledger["source_account"], ledger["target_account"]), (self.plan["source_account"], self.plan["target_account"]))
+
+    def test_a_plan_made_from_another_snapshot_time_is_refused(self):
+        for side in ("source", "target"):
+            with self.subTest(side):
+                request = self.prepare()
+                self.rewrite("plan.json", lambda d: d.__setitem__(f"{side}_taken_at", "2026-01-01T00:00:00Z"))
+                self.assertIn(side, self.refused(request, f"{side} time"))
+
+    def test_a_plan_whose_accounts_differ_from_the_snapshots_is_refused(self):
+        for side in ("source", "target"):
+            with self.subTest(side):
+                request = self.prepare()
+                self.rewrite("plan.json", lambda d: d.__setitem__(f"{side}_account", "0" * 16))
+                self.assertIn(side, self.refused(request, f"{side} account"))
+
+    def test_a_snapshot_of_another_account_is_refused(self):
+        for side in ("source", "target"):
+            with self.subTest(side):
+                request = self.prepare()
+                self.rewrite(f"{side}.json", lambda d: d.__setitem__("account", replicate.account_id("someone.else@example.com")))
+                self.assertIn(side, self.refused(request, f"{side} snapshot"))
+
+    def test_a_ledger_of_another_pair_is_refused(self):
+        for side in ("source", "target"):
+            with self.subTest(side):
+                request = self.prepare(ledger={"v": 1, "written_at": "t", "library": [], "albums": {}, f"{side}_account": "f" * 16})
+                self.assertIn(side, self.refused(request, f"{side} ledger"))
+
+    def test_a_ledger_without_accounts_is_accepted(self):
+        request = self.prepare(ledger={"v": 1, "written_at": "t", "library": [], "albums": {}})
+        self.assertEqual(self.apply(request)[0], 0)
+        self.assertEqual(self.ledger()["target_account"], replicate.account_id("dst@example.com"))
+
+    def test_a_credential_for_another_account_is_refused(self):
+        request = self.prepare()
+        other = "androidId=abc&Email=Someone.Else@example.com&lang=en_US&Token=t"
+        self.assertIn("target", self.refused({**request, "auth_data": other}, "target credential"))
+        self.assertIn("source", self.refused({**request, "source_auth_data": other}, "source credential"))
+
+    def test_the_credentials_email_is_compared_lower_cased(self):
+        request = self.prepare()
+        shouting = self.dst.auth.replace("dst@example.com", "DST@Example.com")
+        self.factory_calls.clear()
+        code, events = self.apply({**request, "auth_data": shouting})
+        self.assertEqual(code, gpmc_bridge.EXIT_AUTH if events[-1].get("kind") == "auth" else gpmc_bridge.EXIT_OK, events[-1])
+        self.assertNotEqual(events[-1].get("kind"), "request")
+
+    def test_a_credential_without_an_address_is_not_compared(self):
+        request = self.prepare()
+        bare = {"auth_data": "androidId=abc&lang=en_US&Token=secret-" + self.dst.email}
+        self.target_auth = bare["auth_data"]
+
+        def factory(auth_data, timeout):
+            return self.source if auth_data == self.src.auth else self.target
+
+        events = []
+        code = gpmc_bridge.run({**request, **bare}, events.append, client_factory=factory)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK, events[-1])
+
+
+class TrashConfirmationTests(ApplyCase):
+    """No trash without positive evidence from the reference account."""
+
+    def case(self):
+        kept = self.src.add_item("kept.jpg")
+        gone = self.src.add_item("gone.jpg")
+        self.src.add_album("Trip", [kept, gone])
+        self.apply(self.prepare())
+        return kept, gone
+
+    def test_apply_never_trashes_when_the_source_snapshot_is_incomplete_whatever_the_plan_says(self):
+        kept, gone = self.case()
+        del self.src.items[gone]
+        request = self.prepare(confirm_removals=True)
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+        self.rewrite_source(lambda d: d.__setitem__("complete", False))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("trash"), [])
+        self.assertEqual(self.target.calls and [c for c, _ in self.source.calls if c == "find"], [])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["trashed"], done["removals_unconfirmed"]), (0, 1))
+        self.assertIn(gone, self.ledger()["library"])
+
+    def rewrite_source(self, change):
+        data = json.loads(Path(self.path("source.json")).read_text())
+        change(data)
+        Path(self.path("source.json")).write_text(json.dumps(data))
+
+    def test_an_item_the_reference_still_holds_is_not_trashed_and_stays_pending(self):
+        kept, gone = self.case()
+        del self.src.items[gone]
+        self.source.found_elsewhere.add(gone)
+        request = self.prepare(confirm_removals=True)
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("trash"), [])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["trashed"], done["removals_still_in_reference"]), (0, 1))
+        self.assertIn(gone, self.ledger()["library"])
+        # Still offered next time.
+        self.prepare(confirm_removals=True)
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+
+    def test_the_question_is_the_content_hash_asked_of_the_reference_account(self):
+        kept, gone = self.case()
+        data = self.src.data[gone]
+        del self.src.items[gone]
+        self.apply(self.prepare(confirm_removals=True))
+        import hashlib
+
+        asked = [detail for call, detail in self.source.calls if call == "find"]
+        self.assertEqual(asked, [hashlib.sha1(data).digest()])
+        self.assertEqual(self.calls("trash"), [{"keys": [gone]}])
+
+    def test_an_item_the_reference_trashed_is_trashed_although_the_reference_still_answers_for_it(self):
+        kept, gone = self.case()
+        self.src.items[gone]["x"] = 1
+        request = self.prepare(confirm_removals=True)
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+        code, events = self.apply(request)
+        self.assertEqual(self.dst.items[gone]["x"], 1)
+        self.assertEqual(of_type(events, "replicate_done")[0]["removals_still_in_reference"], 0)
+
+    def test_a_question_that_fails_leaves_the_item_pending(self):
+        kept, gone = self.case()
+        del self.src.items[gone]
+        self.source.find_error = HTTPError(400)
+        code, events = self.apply(self.prepare(confirm_removals=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("trash"), [])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["removals_unchecked"], done["trashed"]), (1, 0))
+        self.assertIn(gone, self.ledger()["library"])
+        self.assertNotIn("hidden", json.dumps(events))
+
+    def test_a_rate_limited_question_ends_the_request_and_trashes_nothing(self):
+        kept, gone = self.case()
+        del self.src.items[gone]
+        self.source.find_error = HTTPError(429)
+        code, events = self.apply(self.prepare(confirm_removals=True))
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "rate_limit"))
+        self.assertEqual(self.calls("trash"), [])
+
+    def test_the_reference_is_not_asked_without_confirmation(self):
+        kept, gone = self.case()
+        del self.src.items[gone]
+        self.apply(self.prepare(confirm_removals=False))
+        self.assertEqual([c for c, _ in self.source.calls if c == "find"], [])
 
 
 class FlagAndRemovalTests(ApplyCase):

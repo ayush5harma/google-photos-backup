@@ -60,6 +60,14 @@ def is_content_hash(dedup_key: str, media_key: str = "") -> bool:
         return False
 
 
+def account_id(email: str | None) -> str:
+    """The first 16 hex of SHA-256 of the lower-cased address ("" when none):
+    enough to tell two accounts apart, nothing that names one."""
+    if not email:
+        return ""
+    return hashlib.sha256(email.lower().encode("utf-8")).hexdigest()[:16]
+
+
 # ---------------------------------------------------------------------------
 # Snapshot assembly (pure)
 
@@ -220,7 +228,7 @@ class SnapshotBuilder:
             group[entry.dedup_key] = [media_key, entry.file_name, int(entry.size_bytes or 0), int(entry.utc_timestamp or 0)]
             self._filed[media_key] = ("entry", entry.collection_id or "", entry.dedup_key)
 
-    def build(self, complete: bool, taken_at: str | None = None) -> dict[str, Any]:
+    def build(self, complete: bool, taken_at: str | None = None, account: str = "") -> dict[str, Any]:
         albums: dict[str, dict[str, Any]] = {}
         album_only: dict[str, dict[str, Any]] = {}
         untitled = 0
@@ -241,7 +249,7 @@ class SnapshotBuilder:
                 # the members map only keeps the album entry's media key.
                 if dedup not in self._items and dedup not in album_only:
                     album_only[dedup] = {"n": entry[1], "s": entry[2], "t": entry[3]}
-        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "items": dict(self._items),
+        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "account": account, "items": dict(self._items),
                 "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed),
                 "undecoded": self.undecoded, "locked": sum(item["l"] for item in self._items.values())}
 
@@ -333,6 +341,7 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     adds = sum(len(entry["add"]) for entry in album_entries)
     return {
         "v": SCHEMA, "source_taken_at": source.get("taken_at"), "target_taken_at": target.get("taken_at"),
+        "source_account": source.get("account", ""), "target_account": target.get("account", ""),
         "copy": copy_entries, "albums": album_entries, "archive": archive, "favourite": favourite, "removals": removals,
         "held": {"removals": removals_hold, "album_create": album_hold},
         "skipped": {"target_trashed": len(trashed_skips), "untitled_albums": source.get("untitled", 0), "unhashed": source.get("unhashed", 0),
@@ -466,7 +475,8 @@ def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[st
         if key in held and key not in present and key not in seen:
             seen.add(key)
             library.append(key)
-    return {"v": SCHEMA, "written_at": written_at or _now(), "library": library, "albums": albums}
+    return {"v": SCHEMA, "written_at": written_at or _now(), "source_account": plan.get("source_account", ""),
+            "target_account": plan.get("target_account", ""), "library": library, "albums": albums}
 
 
 def parse_scopes(value: Any, error: type[Exception]) -> dict[str, bool]:
@@ -521,6 +531,7 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
     data.setdefault("unhashed", 0)
     data.setdefault("undecoded", 0)
     data.setdefault("locked", 0)
+    data.setdefault("account", "")
     data.setdefault("complete", False)
     return data
 
@@ -589,7 +600,7 @@ def run_snapshot(host: Any, request: dict[str, Any], client: Any, emit: Callable
                 complete = False
                 break
             seen.add(resume)
-    snapshot = builder.build(complete)
+    snapshot = builder.build(complete, account=account_id(host._email(request["auth_data"])))
     write_json_atomic(out, snapshot)
     emit(host._event("snapshot_progress", pages=builder.pages, items=builder.count))
     emit(host._event("snapshot", **snapshot_counts(snapshot)))
@@ -599,6 +610,15 @@ def run_snapshot(host: Any, request: dict[str, Any], client: Any, emit: Callable
 
 def _plan_paths(host: Any, request: dict[str, Any]) -> tuple[str, str, str, str]:
     return tuple(_absolute(request, key, host) for key in ("source", "target", "ledger", "out"))  # type: ignore[return-value]
+
+
+def _check_accounts(ledger: dict[str, Any], source_account: str, target_account: str, error: type[Exception]) -> None:
+    """A ledger records what one pair of accounts shares; planned against another
+    pair it would offer the wrong items for removal."""
+    for side, account in (("source", source_account), ("target", target_account)):
+        recorded = ledger.get(f"{side}_account") or ""
+        if recorded and recorded != account:
+            raise error(f"the ledger belongs to a different {side} account than the {side} snapshot")
 
 
 def run_plan(host: Any, request: dict[str, Any], emit: Callable[[dict[str, Any]], None]) -> int:
@@ -612,6 +632,7 @@ def run_plan(host: Any, request: dict[str, Any], emit: Callable[[dict[str, Any]]
         ledger = read_json(ledger_path, "ledger", host.RequestError)
         if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
             raise host.RequestError("ledger is not a ledger this bridge wrote")
+        _check_accounts(ledger, source["account"], target["account"], host.RequestError)
     plan = plan_replicate(source, target, ledger, scopes)
     write_json_atomic(out, plan)
     emit(host._event("plan", summary=plan["summary"], skipped=plan["skipped"], held=plan["held"], alarm=plan["removals"]["alarm"], path=out))
@@ -691,6 +712,17 @@ def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
         ledger = read_json(paths["ledger"], "ledger", host.RequestError)
         if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
             raise host.RequestError("ledger is not a ledger this bridge wrote")
+    # The plan, the snapshots, the ledger and the sign-ins must all describe
+    # the same pair of accounts, and the plan the snapshots it was made from.
+    for side, snapshot, auth in (("source", source, source_auth), ("target", target, target_auth)):
+        if plan.get(f"{side}_taken_at") != snapshot.get("taken_at") or (plan.get(f"{side}_account") or "") != snapshot["account"]:
+            raise host.RequestError(f"the plan was not made from the {side} snapshot given")
+        planned = plan.get(f"{side}_account") or ""
+        signed_in = account_id(host._email(auth))
+        if signed_in and signed_in != planned:
+            raise host.RequestError(f"the {side} sign-in is not the {side} account the plan was made for")
+    if ledger is not None:
+        _check_accounts(ledger, plan.get("source_account") or "", plan.get("target_account") or "", host.RequestError)
     return SimpleNamespace(plan=plan, source=source, target=target, ledger=ledger, paths=paths, threads=threads, confirm=confirm,
                            max_temp=max_temp, source_auth=source_auth)
 
@@ -744,7 +776,8 @@ class _Applier:
         self.lock = threading.Lock()
         self.counts = {"copied": 0, "existing": 0, "failed": 0, "albums_created": 0, "albums_filled": 0, "albums_failed": 0,
                        "album_adds": 0, "archived": 0, "unarchived": 0, "favourited": 0, "unfavourited": 0, "trashed": 0,
-                       "removals_unconfirmed": 0, "album_removals_unsupported": 0}
+                       "removals_unconfirmed": 0, "removals_still_in_reference": 0, "removals_unchecked": 0, "album_removals_unsupported": 0,
+                       "albums_adopted": 0}
         self.bytes_down = self.bytes_up = 0
         # What the target holds now, by dedup key, with the media key calls need.
         self.held = {key: item["k"] for key, item in self.target["items"].items() if not item["x"]}
@@ -961,56 +994,135 @@ class _Applier:
 
     def albums(self) -> None:
         host = self.host
-        key_to_dedup = {key: dedup for dedup, key in self.held.items()}
         entries = self.plan["albums"]
+        # Creates that failed with a 5xx before Google said whether the album
+        # exists: not retried in place (a retry could make a second album),
+        # reconciled by title once the phase is over.
+        deferred: list[tuple[dict[str, Any], list[str]]] = []
+        total = len(entries)
         for number, entry in enumerate(entries):
             if self.stop.requested:
                 raise host.StopRequested
             keys = [self.held[dedup] for dedup in entry["add"] if dedup in self.held]
             target_id = entry["target"]
-            api_id = None
-            if target_id is not None:
-                api_id = (self.target["albums"].get(target_id) or {}).get("key") or target_id
             if not keys:
                 # Nothing to put in; an existing pairing is still recorded.
                 self.emit(host._event("replicate_album", source=entry["source"], target=target_id, title=entry["title"], created=False, added=0))
-                self.progress("albums", number + 1, len(entries))
-                continue
-            album = {"id": api_id, "split_missing": True} if api_id else {"name": entry["title"], "split_missing": True}
-            # A stop must not land between Google creating the album and the
-            # ledger hearing its id, or the next run would create a second one.
-            with self.stop.critical():
-                album_id, added, failure = self._fill(album, keys)
-                created = target_id is None and album_id is not None
-                final_id = target_id if target_id is not None else album_id
-                if final_id is not None:
-                    self.album_targets[entry["source"]] = final_id
-                    self.album_members.setdefault(final_id, set()).update(key_to_dedup[key] for key in added if key in key_to_dedup)
-                    if created:
-                        self.counts["albums_created"] += 1
-                    elif added:
-                        self.counts["albums_filled"] += 1
-                    self.counts["album_adds"] += len(added)
-                self.write_ledger()
-                if failure is None:
-                    self.emit(host._event("replicate_album", source=entry["source"], target=final_id, title=entry["title"],
-                                          created=created, added=len(added)))
-                else:
-                    self.counts["albums_failed"] += 1
-                    self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], message=failure[0],
-                                          retryable=failure[1]))
-                if failure is not None and failure[2]:
-                    raise failure[2]
-            self.progress("albums", number + 1, len(entries))
-        self.progress("albums", len(entries), len(entries), force=True)
+            elif target_id is None:
+                self._record_album(entry, {"name": entry["title"], "split_missing": True}, keys, defer=deferred)
+            else:
+                api_id = (self.target["albums"].get(target_id) or {}).get("key") or target_id
+                self._record_album(entry, {"id": api_id, "split_missing": True}, keys)
+            self.progress("albums", number + 1, total)
+        if deferred:
+            self._settle_deferred(deferred)
+        self.progress("albums", total, total, force=True)
 
-    def _fill(self, album: dict[str, Any], keys: list[str]) -> tuple[str | None, list[str], tuple[str, bool, BaseException | None] | None]:
-        """Run the album call; what it did comes back even when it stopped
-        part-way. The third item is None on success, else (message, retryable,
-        the error when it must end the request)."""
+    def _record_album(self, entry: dict[str, Any], album: dict[str, Any], keys: list[str], *,
+                      defer: list[tuple[dict[str, Any], list[str]]] | None = None, adopted: bool = False,
+                      final_failure_retryable: bool = False) -> bool:
+        """Fill (or create) one album, record the outcome in the ledger and the
+        events. True when it settled (even in failure), False when a create was
+        deferred."""
+        host = self.host
+        target_id = entry["target"]
+        key_to_dedup = {key: dedup for dedup, key in self.held.items()}
+        # A stop must not land between Google creating the album and the
+        # ledger hearing its id, or the next run would create a second one.
+        with self.stop.critical():
+            creating = "name" in album
+            album_id, added, failure = self._fill(album, keys)
+            if defer is not None and failure is not None and failure[2] is None and album_id is None and not added and failure[3]:
+                defer.append((entry, keys))
+                return False
+            created = creating and album_id is not None
+            final_id = target_id if target_id is not None else album_id
+            if final_id is not None:
+                self.album_targets[entry["source"]] = final_id
+                self.album_members.setdefault(final_id, set()).update(key_to_dedup[key] for key in added if key in key_to_dedup)
+                if created:
+                    self.counts["albums_created"] += 1
+                elif added:
+                    self.counts["albums_filled"] += 1
+                self.counts["album_adds"] += len(added)
+            self.write_ledger()
+            if failure is None:
+                extra = {"adopted": True} if adopted else {}
+                self.emit(host._event("replicate_album", source=entry["source"], target=final_id, title=entry["title"], created=created,
+                                      added=len(added), **extra))
+            else:
+                self.counts["albums_failed"] += 1
+                self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], message=failure[0],
+                                      retryable=failure[1] or final_failure_retryable))
+            if failure is not None and failure[2]:
+                raise failure[2]
+        return True
+
+    def _settle_deferred(self, deferred: list[tuple[dict[str, Any], list[str]]]) -> None:
+        """Walk the target's collections once more and adopt an album of the
+        same title that the target snapshot did not have; create only the ones
+        still missing, once, and leave a second failure for the next run."""
         host = self.host
         try:
-            album_id, added, _missing = host._add_to_album(self.client, keys, album, self.stop)
+            collections = self._read_collections()
+        except (host.StopRequested, _RateLimited):
+            raise
+        except Exception as error:
+            message, _, limited = _describe(host, error)
+            if limited:
+                raise _RateLimited from error
+            if host._classify(error)[0] in ("rate_limit", "auth"):
+                raise
+            # Not knowing whether the album exists: creating again risks the
+            # duplicate, so each is left for the next run (a fresh snapshot
+            # finds it by title).
+            for entry, _keys in deferred:
+                self.counts["albums_failed"] += 1
+                self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], message=message, retryable=True))
+            return
+        known = {identifier for album_id, album in self.target["albums"].items() for identifier in (album_id, album.get("key")) if identifier}
+        adopted_ids: set[str] = set()
+        for number, (entry, keys) in enumerate(deferred):
+            if self.stop.requested:
+                raise host.StopRequested
+            match = next((c for c in collections if c["title"] == entry["title"] and not known.intersection(c["ids"])
+                          and c["key"] not in adopted_ids), None)
+            if match is not None:
+                adopted_ids.add(match["key"])
+                self.counts["albums_adopted"] += 1
+                adopted_entry = {**entry, "target": match["key"]}
+                self._record_album(adopted_entry, {"id": match["key"], "split_missing": True}, keys, adopted=True)
+            else:
+                self._record_album(entry, {"name": entry["title"], "split_missing": True}, keys, final_failure_retryable=True)
+            self.progress("albums", number + 1, len(deferred))
+
+    def _read_collections(self) -> list[dict[str, Any]]:
+        """Every collection the target has now (a read of the library's
+        collection list; no items are parsed)."""
+        host = self.host
+        found: list[dict[str, Any]] = []
+        api = self.client.api
+        page = api.get_library_state("")
+        seen = set()
+        while True:
+            found.extend(scan_page(page)[0])
+            resume = _utf8(_nested(page, "1", "1"))
+            if not isinstance(resume, str) or not resume or resume in seen:
+                return found
+            seen.add(resume)
+            if self.stop.requested:
+                raise host.StopRequested
+            page = api.get_library_page_init(resume)
+
+    def _fill(self, album: dict[str, Any], keys: list[str]) -> tuple[
+            str | None, list[str], tuple[str, bool, BaseException | None, BaseException | None] | None]:
+        """Run the album call; what it did comes back even when it stopped
+        part-way. The third item is None on success, else (message, retryable,
+        the error when it must end the request, the cause). A create is never
+        retried in place (see albums)."""
+        host = self.host
+        try:
+            album_id, added, _missing = host._add_to_album(self.client, keys, album, self.stop, retry_create=False)
             return album_id, added, None
         except host.AlbumIncomplete as partial:
             album_id, added, cause = partial.album_id, partial.added, partial.cause
@@ -1018,8 +1130,13 @@ class _Applier:
             album_id, added, cause = album.get("id"), [], error
         message, retryable, limited = _describe(host, cause)
         kind = host._classify(cause)[0]
-        fatal = limited or isinstance(cause, host.StopRequested) or kind in ("rate_limit", "network", "auth")
-        return album_id, added, (message, retryable, cause if fatal else None)
+        # gpmc's classifier files a 5xx under "network". A create that failed
+        # with one before anything was added is the deferred case, not the end
+        # of the request: the album may or may not exist (see albums).
+        deferrable = ("name" in album and album_id is None and not added and not limited
+                      and host._is_transient_status(host._http_status(cause)))
+        fatal = limited or isinstance(cause, host.StopRequested) or (kind in ("rate_limit", "network", "auth") and not deferrable)
+        return album_id, added, (message, retryable, cause if fatal else None, cause if deferrable else None)
 
     # -- 3. archive and favourites -----------------------------------------
 
@@ -1067,10 +1184,13 @@ class _Applier:
         host = self.host
         trash = [entry["dedup"] for entry in self.plan["removals"]["trash"] if entry["dedup"] in self.held]
         album = self.plan["removals"]["album"]
-        if not self.ctx.confirm:
+        # Whatever the plan says, a source snapshot that may be partial never
+        # licenses a trash: an item missing from it may only be unread.
+        if not self.ctx.confirm or not self.source.get("complete", False):
             self.counts["removals_unconfirmed"] = len(self.plan["removals"]["trash"]) + len(album)
             self.progress("removals", 0, 0, force=True)
             return
+        trash = self._confirmed_gone(trash)
         call = host._album_caller(self.stop)
         done = 0
         try:
@@ -1091,3 +1211,54 @@ class _Applier:
         # gpmc 0.9.0 has no call that takes an item out of an album.
         self.counts["album_removals_unsupported"] = len(album)
         self.progress("removals", done, len(trash), force=True)
+
+    def _confirmed_gone(self, candidates: list[str]) -> list[str]:
+        """The candidates the reference account positively no longer holds.
+
+        The snapshot says the source lacks them; this asks the reference
+        itself, by content hash, before anything is trashed. gpmc's
+        find_remote_media_by_hash returns the media key when Google answers
+        with a match and None otherwise; gpmc reads no trash state from the
+        reply, so a match is trusted only when the source snapshot lists the
+        item as trashed ("x"). Found and not known trashed: it stays on the
+        target and in the ledger, and is counted. A call that failed without
+        ending the request leaves the item pending too (removals_unchecked).
+        """
+        host = self.host
+        if not candidates:
+            return []
+        call = host._album_caller(self.stop)
+        api = self.source_client.api
+
+        def ask(dedup: str) -> str | None:
+            digest = base64.urlsafe_b64decode(dedup + "=" * (-len(dedup) % 4))
+            return call(api.find_remote_media_by_hash, sha1_hash=digest)
+
+        gone: list[str] = []
+        pool = ThreadPoolExecutor(max_workers=self.ctx.threads, thread_name_prefix="replicate-ask")
+        try:
+            asking = {pool.submit(ask, dedup): dedup for dedup in candidates}
+            while asking:
+                finished, _ = wait(list(asking), timeout=0.25, return_when=FIRST_COMPLETED)
+                if self.stop.requested:
+                    raise host.StopRequested
+                for future in finished:
+                    dedup = asking.pop(future)
+                    try:
+                        found = future.result()
+                    except Exception as error:
+                        message, _, limited = _describe(host, error)
+                        if limited or host._classify(error)[0] in ("rate_limit", "network", "auth"):
+                            raise
+                        logging.getLogger(__name__).info("could not ask the reference about %s: %s", dedup, message)
+                        self.counts["removals_unchecked"] += 1
+                        continue
+                    if found and not (self.source["items"].get(dedup) or {}).get("x"):
+                        self.counts["removals_still_in_reference"] += 1
+                    else:
+                        gone.append(dedup)
+                self.progress("removals", len(candidates) - len(asking), len(candidates))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        confirmed = set(gone)
+        return [dedup for dedup in candidates if dedup in confirmed]
