@@ -4,11 +4,11 @@ import SwiftUI
 /// The sidebar's Replicate section: choose a reference account, preview what
 /// the other accounts lack, and bring them in line (docs/REPLICATE.md).
 struct ReplicateView: View {
-    @Environment(AppModel.self) private var model
+    /// Passed in rather than read from the model, so a test can draw the page
+    /// on a controller that has no app behind it.
+    let replicate: ReplicateController
     /// The target whose removals the warning sheet lists.
     @State private var reviewing: ReviewTarget?
-
-    private var replicate: ReplicateController { model.replicate }
 
     var body: some View {
         let eligibility = replicate.eligibility
@@ -356,7 +356,7 @@ struct ReplicateView: View {
 
     private func leftLine(_ left: ReplicatePlanSummary) -> String {
         var parts: [String] = []
-        if left.copy > 0 { parts.append("\(left.copy.formatted()) photos to copy") }
+        if left.copy > 0 { parts.append("\(left.copy.formatted()) photo\(left.copy == 1 ? "" : "s") to copy") }
         if left.albumsCreate + left.albumsFill > 0 { parts.append("\((left.albumsCreate + left.albumsFill).formatted()) albums to create or fill") }
         if left.archive + left.favourite > 0 { parts.append("\((left.archive + left.favourite).formatted()) archive or favourite changes") }
         if left.trash > 0 { parts.append("\(left.trash.formatted()) removals") }
@@ -378,7 +378,7 @@ struct ReplicateView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 Label("What Replicate does and does not do", systemImage: "checkmark.shield").font(.headline)
-                Text("Photos are matched by their content, never by name. Every copy is uploaded as an original-quality upload, as a backup does, so it is not charged to storage; after a run each target is read again and any charge is shown.")
+                Text("Photos are matched by their content, never by name. Every copy is uploaded the way a backup's original-quality upload is, so it is not meant to be charged to storage; after a run each target is read again and any charge is shown.")
                 Text("Replicate only adds, unless you confirm a list of removals for an account. A removal moves an item to that account's trash, and only for items the reference account has dropped since the last Replicate. Taking an item out of an album, and restoring from a trash, are not available yet.")
                     .foregroundStyle(.secondary)
                 Text("Replicate and a backup never run at the same time. Stop ends the run cleanly, and Preview then continues where it left off.")
@@ -396,6 +396,12 @@ struct RemovalWarningSheet: View {
     let plan: ReplicateTargetPlan?
     let onConfirm: () -> Void
     let onCancel: () -> Void
+
+    /// The confirming action says how many and where: "Move 12 items to the
+    /// trash on jane@example.com".
+    static func confirmTitle(count: Int, account: String) -> String {
+        "Move \(count.formatted()) item\(count == 1 ? "" : "s") to the trash on \(account)"
+    }
 
     var body: some View {
         let trash = plan?.removals.trash ?? []
@@ -436,7 +442,7 @@ struct RemovalWarningSheet: View {
             HStack {
                 Spacer()
                 Button("Keep Everything", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Move \(trash.count.formatted()) item\(trash.count == 1 ? "" : "s") to the trash on \(accountTitle)", role: .destructive, action: onConfirm)
+                Button(Self.confirmTitle(count: trash.count, account: accountTitle), role: .destructive, action: onConfirm)
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                     .disabled(trash.isEmpty)

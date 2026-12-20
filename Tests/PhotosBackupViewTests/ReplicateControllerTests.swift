@@ -336,7 +336,7 @@ final class ReplicateControllerTests: XCTestCase {
 // MARK: - Stand-ins
 
 @MainActor
-private final class StubHost: ReplicateHost {
+final class StubHost: ReplicateHost {
     var accounts: [BackupAccount]
     var credentials: [String: String]
     var referenceChoice: String?
@@ -368,7 +368,7 @@ private final class StubHost: ReplicateHost {
 /// describes and writes the files the real bridge would (snapshot and plan),
 /// which the controller reads back.
 @MainActor
-private final class StubBridge: ReplicateBridge {
+final class StubBridge: ReplicateBridge {
     private(set) var requests: [BridgeRequest] = []
     var terminated = false
     var holdApply = false

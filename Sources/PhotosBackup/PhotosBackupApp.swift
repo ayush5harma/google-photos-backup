@@ -298,7 +298,7 @@ struct RootView: View {
             case .albums: AlbumsView(section: $section)
             case .devices: ConnectedDeviceView()
             case .icloud: ICloudSourceView()
-            case .replicate: ReplicateView()
+            case .replicate: ReplicateView(replicate: model.replicate)
             case .messages: MessagesView(section: $section)
             case .activity: ActivityView(section: $section)
             }

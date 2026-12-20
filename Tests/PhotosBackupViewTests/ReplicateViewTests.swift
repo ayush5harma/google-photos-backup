@@ -1,0 +1,111 @@
+import AppKit
+@testable import PhotosBackup
+import PhotosBackupCore
+import SwiftUI
+import XCTest
+
+/// The Replicate page drawn from made-up data in the three states the
+/// fixtures show, and its warning sheet. Like the other view tests these
+/// measure what AppKit would size a window to; the images themselves come
+/// from `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <dir> replicate`.
+@MainActor
+final class ReplicateViewTests: XCTestCase {
+    private let reference = BackupAccount(id: "ref@example.com", email: "ref@example.com", stateFile: "a", addedAt: .distantPast, storageChecked: true)
+    private let target = BackupAccount(id: "target@example.com", email: "target@example.com", stateFile: "b", addedAt: .distantPast, storageChecked: true)
+    private let waiting = BackupAccount(id: "new@example.com", email: "new@example.com", stateFile: "c", addedAt: .distantPast, storageChecked: false)
+
+    /// The controller holds its host unowned, as it does the model.
+    private var hosts: [StubHost] = []
+
+    private func controller(_ accounts: [BackupAccount]) -> ReplicateController {
+        let host = StubHost(accounts: accounts, credentials: Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, "AUTH") }))
+        hosts.append(host)
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("replicate-view-\(UUID().uuidString)")
+        return ReplicateController(host: host, store: ReplicateStore(supportDirectory: support),
+                                   bridge: StubBridge(store: ReplicateStore(supportDirectory: support), accountNames: [:]))
+    }
+
+    private func plan(trash: Int, alarm: Bool = false) -> ReplicateTargetPlan {
+        var summary = ReplicatePlanSummary()
+        summary.copy = 10; summary.copyBytes = 4_000_000; summary.albumsCreate = 1; summary.trash = trash
+        let entries = (0..<trash).map { ReplicateRemovals.TrashEntry(dedup: "d\($0)", name: "IMG_\($0).HEIC") }
+        return ReplicateTargetPlan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: alarm,
+                                   removals: ReplicateRemovals(trash: entries, alarm: alarm))
+    }
+
+    private func size(_ view: some View, width: CGFloat) -> CGSize {
+        // Height 0, as AppKit proposes for a window's minimum (see ConnectedDeviceGuidanceTests).
+        NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 0))
+    }
+
+    /// The share of pixels that differ from the page background: a page that
+    /// drew blank (the 2026-10-26 failure) has none.
+    private func ink(_ view: some View, size: CGSize) -> Double {
+        let hosting = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return 0 }
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        guard let background = bitmap.colorAt(x: 1, y: 1) else { return 0 }
+        var different = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) where bitmap.colorAt(x: x, y: y) != background { different += 1 }
+        }
+        return Double(different) / Double((bitmap.pixelsHigh / 2) * (bitmap.pixelsWide / 2))
+    }
+
+    func testEveryStateDrawsSomething() {
+        let accounts = [reference, target, waiting]
+        // Before a preview, with an account that is not a target.
+        let start = controller(accounts)
+        start.applyFixture(stage: .idle)
+        // A plan with a removal warning, one target confirmed.
+        let planned = controller(accounts)
+        planned.applyFixture(stage: .planned, plans: [target.id: plan(trash: 12, alarm: true)], confirm: [target.id])
+        // Replicated and checked again.
+        let finished = controller(accounts)
+        var totals = ReplicateTotals()
+        totals.copied = 9
+        finished.applyFixture(stage: .finished, plans: [target.id: plan(trash: 0)],
+                              results: [target.id: ReplicateTargetResult(totals: totals, left: ReplicatePlanSummary(), charge: ReplicateCharge())])
+        // Fewer than two accounts, and no target at all: the empty states.
+        let single = controller([reference])
+        let noTarget = controller([reference, waiting])
+
+        let page = CGSize(width: 760, height: 1_800)
+        var inks: [String: Double] = [:]
+        for (name, view) in [("start", start), ("planned", planned), ("finished", finished), ("single", single), ("noTarget", noTarget)] {
+            inks[name] = ink(ReplicateView(replicate: view), size: page)
+            XCTAssertGreaterThan(inks[name] ?? 0, 0.02, "\(name) drew almost nothing")
+            // Never a minimum taller than a screen: the page scrolls.
+            XCTAssertLessThan(size(ReplicateView(replicate: view), width: 0).height, 1_400, name)
+        }
+        // A plan puts more on the page than the page before the preview.
+        XCTAssertGreaterThan(inks["planned"] ?? 0, inks["start"] ?? 1)
+        XCTAssertGreaterThan(inks["finished"] ?? 0, inks["start"] ?? 1)
+    }
+
+    func testTheEmptyStatesSayWhyAndTheTargetRulesAreVisible() {
+        XCTAssertEqual(controller([reference]).eligibility.blocked, .needsTwoAccounts)
+        let noTarget = controller([reference, waiting])
+        XCTAssertEqual(noTarget.eligibility.blocked, .noTarget)
+        XCTAssertEqual(noTarget.eligibility.excluded.map(\.reason), [.storageNotChecked])
+        XCTAssertFalse(noTarget.canPreview)
+    }
+
+    func testTheConfirmingActionStatesTheNumberAndTheAccount() {
+        XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 12, account: "jane@example.com"), "Move 12 items to the trash on jane@example.com")
+        XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1, account: "jane@example.com"), "Move 1 item to the trash on jane@example.com")
+        XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1_204, account: "x"), "Move 1,204 items to the trash on x")
+    }
+
+    func testTheWarningSheetHasABoundedSizeWhateverTheNumberOfRemovals() {
+        for count in [0, 3, 5_000] {
+            let sheet = RemovalWarningSheet(accountTitle: "jane@example.com", plan: plan(trash: count), onConfirm: {}, onCancel: {})
+            let fit = size(sheet, width: 560)
+            XCTAssertLessThan(fit.height, 900, "\(count) removals")
+            XCTAssertGreaterThan(fit.height, 300, "\(count) removals")
+            XCTAssertGreaterThan(ink(sheet, size: CGSize(width: 560, height: 560)), 0.02, "\(count) removals")
+        }
+    }
+}
