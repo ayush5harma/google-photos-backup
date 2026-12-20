@@ -37,14 +37,18 @@ final class ProcessReplicateBridge: ReplicateBridge {
     private let process = BridgeProcess()
     private let workDirectory: URL
     private let log: URL
+    private let runtime: BridgeRuntime?
 
-    init(workDirectory: URL, log: URL) {
+    /// `runtime` names the bridge to run; nil finds the installed one. Tests
+    /// pass a scratch copy beside the fake gpmc.
+    init(workDirectory: URL, log: URL, runtime: BridgeRuntime? = nil) {
         self.workDirectory = workDirectory
         self.log = log
+        self.runtime = runtime
     }
 
     func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
-        guard let runtime = BridgeRuntime.locate() else {
+        guard let runtime = runtime ?? BridgeRuntime.locate() else {
             throw BridgeProcess.LaunchError(errorDescription: "The uploader is not installed. Reinstall Photos Backup and try again.")
         }
         return try await process.run(request, runtime: runtime, workDirectory: workDirectory, log: log, onEvent: onEvent)

@@ -1,0 +1,258 @@
+import Foundation
+@testable import PhotosBackup
+import PhotosBackupCore
+import XCTest
+
+/// Replicate end to end: the real ReplicateController (its request
+/// sequencing, plan reading and verification) driving the production
+/// ProcessReplicateBridge, which launches the real Bridge/gpmc_bridge.py and
+/// Bridge/replicate.py as one child per request, against Tests/E2E/fake_gpmc
+/// with two fake accounts. The layer NOT covered is AppModel: the host is a
+/// stand-in, because AppModel reads the keychain and the app's support
+/// folder. Nothing here reaches Google.
+@MainActor
+final class ReplicateRealBridgeTests: XCTestCase {
+    private static let referenceAuth = "androidId=abc&Email=ref%40example.com&lang=en_US&Token=aas_et%2Ffake-ref"
+    private static let targetAuth = "androidId=abc&Email=dst%40example.com&lang=en_US&Token=aas_et%2Ffake-dst"
+
+    private var fake: FakeRuntime!
+    private var store: ReplicateStore!
+    private var host: StubHost!
+    private var bridge: RecordingBridge!
+    private var controller: ReplicateController!
+
+    private let reference = account("ref@example.com")
+    private let target = account("dst@example.com")
+
+    private static func account(_ email: String) -> BackupAccount {
+        BackupAccount(id: GoogleSignIn.normalizedEmail(email), email: email, stateFile: "x.json", addedAt: Date(timeIntervalSince1970: 0),
+                      storageChecked: true)
+    }
+
+    override func setUp() async throws {
+        fake = try FakeRuntime()
+        // page_size 3 makes the library read several pages, as a real account does.
+        try fake.given(["per_account": true, "page_size": 3])
+        store = ReplicateStore(supportDirectory: fake.root.appendingPathComponent("support", isDirectory: true))
+        host = StubHost(accounts: [reference, target], credentials: [reference.id: Self.referenceAuth, target.id: Self.targetAuth])
+        host.threads = 3
+        bridge = RecordingBridge(ProcessReplicateBridge(workDirectory: fake.logs, log: fake.log, runtime: fake.runtime))
+        controller = ReplicateController(host: host, store: store, bridge: bridge)
+        try await seed()
+    }
+
+    override func tearDown() async throws {
+        fake.remove()
+    }
+
+    // MARK: - Seeding
+
+    private func upload(_ auth: String, _ names: [String], album: String? = nil) async throws {
+        let items = try names.map { try fake.stage($0) }
+        let process = BridgeProcess()
+        var failed = 0
+        let code = try await process.run(.upload(auth, items: items, quality: .original, threads: 2, album: album.map { AlbumTarget(name: $0, splitMissing: true) }),
+                                         runtime: fake.runtime, workDirectory: fake.logs, log: fake.log) { event in
+            if case let .itemFailed(_, message, _) = event { XCTFail("seed upload failed: \(message)"); failed += 1 }
+        }
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(failed, 0)
+    }
+
+    /// Reference: a, b, c in the album Trip, b archived, c a favourite. Target: a only.
+    private func seed() async throws {
+        try await upload(Self.referenceAuth, ["a.jpg", "b.jpg", "c.jpg"], album: "Trip")
+        try await upload(Self.targetAuth, ["a.jpg"])
+        try editLedger { accounts in
+            self.setFlags(&accounts, "ref@example.com", name: "b.jpg", ["archived": 1])
+            self.setFlags(&accounts, "ref@example.com", name: "c.jpg", ["favourite": 1])
+        }
+    }
+
+    private func editLedger(_ change: (inout [String: Any]) -> Void) throws {
+        var ledger = try fake.ledger()
+        var accounts = ledger["accounts"] as? [String: Any] ?? [:]
+        change(&accounts)
+        ledger["accounts"] = accounts
+        try JSONSerialization.data(withJSONObject: ledger).write(to: fake.ledgerURL)
+    }
+
+    private func setFlags(_ accounts: inout [String: Any], _ email: String, name: String, _ flags: [String: Int]) {
+        var space = accounts[email] as? [String: Any] ?? [:]
+        var items = space["items"] as? [String: Any] ?? [:]
+        for (sha1, value) in items {
+            guard var item = value as? [String: Any], item["name"] as? String == name else { continue }
+            for (key, flag) in flags { item[key] = flag }
+            items[sha1] = item
+        }
+        space["items"] = items
+        accounts[email] = space
+    }
+
+    /// What the fake says the account holds: name -> its flags.
+    private func held(_ email: String) throws -> [String: (archived: Bool, favourite: Bool, trash: Bool)] {
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts[email] as? [String: Any])
+        let items = try XCTUnwrap(space["items"] as? [String: [String: Any]])
+        var result: [String: (Bool, Bool, Bool)] = [:]
+        for item in items.values {
+            func flag(_ key: String) -> Bool { (item[key] as? NSNumber)?.intValue == 1 }
+            result[item["name"] as? String ?? "?"] = (flag("archived"), flag("favourite"), flag("trash"))
+        }
+        return result
+    }
+
+    private func albums(_ email: String) throws -> [String: Set<String>] {
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts[email] as? [String: Any])
+        let items = try XCTUnwrap(space["items"] as? [String: [String: Any]])
+        let media = try XCTUnwrap(space["media"] as? [String: String])
+        let names = Dictionary(uniqueKeysWithValues: media.compactMap { sha1, key in (items[sha1]?["name"] as? String).map { (key, $0) } })
+        var result: [String: Set<String>] = [:]
+        for album in (space["albums"] as? [String: [String: Any]] ?? [:]).values {
+            let keys = album["media_keys"] as? [String] ?? []
+            result[album["name"] as? String ?? "?", default: []].formUnion(keys.compactMap { names[$0] })
+        }
+        return result
+    }
+
+    private func events<T>(_ command: String, _ pick: (BridgeEvent) -> T?) -> [T] {
+        bridge.log.filter { $0.0 == command }.flatMap { $0.1 }.compactMap(pick)
+    }
+
+    // MARK: - Tests
+
+    func testPreviewReplicateAndTheReadBackAgainstTheRealBridge() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+
+        // The plan shown before anything runs: b and c to copy, Trip to create with all three, one archive, one favourite.
+        let plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertEqual(plan.summary.copy, 2)
+        XCTAssertEqual(plan.summary.albumsCreate, 1)
+        XCTAssertEqual(plan.summary.albumAdds, 3)
+        XCTAssertEqual(plan.summary.archive, 1)
+        XCTAssertEqual(plan.summary.favourite, 1)
+        XCTAssertEqual(plan.summary.trash, 0)
+        XCTAssertFalse(plan.alarm)
+        XCTAssertEqual(controller.reads[reference.id]?.items, 3)
+        XCTAssertEqual(controller.reads[reference.id]?.complete, true)
+        XCTAssertEqual(controller.reads[reference.id]?.unhashed, 0)
+        XCTAssertEqual(controller.reads[target.id]?.items, 1)
+        // The snapshot read several pages (page size 3 and the album entries).
+        XCTAssertFalse(events("snapshot") { event -> (Int, Int)? in if case let .snapshotProgress(pages, items) = event { (pages, items) } else { nil } }.isEmpty)
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+
+        // The requests the real controller sent, in order.
+        XCTAssertEqual(bridge.log.map(\.0), ["snapshot", "snapshot", "replicate-plan", "replicate-apply", "snapshot", "replicate-plan"])
+        // The events the real bridge answered with.
+        let done = events("replicate-apply") { event -> ReplicateTotals? in if case let .replicateDone(totals) = event { totals } else { nil } }
+        XCTAssertEqual(done.count, 1)
+        XCTAssertEqual(done.first?.copied, 2)
+        XCTAssertEqual(done.first?.failed, 0)
+        XCTAssertEqual(done.first?.albumsCreated, 1)
+        XCTAssertEqual(done.first?.archived, 1)
+        XCTAssertEqual(done.first?.favourited, 1)
+        XCTAssertEqual(done.first?.albumsFailed, 0)
+        let copiedNames = events("replicate-apply") { event -> String? in if case let .replicateItem(dedup, _, false) = event { dedup } else { nil } }
+        XCTAssertEqual(copiedNames.count, 2)
+        XCTAssertFalse(events("replicate-apply") { event -> Int? in if case .replicateProgress = event { 0 } else { nil } }.isEmpty, "progress events reached the page")
+
+        // The read-back plan is empty, and Rule 1 holds: nothing counts against storage.
+        let result = try XCTUnwrap(controller.results[target.id])
+        XCTAssertEqual(result.left, ReplicatePlanSummary())
+        XCTAssertEqual(result.charge?.found, 2)
+        XCTAssertEqual(result.charge?.bytes, 0)
+
+        // What the fake says the target holds now.
+        let target = try held("dst@example.com")
+        XCTAssertEqual(Set(target.keys), ["a.jpg", "b.jpg", "c.jpg"])
+        XCTAssertEqual(target["b.jpg"]?.archived, true)
+        XCTAssertEqual(target["c.jpg"]?.favourite, true)
+        XCTAssertEqual(target["a.jpg"]?.archived, false)
+        XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "b.jpg", "c.jpg"]])
+        let uploads = fake.uploads.filter { $0["status"] as? String == "uploaded" && $0["account"] as? String == "dst@example.com" }
+        XCTAssertEqual(uploads.count, 3, "the seeded a.jpg and the two copies")
+        for upload in uploads { XCTAssertEqual(upload["use_quota"] as? Bool, false); XCTAssertEqual(upload["quality"] as? String, "original") }
+
+        // The run's files are gone; credentials never reached the timeline.
+        XCTAssertFalse(store.hasRunFiles)
+        for line in host.logged.map(\.message) {
+            for secret in ["fake-ref", "fake-dst", "Token=", "a.jpg", "Trip", "ref@example.com", "dst@example.com"] {
+                XCTAssertFalse(line.contains(secret), "\(secret) in: \(line)")
+            }
+        }
+    }
+
+    func testAnUnconfirmedRemovalLeavesTheItemAndAConfirmedOneTrashesIt() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+
+        // The reference now drops c.jpg (into its trash).
+        try editLedger { self.setFlags(&$0, "ref@example.com", name: "c.jpg", ["trash": 1]) }
+
+        // Not confirmed: the plan lists it, the run leaves it.
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.removals.trash.map(\.name), ["c.jpg"])
+        XCTAssertEqual(controller.plans[target.id]?.summary.trash, 1)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(controller.results[target.id]?.removalsConfirmed, false)
+        XCTAssertEqual(controller.results[target.id]?.totals.trashed, 0)
+        XCTAssertGreaterThan(controller.results[target.id]?.totals.removalsUnconfirmed ?? 0, 0)
+        XCTAssertEqual(try held("dst@example.com")["c.jpg"]?.trash, false)
+        // It stays pending: the read-back plan still lists it, and so does the next preview.
+        XCTAssertEqual(controller.results[target.id]?.left?.trash, 1)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.removals.trash.map(\.name), ["c.jpg"], "proposed again")
+
+        // Confirmed: the item goes to the target's trash, nothing else does.
+        controller.confirmRemovals(for: target.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(controller.results[target.id]?.removalsConfirmed, true)
+        XCTAssertEqual(controller.results[target.id]?.totals.trashed, 1)
+        let flags = try held("dst@example.com")
+        XCTAssertEqual(flags["c.jpg"]?.trash, true)
+        XCTAssertEqual(flags["a.jpg"]?.trash, false)
+        XCTAssertEqual(flags["b.jpg"]?.trash, false)
+        XCTAssertEqual(controller.results[target.id]?.left, ReplicatePlanSummary())
+        let applies = bridge.log.filter { $0.0 == "replicate-apply" }
+        XCTAssertEqual(applies.count, 3)
+        XCTAssertEqual(bridge.confirmFlags, [false, false, true])
+    }
+}
+
+/// The production bridge, with a record of every request and its events.
+@MainActor
+final class RecordingBridge: ReplicateBridge {
+    private let inner: ProcessReplicateBridge
+    private(set) var log: [(String, [BridgeEvent])] = []
+    private(set) var confirmFlags: [Bool] = []
+
+    init(_ inner: ProcessReplicateBridge) { self.inner = inner }
+
+    func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
+        var seen: [BridgeEvent] = []
+        if request.command == "replicate-apply" { confirmFlags.append(request.confirmRemovals ?? false) }
+        let code = try await inner.run(request) { event in
+            seen.append(event)
+            onEvent(event)
+        }
+        log.append((request.command, seen))
+        return code
+    }
+
+    func terminate() { inner.terminate() }
+}
