@@ -356,7 +356,7 @@ enum SnapshotFixture {
             report.items = items; report.albums = albums; report.complete = scene != .incomplete || id != GoogleSignIn.normalizedEmail(accountEmail)
             // What the owner checks first on a real account.
             if id == GoogleSignIn.normalizedEmail(accountEmail) {
-                report.untitled = 3; report.unhashed = 14; report.locked = 12
+                report.untitled = 3; report.unhashed = 14; report.locked = 12; report.sharedAlbums = 3
                 if scene == .incomplete { report.undecoded = 2 }
             }
             if id == work && scene == .incomplete { report.complete = false }
@@ -372,6 +372,7 @@ enum SnapshotFixture {
         var familySummary = ReplicatePlanSummary()
         familySummary.copy = 1_204; familySummary.copyBytes = 3_800_000_000; familySummary.albumsCreate = 2; familySummary.albumsFill = 5
         familySummary.albumAdds = 311; familySummary.archive = 18; familySummary.favourite = 4; familySummary.trash = 12; familySummary.albumRemovals = 3
+        familySummary.titleFills = 2; familySummary.titleFillAdds = 20; familySummary.albumsHeldShared = 1
         var familySkipped = ReplicatePlanSkipped()
         familySkipped.targetTrashed = 7
         let familyPlan = ReplicateTargetPlan(
@@ -382,8 +383,11 @@ enum SnapshotFixture {
                                                 .init(source: "a2", target: "b2", title: "Family", dedup: "z", name: "IMG_0412.MOV")],
                                         albumsDeleted: ["Old trip"], alarm: false),
             albums: [ReplicatePlanAlbum(title: "Iceland, June 2025", creates: true, adds: 212), ReplicatePlanAlbum(title: "Winter 2025", creates: true, adds: 41),
-                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38), ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6),
-                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14)])
+                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38, target: "fixture-t1", matched: .ledger),
+                     ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6, target: "fixture-t2", matched: .ledger),
+                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14, target: "fixture-t3", matched: .title),
+                     ReplicatePlanAlbum(title: "Holidays 2019", creates: false, adds: 6, target: "fixture-t4", matched: .title),
+                     ReplicatePlanAlbum(title: "Grandparents", creates: false, adds: 0, target: "fixture-t5", matched: .ledger, held: .targetShared, wouldAdd: 23)])
         var workSummary = ReplicatePlanSummary()
         workSummary.copy = 25_214; workSummary.copyBytes = 61_400_000_000; workSummary.albumsCreate = 109; workSummary.albumsFill = 9
         workSummary.albumAdds = 9_820; workSummary.archive = 1_204; workSummary.favourite = 311; workSummary.trash = 120
@@ -418,6 +422,8 @@ enum SnapshotFixture {
         familyTotals.albumsAdopted = 1
         familyTotals.removalsStillInReference = 2
         familyTotals.removalsUnchecked = 1
+        familyTotals.titleFillsUnconfirmed = 2
+        familyTotals.flagsFailed = 2
         var workTotals = ReplicateTotals()
         workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
         workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120

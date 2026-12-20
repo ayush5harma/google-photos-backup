@@ -9,6 +9,8 @@ struct ReplicateView: View {
     let replicate: ReplicateController
     /// The target whose removals the warning sheet lists.
     @State private var reviewing: ReviewTarget?
+    /// The target whose albums matched by title the albums sheet lists.
+    @State private var reviewingAlbums: ReviewTarget?
 
     var body: some View {
         let eligibility = replicate.eligibility
@@ -47,6 +49,12 @@ struct ReplicateView: View {
                 replicate.confirmRemovals(for: review.id)
                 reviewing = nil
             }, onCancel: { reviewing = nil })
+        }
+        .sheet(item: $reviewingAlbums) { review in
+            TitleFillSheet(accountTitle: review.title, plan: replicate.plans[review.id], onConfirm: {
+                replicate.confirmTitleFills(for: review.id)
+                reviewingAlbums = nil
+            }, onCancel: { reviewingAlbums = nil })
         }
         .task {
             #if DEBUG
@@ -148,8 +156,15 @@ struct ReplicateView: View {
                        text: "The reference account was not read completely, so photos it did not return look as if they had been deleted, and may be listed for removal. Preview again before replicating, and check any removal list closely.",
                        color: .red, title: "Incomplete read")
             }
+            if read.sharedAlbums > 0 {
+                Text(Self.sharedAlbumsLine(read.sharedAlbums)).font(.callout).foregroundStyle(.secondary)
+            }
             readFacts(read, isReference: true)
         }
+    }
+
+    static func sharedAlbumsLine(_ count: Int) -> String {
+        "\(count.formatted()) shared album\(count == 1 ? "" : "s"); \(count == 1 ? "it is" : "they are") replicated as private albums"
     }
 
     /// Counts the read could not use, stated plainly; nothing when there are none.
@@ -287,7 +302,7 @@ struct ReplicateView: View {
                 } else {
                     Text("Nothing to copy or change.").foregroundStyle(.secondary)
                 }
-                albumNotes(plan)
+                albumNotes(account, plan)
                 removalsRow(account, plan)
                 if plan.skipped.targetTrashed > 0 || plan.skipped.untitledAlbums > 0 || plan.skipped.unhashed > 0 {
                     Divider()
@@ -309,7 +324,7 @@ struct ReplicateView: View {
     /// because an existing album of the same title is filled whoever it is
     /// shared with.
     @ViewBuilder
-    private func albumNotes(_ plan: ReplicateTargetPlan) -> some View {
+    private func albumNotes(_ account: BackupAccount, _ plan: ReplicateTargetPlan) -> some View {
         if let hold = plan.held.albumCreate {
             Label(Self.albumCreateHeld(hold), systemImage: "rectangle.stack.badge.minus")
                 .font(.callout).foregroundStyle(.orange)
@@ -319,23 +334,70 @@ struct ReplicateView: View {
             Text("The list of album titles could not be read.").font(.callout).foregroundStyle(.secondary)
         }
         let create = plan.albumsToCreate
-        let fill = plan.albumsToFill
-        if !create.isEmpty || !fill.isEmpty {
+        let paired = plan.albumsPaired
+        let byTitle = plan.albumsTitleMatched
+        let held = plan.albumsHeld
+        if plan.albumsUnlisted && plan.summary.titleFills > 0 {
+            Text(Self.titleFillsUnlisted(plan.summary.titleFills)).font(.callout).foregroundStyle(.secondary)
+        }
+        if !create.isEmpty || !paired.isEmpty || !byTitle.isEmpty || !held.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 if !create.isEmpty {
                     AlbumDisclosure(title: "Albums to create (\(create.count.formatted()))", albums: create, open: false)
                 }
-                if !fill.isEmpty {
-                    // Open on a short list: these are the titles to read before running.
-                    AlbumDisclosure(title: "Existing albums that get photos added (\(fill.count.formatted()))", albums: fill,
-                                    open: fill.count <= Self.albumListOpenLimit)
-                    Text("An album shared from this account shares whatever is added to it with the people it is shared with.")
-                        .font(.callout).foregroundStyle(.secondary)
+                if !paired.isEmpty {
+                    AlbumDisclosure(title: "Paired by an earlier Replicate (\(paired.count.formatted()))", albums: paired,
+                                    open: paired.count <= Self.albumListOpenLimit)
+                }
+                if !byTitle.isEmpty {
+                    // Open: these are the titles to read before anything is added to them.
+                    AlbumDisclosure(title: "Matched by title (\(byTitle.count.formatted()))", albums: byTitle,
+                                    open: byTitle.count <= Self.albumListOpenLimit)
+                    titleFillsRow(account, byTitle)
+                }
+                if !held.isEmpty {
+                    Label(Self.heldSharedLine(held.count), systemImage: "person.2.slash")
+                        .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
+                    AlbumDisclosure(title: "Left alone (\(held.count.formatted()))", albums: held, open: held.count <= Self.albumListOpenLimit)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func titleFillsRow(_ account: BackupAccount, _ albums: [ReplicatePlanAlbum]) -> some View {
+            if replicate.titleFillsConfirmed(for: account.id) {
+                HStack {
+                    Label("\(albums.count.formatted()) album\(albums.count == 1 ? "" : "s") will get the photos added",
+                          systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Undo") { replicate.withdrawTitleFills(for: account.id) }
+                        .disabled(replicate.isRunning)
+                }
+            } else {
+                HStack {
+                    Text(Self.titleFillsUnconfirmed)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Review\u{2026}") { reviewingAlbums = ReviewTarget(id: account.id, title: account.title) }
+                        .disabled(!replicate.canConfirm || replicate.isRunning)
+                }
+            }
+    }
+
+    static let titleFillsUnconfirmed = "These albums have the same title as one of the reference account's, but Replicate did not pair them. Until you confirm them, nothing is added to them in this run, and they are offered again at the next preview."
+    static let sharedAlbumsSentence = "An album you have shared from this account shows whatever is added to it to the people it is shared with."
+
+    static func titleFillsUnlisted(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? "" : "s") matched by title could not be listed, so nothing is added to \(count == 1 ? "it" : "them")."
+    }
+
+    static func heldSharedLine(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? " is" : "s are") left alone on this account because \(count == 1 ? "it holds" : "they hold") other people's photos, so \(count == 1 ? "it is" : "they are") shared."
     }
 
     /// Past this many the list says "and N more": a plan can hold hundreds.
@@ -350,6 +412,14 @@ struct ReplicateView: View {
         case .other: why = "because Replicate could not rule out that an album of that name exists"
         }
         return "No albums will be created on this account in this run, \(why)."
+    }
+
+    static func titleFillsUnconfirmedResult(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? "" : "s") matched by title \(count == 1 ? "was" : "were") not filled, because you did not confirm \(count == 1 ? "it" : "them"). Nothing was added to \(count == 1 ? "it" : "them"), and the next preview offers \(count == 1 ? "it" : "them") again."
+    }
+
+    static func flagsFailedResult(_ count: Int) -> String {
+        "Google refused \(count.formatted()) archive or favourite change\(count == 1 ? "" : "s"). The run went on; a new preview shows whether \(count == 1 ? "it" : "they") still need doing."
     }
 
     static let removalsHeld = "No removals are proposed, because the reference account could not be read completely. There is nothing to confirm."
@@ -386,7 +456,7 @@ struct ReplicateView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Button("Review\u{2026}") { reviewing = ReviewTarget(id: account.id, title: account.title) }
-                                .disabled(replicate.isRunning)
+                                .disabled(!replicate.canConfirm)
                         }
                     }
                 }
@@ -437,6 +507,21 @@ struct ReplicateView: View {
                 }
                 if totals.removalsUnchecked > 0 {
                     Text("\(totals.removalsUnchecked.formatted()) item\(totals.removalsUnchecked == 1 ? "" : "s") planned for the trash could not be checked against the reference account, so \(totals.removalsUnchecked == 1 ? "it was" : "they were") left alone and stay\(totals.removalsUnchecked == 1 ? "s" : "") pending.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if totals.titleFillsUnconfirmed > 0 {
+                    Text(Self.titleFillsUnconfirmedResult(totals.titleFillsUnconfirmed))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if result.titleFillsLapsed {
+                    Text("Google asked the app to slow down and the plan was made again. It matched albums by title that you had not seen, so this account went on without adding to them. Preview again to review them.")
+                        .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if totals.flagsFailed > 0 {
+                    Text(Self.flagsFailedResult(totals.flagsFailed))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -562,7 +647,10 @@ private struct AlbumDisclosure: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(album.title.isEmpty ? "Untitled" : album.title)
                         Spacer()
-                        Text("\(album.adds.formatted()) item\(album.adds == 1 ? "" : "s")").foregroundStyle(.secondary).monospacedDigit()
+                        // A held album adds nothing; what it would have received is what the owner weighs.
+                        let count = album.held == nil ? album.adds : album.wouldAdd
+                        Text("\(count.formatted()) item\(count == 1 ? "" : "s")\(album.held == nil ? "" : " not added")")
+                            .foregroundStyle(.secondary).monospacedDigit()
                     }
                     .font(.callout)
                 }
@@ -634,6 +722,63 @@ struct RemovalWarningSheet: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                     .disabled(trash.isEmpty)
+            }
+            .controlSize(.large)
+        }
+        .padding(22)
+        .frame(width: 560)
+    }
+}
+
+/// Lists, by title, the existing albums that would get photos added because
+/// their title matched. Confirming is the one way they are filled.
+struct TitleFillSheet: View {
+    let accountTitle: String
+    let plan: ReplicateTargetPlan?
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    /// The confirming action says how many and where: "Add to these 3 albums
+    /// on jane@example.com".
+    static func confirmTitle(count: Int, account: String) -> String {
+        "Add to \(count == 1 ? "this" : "these \(count.formatted())") album\(count == 1 ? "" : "s") on \(account)"
+    }
+
+    var body: some View {
+        let albums = plan?.albumsTitleMatched ?? []
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "rectangle.stack.badge.plus")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 30))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Add photos to \(albums.count.formatted()) existing album\(albums.count == 1 ? "" : "s")?").font(.title2.bold())
+                    Text(accountTitle).foregroundStyle(.secondary)
+                }
+            }
+            Text("Each of these albums on this account has the same title as one of the reference account's. Replicate did not make them, so it cannot tell whether they are shared.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text(ReplicateView.sharedAlbumsSentence).fixedSize(horizontal: false, vertical: true)
+            List {
+                Section("Albums that get photos added (\(albums.count.formatted()))") {
+                    ForEach(Array(albums.enumerated()), id: \.offset) { _, album in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(album.title.isEmpty ? "Untitled" : album.title).textSelection(.enabled)
+                            Spacer()
+                            Text("\(album.adds.formatted()) item\(album.adds == 1 ? "" : "s")").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 220)
+            HStack {
+                Spacer()
+                Button("Not Now", action: onCancel).keyboardShortcut(.cancelAction)
+                Button(Self.confirmTitle(count: albums.count, account: accountTitle), action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(albums.isEmpty)
             }
             .controlSize(.large)
         }

@@ -225,6 +225,9 @@ final class ReplicateController {
         state.canPreview && !host.isBackupRunning && eligibility.blocked == nil
     }
 
+    /// A sheet's confirming action is heard only while the previewed plan is on screen.
+    var canConfirm: Bool { state.phase == .planned }
+
     var canReplicate: Bool {
         state.canApply && !host.isBackupRunning && plans.values.contains { $0.hasWork }
     }
