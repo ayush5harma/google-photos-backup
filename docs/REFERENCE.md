@@ -210,6 +210,47 @@ out of photo backups: then its turn in a backup carries Messages media alone,
 and a pick or device import uploads only what was picked, never the selected
 albums. The choice is stored in `accounts.json` next to the shared selection.
 
+### Replicate
+
+A backup sends this Mac's Photos albums to Google. **Replicate** works between
+Google accounts instead: pick one signed-in account as the reference, and every
+other account whose storage check is done is brought in line with it, with the
+same photos, the same albums holding the same photos, and the same archive and
+favourite marks. It is how what you organised in Google Photos itself (albums
+made there, the archive, photos other people added to a shared album) reaches
+the other accounts.
+
+- **Preview** reads the reference and each target and shows, per account, what
+  would be copied, which albums would be created and which existing albums
+  would get photos added (both listed by title), and how many archive and
+  favourite marks would change. Nothing is changed by a preview.
+- **Replicate** then applies it, one account after the other, and reads each
+  account again afterwards: the page shows what is still left to do and any
+  storage Google charged for the copies.
+- A copy is the original, downloaded from the reference and uploaded through
+  the Original-quality path (see [Read this first](#read-this-first)); a photo
+  is never copied inside Google. Downloads and uploads run side by side, each
+  with the parallel uploads chosen in Settings, or the automatic limit.
+- Photos are matched by their content, never by name, so a photo an account
+  already holds is not sent again.
+- **Removals need you.** When a photo has left the reference since the last
+  Replicate, the account's card lists it; **Review** shows the names, and only
+  your confirmation moves them to that account's trash, where Google keeps
+  them for 60 days. Before each one the reference is asked again, and a photo
+  it still holds stays. Without your confirmation the list is offered again
+  next time. When the reference could not be read completely, no removals are
+  proposed at all.
+- Photos in the Locked Folder are left alone on every account.
+- A shared album arrives on the other accounts as a private album. Check the
+  list of existing albums that get photos added: an album you have shared
+  from a target account shares whatever is added to it, and the app cannot
+  tell which albums are shared.
+- Replicate and a backup never run at the same time. Stop ends the run after
+  the photo in hand, and the next preview continues from what is there.
+
+The bridge commands, the files and the planning rules are in
+[REPLICATE.md](REPLICATE.md).
+
 If the in-app page will not work, **Other ways to connect** accepts the
 `oauth_token` cookie copied from Safari's Web Inspector, or a whole `auth_data`
 line from gpmc's own methods: [ReVanced (no root)](https://github.com/xob0t/gpmc#option-1---revanced-no-root-required)
@@ -540,6 +581,14 @@ shortcuts.
 - The in-app conversation preview reads a conversation's whole `messages.json`
   before showing its last 200 messages. Very large conversations may use
   substantial memory; the browser page remains available for the full archive.
+- Replicate has run only against a fake Google. Not measured on a real
+  account: album titles as the account sync reports them, downloading another
+  person's photo from a shared album, and how long reading a large account
+  takes.
+- Replicate cannot take a photo out of an album, delete an album or restore
+  from the trash (gpmc has no call for the first two); it lists what you
+  would do by hand. It does not know which albums are shared.
+- Replicate is in the Mac app only.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded

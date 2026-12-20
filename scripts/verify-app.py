@@ -48,6 +48,9 @@ def verify(app, architecture):
     result = subprocess.run([str(python), "-I", "-B", str(bridge)], input='{"command":"version"}\n', text=True, capture_output=True, check=True)
     events = [json.loads(line) for line in result.stdout.splitlines()]
     assert any(event.get("gpmc") for event in events), "Missing gpmc version"
+    # The bridge imports replicate.py only when a Replicate command arrives, so
+    # a bundle without it passes every other check here.
+    assert (bridge.parent / "replicate.py").is_file(), "Missing replicate.py"
     subprocess.run([str(python), "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ssl, sqlite3; from gpmc import Client", str(bridge.parent / "site-packages")], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     print(f"Verified {len(binaries)} Mach-O files for {architecture}, macOS 14, bridge imports and bundle signature")
