@@ -250,6 +250,38 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual(again["summary"], {k: 0 for k in again["summary"]}, again)
         self.assertEqual(sorted(e["add"] for e in again["albums"]), [[], [], []])
 
+    def test_an_untitled_target_album_holds_only_the_reference_album_it_shares_a_photo_with(self):
+        self.seed()
+        self.upload(DST, ["a.jpg"], album="Mystery")
+
+        def untitle(data):
+            for album in data["accounts"]["dst@example.com"]["albums"].values():
+                album["name"] = ""
+
+        self.edit_google(untitle)
+        events = self.snapshot(DST, "target.json")
+        self.assertEqual(self.of_type(events, "snapshot")[0]["untitled"], 1)
+        self.snapshot(REF, "source.json")
+        plan, plan_events = self.plan()
+        held = self.of_type(plan_events, "plan")[0]["held"]
+        self.assertEqual(held["album_create"], None)
+        self.assertEqual(sorted((e["title"], e["held"]) for e in plan["albums"]), [("Dup", None), ("Dup", None), ("Trip", "target_untitled")])
+        self.assertEqual((plan["summary"]["albums_create"], plan["summary"]["albums_held_untitled"]), (2, 1))
+        self.assertEqual(self.of_type(plan_events, "plan")[0]["summary"]["albums_held_untitled"], 1)
+
+        code, events, err = self.send(self.apply_request())
+        self.assertEqual(code, 0, err)
+        done = self.of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_created"], done["failed"]), (2, 0))
+        names = sorted(a["name"] for a in self.space("dst@example.com")["albums"].values())
+        self.assertEqual(names, ["", "Dup", "Dup"], "Trip was held; nothing was added to the untitled album")
+        # The photos of the held album still came across as library items.
+        self.assertIn("b.jpg", {i["name"] for i in self.space("dst@example.com")["items"].values()})
+
+        self.snapshot(DST, "target.json")
+        again, _ = self.plan()
+        self.assertEqual({k: v for k, v in again["summary"].items() if v}, {"albums_held_untitled": 1})
+
     def test_the_same_run_through_one_serve_session(self):
         self.seed()
         code, events, err = self.serve(

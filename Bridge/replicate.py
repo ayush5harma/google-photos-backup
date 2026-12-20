@@ -365,6 +365,7 @@ class SnapshotBuilder:
     def build(self, complete: bool, taken_at: str | None = None, account: str = "") -> dict[str, Any]:
         albums: dict[str, dict[str, Any]] = {}
         album_only: dict[str, dict[str, Any]] = {}
+        untitled_albums: dict[str, dict[str, Any]] = {}
         untitled = 0
         # An album entry with a hash whose file this account also holds as an
         # unhashed canonical item (same name, size and time) is this account's
@@ -379,6 +380,10 @@ class SnapshotBuilder:
             collection = self._collections.get(collection_id)
             if not collection or not collection["title"]:
                 untitled += 1
+                # Kept so the planner can tell which reference albums such an
+                # album may be a copy of; they stay out of `albums`.
+                untitled_albums[collection_id] = {"total": collection["total"] if collection else len(group),
+                                                  "members": {dedup: entry[0] for dedup, entry in group.items()}}
                 continue
             # "key" is the id the album calls take (the collection's own, d["1"]);
             # the group id above is whichever of the two ids the entries carry.
@@ -407,7 +412,8 @@ class SnapshotBuilder:
                 items[dedup] = {**row, "a": 0, "f": 0, "x": 0, "q": 0, "l": 0, "u": 1}
                 unreadable += 1
         return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "account": account, "items": items,
-                "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed),
+                "albums": albums, "album_only": album_only, "untitled": untitled, "untitled_albums": untitled_albums,
+                "unhashed": len(self._unhashed),
                 "undecoded": self.undecoded, "locked": sum(item["l"] for item in items.values()), "unreadable": unreadable}
 
 
@@ -447,7 +453,14 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     albums_on = scopes.get("albums", True)
     # A target whose read was partial may hide albums it already has, and the
     # planner would create them again on every run.
-    album_hold = ("target_incomplete" if not target.get("complete", False) else "target_untitled" if target.get("untitled", 0) > 0 else None)
+    album_hold = "target_incomplete" if not target.get("complete", False) else None
+    # An album without a title may be the target's copy of a reference album,
+    # and creating that one again would make a second album of the same photos.
+    # Only an untitled album that holds some of an album's photos is a reason to
+    # hold that album (2026-12-20: one untitled album blocked two unrelated
+    # ones). Readable members only: what the snapshot could not read cannot
+    # make an album look like a copy.
+    untitled_members = [set(album.get("members") or {}) for album in (target.get("untitled_albums") or {}).values()]
     removals_hold = None if source.get("complete", False) else "source_incomplete"
 
     copy_entries: list[dict[str, Any]] = []
@@ -475,7 +488,8 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
                 copy_entries.append({"dedup": key, "key": entry_key, "name": meta.get("n") or key, "size": meta.get("s", 0),
                                      "time": meta.get("t", 0), "album_only": True})
 
-    album_entries = (_plan_albums(source_albums, target["albums"], ledger, (held | copying) - locked_source - locked_target, album_hold)
+    album_entries = (_plan_albums(source_albums, target["albums"], ledger, (held | copying) - locked_source - locked_target, album_hold,
+                                  untitled_members)
                      if albums_on else [])
 
     archive = {"set": [], "clear": []}
@@ -513,7 +527,8 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
             "albums_fill": sum(1 for e in album_entries if e["target"] is not None and e["add"]),
             "title_fills": sum(1 for e in album_entries if e["matched"] == "title" and e["add"]),
             "title_fill_adds": sum(len(e["add"]) for e in album_entries if e["matched"] == "title"),
-            "albums_held_shared": sum(1 for e in album_entries if e["held"] and e.get("would_add", 0) > 0),
+            "albums_held_shared": sum(1 for e in album_entries if e["held"] == "target_shared" and e.get("would_add", 0) > 0),
+            "albums_held_untitled": sum(1 for e in album_entries if e["held"] == "target_untitled"),
             "album_adds": adds, "archive": len(archive["set"]) + len(archive["clear"]),
             "favourite": len(favourite["set"]) + len(favourite["clear"]),
             "trash": len(removals["trash"]), "album_removals": len(removals["album"])},
@@ -521,7 +536,7 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
 
 
 def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], ledger: dict[str, Any] | None,
-                 reachable: set[str], no_create: str | None = None) -> list[dict[str, Any]]:
+                 reachable: set[str], no_create: str | None = None, untitled_members: list[set[str]] = ()) -> list[dict[str, Any]]:
     taken: set[str] = set()
     resolved: dict[str, str | None] = {}
     matched: dict[str, str] = {}
@@ -566,7 +581,9 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
             continue
         entry = {"source": sid, "title": album["title"], "target": tid, "add": add,
                  "partial": len(album["members"]) != album["total"] or album.get("unreadable", 0) > 0, "matched": matched[sid], "held": None}
-        if tid in shared:
+        if tid is None and any(album["members"].keys() & members for members in untitled_members):
+            entry.update(held="target_untitled", add=[], would_add=len(add))
+        elif tid in shared:
             entry.update(held="target_shared", add=[], would_add=len(add))
         entries.append(entry)
     return entries
@@ -599,8 +616,8 @@ def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[
 
 def is_empty(plan: dict[str, Any]) -> bool:
     """Nothing left to do: what planning again after a complete apply gives."""
-    # A held shared album is not something a run can do.
-    return not any(value for name, value in plan["summary"].items() if name != "albums_held_shared")
+    # A held album (shared, or possibly the same as an untitled one) is not something a run can do.
+    return not any(value for name, value in plan["summary"].items() if name not in ("albums_held_shared", "albums_held_untitled"))
 
 
 def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[str, Any] | None, held: set[str],
@@ -712,6 +729,8 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
         raise error(f"{label} is not a snapshot this bridge wrote")
     data.setdefault("album_only", {})
     data.setdefault("untitled", 0)
+    if not isinstance(data.get("untitled_albums"), dict):
+        data["untitled_albums"] = {}
     data.setdefault("unhashed", 0)
     data.setdefault("undecoded", 0)
     data.setdefault("locked", 0)
@@ -891,6 +910,14 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
                 raise error("plan `albums` has an album marked as paired by the ledger that the ledger does not pair")
         elif matched == "new" and album_target is not None:
             raise error("plan `albums` has a new album that already names a target")
+        # A held album gets nothing: no fill, and no creation. A plan file on
+        # disk that holds an album and still lists photos for it, or names a
+        # target the hold contradicts, is not what the planner wrote.
+        held = album.get("held")
+        if held is not None:
+            if (held not in ("target_shared", "target_untitled") or album["add"]
+                    or (held == "target_untitled") != (album_target is None)):
+                raise error("plan `albums` has a held album that is not held")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
             keys = (plan.get(name) or {}).get(side)
@@ -1322,7 +1349,8 @@ class _Applier:
         for number, entry in enumerate(entries):
             if self.stop.requested:
                 raise host.StopRequested
-            keys = [self.held[dedup] for dedup in entry["add"] if dedup in self.held]
+            # A held album is never created or filled, whatever its entry lists.
+            keys = [] if entry.get("held") else [self.held[dedup] for dedup in entry["add"] if dedup in self.held]
             target_id = entry["target"]
             if entry["source"] in self.unconfirmed:
                 if entry["add"]:

@@ -1563,6 +1563,92 @@ class OriginalAddressTests(ApplyCase):
         self.assertNotIn("hidden", "\n".join(lines))
 
 
+class HeldAlbumTests(ApplyCase):
+    """A held entry is never created or filled, and a plan file that says otherwise is refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.src.add_item("a.jpg")
+        self.b = self.src.add_item("b.jpg")
+        self.src.add_album("Held", [self.a])
+        self.src.add_album("Made", [self.b])
+        # The target already holds a.jpg inside an album it has no title for.
+        self.dst.items[self.a] = {"k": "dst-a", "n": "a.jpg", "s": 1, "t": 1, "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}
+        self.dst.data[self.a] = self.src.data[self.a]
+
+    def request(self, **extra):
+        request = self.prepare(**extra)
+        snapshot = json.loads(Path(request["target"]).read_text())
+        return request, snapshot
+
+    def with_untitled(self):
+        target = self.dst.snapshot()
+        target["untitled"] = 1
+        target["untitled_albums"] = {"u1": {"total": 1, "members": {self.a: "entry-u1"}}}
+        Path(self.path("target.json")).write_text(json.dumps(target))
+        source = json.loads(Path(self.path("source.json")).read_text())
+        plan = replicate.plan_replicate(source, target, None, ALL)
+        Path(self.path("plan.json")).write_text(json.dumps(plan))
+        return plan
+
+    def test_the_held_album_is_neither_created_nor_filled_and_the_other_is_created(self):
+        request = self.prepare()
+        plan = self.with_untitled()
+        self.assertEqual(plan["summary"]["albums_held_untitled"], 1)
+        code, events = self.apply(request)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Made"])
+        reported = {e["title"]: (e["created"], e.get("held")) for e in of_type(events, "replicate_album")}
+        self.assertEqual(reported, {"Held": (False, "target_untitled"), "Made": (True, None)})
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_created"], 1)
+        self.assertEqual(sorted(self.ledger()["albums"]), [next(k for k, v in self.src.albums.items() if v["title"] == "Made")])
+
+    def test_planning_again_after_the_run_has_only_the_held_album_left_and_is_empty(self):
+        request = self.prepare()
+        self.with_untitled()
+        self.apply(request)
+        target = self.dst.snapshot()  # read again after the run
+        target["untitled_albums"] = {"u1": {"total": 1, "members": {self.a: "entry-u1"}}}
+        plan = replicate.plan_replicate(self.src.snapshot(), target, self.ledger(), ALL)
+        self.assertEqual([(e["title"], e["held"]) for e in plan["albums"] if e["held"]], [("Held", "target_untitled")])
+        self.assertTrue(replicate.is_empty(plan))
+
+    def test_a_tampered_held_entry_with_photos_to_add_is_refused_before_any_sign_in(self):
+        request = self.prepare()
+        plan = self.with_untitled()
+        held = next(e for e in plan["albums"] if e["held"])
+        for change in ({"add": [self.a]}, {"target": "t1"}, {"held": "something-else"}, {"held": "target_shared"}):
+            tampered = json.loads(json.dumps(plan))
+            next(e for e in tampered["albums"] if e["held"]).update(change)
+            Path(request["plan"]).write_text(json.dumps(tampered))
+            self.factory_calls.clear()
+            code, events = self.apply(request)
+            self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"), change)
+            self.assertEqual(self.factory_calls, [])
+        self.assertEqual(held["add"], [])
+        self.assertEqual(self.dst.albums, {})
+
+    def test_a_shared_hold_with_photos_to_add_is_refused_the_same_way(self):
+        request = self.prepare()
+        plan = json.loads(Path(request["plan"]).read_text())
+        plan["albums"][0].update(held="target_shared", add=[self.a], target="t1")
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.assertEqual(self.apply(request)[0], gpmc_bridge.EXIT_REQUEST)
+
+    def test_a_held_entry_that_slips_past_validation_is_still_never_created(self):
+        # Defence in depth: with validation out of the way, apply still adds nothing to a held entry.
+        request = self.prepare()
+        plan = self.with_untitled()
+        for entry in plan["albums"]:
+            if entry["held"]:
+                entry["add"] = [self.a]
+        Path(request["plan"]).write_text(json.dumps(plan))
+        with mock.patch.object(replicate, "_check_plan", lambda plan, *args, **kwargs: plan):
+            code, events = self.apply(request)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Made"])
+
+
 class CopyBoundTests(ApplyCase):
     def test_a_file_slightly_larger_than_its_reported_size_is_still_copied(self):
         a = self.src.add_item("a.jpg", size=40)
