@@ -60,6 +60,11 @@ final class AccountRunner {
     func start(trigger: RunTrigger, messages: Bool, to destination: Destination = .chosen) {
         // Nothing starts while an update is replacing the app under it.
         guard !AppUpdateHold.active else { return }
+        // Replicate reads and fills the same accounts; the two never overlap.
+        guard !model.isReplicating else {
+            if !trigger.isAutomatic { model.log(.run, "No backup was started: Replicate is running. Start it again once Replicate ends.") }
+            return
+        }
         // A run asked for in person goes ahead on a metered network or on
         // battery, as it would have had it started the pass.
         if trigger.overridesConditions, model.engine.isActive { model.engine.start(trigger: trigger) }

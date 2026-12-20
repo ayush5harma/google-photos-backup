@@ -2,6 +2,18 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.9.0 (2026-12-20)
+
+- Mac: **Replicate**, a new section. Pick one Google account as the reference and the app brings every other signed-in account in line with it: the same photos, the same albums with the same contents, the same archive and favourites. It copies what was done in Google Photos itself, which a backup from this Mac's library does not (#85).
+- Replicate previews first. It reads the accounts, shows what it would copy, create, fill and change on each, and changes nothing until **Replicate** is pressed.
+- Every copy is downloaded as the original and uploaded the way an Original-quality backup is, the Pixel XL path. Nothing is copied inside Google, and after a run each account is read again and any storage charged for the copies is shown.
+- Removals are never automatic. A photo that has left the reference since the last Replicate is listed by name, and it is moved to another account's trash only after you confirm that account's list and the reference confirms it no longer holds the photo. Taking a photo out of an album is listed for you to do by hand.
+- Photos in the Locked Folder are left alone on every account.
+- Shared albums are replicated as private albums, with the other people's photos in them. Nothing is added to an album on another account that holds other people's photos, and an existing album matched only by its title gets photos added after you confirm that account's list.
+- An account left out of backups is not a target, and each target has its own switch.
+- Replicate has only been tested against a fake Google. See [docs/REPLICATE.md](docs/REPLICATE.md) for what is not measured yet.
+- Windows and iOS: no change in behaviour; they are rebuilt at this version. Android: still 0.6.4; there is no new APK.
+
 ## 0.8.0 (2026-12-02)
 
 - iOS: a native iPhone and iPad app (iOS 17 or later), released as an unsigned IPA. It backs up the albums you choose to one or several Google accounts at once, mirrors your albums, and keeps the Mac app's design, settings and records (#79).

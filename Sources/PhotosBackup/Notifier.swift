@@ -76,7 +76,7 @@ final class Notifier: NSObject {
         // refused before permission was given does not mute the next.
         guard settings.notifyAboutProblems, center != nil, authorization == .allowed, throttle.allows(category) else { return }
         // One notification per category, replaced rather than stacked.
-        post(id: "problem-\(category.rawValue)", title: Self.title(for: category), body: message, section: .activity)
+        post(id: "problem-\(category.rawValue)", title: Self.title(for: category), body: Self.body(message), section: .activity)
     }
 
     private func post(id: String, title: String, body: String, section: AppSection) {
@@ -88,6 +88,15 @@ final class Notifier: NSObject {
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
+    /// A notification shows on the lock screen and in the notification centre, outside
+    /// the app. The timeline line is redacted as it is written, but this text is
+    /// the caller's own, and a bridge `fatal` carries the text of whatever
+    /// exception ended it (a file path, a URL, an address), so it goes through the
+    /// same Redactor before it is posted.
+    static func body(_ message: String, redactor: Redactor = Redactor()) -> String {
+        redactor.redact(message)
+    }
+
     private static func title(for category: EventCategory) -> String {
         switch category {
         case .account: "Sign in to keep backing up"
@@ -95,6 +104,7 @@ final class Notifier: NSObject {
         case .messages: "Messages media backup stopped"
         case .archive: "Messages archive stopped"
         case .run: "Backup stopped"
+        case .replicate: "Replicate stopped"
         case .network: "Can't reach Google Photos"
         case .app: "Photos Backup needs attention"
         }

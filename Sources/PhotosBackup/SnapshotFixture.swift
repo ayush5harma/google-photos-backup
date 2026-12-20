@@ -85,6 +85,25 @@ enum SnapshotFixture {
                 apply(.backingUp, to: model)
                 await captureMain(section: .albums, query: "Ice", to: output.appendingPathComponent("section-albums-search-\(name).png"))
             }
+            if wanted("replicate") {
+                for (scene, file, height) in [(ReplicateScene.start, "replicate-start", 1000), (.planned, "replicate-plan", 1700),
+                                              (.finished, "replicate-finished", 1500), (.applying, "replicate-applying", 1300), (.holding, "replicate-holding", 1300),
+                                              (.incomplete, "replicate-incomplete", 1900)] {
+                    applyReplicate(to: model, scene)
+                    await render(ReplicateView(replicate: model.replicate).environment(\.controlActiveState, .active),
+                                 size: CGSize(width: 820, height: CGFloat(height)), appearance: appearance,
+                                 to: output.appendingPathComponent("\(file)-\(name).png"), activateWindow: false)
+                }
+                applyReplicate(to: model, .planned)
+                await render(RemovalWarningSheet(accountTitle: familyEmail, plan: model.replicate.plans[GoogleSignIn.normalizedEmail(familyEmail)],
+                                                 onConfirm: {}, onCancel: {}).environment(\.controlActiveState, .active),
+                             size: nil, appearance: appearance, to: output.appendingPathComponent("replicate-removals-\(name).png"))
+                applyReplicate(to: model, .oneAccount)
+                await render(ReplicateView(replicate: model.replicate).environment(\.controlActiveState, .active),
+                             size: CGSize(width: 820, height: 620), appearance: appearance,
+                             to: output.appendingPathComponent("replicate-one-account-\(name).png"), activateWindow: false)
+                model.replicate.applyFixture(stage: .idle)
+            }
             if wanted("settings") {
                 apply(.upToDate, to: model)
                 AppRouter.shared.mainWindow?.orderOut(nil)
@@ -232,6 +251,8 @@ enum SnapshotFixture {
         case choice
         /// "All accounts", with an added account at its storage check.
         case storageCheck
+        /// The overview with the work account taking part in backups, as Replicate needs a second target.
+        case replicate
         /// All four, the work account left out and the other three backing
         /// up at once (#66), each at its own count (#70).
         case running
@@ -268,6 +289,7 @@ enum SnapshotFixture {
                                                      record: record(workEmail, missing: total * 9 / 10))
         let others: [AppModel.FixtureAccount] = switch scene {
         case .overview, .running: [fresh, leftOut]
+        case .replicate: [fresh, .init(email: workEmail, status: .connected(email: workEmail), record: record(workEmail, missing: total * 9 / 10))]
         case .choice: [leftOut]
         case .storageCheck: [fresh]
         }
@@ -301,6 +323,126 @@ enum SnapshotFixture {
         model.engine.applyFixture(activity: [current, item("IMG_4822.HEIC", .hashing, size: nil, minutesAgo: 0)] + finishedItems,
                                   runTotal: 0, runDone: 0, phase: .running, lastRun: Date().addingTimeInterval(-6 * 60), lanes: lanes)
         if model.diagnostics.runs.isEmpty { recordRuns(model) }
+    }
+
+    enum ReplicateScene {
+        /// Four accounts, before a preview: one is not a target yet.
+        case start
+        /// Previewed, with removals to confirm and one account confirmed.
+        case planned
+        /// Replicated and checked again.
+        case finished
+        /// Copying to the work account, with the two transfer rates.
+        case applying
+        /// The same, while Google has asked the app to slow down.
+        case holding
+        /// Previewed, but the reference account was not read completely.
+        case incomplete
+        /// The empty state: only one account is signed in.
+        case oneAccount
+    }
+
+    /// Made-up plans for the family and work accounts of the accounts
+    /// fixture; the file names and albums are invented.
+    static func applyReplicate(to model: AppModel, _ scene: ReplicateScene) {
+        guard scene != .oneAccount else {
+            apply(.upToDate, to: model)
+            model.replicate.applyFixture(stage: .idle)
+            return
+        }
+        applyAccounts(to: model, .replicate)
+        let family = GoogleSignIn.normalizedEmail(familyEmail)
+        let work = GoogleSignIn.normalizedEmail(workEmail)
+        var reads: [String: SnapshotReport] = [:]
+        for (id, items, albums) in [(GoogleSignIn.normalizedEmail(accountEmail), 28_334, 203), (family, 17_902, 118), (work, 3_120, 9)] {
+            var report = SnapshotReport()
+            report.items = items; report.albums = albums; report.complete = scene != .incomplete || id != GoogleSignIn.normalizedEmail(accountEmail)
+            // What the owner checks first on a real account.
+            if id == GoogleSignIn.normalizedEmail(accountEmail) {
+                report.untitled = 3; report.unhashed = 14; report.locked = 12; report.unreadable = 9; report.sharedAlbums = 3
+                if scene == .incomplete { report.undecoded = 2 }
+            }
+            if id == work && scene == .incomplete { report.complete = false }
+            reads[id] = report
+        }
+        guard scene != .start else {
+            model.replicate.applyFixture(stage: .idle, reads: reads)
+            return
+        }
+        func names(_ count: Int, from first: Int) -> [ReplicateRemovals.TrashEntry] {
+            (0..<count).map { ReplicateRemovals.TrashEntry(dedup: "fixture-\(first + $0)", name: "IMG_\(first + $0).HEIC") }
+        }
+        var familySummary = ReplicatePlanSummary()
+        familySummary.copy = 1_204; familySummary.copyBytes = 3_800_000_000; familySummary.albumsCreate = 2; familySummary.albumsFill = 5
+        familySummary.albumAdds = 311; familySummary.archive = 18; familySummary.favourite = 4; familySummary.trash = 12; familySummary.albumRemovals = 3
+        familySummary.titleFills = 2; familySummary.titleFillAdds = 20; familySummary.albumsHeldShared = 1
+        var familySkipped = ReplicatePlanSkipped()
+        familySkipped.targetTrashed = 7; familySkipped.unreadable = 4
+        let familyPlan = ReplicateTargetPlan(
+            summary: familySummary, skipped: familySkipped, alarm: false,
+            removals: ReplicateRemovals(trash: names(12, from: 4_102),
+                                        album: [.init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "x", name: "IMG_3310.HEIC"),
+                                                .init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "y", name: "IMG_3311.HEIC"),
+                                                .init(source: "a2", target: "b2", title: "Family", dedup: "z", name: "IMG_0412.MOV")],
+                                        albumsDeleted: ["Old trip"], alarm: false),
+            albums: [ReplicatePlanAlbum(title: "Iceland, June 2025", creates: true, adds: 212), ReplicatePlanAlbum(title: "Winter 2025", creates: true, adds: 41),
+                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38, target: "fixture-t1", matched: .ledger),
+                     ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6, target: "fixture-t2", matched: .ledger),
+                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14, target: "fixture-t3", matched: .title),
+                     ReplicatePlanAlbum(title: "Holidays 2019", creates: false, adds: 6, target: "fixture-t4", matched: .title),
+                     ReplicatePlanAlbum(title: "Grandparents", creates: false, adds: 0, target: "fixture-t5", matched: .ledger, held: .targetShared, wouldAdd: 23)])
+        var workSummary = ReplicatePlanSummary()
+        workSummary.copy = 25_214; workSummary.copyBytes = 61_400_000_000; workSummary.albumsCreate = 109; workSummary.albumsFill = 9
+        workSummary.albumAdds = 9_820; workSummary.archive = 1_204; workSummary.favourite = 311; workSummary.trash = 120
+        var workPlan = ReplicateTargetPlan(summary: workSummary, skipped: ReplicatePlanSkipped(), alarm: true,
+                                           removals: ReplicateRemovals(trash: names(120, from: 5_001), alarm: true))
+        if scene == .incomplete {
+            // A reference that could not be read completely: no removals, and no albums created on a target whose own albums were not all read.
+            workPlan.held = ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete)
+            workPlan.summary.trash = 0
+            workPlan.summary.albumsCreate = 0
+            workPlan.removals = ReplicateRemovals(alarm: true)
+        }
+        let plans = [family: familyPlan, work: workPlan]
+        if scene == .holding || scene == .applying {
+            var progress = ReplicateApplyProgress(account: workEmail, index: 2, count: 2, phase: .copy, done: 8_410, total: 25_214,
+                                                  bytesDown: 21_600_000_000, bytesUp: 21_100_000_000, threads: 16)
+            progress.rateDown = "38.2 MB/s"
+            progress.rateUp = "35.9 MB/s"
+            if scene == .holding { progress.hold = ReplicateHold(until: Date().addingTimeInterval(95), retry: 1, of: 3, threads: 8) }
+            model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, running: progress)
+            return
+        }
+        guard scene == .finished else {
+            model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, confirm: scene == .incomplete ? [] : [work])
+            return
+        }
+        var familyTotals = ReplicateTotals()
+        familyTotals.copied = 1_203; familyTotals.existing = 0; familyTotals.failed = 1; familyTotals.albumsCreated = 2; familyTotals.albumsFilled = 5
+        familyTotals.albumAdds = 311; familyTotals.archived = 18; familyTotals.favourited = 4; familyTotals.removalsUnconfirmed = 12
+        familyTotals.albumRemovalsUnsupported = 3
+        familyTotals.albumsFailed = 1
+        familyTotals.albumsAdopted = 1
+        familyTotals.removalsStillInReference = 2
+        familyTotals.removalsUnchecked = 1
+        familyTotals.titleFillsUnconfirmed = 2
+        familyTotals.flagsFailed = 2
+        var workTotals = ReplicateTotals()
+        workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
+        workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120
+        var familyLeft = ReplicatePlanSummary()
+        familyLeft.copy = 1; familyLeft.trash = 12; familyLeft.albumRemovals = 3
+        var charge = ReplicateCharge()
+        charge.found = 1_203
+        var workCharge = ReplicateCharge()
+        workCharge.found = 25_214
+        let results = [
+            family: ReplicateTargetResult(totals: familyTotals, left: familyLeft, charge: charge,
+                                          failures: [ReplicateFailedItem(name: "IMG_4120.MOV", message: "Google could not process this file (400)")],
+                                          failedAlbums: [ReplicateFailedAlbum(title: "Iceland, June 2025", message: "400 Client Error: Bad Request")]),
+            work: ReplicateTargetResult(totals: workTotals, left: ReplicatePlanSummary(), charge: workCharge, removalsConfirmed: true),
+        ]
+        model.replicate.applyFixture(stage: .finished, plans: plans, results: results, reads: reads, confirm: [work])
     }
 
     static func apply(_ scenario: Scenario, to model: AppModel) {

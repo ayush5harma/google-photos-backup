@@ -24,6 +24,14 @@ Requests (every field not marked optional is required):
    "album": {"id": "..."} | {"name": "..."}}      optional
   {"command": "add-to-album", "auth_data": "...", "media_keys": [...], "album": {...}}
 
+  {"command": "snapshot", "auth_data": "...", "out": "/abs/file.json"}
+  {"command": "replicate-plan", "source": "/abs", "target": "/abs", "ledger": "/abs", "out": "/abs",
+   "scopes": {...}}                              no auth_data, no network
+  {"command": "replicate-apply", "auth_data": "...", "source_auth_data": "...", "plan": "/abs", ...}
+
+  The three Replicate commands are specified in docs/REPLICATE.md and
+  implemented in replicate.py, loaded when one of them runs.
+
   An album may also carry "split_missing": true: a 404 then finds the keys
   Google no longer has instead of failing the whole call (see
   _add_splitting_missing). "probe_media_keys", which apps before 0.6.0 sent,
@@ -31,7 +39,9 @@ Requests (every field not marked optional is required):
 
 Events all carry "type" and "v" (PROTOCOL_VERSION): version, auth, progress,
 item, item_failed, album, missing_media, album_failed, done, stopped, fatal,
-and served in a serve session.
+and served in a serve session; Replicate adds snapshot_progress, snapshot,
+plan, replicate_progress, replicate_item, replicate_item_failed,
+replicate_album, replicate_album_failed and replicate_done.
 Each item is reported as soon as Google confirms it. A fatal or stopped event
 is always the last line and the exit status names its kind (EXIT_*).
 
@@ -223,7 +233,13 @@ ALBUM_BATCH = 500
 # fakes had it, and every album append after the first batch failed.
 GPMC_SURFACE: dict[str, tuple[str, ...]] = {
     "Client": ("upload", "add_to_album"),
-    "Api": ("bearer_token", "find_remote_media_by_hash", "get_download_urls", "_new_session", "add_media_to_album", "create_album"),
+    "Api": ("bearer_token", "find_remote_media_by_hash", "get_download_urls", "_new_session", "add_media_to_album", "create_album",
+            "get_library_state", "get_library_page_init", "set_archived", "set_favorite", "move_remote_media_to_trash"),
+}
+# Module-level functions the bridge imports from gpmc (Replicate reads library
+# pages through gpmc's own parser). Held by the same tests and the build check.
+GPMC_FUNCTIONS: dict[str, tuple[str, ...]] = {
+    "gpmc.db_update_parser": ("parse_db_update",),
 }
 
 
@@ -241,23 +257,77 @@ KEY_RESPONSE_TYPES: dict[str, dict[str, Any]] = {
         "1": {"type": "string"}}}}}},
     "create_album": {"1": {"type": "message", "message_typedef": {"1": {"type": "string"}}}},
 }
+
+
+def _message(**fields: Any) -> dict[str, Any]:
+    return {"type": "message", "message_typedef": fields}
+
+
+# The library pages Replicate reads. gpmc 0.9.0 decodes them with
+# LIB_STATE_RESPONSE_FIX, which pins only the file name (1.2.2.4); the rest is
+# guessed from the first entry of each repeated group. A key whose bytes parse
+# as protobuf comes back as a dict (gpmc then stringifies it into "{'8': ...}"),
+# and the entries after it shift to alternate-type keys such as "5-1".
+# Measured on random pages 2026-12-20: 108 of 20,000 lost the first item's
+# hash, and a title of one or two characters ("Hi", "P1", "xo", "hihi") first
+# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every
+# length-delimited field the snapshot's values depend on, by path from the page
+# root (1 = the page's sync root, 1.2 = a media item, 1.2.2 = its body,
+# 1.3 = a collection, 1.9 = a deletion):
+#   Page:  1.1 resume token (string).
+#   Item (gpmc's _parse_media_item, 0.9.0): 1.2.1 media key (string);
+#     1.2.2.1.1 collection id (string); 1.2.2.4 file name (string);
+#     1.2.2.13.1 content hash (bytes: the fallback when 21 is absent);
+#     1.2.2.21.1 dedup key (string); and the containers 5, 16, 29, 31, 35 and
+#     39 as messages (props 5.1, trash 16.3, archived 29.1, favourite 31.1,
+#     quota 35.2, Locked Folder 39.1).
+#   Collection: 1.3.1 key; 1.3.2.5 title; 1.3.4.2.3 album id (strings).
+#   Deletion: 1.9.1.2.1 media key (string).
+# The scalars (1.2.2.7 capture time, 1.2.2.10 size, 5.1, 16.3, 29.1, 31.1, 35.2,
+# 39.1, 1.3.2.7 total, 1.3.2.8 type) are NOT pinned. A scalar's wire type is
+# fixed by Google, so it is no guess, and only a length-delimited field can be
+# mistaken for a message or a string; pinning a scalar as int (an earlier
+# version of this table) asserted a wire type nobody had measured, and a field
+# Google sends as fixed64 then read as 0 on every row (measured 2026-12-20 with
+# blackboxprotobuf: a pinned int on a fixed64 leaf files the whole row under an
+# alternate key). Left open, varint, fixed64 and fixed32 each read back as an
+# int in every one of these positions, and a container whose first row is
+# unusual only costs that row an alternate key, not the rows after it.
+# replicate.scan_page counts, rather than trusts, a row where any of these came
+# back under an alternate-type key or where a scalar the snapshot reads is not
+# an int.
+_STRING, _BYTES = {"type": "string"}, {"type": "bytes"}
+LIBRARY_PAGE_TYPE: dict[str, Any] = {"1": _message(**{
+    "1": _STRING,
+    "2": _message(**{"1": _STRING, "2": _message(**{
+        "1": _message(**{"1": _STRING}), "4": _STRING, "5": _message(), "13": _message(**{"1": _BYTES}), "16": _message(),
+        "21": _message(**{"1": _STRING}), "29": _message(), "31": _message(), "35": _message(), "39": _message()})}),
+    "3": _message(**{"1": _STRING, "2": _message(**{"5": _STRING}), "4": _message(**{"2": _message(**{"3": _STRING})})}),
+    "9": _message(**{"1": _message(**{"2": _message(**{"1": _STRING})})})})}
+LIBRARY_PAGE_CALLS = ("get_library_state", "get_library_page_init")
 _decode_hint = threading.local()
 
 
 def pin_media_key_types(api_module: Any) -> None:
-    """Make 0.9.0's three key-returning calls decode with upstream's schemas.
+    """Make 0.9.0's three key-returning calls decode with upstream's schemas,
+    and its two library-page calls with LIBRARY_PAGE_TYPE.
 
     Each of them decodes exactly one reply, through the decode_message name
     gpmc.api imported; the schema travels in a thread-local, so parallel
-    uploads keep their own. A gpmc that passes a schema itself is unaffected.
+    uploads keep their own. A gpmc that passes a schema itself is unaffected,
+    except that the library calls' own page schema is widened (see above).
     """
     if getattr(api_module, "_photos_backup_key_types", False):
         return
     original = api_module.decode_message
+    page_fix = getattr(getattr(api_module, "message_types", None), "LIB_STATE_RESPONSE_FIX", None)
 
     def decode_message(buf: Any, message_type: Any = None, *args: Any, **kwargs: Any) -> Any:
-        if message_type is None:
-            message_type = getattr(_decode_hint, "typedef", None)
+        hint = getattr(_decode_hint, "typedef", None)
+        # The library calls pass gpmc's own page schema; theirs is replaced by
+        # the superset in LIBRARY_PAGE_TYPE, and only inside such a call.
+        if message_type is None or (page_fix is not None and message_type is page_fix and hint is LIBRARY_PAGE_TYPE):
+            message_type = hint if hint is not None else message_type
         return original(buf, message_type, *args, **kwargs)
 
     def pinned(method: Callable[..., Any], typedef: dict[str, Any]) -> Callable[..., Any]:
@@ -274,12 +344,31 @@ def pin_media_key_types(api_module: Any) -> None:
     api_module.decode_message = decode_message
     for name, typedef in KEY_RESPONSE_TYPES.items():
         setattr(api_module.Api, name, pinned(getattr(api_module.Api, name), typedef))
+    for name in LIBRARY_PAGE_CALLS:
+        setattr(api_module.Api, name, pinned(getattr(api_module.Api, name), LIBRARY_PAGE_TYPE))
     api_module._photos_backup_key_types = True
 
 
 def missing_gpmc_surface(client_type: Any, api_type: Any) -> list[str]:
     owners = {"Client": client_type, "Api": api_type}
     return [f"{owner}.{name}" for owner, names in GPMC_SURFACE.items() for name in names if not hasattr(owners[owner], name)]
+
+
+def missing_gpmc_functions(import_module: Callable[[str], Any] | None = None) -> list[str]:
+    """The names in GPMC_FUNCTIONS the importable gpmc lacks."""
+    if import_module is None:
+        import importlib
+
+        import_module = importlib.import_module
+    missing = []
+    for module_name, names in GPMC_FUNCTIONS.items():
+        try:
+            module = import_module(module_name)
+        except ImportError:
+            missing.extend(f"{module_name}.{name}" for name in names)
+            continue
+        missing.extend(f"{module_name}.{name}" for name in names if not callable(getattr(module, name, None)))
+    return missing
 
 
 def _vendored_site_packages() -> None:
@@ -311,6 +400,27 @@ def _gpmc_version() -> str | None:
         return version("gpmc")
     except Exception:
         return None
+
+
+def _db_update_parser() -> Callable[[Any], tuple[str, str | None, list[Any], list[str]]]:
+    """gpmc's parser for one library page (the tests replace this)."""
+    _vendored_site_packages()
+    from gpmc.db_update_parser import parse_db_update
+
+    return parse_db_update
+
+
+def _replicate() -> Any:
+    """replicate.py, imported when a Replicate command runs and not before, so
+    a runtime that carries gpmc_bridge.py alone still serves every other
+    command. Run isolated (-I) the script's folder is not on sys.path."""
+    module = sys.modules.get("replicate")
+    if module is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import replicate as module
+    return module
 
 
 def _event(event_type: str, /, **fields: Any) -> Event:
@@ -796,7 +906,8 @@ class ClientCache:
     cached bearer token and the kept connections, lasts for the session.
 
     One credential at a time: a request with another credential (or timeout)
-    replaces the client, so a session never holds two accounts' clients.
+    replaces the client, so a session never holds two accounts' clients
+    (except for `also`, the reference account of a Replicate request).
     """
 
     keeps_clients = True
@@ -805,19 +916,43 @@ class ClientCache:
         self._factory = factory
         self._key: tuple[str, int] | None = None
         self._client: Any = None
+        self._other_key: tuple[str, int] | None = None
+        self._other: Any = None
+
+    def also(self, auth_data: str, timeout: int) -> Any:
+        """A second client, kept beside the first, for a request that reads one
+        account while it writes another (Replicate's copy). Changing the first
+        account (a request for another target) replaces only the first client:
+        the reference keeps its own, or each such request would sign it in
+        again."""
+        key = (auth_data, timeout)
+        if self._other_key != key:
+            self._close_other()
+            self._other = self._factory(auth_data, timeout)
+            self._other_key = key
+        return self._other
 
     def __call__(self, auth_data: str, timeout: int) -> Any:
         key = (auth_data, timeout)
         if self._key != key:
-            self.close()
+            self._close_primary()
             self._client = self._factory(auth_data, timeout)
             self._key = key
         return self._client
 
     def close(self) -> None:
+        self._close_primary()
+        self._close_other()
+
+    def _close_primary(self) -> None:
         if self._client is not None:
             _close_sessions(self._client)
         self._key, self._client = None, None
+
+    def _close_other(self) -> None:
+        if self._other is not None:
+            _close_sessions(self._other)
+        self._other_key, self._other = None, None
 
 
 # Refused album calls a request may spend telling dead keys from live ones.
@@ -887,7 +1022,7 @@ class AlbumIncomplete(Exception):
 
 
 def _add_to_album(client: Any, media_keys: list[str], album: Event,
-                  stop: StopSignal | None = None) -> tuple[str | None, list[str], list[str]]:
+                  stop: StopSignal | None = None, retry_create: bool = True) -> tuple[str | None, list[str], list[str]]:
     """Add the keys to the album, creating it first when it has no id yet.
 
     Returns the album's id (None when no key was left to create it with), the
@@ -895,6 +1030,9 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
     `split_missing` (the Mac app) looks for those; any other keeps the
     behaviour the Windows and Android apps read the album event by, where
     `album` means every key went in.
+
+    `retry_create=False` (Replicate) lets a create fail on its first 5xx: Google
+    may have made the album before it answered, and a retry would make a second.
     """
     call = _album_caller(stop)
     if not album.get("split_missing"):
@@ -910,11 +1048,15 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
         # add_to_album splits past 20,000 items into "<name> 1", "<name> 2"...;
         # the first is the one the app remembers and appends to next time.
         return client.add_to_album(media_keys, album["name"], False)[0], list(media_keys), []
-    return _add_splitting_missing(client, media_keys, album, stop, call)
+    return _add_splitting_missing(client, media_keys, album, stop, call, call if retry_create else _once)
+
+
+def _once(method: Callable[..., Any], **kwargs: Any) -> Any:
+    return method(**kwargs)
 
 
 def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, stop: StopSignal | None,
-                           call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
+                           call: Callable[..., Any], create_call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
     # Google refuses a whole create_album or add_media_to_album call with a
     # 404 when any key in it no longer resolves. Measured 2026-10-27, a day
     # after a 25,954-item run: 1 of 72 sampled keys, and 3 of the 4 waiting
@@ -984,7 +1126,8 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
         try:
             # Retried like an append: a 5xx after Google made the album risks
             # a second one either way, now or when the app tries next.
-            album_id = call(client.api.create_album, album_name=album["name"], media_keys=keys)
+            # Replicate passes retry_create=False and reconciles by title.
+            album_id = create_call(client.api.create_album, album_name=album["name"], media_keys=keys)
         except Exception as error:
             if not refused(error):
                 raise
@@ -1204,6 +1347,71 @@ def _original_url(value: Any) -> str:
     return value
 
 
+class DownloadFailed(ValueError):
+    """A download that did not complete, worded without anything from the
+    provider: a requests error names the signed URL it was fetching. `status`
+    is the HTTP status Google answered, when there was one."""
+
+    def __init__(self, message: str, status: int | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status, self.retryable = status, retryable
+
+
+def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None], check: Callable[[], None],
+                     max_bytes: int | None = None) -> int:
+    """Stream the ORIGINAL bytes of a media key into `sink`; returns the count.
+
+    Shared by verify_original and Replicate's copy, so both keep the same
+    rules: Google download hosts only (the first URL and every redirect), a
+    fresh session with no credentials, at most five redirects, `check()`
+    (stop and deadline) between chunks, and no provider text in any error.
+    """
+    decoded = client.api.get_download_urls(media_key)
+    url = _original_url(decoded["1"]["5"]["2"]["6"])
+    count = 0
+    try:
+        # A fresh session has no account cookies or Authorization defaults.
+        with client.api._new_session() as session:
+            session.verify = True
+            session.trust_env = False
+            session.headers.clear()
+            session.cookies.clear()
+            # Disable provider retry/backoff on streamed reads; the caller can retry.
+            for adapter in getattr(session, "adapters", {}).values():
+                adapter.max_retries = 0
+            for redirect in range(6):
+                check()
+                response = session.get(url, stream=True, allow_redirects=False,
+                                       headers={"Accept-Encoding": "identity"}, timeout=(15, 30))
+                try:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        if redirect == 5:
+                            raise ValueError("too many original download redirects")
+                        url = _original_url(urljoin(url, response.headers.get("Location", "")))
+                        continue
+                    if response.status_code != 200:
+                        status = response.status_code
+                        raise DownloadFailed("original download refused", status, retryable=status in (408, 429) or status >= 500)
+                    for chunk in response.iter_content(1024 * 1024):
+                        check()
+                        count += len(chunk)
+                        if max_bytes is not None and count > max_bytes:
+                            raise ValueError("original download exceeds the expected size")
+                        sink(chunk)
+                    break
+                finally:
+                    response.close()
+    except TimeoutError:
+        raise
+    except Exception as error:
+        # Only this function's own wording passes: requests' InvalidURL is a
+        # ValueError too, and quotes the URL.
+        if type(error) in (ValueError, DownloadFailed):
+            raise
+        raise DownloadFailed("original download failed", retryable=_is_network_error(error)) from None
+    return count
+
+
 def verify_original(client: Any, item: Event, stop: StopSignal | None = None) -> Event:
     """Compare a fresh Google ORIGINAL readback with a stable local source.
 
@@ -1233,39 +1441,8 @@ def verify_original(client: Any, item: Event, stop: StopSignal | None = None) ->
         if item.get("expected_bytes", before.st_size) != before.st_size or item.get("expected_sha256", sha256) != sha256:
             raise ValueError("source changed since preview")
         check()
-        decoded = client.api.get_download_urls(item["media_key"])
-        url = _original_url(decoded["1"]["5"]["2"]["6"])
-        remote_digest, count = hashlib.sha256(), 0
-        # A fresh session has no account cookies or Authorization defaults.
-        with client.api._new_session() as session:
-            session.verify = True
-            session.trust_env = False
-            session.headers.clear()
-            session.cookies.clear()
-            # Disable provider retry/backoff on streamed reads; the caller can retry.
-            for adapter in getattr(session, "adapters", {}).values():
-                adapter.max_retries = 0
-            for redirect in range(6):
-                check()
-                response = session.get(url, stream=True, allow_redirects=False,
-                                       headers={"Accept-Encoding": "identity"}, timeout=(15, 30))
-                try:
-                    if response.status_code in (301, 302, 303, 307, 308):
-                        if redirect == 5:
-                            raise ValueError("too many original download redirects")
-                        url = _original_url(urljoin(url, response.headers.get("Location", "")))
-                        continue
-                    if response.status_code != 200:
-                        raise ValueError("original download refused")
-                    for chunk in response.iter_content(1024 * 1024):
-                        check()
-                        count += len(chunk)
-                        if count > before.st_size:
-                            raise ValueError("original download exceeds source size")
-                        remote_digest.update(chunk)
-                    break
-                finally:
-                    response.close()
+        remote_digest = hashlib.sha256()
+        count = _stream_original(client, item["media_key"], remote_digest.update, check, max_bytes=before.st_size)
         # Windows may defer timestamp updates while another handle is open.
         # Re-read bytes as well as metadata; never accept a same-size mutation.
         source.seek(0)
@@ -1303,6 +1480,9 @@ def _verify_originals(request: Event, client: Any, emit: Emit, stop: StopSignal)
     emit(_event("done", **counts))
     return EXIT_OK if not counts["failed"] else EXIT_INTERNAL
 
+REPLICATE_COMMANDS = ("snapshot", "replicate-plan", "replicate-apply")
+
+
 def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client_factory, stop: StopSignal | None = None) -> int:
     """Answer one request through emit(); returns the process exit status."""
     stop = stop or StopSignal()
@@ -1319,11 +1499,19 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
         if command == "version":
             emit(_event("version", protocol=PROTOCOL_VERSION, gpmc=_gpmc_version(), python=platform.python_version()))
             return EXIT_OK
-        if command not in ("check-auth", "upload", "add-to-album", "verify-original"):
+        if command not in ("check-auth", "upload", "add-to-album", "verify-original", *REPLICATE_COMMANDS):
             raise RequestError(f"unknown command {command!r}")
 
         # Validate everything that needs no network before authenticating.
-        if command == "upload":
+        host = sys.modules[__name__]
+        if command == "replicate-plan":
+            return _replicate().run_plan(host, request, emit)
+        replicate_context = None
+        if command == "snapshot":
+            _replicate().validate_snapshot(host, request)
+        elif command == "replicate-apply":
+            replicate_context = _replicate().validate_apply(host, request)
+        elif command == "upload":
             _items(request)
         elif command == "verify-original":
             _verification_items(request)
@@ -1344,6 +1532,10 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
 
         if command == "verify-original":
             return _verify_originals(request, client, emit, stop)
+        if command == "snapshot":
+            return _replicate().run_snapshot(host, request, client, emit, stop, keep_sessions)
+        if command == "replicate-apply":
+            return _replicate().run_apply(host, replicate_context, request, client, client_factory, emit, stop, failures, keep_sessions)
         if command == "check-auth":
             # A bearer token proves the sign-in; a hash lookup proves Google
             # Photos itself accepts the account (gotohp validates the same way).

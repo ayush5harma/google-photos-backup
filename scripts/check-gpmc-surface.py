@@ -17,7 +17,7 @@ import gpmc_bridge  # noqa: E402
 from gpmc import Client  # noqa: E402
 from gpmc.api import Api  # noqa: E402
 
-missing = gpmc_bridge.missing_gpmc_surface(Client, Api)
+missing = gpmc_bridge.missing_gpmc_surface(Client, Api) + gpmc_bridge.missing_gpmc_functions()
 if missing:
     sys.exit("the bundled gpmc lacks " + ", ".join(missing))
 
@@ -33,3 +33,11 @@ try:
     gpmc_bridge.pin_media_key_types(gpmc.api)
 except AttributeError as error:
     sys.exit(f"the bundled gpmc cannot take the media-key schemas: {error}")
+
+# The library pages are widened only where gpmc passes its own page schema by
+# name; a gpmc that stopped doing so would read keys unpinned without a sound.
+import inspect  # noqa: E402
+
+for name in gpmc_bridge.LIBRARY_PAGE_CALLS:
+    if "LIB_STATE_RESPONSE_FIX" not in inspect.getsource(getattr(gpmc.api.Api, name)):
+        sys.exit(f"gpmc.api.Api.{name} no longer decodes with LIB_STATE_RESPONSE_FIX: review LIBRARY_PAGE_TYPE in the bridge")

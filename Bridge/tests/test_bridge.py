@@ -83,6 +83,23 @@ class FakeApi:
         if self.client.album_gone or set(media_keys) & self.client.dead_keys:
             raise FakeHTTPError(404)
 
+    # Replicate's calls: the bridge tests of those use fakes of their own
+    # (test_replicate_*.py); these exist so the declared surface is held here too.
+    def get_library_state(self, sync_token=""):
+        raise NotImplementedError
+
+    def get_library_page_init(self, resume_token=""):
+        raise NotImplementedError
+
+    def set_archived(self, dedup_keys, is_archived):
+        raise NotImplementedError
+
+    def set_favorite(self, dedup_key, is_favorite):
+        raise NotImplementedError
+
+    def move_remote_media_to_trash(self, dedup_keys):
+        raise NotImplementedError
+
     def find_remote_media_by_hash(self, sha1_hash):
         self.hash_lookups.append(sha1_hash)
         if self.photos_error:

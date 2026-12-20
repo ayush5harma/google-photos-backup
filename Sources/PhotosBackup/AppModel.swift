@@ -54,6 +54,13 @@ struct BackupSettings: Codable, Equatable {
     /// Dated copies of chat.db kept beside the readable archive; 0 keeps none.
     var archiveSnapshotsToKeep = 7
 
+    /// The account Replicate brings the others in line with (an account id);
+    /// nil until chosen, then the first account. Older settings lack the key.
+    var replicateReference: String?
+    /// Accounts whose "Replicate to this account" switch is off, by id: on by
+    /// default, kept per account whichever account is the reference.
+    var replicateTargetsOff: [String] = []
+
     init() {}
 
     private enum CodingKeys: String, CodingKey {
@@ -62,6 +69,7 @@ struct BackupSettings: Codable, Equatable {
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case reuploadEdits
         case messagesArchive, archiveFolder, archiveAutomatically, archiveAttachments, archiveContactNames, archiveSnapshotsToKeep
+        case replicateReference, replicateTargetsOff
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +105,8 @@ struct BackupSettings: Codable, Equatable {
         archiveAttachments = try value(.archiveAttachments, archiveAttachments)
         archiveContactNames = try value(.archiveContactNames, archiveContactNames)
         archiveSnapshotsToKeep = Self.snapshotRange.clamp(try value(.archiveSnapshotsToKeep, archiveSnapshotsToKeep))
+        replicateReference = try values.decodeIfPresent(String.self, forKey: .replicateReference)
+        replicateTargetsOff = try values.decodeIfPresent([String].self, forKey: .replicateTargetsOff) ?? []
     }
 
     /// The most uploads a run may have going at once; with Automatic off, also
@@ -294,6 +304,9 @@ final class AppModel {
     @ObservationIgnored lazy var connectedDevice = ConnectedDeviceSource()
     /// The readable Messages archive (conversations, attachments, chat.db copies).
     @ObservationIgnored lazy var archive = MessagesArchiveController(model: self)
+    /// Brings the other accounts in line with a reference account.
+    @ObservationIgnored lazy var replicate = ReplicateController(host: self, store: ReplicateStore(supportDirectory: paths.support),
+                                                                 bridge: ProcessReplicateBridge(workDirectory: paths.logs, log: paths.bridgeLog))
     /// Network and power, for the "pause on..." settings.
     let conditions = ConditionsMonitor()
     /// Run history, the event timeline, storage and the diagnostic report.
@@ -685,6 +698,9 @@ final class AppModel {
         if Snapshots.isRequested { return }
         #endif
         log(.app, "Launched")
+        // Snapshots and plans hold file names and album titles: a quit or a crash
+        // between a preview and a run must not leave them until the page is opened.
+        replicate.discardLeftovers()
         conditions.onChange = { [weak self] in self?.conditionsChanged() }
         conditions.start(settings: settings)
         if library.isAuthorized { await connectLibrary() }
@@ -778,7 +794,10 @@ final class AppModel {
     var isBackingUp: Bool { engine.isActive || runner.isRunning }
     /// Anything that runs the bundled Python or writes a record: an update
     /// waits for all of it, the same list a quit waits for.
-    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning }
+    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning || replicate.isRunning }
+    /// Replicate holds every account it reads or fills; no backup starts
+    /// beside it (AccountRunner.start, BackupEngine.start, ICloudSource).
+    var isReplicating: Bool { replicate.isRunning }
 
     /// False while a pass is on an added account: picks and device imports,
     /// which only the primary account takes, wait for it to come back.
@@ -875,6 +894,10 @@ final class AppModel {
             return
         }
         guard messagesStatus != .scanning else { return }
+        guard !isReplicating else {
+            if !trigger.isAutomatic { log(.messages, "No Messages scan was started: Replicate is running. Start it again once Replicate ends.") }
+            return
+        }
         messagesStatus = .scanning
         let generation = messagesScanGeneration
         let root = MessagesMediaScanner.defaultConfiguration()
@@ -1148,10 +1171,25 @@ final class AppModel {
         if adoption.account.storageChecked { automaticRun(trigger: .signIn) }
     }
 
+    /// A removal the person asked for and the app cannot do yet: said in the
+    /// Settings window, where they are looking, not as a notification (which
+    /// would spend the account category's hourly one on something they caused,
+    /// and carry the address). The timeline line names no account.
+    private func refuseRemoval(of id: String, because reason: String) {
+        connectState = .failed("\(accountLibrary.account(id)?.title ?? "The account") was not removed: \(reason)")
+        log(.account, "An account was not removed: \(reason)", problem: false)
+    }
+
     /// Signs one account out: its credential leaves the keychain and runs
     /// stop going to it. The other accounts are not touched, and its record
     /// stays, so signing in to it again carries on where it left off.
     func removeAccount(_ id: String) async {
+        // Replicate holds a credential for every account from its start, and a
+        // plan made against this one: it is stopped first, by the person.
+        guard !isReplicating else {
+            refuseRemoval(of: id, because: "Replicate is running. Stop Replicate first, then remove it.")
+            return
+        }
         // A run going to it, among others, stops as a whole: its part would
         // otherwise keep recording into a record being removed.
         let runGoesToIt = engine.lanes.contains { $0.account == id }
@@ -1160,7 +1198,7 @@ final class AppModel {
             runner.stop()
             await engine.stopAndWait()
             guard !engine.isActive else {
-                log(.account, "\(accountLibrary.account(id)?.title ?? "The account") was not removed: the backup to it is still stopping.", problem: true)
+                refuseRemoval(of: id, because: "the backup to it is still stopping.")
                 return
             }
         }
@@ -1183,6 +1221,8 @@ final class AppModel {
             return
         }
         syncActiveRecord()
+        // Its Replicate ledgers go with it, read from the accounts as they are now.
+        replicate.forget(account: id)
         accountLibrary.remove(id)
         saveIndex()
         refreshCredentials()
@@ -1268,6 +1308,12 @@ final class AppModel {
     /// an address learns it, or a credential that was filed under the wrong
     /// account moves to its own. Never while a run uses it.
     private func refile(_ id: String, as email: String) {
+        // Replicate holds every account's credential from its start and reads
+        // the records of each: nothing is filed anew under it.
+        guard !isReplicating else {
+            accountStatuses[id] = .connected(email: email)
+            return
+        }
         // Not while a run uses either account's record: refiling can hand
         // one account's record to the other, and the run would write the
         // old one back over it. Any lane's account, not only the active one

@@ -980,6 +980,44 @@ final class MultiAccountRunTests: XCTestCase {
         XCTAssertFalse(AppModel().accounts.contains { $0.id == secondID }, "and stays removed after a launch")
     }
 
+    /// Replicate holds every account's credential from its start and a plan made
+    /// against it: an account is not removed under it, and nothing is queued
+    /// for a backup that would not start (a device import would stay locked).
+    func testWhileReplicateRunsNoAccountIsRemovedAndNothingIsQueued() async throws {
+        let secondID = GoogleSignIn.normalizedEmail(Self.second)
+        try scenario(["per_account": true])
+        let model = try await twoAccounts()
+        model.replicate.applyFixture(stage: .planned, running: ReplicateApplyProgress(account: "x", index: 1, count: 1))
+        XCTAssertTrue(model.isReplicating)
+
+        await model.removeAccount(secondID)
+        XCTAssertTrue(model.accounts.contains { $0.id == secondID }, "still signed in")
+        XCTAssertNotNil(keychain.load(account: secondID))
+        // Said in the window, not as a notification: no problem line, and the timeline names no account.
+        XCTAssertEqual(model.connectState, .failed("\(Self.second) was not removed: Replicate is running. Stop Replicate first, then remove it."))
+        let refusal = try XCTUnwrap(model.diagnostics.events.last { $0.message.contains("was not removed") })
+        XCTAssertFalse(refusal.isProblem)
+        XCTAssertFalse(refusal.message.contains(Self.second))
+
+        model.engine.backUp(messages: try items(2, tag: "replicate-held"), includingPhotos: false)
+        XCTAssertFalse(model.engine.isActive, "no run started for the refused queue")
+        XCTAssertNotNil(model.engine.lastError)
+        XCTAssertTrue(model.diagnostics.events.contains { $0.message.contains("Nothing was queued") })
+
+        // A refused hidden pick leaves no copy of its file behind.
+        // (PickedFile.discard removes the file's own folder, so it gets one.)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent("hidden.heic")
+        try Data([1, 2, 3]).write(to: copy)
+        model.engine.backUp(picked: ["hidden-1"], files: ["hidden-1": copy])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+
+        model.replicate.applyFixture(stage: .idle)
+        await model.removeAccount(secondID)
+        XCTAssertFalse(model.accounts.contains { $0.id == secondID }, "removable again once Replicate ended")
+    }
+
     /// Review of PR #53, MINOR 3: the legacy "gpmc" item, its delete
     /// refused at the upgrade and again at a fresh sign-in, was moved over
     /// that newer sign-in at the next launch. Now the move throws (the item

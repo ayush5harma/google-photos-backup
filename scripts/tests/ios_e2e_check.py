@@ -77,7 +77,15 @@ def main() -> int:
     check(len(mirrored) == 1 and len(mirrored[0].get("addedAssetIDs", [])) == in_album,
           "the app's record links the album with every asset added")
 
-    finished = [run for run in runs if run.get("finishedAt")]
+    # The simulator's Photos library can report a change while it settles after
+    # media is added, and the app then starts a "New in Photos" run that finds
+    # nothing to do (CI on iOS 26.2, 2026-12-20: twice, 2 s and 67 s after the
+    # first run, never on the two runs that passed). That run is the app doing
+    # what it should, so it is not one of the runs a scenario counts.
+    def settling(run: dict) -> bool:
+        return run.get("trigger") == "libraryChange" and not any(run.get(key) for key in ("uploaded", "existing", "failed"))
+
+    finished = [run for run in runs if run.get("finishedAt") and not settling(run)]
     latest = finished[0]  # RunHistory keeps the newest first.
     check("completed" in (latest.get("outcome") or {}), f"the latest run completed ({latest.get('outcome')})")
     check(any("Photos run finished" in event["message"] for event in events), "events.json has the finished run")

@@ -61,7 +61,7 @@ android {
 
 val syncSharedBridge by
     tasks.registering(Sync::class) {
-        from(rootProject.file("../Bridge")) { include("gpmc_bridge.py") }
+        from(rootProject.file("../Bridge")) { include("gpmc_bridge.py", "replicate.py") }
         into(layout.buildDirectory.dir("generated/sharedBridge"))
     }
 

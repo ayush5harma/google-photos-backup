@@ -200,7 +200,12 @@ wait_for_runs() {
 import json, sys
 history = json.load(open(sys.argv[1]))
 runs = history["runs"] if isinstance(history, dict) else history
-sys.exit(0 if sum(1 for run in runs if run.get("finishedAt")) >= int(sys.argv[2]) else 1)
+# An empty "New in Photos" run is the simulator's library settling, and the
+# check does not count it either (scripts/tests/ios_e2e_check.py says why).
+def counted(run):
+    settling = run.get("trigger") == "libraryChange" and not any(run.get(key) for key in ("uploaded", "existing", "failed"))
+    return bool(run.get("finishedAt")) and not settling
+sys.exit(0 if sum(1 for run in runs if counted(run)) >= int(sys.argv[2]) else 1)
 PY
       return 0
     fi

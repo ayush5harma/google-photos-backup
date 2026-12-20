@@ -154,7 +154,7 @@ public enum WaitReason: Equatable, Sendable {
 }
 
 public enum EventCategory: String, Codable, Sendable, CaseIterable {
-    case app, account, photos, messages, archive, run, network
+    case app, account, photos, messages, archive, run, network, replicate
 }
 
 /// One line of the event timeline. Never holds a token or message text:
