@@ -270,33 +270,40 @@ def _message(**fields: Any) -> dict[str, Any]:
 # and the entries after it shift to alternate-type keys such as "5-1".
 # Measured on random pages 2026-12-20: 108 of 20,000 lost the first item's
 # hash, and a title of one or two characters ("Hi", "P1", "xo", "hihi") first
-# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every field the
-# snapshot's values depend on, by path from the page root (1 = the page's
-# sync root, 1.2 = a media item, 1.2.2 = its body, 1.3 = a collection):
+# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every
+# length-delimited field the snapshot's values depend on, by path from the page
+# root (1 = the page's sync root, 1.2 = a media item, 1.2.2 = its body,
+# 1.3 = a collection, 1.9 = a deletion):
 #   Page:  1.1 resume token (string).
-#   Item (gpmc's _parse_media_item, 0.9.0, every field the snapshot stores or
-#   groups by):
-#     1.2.1 media key (string); 1.2.2.1.1 collection id (string); 1.2.2.4 file
-#     name (string); 1.2.2.5.1 props, 27 marks an album entry (int; the group
-#     repeats); 1.2.2.7 capture time and 1.2.2.10 size (int); 1.2.2.13.1 content
-#     hash (bytes: the fallback when 21 is absent); 1.2.2.16.3 trash time,
-#     1.2.2.29.1 archived, 1.2.2.31.1 favourite, 1.2.2.35.2 quota bytes and
-#     1.2.2.39.1 Locked Folder (all int); 1.2.2.21.1 dedup key (string).
-#     Fields gpmc reads that the snapshot never stores (caption 3, type, origin,
-#     timezone, geo, photo and video metadata) are left alone on purpose.
-#   Collection: 1.3.1 key; 1.3.2.5 title; 1.3.4.2.3 album id (strings);
-#     1.3.2.7 total and 1.3.2.8 type (int).
+#   Item (gpmc's _parse_media_item, 0.9.0): 1.2.1 media key (string);
+#     1.2.2.1.1 collection id (string); 1.2.2.4 file name (string);
+#     1.2.2.13.1 content hash (bytes: the fallback when 21 is absent);
+#     1.2.2.21.1 dedup key (string); and the containers 5, 16, 29, 31, 35 and
+#     39 as messages (props 5.1, trash 16.3, archived 29.1, favourite 31.1,
+#     quota 35.2, Locked Folder 39.1).
+#   Collection: 1.3.1 key; 1.3.2.5 title; 1.3.4.2.3 album id (strings).
+#   Deletion: 1.9.1.2.1 media key (string).
+# The scalars (1.2.2.7 capture time, 1.2.2.10 size, 5.1, 16.3, 29.1, 31.1, 35.2,
+# 39.1, 1.3.2.7 total, 1.3.2.8 type) are NOT pinned. A scalar's wire type is
+# fixed by Google, so it is no guess, and only a length-delimited field can be
+# mistaken for a message or a string; pinning a scalar as int (an earlier
+# version of this table) asserted a wire type nobody had measured, and a field
+# Google sends as fixed64 then read as 0 on every row (measured 2026-12-20 with
+# blackboxprotobuf: a pinned int on a fixed64 leaf files the whole row under an
+# alternate key). Left open, varint, fixed64 and fixed32 each read back as an
+# int in every one of these positions, and a container whose first row is
+# unusual only costs that row an alternate key, not the rows after it.
 # replicate.scan_page counts, rather than trusts, a row where any of these came
-# back under an alternate-type key or with the wrong type.
-_STRING, _INT, _BYTES = {"type": "string"}, {"type": "int"}, {"type": "bytes"}
+# back under an alternate-type key or where a scalar the snapshot reads is not
+# an int.
+_STRING, _BYTES = {"type": "string"}, {"type": "bytes"}
 LIBRARY_PAGE_TYPE: dict[str, Any] = {"1": _message(**{
     "1": _STRING,
     "2": _message(**{"1": _STRING, "2": _message(**{
-        "1": _message(**{"1": _STRING}), "4": _STRING, "5": _message(**{"1": _INT}), "7": _INT, "10": _INT,
-        "13": _message(**{"1": _BYTES}), "16": _message(**{"3": _INT}), "21": _message(**{"1": _STRING}),
-        "29": _message(**{"1": _INT}), "31": _message(**{"1": _INT}), "35": _message(**{"2": _INT}), "39": _message(**{"1": _INT})})}),
-    "3": _message(**{"1": _STRING, "2": _message(**{"5": _STRING, "7": _INT, "8": _INT}),
-                     "4": _message(**{"2": _message(**{"3": _STRING})})})})}
+        "1": _message(**{"1": _STRING}), "4": _STRING, "5": _message(), "13": _message(**{"1": _BYTES}), "16": _message(),
+        "21": _message(**{"1": _STRING}), "29": _message(), "31": _message(), "35": _message(), "39": _message()})}),
+    "3": _message(**{"1": _STRING, "2": _message(**{"5": _STRING}), "4": _message(**{"2": _message(**{"3": _STRING})})}),
+    "9": _message(**{"1": _message(**{"2": _message(**{"1": _STRING})})})})}
 LIBRARY_PAGE_CALLS = ("get_library_state", "get_library_page_init")
 _decode_hint = threading.local()
 
