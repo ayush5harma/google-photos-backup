@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -84,26 +85,75 @@ def _integer(value: Any) -> int:
         return 0
 
 
-def page_collections(page: Any) -> list[dict[str, Any]]:
-    """The album list of one library page: sync field 3 under root 1.
+_ALTERNATE = re.compile(r"\d+-\d+\Z")
+_STRINGIFIED = re.compile(r"[{}\[\]'\", ]")
 
-    gpmc 0.9.0 has the parser for it commented out; the field numbers are the
-    ones that comment records: key d["1"], album id d["4"]["2"]["3"], title
-    d["2"]["5"], total d["2"]["7"], type d["2"]["8"]. A single entry decodes as
-    a dict rather than a list.
+
+def _is_key(value: Any) -> bool:
+    """A key or id as a string, not a dict gpmc turned into "{'8': ...}"."""
+    return isinstance(value, str) and bool(value) and not _STRINGIFIED.search(value)
+
+
+def _utf8(value: Any) -> Any:
+    """Bytes (what a gpmc whose schema is not pinned may hand back) as text."""
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    return value
+
+
+def _alternates(node: Any, fields: Iterable[str]) -> bool:
+    """Whether blackboxprotobuf filed a field the snapshot reads under an
+    alternate-type key ("5-1": the field arrived with a second wire type)."""
+    return isinstance(node, dict) and any(_ALTERNATE.match(key) and key.split("-")[0] in fields for key in node)
+
+
+def _entries(value: Any) -> list[Any]:
+    # A repeated group of one decodes as a dict, of several as a list.
+    return [value] if isinstance(value, dict) else value if isinstance(value, list) else []
+
+
+def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
+    """The album list of one library page, and how many entries could not be read.
+
+    Collections are sync field 3 under root 1; gpmc 0.9.0 has the parser for
+    them commented out, and the field numbers are the ones that comment
+    records: key d["1"], album id d["4"]["2"]["3"], title d["2"]["5"], total
+    d["2"]["7"], type d["2"]["8"]. The second value counts, never guesses: an
+    item or collection whose key, id, title, total or type is not what the
+    pinned schema (gpmc_bridge.LIBRARY_PAGE_TYPE) gives, or that carries an
+    alternate-type key at a level read here, is counted and left out of the
+    albums, so the snapshot says it is incomplete instead of mapping a
+    garbled title.
     """
-    entries = _nested(page, "1", "3")
-    if isinstance(entries, dict):
-        entries = [entries]
+    undecoded = 0
+    for entry in _entries(_nested(page, "1", "2")):
+        body = entry.get("2") if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict) or _alternates(entry, ("1", "2")) or not isinstance(body, dict)
+                or _alternates(body, ("1", "4", "7", "10", "13", "21"))
+                or any(_alternates(body.get(field), ("1",)) for field in ("1", "13", "21"))):
+            undecoded += 1
     found = []
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict):
+    for entry in _entries(_nested(page, "1", "3")):
+        details = _nested(entry, "2") or ({} if isinstance(entry, dict) else None)
+        reference = _nested(entry, "4", "2")
+        fields = details if isinstance(details, dict) else {}
+        title, total, kind = _utf8(fields.get("5", "")), fields.get("7", 0), fields.get("8", 0)
+        key, album_id = _utf8(_nested(entry, "1")), _utf8(_nested(entry, "4", "2", "3"))
+        if (not isinstance(entry, dict) or not isinstance(details, dict) or _alternates(entry, ("1", "2", "4"))
+                or _alternates(details, ("5", "7", "8")) or _alternates(reference, ("3",))
+                or not isinstance(title, str) or not all(type(n) is int for n in (total, kind))
+                or any(value is not None and not _is_key(value) for value in (key, album_id))):
+            undecoded += 1
             continue
-        ids = [i for i in (_text(entry.get("1")), _text(_nested(entry, "4", "2", "3"))) if i]
-        if ids:
-            found.append({"ids": ids, "key": _text(entry.get("1")) or ids[0], "title": _text(_nested(entry, "2", "5")), "total": _integer(_nested(entry, "2", "7")),
-                          "type": _integer(_nested(entry, "2", "8"))})
-    return found
+        ids = [i for i in (key, album_id) if i]
+        if not ids:
+            undecoded += 1
+            continue
+        found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind})
+    return found, undecoded
 
 
 class SnapshotBuilder:
@@ -117,14 +167,16 @@ class SnapshotBuilder:
         # media key -> where it was filed, so a deletion in a later page can undo it
         self._filed: dict[str, tuple[str, ...]] = {}
         self._unhashed: set[str] = set()
+        self.undecoded = 0
         self.pages = 0
 
     @property
     def count(self) -> int:
         return len(self._items) + sum(len(group) for group in self._groups.values())
 
-    def add_page(self, items: Iterable[Any], deletions: Iterable[str], collections: Iterable[dict[str, Any]]) -> None:
+    def add_page(self, items: Iterable[Any], deletions: Iterable[str], collections: Iterable[dict[str, Any]], undecoded: int = 0) -> None:
         self.pages += 1
+        self.undecoded += undecoded
         for collection in collections:
             for identifier in collection["ids"]:
                 self._collections[identifier] = collection
@@ -145,6 +197,11 @@ class SnapshotBuilder:
 
     def _file(self, entry: Any) -> None:
         media_key = entry.media_key
+        if not _is_key(media_key) or not _is_key(entry.dedup_key):
+            # A dict gpmc stringified; with the pinned schema this does not
+            # happen, and when it does the item is counted, not guessed at.
+            self.undecoded += 1
+            return
         self._unfile(media_key)
         if not is_content_hash(entry.dedup_key, media_key):
             self._unhashed.add(media_key)
@@ -181,8 +238,9 @@ class SnapshotBuilder:
                 # the members map only keeps the album entry's media key.
                 if dedup not in self._items and dedup not in album_only:
                     album_only[dedup] = {"n": entry[1], "s": entry[2], "t": entry[3]}
-        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete), "items": dict(self._items),
-                "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed)}
+        return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "items": dict(self._items),
+                "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed),
+                "undecoded": self.undecoded}
 
 
 def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -191,6 +249,7 @@ def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
             "entries": sum(len(album["members"]) for album in snapshot["albums"].values()),
             "archived": sum(item["a"] for item in live), "favourites": sum(item["f"] for item in live),
             "trashed": len(snapshot["items"]) - len(live), "untitled": snapshot["untitled"], "unhashed": snapshot["unhashed"],
+            "undecoded": snapshot["undecoded"],
             "complete": snapshot["complete"], "quota_bytes": sum(item["q"] for item in live)}
 
 
@@ -420,6 +479,7 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
     data.setdefault("album_only", {})
     data.setdefault("untitled", 0)
     data.setdefault("unhashed", 0)
+    data.setdefault("undecoded", 0)
     data.setdefault("complete", False)
     return data
 
@@ -467,7 +527,8 @@ def run_snapshot(host: Any, request: dict[str, Any], client: Any, emit: Callable
 
     def absorb(page: Any) -> str:
         _, resume, items, deletions = parse(page)
-        builder.add_page(items, deletions, page_collections(page))
+        collections, undecoded = scan_page(page)
+        builder.add_page(items, deletions, collections, undecoded)
         if throttle.due():
             emit(host._event("snapshot_progress", pages=builder.pages, items=builder.count))
         return resume or ""

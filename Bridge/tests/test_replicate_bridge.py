@@ -3,8 +3,8 @@
 The library pages are made by hand in gpmc's decoded shape (the collection list
 under root "1", field "3"); the parser gpmc ships is replaced by a stand-in that
 reads the parsed items from the page, because gpmc is not installed for these
-tests. tests/test_original_real_gpmc.py-style coverage of gpmc's own parser is
-in RealParserTests, skipped unless GPMC_SITE_PACKAGES names a real install.
+tests. gpmc's own decode and parser, fed encoded protobuf bytes, are covered in
+test_library_page_types.py, skipped unless GPMC_SITE_PACKAGES names a real install.
 """
 
 import hashlib
@@ -188,6 +188,48 @@ class SnapshotTests(Scratch):
         self.assertEqual(data["untitled"], 2)
         self.assertEqual(of_type(events, "snapshot")[0]["untitled"], 2)
 
+    def undecoded_snapshot(self, raw_pages):
+        code, events, _ = self.snapshot(raw_pages)
+        self.assertEqual(code, 0)
+        return self.read("s.json"), of_type(events, "snapshot")[0]
+
+    def test_a_collection_that_decoded_wrongly_is_counted_and_makes_the_snapshot_incomplete(self):
+        good = collection("k2", "c2", "Named", 1)
+        shapes = {
+            "dict title": collection("k1", "c1", {"10": 97}, 1),
+            "shifted title": {"1": "k1", "2": {"5-1": "Trip", "7": 1, "8": 1}, "4": {"2": {"3": "c1"}}},
+            "dict key": collection({"8": [1]}, "c1", "T", 1),
+            "stringified id": collection("k1", "{'8': [1]}", "T", 1),
+            "total of another type": {"1": "k1", "2": {"5": "T", "7": "x", "8": 1}, "4": {"2": {"3": "c1"}}},
+            "alternate album id": {"1": "k1", "2": {"5": "T", "7": 1, "8": 1}, "4": {"2": {"3": "c1", "3-1": "x"}}},
+            "no id at all": {"2": {"5": "T", "7": 1, "8": 1}},
+        }
+        for name, bad in shapes.items():
+            with self.subTest(name):
+                data, event = self.undecoded_snapshot([page([row("a", canonical=False, collection="c2")], [bad, good])])
+                self.assertEqual((data["undecoded"], event["undecoded"], data["complete"], event["complete"]), (1, 1, False, False))
+                self.assertEqual({a["title"] for a in data["albums"].values()}, {"Named"})
+
+    def test_an_item_that_decoded_wrongly_is_counted_not_hashed_or_dropped_silently(self):
+        for name, bad in {"stringified dedup": row("b", dedup_key="{'8': [1, 2]}"), "stringified media key": row("b", key="{'1': 2}"),
+                          "dict media key": row("b", key={"1": 2})}.items():
+            with self.subTest(name):
+                data, event = self.undecoded_snapshot([page([row("a"), bad])])
+                self.assertEqual((data["undecoded"], data["unhashed"], data["complete"]), (1, 0, False))
+                self.assertEqual(list(data["items"]), [dedup("a")])
+
+    def test_an_alternate_type_key_on_a_read_field_of_a_raw_item_is_counted(self):
+        raw = page([row("a")])
+        raw["1"]["2"] = [{"1": "mk-a", "2": {"4": "a", "21": {"1": "x"}, "21-1": 5}}, {"1": "mk-b", "2": {"4": "b", "13": {"1-1": 3}}},
+                         {"1": "mk-c", "2": {"4": "c", "99-1": 3}}, {"1": "mk-d", "2": {"4": "d", "7-1": {}}}, "not a dict"]
+        data, _ = self.undecoded_snapshot([raw])
+        # the first, second and fourth have an alternate key on a field read, the fifth is not an entry
+        self.assertEqual((data["undecoded"], data["complete"]), (4, False))
+
+    def test_unhashed_items_are_normal_and_do_not_block_completeness(self):
+        data, _ = self.undecoded_snapshot([page([row("a"), row("b", dedup_key="mk-b")])])
+        self.assertEqual((data["unhashed"], data["undecoded"], data["complete"]), (1, 0, True))
+
     def test_items_whose_dedup_key_is_not_a_content_hash_are_left_out_and_counted(self):
         pages = [page([row("a"), row("b", dedup_key="mk-b"), row("c", dedup_key="short"), row("d", canonical=False, collection="c1", dedup_key="mk-entry")],
                       [collection("k", "c1", "T", 1)])]
@@ -346,34 +388,6 @@ class PlanCommandTests(Scratch):
         self.assertEqual(calls, [])
         (reply_code, reply), = test_uplink.answers(events)
         self.assertEqual((reply_code, reply[-1]["type"]), (0, "done"))
-
-
-class RealParserTests(Scratch):
-    """gpmc's own parser fed a page shaped as gpmc decodes Google's reply."""
-
-    @unittest.skipUnless(os.environ.get("GPMC_SITE_PACKAGES"), "set GPMC_SITE_PACKAGES to a real gpmc install")
-    def test_a_real_parsed_page_builds_the_snapshot(self):
-        sys.path.insert(0, os.environ["GPMC_SITE_PACKAGES"])
-        try:
-            from gpmc.db_update_parser import parse_db_update
-        finally:
-            sys.path.pop(0)
-        digest = hashlib.sha1(b"x").digest()
-
-        def media(key, collection_id="", canonical=True, trashed=0):
-            props = [] if canonical else [{"1": 27}]
-            return {"1": key, "2": {"1": {"1": collection_id}, "4": "IMG.JPG", "5": props, "7": 1700000000000, "10": 321,
-                                    "13": {"1": digest}, "16": {"3": trashed}, "29": {"1": 1}, "31": {"1": 1}, "35": {"2": 77}}, "5": {"1": 1}}
-
-        raw = {"1": {"1": "", "2": [media("mk-1"), media("entry-1", "album-1", canonical=False)],
-                     "3": [collection("ck", "album-1", "Trip", 1)]}}
-        sync, resume, items, _ = parse_db_update(raw)
-        builder = replicate.SnapshotBuilder()
-        builder.add_page(items, [], replicate.page_collections(raw))
-        data = builder.build(True)
-        key = replicate.dedup_of_sha1(digest)
-        self.assertEqual(data["items"][key], {"k": "mk-1", "n": "IMG.JPG", "s": 321, "t": 1700000000000, "a": 1, "f": 1, "x": 0, "q": 77})
-        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 1, "type": 1, "key": "ck", "members": {key: "entry-1"}}})
 
 
 if __name__ == "__main__":

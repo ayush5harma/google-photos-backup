@@ -637,14 +637,6 @@ class QualityGuardTests(ApplyCase):
                 self.assertIsNone(options["hash"])
                 self.assertLessEqual(set(call), {"saver", "use_quota", "threads", "force_upload", "target", "progress_callback"})
 
-    def test_the_guard_notices_the_paid_path(self):
-        self.src.add_item("a.jpg")
-        self.prepare()
-        calls = [{"saver": False, "use_quota": True}]
-        with self.assertRaises(AssertionError):
-            for call in calls:
-                self.assertEqual((call["saver"], call["use_quota"]), (False, False))
-
     def test_one_call_site_builds_every_replicate_upload_from_upload_flags(self):
         source = (Path(replicate.__file__)).read_text()
         calls = re.findall(r"\.upload\((.*?)\n\s*\)", source, re.DOTALL)
