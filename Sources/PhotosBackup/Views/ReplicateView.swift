@@ -435,6 +435,11 @@ struct ReplicateView: View {
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if totals.removalsUnchecked > 0 {
+                    Text("\(totals.removalsUnchecked.formatted()) item\(totals.removalsUnchecked == 1 ? "" : "s") planned for the trash could not be checked against the reference account, so \(totals.removalsUnchecked == 1 ? "it was" : "they were") left alone and stay\(totals.removalsUnchecked == 1 ? "s" : "") pending.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if totals.albumsAdopted > 0 {
                     Text("Google made \(totals.albumsAdopted.formatted()) album\(totals.albumsAdopted == 1 ? "" : "s") although it answered with an error. Replicate kept \(totals.albumsAdopted == 1 ? "it" : "them") instead of creating another.")
                         .font(.callout).foregroundStyle(.secondary)

@@ -155,6 +155,12 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         guard case let .replicateDone(totals) = done else { Issue.record("not done"); return }
         #expect(totals.albumsAdopted == 2)
         #expect(totals.removalsStillInReference == 4)
+        guard case let .replicateDone(older) = try event(#"{"type":"replicate_done","v":1,"copied":1}"#) else { Issue.record("not done"); return }
+        #expect(older.removalsUnchecked == 0)
+        guard case let .replicateDone(unchecked) = try event(#"{"type":"replicate_done","v":1,"removals_unchecked":3}"#) else { Issue.record("not done"); return }
+        #expect(unchecked.removalsUnchecked == 3)
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","title":"Trip","created":false,"added":2,"adopted":true}"#)
+            == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: false, added: 2, adopted: true))
     }
 
     @Test func rejectsReplicateLinesWithoutTheirIdentity() {

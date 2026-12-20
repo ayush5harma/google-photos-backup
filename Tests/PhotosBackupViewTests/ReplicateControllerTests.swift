@@ -102,6 +102,11 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(applies.map { $0["threads"] as? Int }, [6, 6])
         XCTAssertEqual(applies.map { $0["plan"] as? String }, [first, second].map { store.planURL(target: $0.id).path })
         XCTAssertEqual(applies.map { $0["target"] as? String }, [first, second].map { store.snapshotURL(account: $0.id).path })
+        // Plan, target snapshot, ledger and credential of one apply all belong to the same target, and the
+        // reference's snapshot is the one the plan was made from; the app does not leave that to the bridge's refusal.
+        XCTAssertEqual(applies.map { $0["ledger"] as? String }, [first, second].map { store.ledgerURL(reference: reference.id, target: $0.id).path })
+        XCTAssertEqual(applies.map { $0["source"] as? String }, [reference, reference].map { store.snapshotURL(account: $0.id).path })
+        XCTAssertEqual(Set(applies.compactMap { $0["plan"] as? String }).count, 2, "one plan file per target")
         XCTAssertEqual(applies.map { $0["work_dir"] as? String }, [store.workDirectory.path, store.workDirectory.path])
         // The verification reads the target again, then plans against the reference's snapshot.
         let verifySnapshots = try bridge.requests.suffix(4).filter { $0.command == "snapshot" }.map(json)

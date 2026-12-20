@@ -40,6 +40,18 @@ import Testing
         #expect(store.ledgerURL(reference: "a", target: "b") != store.ledgerURL(reference: "a", target: "c"))
     }
 
+    // A ledger remembers the removals still pending for a pair; a name that changed between releases
+    // would orphan it. The literals are sha256("reference\ntarget") cut to 16 hex digits.
+    @Test func theLedgerNameOfAPairNeverChanges() throws {
+        let (store, support) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: support) }
+        #expect(store.ledgerURL(reference: "jane@example.com", target: "sam@example.com").lastPathComponent == "ledger-ab525801b9086a67.json")
+        #expect(store.ledgerURL(reference: "sam@example.com", target: "jane@example.com").lastPathComponent == "ledger-c6e97cc280bcab26.json")
+        // Another launch, another store object over the same folder: the same file.
+        let again = ReplicateStore(supportDirectory: support)
+        #expect(again.ledgerURL(reference: "jane@example.com", target: "sam@example.com") == store.ledgerURL(reference: "jane@example.com", target: "sam@example.com"))
+    }
+
     @Test func foldersAreOwnerOnly() throws {
         let (store, support) = try makeStore()
         defer { try? FileManager.default.removeItem(at: support) }
