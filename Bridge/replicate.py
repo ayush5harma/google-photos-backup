@@ -501,3 +501,472 @@ def run_plan(host: Any, request: dict[str, Any], emit: Callable[[dict[str, Any]]
     emit(host._event("plan", summary=plan["summary"], skipped=plan["skipped"], alarm=plan["removals"]["alarm"], path=out))
     emit(host._event("done"))
     return host.EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# replicate-apply
+
+DEFAULT_THREADS = 4
+DEFAULT_MAX_TEMP_BYTES = 2 * 1024**3
+BATCH = 500
+_TEMP_PREFIX = "replicate-"
+
+
+class _RateLimited(Exception):
+    """Google answered HTTP 429; run() ends the request with fatal rate_limit."""
+
+    def __init__(self) -> None:
+        super().__init__("Google answered HTTP 429")
+        self.response = SimpleNamespace(status_code=429)
+
+
+class _Aborted(BaseException):
+    """Another worker ended the copy (a 429), so this one gives up quietly.
+    A BaseException like StopRequested: the download helper rewords every
+    Exception it sees, and this must pass through it untouched."""
+
+
+def _check_plan(plan: Any, error: type[Exception]) -> dict[str, Any]:
+    def entries(container: Any, name: str, fields: dict[str, type]) -> None:
+        listing = container.get(name) if isinstance(container, dict) else None
+        if not isinstance(listing, list) or not all(
+                isinstance(entry, dict) and all(isinstance(entry.get(field), kind) for field, kind in fields.items()) for entry in listing):
+            raise error(f"plan `{name}` is malformed")
+
+    if not isinstance(plan, dict) or plan.get("v") != SCHEMA:
+        raise error("plan is not a plan this bridge wrote")
+    entries(plan, "copy", {"dedup": str, "key": str, "name": str, "size": int, "time": int})
+    entries(plan, "albums", {"source": str, "title": str, "add": list})
+    for album in plan["albums"]:
+        if album.get("target") is not None and not isinstance(album["target"], str):
+            raise error("plan `albums` is malformed")
+    for name in ("archive", "favourite"):
+        for side in ("set", "clear"):
+            keys = (plan.get(name) or {}).get(side)
+            if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+                raise error(f"plan `{name}` is malformed")
+    removals = plan.get("removals")
+    entries(removals, "trash", {"dedup": str})
+    entries(removals, "album", {"dedup": str})
+    return plan
+
+
+def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
+    """Everything that needs no network: the request, and the four files it names."""
+    paths = {key: _absolute(request, key, host) for key in ("plan", "source", "target", "ledger", "work_dir")}
+    target_auth = host._require(request, "auth_data", str).strip()
+    source_auth = host._require(request, "source_auth_data", str).strip()
+    if source_auth == target_auth or (host._email(source_auth) and host._email(source_auth) == host._email(target_auth)):
+        raise host.RequestError("the reference and the target are the same account")
+    threads = request.get("threads", DEFAULT_THREADS)
+    if type(threads) is not int or not 1 <= threads <= host.MAX_THREADS:
+        raise host.RequestError(f"`threads` must be 1-{host.MAX_THREADS}")
+    confirm = request.get("confirm_removals", False)
+    if not isinstance(confirm, bool):
+        raise host.RequestError("`confirm_removals` must be a boolean")
+    max_temp = request.get("max_temp_bytes", DEFAULT_MAX_TEMP_BYTES)
+    if type(max_temp) is not int or max_temp <= 0:
+        raise host.RequestError("`max_temp_bytes` must be a positive integer")
+    plan = _check_plan(read_json(paths["plan"], "plan", host.RequestError), host.RequestError)
+    source = _check_snapshot(read_json(paths["source"], "source", host.RequestError), "source", host.RequestError)
+    target = _check_snapshot(read_json(paths["target"], "target", host.RequestError), "target", host.RequestError)
+    ledger = None
+    if os.path.exists(paths["ledger"]):
+        ledger = read_json(paths["ledger"], "ledger", host.RequestError)
+        if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
+            raise host.RequestError("ledger is not a ledger this bridge wrote")
+    return SimpleNamespace(plan=plan, source=source, target=target, ledger=ledger, paths=paths, threads=threads, confirm=confirm,
+                           max_temp=max_temp, source_auth=source_auth)
+
+
+def _describe(host: Any, error: BaseException) -> tuple[str, bool, bool]:
+    """(message, retryable, rate limited) of a failed copy step, worded here:
+    the provider's own text can carry a signed download URL."""
+    status = host._http_status(error) or getattr(error, "status", None)
+    if status == 429:
+        return "Google answered HTTP 429", True, True
+    if isinstance(error, host.DownloadFailed):
+        return str(error), error.retryable, False
+    if type(error) is ValueError:
+        return str(error), False, False
+    if status == 404:
+        return "Google no longer has this item", False, False
+    if host._is_network_error(error) or host._is_transient_status(status):
+        return "network error talking to Google", True, False
+    if isinstance(error, (KeyError, TypeError, IndexError)):
+        return "Google gave no original download for this item", False, False
+    return "the call failed", False, False
+
+
+def run_apply(host: Any, ctx: SimpleNamespace, request: dict[str, Any], client: Any, client_factory: Any,
+              emit: Callable[[dict[str, Any]], None], stop: Any, failures: Any, keep_sessions: bool) -> int:
+    timeout = request.get("timeout", host.DEFAULT_TIMEOUT)
+    try:
+        # A serve session's ClientCache keeps this second client apart from the first.
+        source_client = host._connect({"auth_data": ctx.source_auth, "timeout": timeout}, getattr(client_factory, "also", client_factory))
+    except host.RequestError:
+        raise
+    except Exception as error:
+        kind, code = host._classify(error, during_auth=True)
+        logging.getLogger(__name__).exception("the reference account's sign-in failed")
+        emit(host._event("fatal", kind=kind, message=f"the reference account's sign-in failed ({kind})"))
+        return code
+    applier = _Applier(host, ctx, client, source_client, emit, stop, failures)
+    with contextlib.ExitStack() as scope:
+        scope.enter_context(host._kept_sessions(client, keep_sessions))
+        applier.run(lambda: host._batched_commits(client, ctx.threads, keep_sessions))
+    return host.EXIT_OK
+
+
+class _Applier:
+    def __init__(self, host: Any, ctx: SimpleNamespace, client: Any, source_client: Any, emit: Callable[[dict[str, Any]], None],
+                 stop: Any, failures: Any) -> None:
+        self.host, self.ctx, self.client, self.source_client = host, ctx, client, source_client
+        self.emit, self.stop, self.failures = emit, stop, failures
+        self.plan, self.source, self.target = ctx.plan, ctx.source, ctx.target
+        self.throttle = _Throttle()
+        self.lock = threading.Lock()
+        self.counts = {"copied": 0, "existing": 0, "failed": 0, "albums_created": 0, "albums_filled": 0, "albums_failed": 0,
+                       "album_adds": 0, "archived": 0, "unarchived": 0, "favourited": 0, "unfavourited": 0, "trashed": 0,
+                       "removals_unconfirmed": 0, "album_removals_unsupported": 0}
+        self.bytes_down = self.bytes_up = 0
+        # What the target holds now, by dedup key, with the media key calls need.
+        self.held = {key: item["k"] for key, item in self.target["items"].items() if not item["x"]}
+        self.album_members = {tid: set(album["members"]) for tid, album in self.target["albums"].items()}
+        self.album_targets = {entry["source"]: entry["target"] for entry in self.plan["albums"] if entry["target"] is not None}
+        self.abort = threading.Event()
+        self.rate_limited = False
+        self.live_files: set[str] = set()
+        self.reserved = 0
+        self.space = threading.Condition()
+
+    # -- shared pieces ------------------------------------------------------
+
+    def progress(self, phase: str, done: int, total: int, force: bool = False) -> None:
+        if self.throttle.due(force):
+            with self.lock:
+                down, up = self.bytes_down, self.bytes_up
+            self.emit(self.host._event("replicate_progress", phase=phase, done=done, total=total, bytes_down=down, bytes_up=up))
+
+    def check(self) -> None:
+        if self.stop.requested:
+            self.abort.set()
+            raise self.host.StopRequested
+        if self.abort.is_set():
+            raise _Aborted
+
+    def write_ledger(self) -> None:
+        ledger = build_ledger(self.source, self.plan, self.ctx.ledger, set(self.held), self.album_members, self.album_targets)
+        write_json_atomic(self.ctx.paths["ledger"], ledger)
+
+    # -- the run ------------------------------------------------------------
+
+    def run(self, batching: Callable[[], Any]) -> None:
+        try:
+            with batching():
+                self.copy()
+            self.albums()
+            self.flags()
+            self.removals()
+            self.write_ledger()
+        finally:
+            self.sweep()
+        self.emit(self.host._event("replicate_done", **self.counts))
+        self.emit(self.host._event("done"))
+
+    def sweep(self) -> None:
+        for path in list(self.live_files):
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            self.live_files.discard(path)
+
+    # -- 1. copy ------------------------------------------------------------
+
+    def copy(self) -> None:
+        host = self.host
+        entries = self.plan["copy"]
+        work = Path(host._filesystem_path(self.ctx.paths["work_dir"]))
+        work.mkdir(parents=True, exist_ok=True)
+        # A kill leaves its half-written files; nothing else of ours lives here.
+        for stale in work.glob(_TEMP_PREFIX + "*.part"):
+            with contextlib.suppress(OSError):
+                stale.unlink()
+        self.work = work
+        total, finished = len(entries), [0]
+        threads = self.ctx.threads
+        down_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="replicate-down")
+        up_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="replicate-up")
+        futures: list[Any] = []
+        flags = host.upload_flags("original")
+
+        def finish(entry: dict[str, Any], status: str | None, media_key: str | None = None, message: str = "",
+                   retryable: bool = False) -> None:
+            with self.lock:
+                finished[0] += 1
+                if status:
+                    self.counts["copied" if status == "uploaded" else "existing"] += 1
+                    self.held[entry["dedup"]] = media_key  # type: ignore[assignment]
+                else:
+                    self.counts["failed"] += 1
+            if status:
+                self.emit(host._event("replicate_item", dedup=entry["dedup"], media_key=media_key, status=status))
+            else:
+                self.emit(host._event("replicate_item_failed", dedup=entry["dedup"], name=entry["name"], message=message, retryable=retryable))
+            self.progress("copy", finished[0], total)
+
+        def fail(entry: dict[str, Any], error: BaseException) -> None:
+            message, retryable, limited = _describe(host, error)
+            if limited:
+                self.rate_limited = True
+                self.abort.set()
+                return
+            logging.getLogger(__name__).info("copy of %s failed: %s", entry["dedup"], message)
+            finish(entry, None, message=message, retryable=retryable)
+
+        def reserve_space(amount: int) -> bool:
+            with self.space:
+                # One file larger than the bound still goes, alone.
+                while not self.abort.is_set() and self.reserved > 0 and self.reserved + amount > self.ctx.max_temp:
+                    if self.stop.requested:
+                        self.abort.set()
+                    self.space.wait(0.25)
+                if self.abort.is_set():
+                    return False
+                self.reserved += amount
+                return True
+
+        def release_space(amount: int) -> None:
+            with self.space:
+                self.reserved -= amount
+                self.space.notify_all()
+
+        def discard(path: str) -> None:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            self.live_files.discard(path)
+
+        def send(entry: dict[str, Any], path: str, amount: int) -> None:
+            try:
+                self.check()
+                skipped: list[bool] = []
+                key = host._path_key(path)
+                result = self.client.upload(
+                    target={Path(host._filesystem_path(path)): {"hash": None, "filename": entry["name"] or entry["dedup"]}},
+                    **flags,
+                    threads=1,
+                    force_upload=False,
+                    progress_callback=lambda event: skipped.append(True) if event.get("phase") == "skipped" else None,
+                )
+                media_key = {host._path_key(k): v for k, v in result.items()}.get(key)
+                reason = self.failures.reasons.pop(key, "")
+                if isinstance(media_key, str) and media_key:
+                    with self.lock:
+                        self.bytes_up += os.path.getsize(path)
+                    finish(entry, "existing" if skipped else "uploaded", media_key)
+                    return
+                status = host._status_in(reason)
+                if status == 429:
+                    raise _RateLimited
+                if status is not None and status >= 400:
+                    message, retryable = f"Google refused the upload (HTTP {status})", host._is_retryable_failure(reason)
+                else:
+                    retryable = host._is_retryable_failure(reason)
+                    message = "network error while uploading" if retryable else "the upload failed"
+                finish(entry, None, message=message, retryable=retryable)
+            except (_Aborted, host.StopRequested):
+                pass
+            except _RateLimited:
+                self.rate_limited = True
+                self.abort.set()
+            except Exception as error:
+                fail(entry, error)
+            finally:
+                discard(path)
+                release_space(amount)
+
+        def fetch(entry: dict[str, Any]) -> None:
+            size = entry["size"]
+            amount = min(size, self.ctx.max_temp) if size > 0 else self.ctx.max_temp
+            if not reserve_space(amount):
+                return
+            path = str(work / f"{_TEMP_PREFIX}{uuid.uuid4().hex}.part")
+            self.live_files.add(path)
+            handed_over = False
+            try:
+                self.check()
+                digest = hashlib.sha1()
+                handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+                with os.fdopen(handle, "wb") as out:
+                    def sink(chunk: bytes) -> None:
+                        out.write(chunk)
+                        digest.update(chunk)
+                        with self.lock:
+                            self.bytes_down += len(chunk)
+
+                    host._stream_original(self.source_client, entry["key"], sink, self.check, max_bytes=size if size > 0 else None)
+                if dedup_of_sha1(digest.digest()) != entry["dedup"]:
+                    finish(entry, None, message="the downloaded bytes do not match the content hash", retryable=True)
+                    return
+                if entry["time"] > 0:
+                    os.utime(path, (entry["time"] / 1000, entry["time"] / 1000))
+                self.check()
+                futures.append(up_pool.submit(send, entry, path, amount))
+                handed_over = True
+            except (_Aborted, host.StopRequested):
+                pass
+            except Exception as error:
+                fail(entry, error)
+            finally:
+                if not handed_over:
+                    discard(path)
+                    release_space(amount)
+
+        try:
+            futures.extend(down_pool.submit(fetch, entry) for entry in entries)
+            while True:
+                pending = [future for future in list(futures) if not future.done()]
+                if not pending:
+                    break
+                wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
+                if self.stop.requested:
+                    self.abort.set()
+                    raise host.StopRequested
+                self.progress("copy", finished[0], total)
+        finally:
+            if self.stop.requested:
+                self.abort.set()
+            down_pool.shutdown(wait=False, cancel_futures=True)
+            up_pool.shutdown(wait=False, cancel_futures=True)
+        if self.rate_limited:
+            raise _RateLimited
+        self.progress("copy", finished[0], total, force=True)
+
+    # -- 2. albums ----------------------------------------------------------
+
+    def albums(self) -> None:
+        host = self.host
+        key_to_dedup = {key: dedup for dedup, key in self.held.items()}
+        entries = self.plan["albums"]
+        for number, entry in enumerate(entries):
+            if self.stop.requested:
+                raise host.StopRequested
+            keys = [self.held[dedup] for dedup in entry["add"] if dedup in self.held]
+            target_id = entry["target"]
+            api_id = None
+            if target_id is not None:
+                api_id = (self.target["albums"].get(target_id) or {}).get("key") or target_id
+            if not keys:
+                # Nothing to put in; an existing pairing is still recorded.
+                self.emit(host._event("replicate_album", source=entry["source"], target=target_id, title=entry["title"], created=False, added=0))
+                self.progress("albums", number + 1, len(entries))
+                continue
+            album = {"id": api_id, "split_missing": True} if api_id else {"name": entry["title"], "split_missing": True}
+            # A stop must not land between Google creating the album and the
+            # ledger hearing its id, or the next run would create a second one.
+            with self.stop.critical():
+                album_id, added, failure = self._fill(album, keys)
+                created = target_id is None and album_id is not None
+                final_id = target_id if target_id is not None else album_id
+                if final_id is not None:
+                    self.album_targets[entry["source"]] = final_id
+                    self.album_members.setdefault(final_id, set()).update(key_to_dedup[key] for key in added if key in key_to_dedup)
+                    if created:
+                        self.counts["albums_created"] += 1
+                    elif added:
+                        self.counts["albums_filled"] += 1
+                    self.counts["album_adds"] += len(added)
+                self.write_ledger()
+                if failure is None:
+                    self.emit(host._event("replicate_album", source=entry["source"], target=final_id, title=entry["title"],
+                                          created=created, added=len(added)))
+                else:
+                    self.counts["albums_failed"] += 1
+                    self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], message=failure[0],
+                                          retryable=failure[1]))
+                if failure is not None and failure[2]:
+                    raise failure[2]
+            self.progress("albums", number + 1, len(entries))
+        self.progress("albums", len(entries), len(entries), force=True)
+
+    def _fill(self, album: dict[str, Any], keys: list[str]) -> tuple[str | None, list[str], tuple[str, bool, BaseException | None] | None]:
+        """Run the album call; what it did comes back even when it stopped
+        part-way. The third item is None on success, else (message, retryable,
+        the error when it must end the request)."""
+        host = self.host
+        try:
+            album_id, added, _missing = host._add_to_album(self.client, keys, album, self.stop)
+            return album_id, added, None
+        except host.AlbumIncomplete as partial:
+            album_id, added, cause = partial.album_id, partial.added, partial.cause
+        except Exception as error:
+            album_id, added, cause = album.get("id"), [], error
+        message, retryable, limited = _describe(host, cause)
+        kind = host._classify(cause)[0]
+        fatal = limited or isinstance(cause, host.StopRequested) or kind in ("rate_limit", "network", "auth")
+        return album_id, added, (message, retryable, cause if fatal else None)
+
+    # -- 3. archive and favourites -----------------------------------------
+
+    def flags(self) -> None:
+        host = self.host
+        call = host._album_caller(self.stop)
+        archive = {side: [k for k in self.plan["archive"][side] if k in self.held] for side in ("set", "clear")}
+        favourite = {side: [k for k in self.plan["favourite"][side] if k in self.held] for side in ("set", "clear")}
+        total = len(archive["set"]) + len(archive["clear"])
+        done = 0
+        for side, flag, counter in (("set", True, "archived"), ("clear", False, "unarchived")):
+            keys = archive[side]
+            for start in range(0, len(keys), BATCH):
+                if self.stop.requested:
+                    raise host.StopRequested
+                batch = keys[start:start + BATCH]
+                call(self.client.api.set_archived, dedup_keys=batch, is_archived=flag)
+                self.counts[counter] += len(batch)
+                done += len(batch)
+                self.progress("archive", done, total)
+        self.progress("archive", done, total, force=True)
+
+        total = len(favourite["set"]) + len(favourite["clear"])
+        jobs = [(key, True, "favourited") for key in favourite["set"]] + [(key, False, "unfavourited") for key in favourite["clear"]]
+        done = 0
+        pool = ThreadPoolExecutor(max_workers=self.ctx.threads, thread_name_prefix="replicate-fav")
+        try:
+            running = {pool.submit(call, self.client.api.set_favorite, dedup_key=key, is_favorite=flag): counter for key, flag, counter in jobs}
+            while running:
+                finished, _ = wait(list(running), timeout=0.25, return_when=FIRST_COMPLETED)
+                if self.stop.requested:
+                    raise host.StopRequested
+                for future in finished:
+                    future.result()
+                    self.counts[running.pop(future)] += 1
+                    done += 1
+                self.progress("favourite", done, total)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        self.progress("favourite", done, total, force=True)
+
+    # -- 4. removals --------------------------------------------------------
+
+    def removals(self) -> None:
+        host = self.host
+        trash = [entry["dedup"] for entry in self.plan["removals"]["trash"] if entry["dedup"] in self.held]
+        album = self.plan["removals"]["album"]
+        if not self.ctx.confirm:
+            self.counts["removals_unconfirmed"] = len(self.plan["removals"]["trash"]) + len(album)
+            self.progress("removals", 0, 0, force=True)
+            return
+        call = host._album_caller(self.stop)
+        done = 0
+        for start in range(0, len(trash), BATCH):
+            if self.stop.requested:
+                raise host.StopRequested
+            batch = trash[start:start + BATCH]
+            call(self.client.api.move_remote_media_to_trash, dedup_keys=batch)
+            for key in batch:
+                self.held.pop(key, None)
+            self.counts["trashed"] += len(batch)
+            done += len(batch)
+            self.progress("removals", done, len(trash))
+        # gpmc 0.9.0 has no call that takes an item out of an album.
+        self.counts["album_removals_unsupported"] = len(album)
+        self.progress("removals", done, len(trash), force=True)

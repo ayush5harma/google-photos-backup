@@ -850,7 +850,8 @@ class ClientCache:
     cached bearer token and the kept connections, lasts for the session.
 
     One credential at a time: a request with another credential (or timeout)
-    replaces the client, so a session never holds two accounts' clients.
+    replaces the client, so a session never holds two accounts' clients
+    (except for `also`, the reference account of a Replicate request).
     """
 
     keeps_clients = True
@@ -859,6 +860,20 @@ class ClientCache:
         self._factory = factory
         self._key: tuple[str, int] | None = None
         self._client: Any = None
+        self._other_key: tuple[str, int] | None = None
+        self._other: Any = None
+
+    def also(self, auth_data: str, timeout: int) -> Any:
+        """A second client, kept beside the first, for a request that reads one
+        account while it writes another (Replicate's copy). Asking for the
+        first account through __call__ must not close this one, or each
+        request would sign in twice."""
+        key = (auth_data, timeout)
+        if self._other_key != key:
+            self._close_other()
+            self._other = self._factory(auth_data, timeout)
+            self._other_key = key
+        return self._other
 
     def __call__(self, auth_data: str, timeout: int) -> Any:
         key = (auth_data, timeout)
@@ -872,6 +887,12 @@ class ClientCache:
         if self._client is not None:
             _close_sessions(self._client)
         self._key, self._client = None, None
+        self._close_other()
+
+    def _close_other(self) -> None:
+        if self._other is not None:
+            _close_sessions(self._other)
+        self._other_key, self._other = None, None
 
 
 # Refused album calls a request may spend telling dead keys from live ones.
@@ -1391,7 +1412,7 @@ def _verify_originals(request: Event, client: Any, emit: Emit, stop: StopSignal)
     emit(_event("done", **counts))
     return EXIT_OK if not counts["failed"] else EXIT_INTERNAL
 
-REPLICATE_COMMANDS = ("snapshot", "replicate-plan")
+REPLICATE_COMMANDS = ("snapshot", "replicate-plan", "replicate-apply")
 
 
 def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client_factory, stop: StopSignal | None = None) -> int:
@@ -1417,8 +1438,11 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
         host = sys.modules[__name__]
         if command == "replicate-plan":
             return _replicate().run_plan(host, request, emit)
+        replicate_context = None
         if command == "snapshot":
             _replicate().validate_snapshot(host, request)
+        elif command == "replicate-apply":
+            replicate_context = _replicate().validate_apply(host, request)
         elif command == "upload":
             _items(request)
         elif command == "verify-original":
@@ -1442,6 +1466,8 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
             return _verify_originals(request, client, emit, stop)
         if command == "snapshot":
             return _replicate().run_snapshot(host, request, client, emit, stop, keep_sessions)
+        if command == "replicate-apply":
+            return _replicate().run_apply(host, replicate_context, request, client, client_factory, emit, stop, failures, keep_sessions)
         if command == "check-auth":
             # A bearer token proves the sign-in; a hash lookup proves Google
             # Photos itself accepts the account (gotohp validates the same way).
