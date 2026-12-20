@@ -20,6 +20,10 @@ import gpmc_bridge  # noqa: E402
 import replicate  # noqa: E402
 from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, parse_world, wait_for  # noqa: E402
 
+# Windows has no owner-only mode bits (os.chmod only toggles read-only there), so a
+# writable file always reads back as 0o666; measured on the windows-2025 runner.
+PRIVATE_MODE = 0o666 if os.name == "nt" else 0o600
+
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
 
@@ -154,7 +158,7 @@ class CopyTests(ApplyCase):
         (mapping,) = ledger["albums"].values()
         self.assertEqual((mapping["target"], mapping["title"]), (next(iter(self.dst.albums)), "Trip"))
         self.assertEqual(len(mapping["members"]), 3)
-        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), PRIVATE_MODE)
         self.assertEqual(self.leftovers(), [])
 
     def test_every_event_is_versioned_and_the_phases_each_end_with_a_progress_event(self):
@@ -179,8 +183,9 @@ class CopyTests(ApplyCase):
         self.apply(self.prepare())
         (name, data, parent, mode), = seen
         self.assertEqual((name, data), ("a.jpg", self.src.data[a]))
-        self.assertEqual(parent, Path(self.path("work")))
-        self.assertEqual(mode, 0o600)
+        # The bridge does its file work through Win32 extended paths on Windows.
+        self.assertEqual(Path(str(parent).removeprefix("\\\\?\\")), Path(self.path("work")))
+        self.assertEqual(mode, PRIVATE_MODE)
         self.assertEqual(self.target.mtimes["a.jpg"], 1_650_000_123_000)
         self.assertEqual(self.leftovers(), [])
 
@@ -368,7 +373,7 @@ class AlbumTests(ApplyCase):
             self.apply(request)
         recorded = self.ledger()["albums"]
         self.assertEqual([v["title"] for v in recorded.values()], ["One"])
-        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), PRIVATE_MODE)
 
         # The next run reads both accounts again and plans with that ledger.
         self.target.on_album = None

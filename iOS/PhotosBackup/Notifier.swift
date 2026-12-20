@@ -54,7 +54,7 @@ final class Notifier {
         case .photos: "Photos backup stopped"
         case .run: "Backup stopped"
         case .network: "Can't reach Google Photos"
-        case .app, .messages, .archive: "Photos Backup needs attention"
+        case .app, .messages, .archive, .replicate: "Photos Backup needs attention"
         }
     }
 }

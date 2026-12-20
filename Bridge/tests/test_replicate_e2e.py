@@ -20,6 +20,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# Windows has no owner-only mode bits (os.chmod only toggles read-only there), so a
+# writable file always reads back as 0o666; measured on the windows-2025 runner.
+PRIVATE_MODE = 0o666 if os.name == "nt" else 0o600
+
 REPO = Path(__file__).resolve().parents[2]
 REF = "androidId=abc&Email=ref%40example.com&lang=en_US&Token=aas_et%2Ffake-ref"
 DST = "androidId=abc&Email=dst%40example.com&lang=en_US&Token=aas_et%2Ffake-dst"
@@ -162,7 +166,7 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertGreater(data["albums"][next(iter(data["albums"]))]["total"], 0)
         self.assertEqual({a["title"]: a["others"] for a in data["albums"].values() if a["title"] == "Trip"}, {"Trip": 1})
         self.assertEqual((sum(a["others"] for a in data["albums"].values()), summary["shared_albums"]), (1, 1))
-        self.assertEqual(stat.S_IMODE(os.stat(self.path("source.json")).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("source.json")).st_mode), PRIVATE_MODE)
 
     def test_a_locked_reference_item_is_flagged_and_never_copied(self):
         self.seed()
@@ -237,7 +241,7 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual(self.google()["counters"].get("flag_calls", 0) > 0, True)
         # No temp file is left and the ledger is private.
         self.assertEqual(os.listdir(self.path("work")), [])
-        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ledger.json")).st_mode), PRIVATE_MODE)
 
         # Read the target again and plan once more: nothing is left to do.
         events = self.snapshot(DST, "target.json")

@@ -24,6 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpmc_bridge  # noqa: E402
 import replicate  # noqa: E402
 
+# Windows has no owner-only mode bits (os.chmod only toggles read-only there), so a
+# writable file always reads back as 0o666; measured on the windows-2025 runner.
+PRIVATE_MODE = 0o666 if os.name == "nt" else 0o600
+
 AUTH = "androidId=abc&Email=someone%40example.com&lang=en_US&Token=t"
 
 
@@ -136,7 +140,7 @@ class SnapshotTests(Scratch):
         self.assertEqual(data["items"][dedup("c")]["x"], 1)
         self.assertTrue(data["complete"])
         self.assertRegex(data["taken_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual(mode(self.path("s.json")), 0o600)
+        self.assertEqual(mode(self.path("s.json")), PRIVATE_MODE)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["s.json"], "no temp file is left")
         summary = of_type(events, "snapshot")[0]
         self.assertEqual({k: summary[k] for k in ("items", "albums", "entries", "archived", "favourites", "trashed", "untitled", "unhashed", "complete", "quota_bytes")},
@@ -406,7 +410,7 @@ class PlanCommandTests(Scratch):
         self.assertEqual(calls, [], "no client is built")
         plan = self.read("plan.json")
         self.assertEqual([c["dedup"] for c in plan["copy"]], ["a"])
-        self.assertEqual(mode(self.path("plan.json")), 0o600)
+        self.assertEqual(mode(self.path("plan.json")), PRIVATE_MODE)
         event = of_type(events, "plan")[0]
         self.assertEqual((event["summary"], event["alarm"], event["path"]), (plan["summary"], False, self.path("plan.json")))
         self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed", "locked", "unreadable"})
