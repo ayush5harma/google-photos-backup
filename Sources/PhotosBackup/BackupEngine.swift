@@ -382,7 +382,7 @@ final class BackupEngine {
         guard !AppUpdateHold.active else { return }
         // Every path that backs up (picks, Messages media, Retry, Resume)
         // ends here, so Replicate is refused for all of them at once.
-        guard !model.isReplicating else { return }
+        guard !refusedByReplicate(trigger) else { return }
         guard task == nil else {
             if phase == .pausing { phase = .running }
             // Asked for in person while an automatic run holds for battery
@@ -435,10 +435,23 @@ final class BackupEngine {
         return plans
     }
 
+    /// Replicate holds every account, so nothing is queued for a run that
+    /// would not start: a queued device import would also keep its device locked.
+    /// The refusal is said where the person looks, as for a refused sign-in.
+    private func refusedByReplicate(_ trigger: RunTrigger) -> Bool {
+        guard model.isReplicating else { return false }
+        if !trigger.isAutomatic {
+            lastError = "Replicate is running. Start this again when it ends."
+            model.log(.run, "Nothing was queued: Replicate is running. Start it again once Replicate ends.")
+        }
+        return true
+    }
+
     /// A hand-picked selection, uploaded ahead of the albums.
     /// - Parameter files: files the picker handed over for picks PhotoKit
     ///   cannot see (hidden photos when the Hidden album is locked).
     func backUp(picked ids: [String], files: [String: URL] = [:]) {
+        guard !refusedByReplicate(.picker) else { return }
         for (id, url) in files {
             if let old = pickedFiles[id], old != url { PickedFile.discard(old) }
             pickedFiles[id] = url
@@ -451,6 +464,7 @@ final class BackupEngine {
     /// the confirmed-upload state, while their separate queue lets this run
     /// without Photos permission or a selected album.
     func backUp(messages items: [MessagesMediaItem], includingPhotos: Bool, trigger: RunTrigger = .manual) {
+        guard !refusedByReplicate(trigger) else { return }
         let queued = Set(messages.map(\.id))
         let pending = items.filter { model.state.uploaded[$0.id] == nil && !queued.contains($0.id) }
         messages.append(contentsOf: pending)
@@ -472,6 +486,7 @@ final class BackupEngine {
     /// person importing and is created in Google Photos by the normal bridge.
     func backUp(device items: [DeviceMediaItem], source: ConnectedDeviceSource, destinationAlbumName: String?,
                 reclaimOriginals: Bool = false) {
+        guard !refusedByReplicate(.picker) else { return }
         let queued = Set(deviceItems.map(\.id))
         let pending = DeviceImportPlan.selected(items, ids: Set(items.map(\.id)))
             .filter { model.state.uploaded[$0.id] == nil && !queued.contains($0.id) }
@@ -546,13 +561,13 @@ final class BackupEngine {
     /// Ignored while stopping: the stop is about to clear the queues, and the
     /// row would wait for a run that never comes.
     func retry(_ row: String) {
-        guard phase != .stopping, requeue(row) else { return }
+        guard phase != .stopping, !refusedByReplicate(.manual), requeue(row) else { return }
         startRetry()
     }
 
     /// Queue every failed item again, for each account it failed for.
     func retryFailed() {
-        guard phase != .stopping else { return }
+        guard phase != .stopping, !refusedByReplicate(.manual) else { return }
         let requeued = Array(failures.keys).filter { requeue($0) }
         guard !requeued.isEmpty else { return }
         startRetry()

@@ -106,11 +106,27 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertFalse(noTarget.canPreview)
     }
 
-    func testTheHeldBackMessagesSayWhy() {
+    /// The wording follows what the bridge sends: each wire reason, decoded as the app
+    /// decodes a plan event, gives its own sentence, and a reason this app does not know
+    /// still says that the step was held.
+    func testTheHeldBackMessagesFollowTheWireReasonTheBridgeSends() throws {
+        func held(_ json: String) throws -> ReplicatePlanHeld {
+            let line = #"{"type":"plan","v":1,"summary":{},"skipped":{},"alarm":false,"path":"/p","held":"# + json + "}"
+            guard case let .plan(_, _, _, _, held) = try BridgeEvent.decode(Data(line.utf8)) else { throw XCTSkip("not a plan") }
+            return held
+        }
+        let incomplete = try XCTUnwrap(held(#"{"album_create":"target_incomplete"}"#).albumCreate)
+        let untitled = try XCTUnwrap(held(#"{"album_create":"target_untitled"}"#).albumCreate)
+        let newer = try XCTUnwrap(held(#"{"album_create":"something newer"}"#).albumCreate)
+        let texts = [incomplete, untitled, newer].map(ReplicateView.albumCreateHeld)
+        XCTAssertEqual(Set(texts).count, 3, "three different reasons, three different sentences")
+        XCTAssertTrue(texts[0].contains("could not all be read"))
+        XCTAssertTrue(texts[1].contains("without a title"))
+        for text in texts { XCTAssertTrue(text.hasPrefix("No albums will be created on this account in this run"), text) }
+        XCTAssertEqual(try held(#"{"removals":"source_incomplete"}"#).removals, .sourceIncomplete)
+        XCTAssertNotNil(try held(#"{"removals":"something newer"}"#).removals, "still held, still said")
         XCTAssertTrue(ReplicateView.removalsHeld.contains("nothing to confirm"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetIncomplete).contains("could not all be read"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetUntitled).contains("without a title"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.other).hasPrefix("No albums will be created on this account in this run"))
+        XCTAssertNil(try held("null").removals)
     }
 
     func testAPlanWithAlbumTitlesDrawsMoreThanThePlanWithout() {
@@ -125,7 +141,7 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertGreaterThan(ink(ReplicateView(replicate: listed), size: page), ink(ReplicateView(replicate: without), size: page))
     }
 
-    func testTheConfirmingActionStatesTheNumberAndTheAccount() {
+    func testTheConfirmingActionIsOneStringWithTheNumberAndTheAccountForAnyCount() {
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 12, account: "jane@example.com"), "Move 12 items to the trash on jane@example.com")
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1, account: "jane@example.com"), "Move 1 item to the trash on jane@example.com")
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1_204, account: "x"), "Move 1,204 items to the trash on x")
@@ -139,5 +155,82 @@ final class ReplicateViewTests: XCTestCase {
             XCTAssertGreaterThan(fit.height, 300, "\(count) removals")
             XCTAssertGreaterThan(ink(sheet, size: CGSize(width: 560, height: 560)), 0.02, "\(count) removals")
         }
+    }
+
+    // MARK: - Albums matched by title
+
+    private func planWithAlbums() -> ReplicateTargetPlan {
+        var plan = plan(trash: 0)
+        plan.albums = [ReplicatePlanAlbum(title: "Family", creates: false, adds: 38, target: "t1", matched: .ledger),
+                       ReplicatePlanAlbum(title: "School", creates: false, adds: 14, target: "t3", matched: .title),
+                       ReplicatePlanAlbum(title: "Holidays", creates: false, adds: 6, target: "t4", matched: .title),
+                       ReplicatePlanAlbum(title: "Grandparents", creates: false, adds: 0, target: "t5", matched: .ledger, held: .targetShared, wouldAdd: 23)]
+        return plan
+    }
+
+    func testTheSheetButtonStatesTheNumberAndTheAccountThatAreStoredAndSent() {
+        let plan = planWithAlbums()
+        // The number on the button is the number of ids a confirmation stores, which is what the run is allowed to fill.
+        XCTAssertEqual(plan.albumsTitleMatched.count, 2)
+        XCTAssertEqual(plan.titleMatchedIDs.count, plan.albumsTitleMatched.count)
+        XCTAssertEqual(TitleFillSheet.confirmTitle(count: plan.titleMatchedIDs.count, account: "jane@example.com"), "Add to these 2 albums on jane@example.com")
+        XCTAssertEqual(TitleFillSheet.confirmTitle(count: 1, account: "jane@example.com"), "Add to this album on jane@example.com")
+        XCTAssertEqual(TitleFillSheet.confirmTitle(count: 1_204, account: "x"), "Add to these 1,204 albums on x")
+    }
+
+    func testAHeldAlbumIsNeverOnTheConfirmationSheetOrAmongThePairedOnes() {
+        let plan = planWithAlbums()
+        XCTAssertEqual(plan.albumsHeld.map(\.title), ["Grandparents"])
+        XCTAssertEqual(plan.albumsTitleMatched.map(\.title), ["School", "Holidays"])
+        XCTAssertEqual(plan.albumsPaired.map(\.title), ["Family"])
+        XCTAssertEqual(plan.titleMatchedIDs, ["t3", "t4"])
+    }
+
+    func testThePageSaysWhatNeverRunsTogetherAndWhatNeedsConfirming() {
+        for what in ["a backup", "an iCloud import", "a Messages scan"] { XCTAssertTrue(ReplicateView.neverTogether.contains(what), what) }
+        XCTAssertTrue(ReplicateView.neverTogether.contains("they do not start while it runs"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("only when you confirm"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("never filled"))
+    }
+
+    func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
+        XCTAssertEqual(ReplicateView.unreadableLine(5), "5 could not be read and are left alone")
+        XCTAssertEqual(ReplicateView.unreadableLine(1), "1 could not be read and is left alone")
+        // An unreadable count in a read draws its line: more ink than the same page without it.
+        let accounts = [reference, target]
+        var read = SnapshotReport()
+        read.items = 100; read.complete = true
+        let plain = controller(accounts)
+        plain.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read, target.id: read])
+        read.unreadable = 6
+        let some = controller(accounts)
+        some.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read, target.id: read])
+        let page = CGSize(width: 760, height: 1_400)
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: some), size: page), ink(ReplicateView(replicate: plain), size: page))
+    }
+
+    func testTheSharedAlbumWordsSayWhat() {
+        XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they hold other people's photos, so they are shared.")
+        XCTAssertTrue(ReplicateView.heldSharedLine(1).contains("1 album is left alone"))
+        XCTAssertEqual(ReplicateView.sharedAlbumsLine(3), "3 shared albums; they are replicated as private albums")
+        XCTAssertTrue(ReplicateView.titleFillsUnconfirmed.contains("nothing is added to them in this run"))
+        XCTAssertTrue(ReplicateView.titleFillsUnconfirmed.contains("offered again"))
+        XCTAssertTrue(ReplicateView.sharedAlbumsSentence.contains("shared"))
+        XCTAssertTrue(ReplicateView.titleFillsUnconfirmedResult(2).contains("2 albums matched by title were not filled"))
+        XCTAssertTrue(ReplicateView.flagsFailedResult(3).contains("3 archive or favourite changes"))
+    }
+
+    func testAPlanWithTitleMatchedAndHeldAlbumsDrawsMoreAndTheSheetFits() {
+        let accounts = [reference, target]
+        let plain = controller(accounts)
+        plain.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)])
+        let listed = controller(accounts)
+        listed.applyFixture(stage: .planned, plans: [target.id: planWithAlbums()])
+        let page = CGSize(width: 760, height: 1_400)
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: listed), size: page), ink(ReplicateView(replicate: plain), size: page))
+        let sheet = TitleFillSheet(accountTitle: "jane@example.com", plan: planWithAlbums(), onConfirm: {}, onCancel: {})
+        let fit = size(sheet, width: 560)
+        XCTAssertLessThan(fit.height, 900)
+        XCTAssertGreaterThan(ink(sheet, size: CGSize(width: 560, height: 560)), 0.02)
     }
 }

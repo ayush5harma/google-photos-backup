@@ -54,6 +54,12 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
     public var locked = 0
     /// Rows the bridge could not read; any above zero makes `complete` false.
     public var undecoded = 0
+    /// Rows Google sent that could not be read: treated like locked ones,
+    /// left alone on both sides.
+    public var unreadable = 0
+    /// Albums that hold other people's photos: they are shared, and are
+    /// replicated as private albums, never filled by title on a target.
+    public var sharedAlbums = 0
     /// False when the read ended early: a plan against it raises the alarm.
     public var complete = false
     public var quotaBytes: Int64 = 0
@@ -67,6 +73,8 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case items, albums, entries, archived, favourites, trashed, untitled, unhashed, locked, undecoded, complete
         case quotaBytes = "quota_bytes"
+        case sharedAlbums = "shared_albums"
+        case unreadable
     }
 
     public init(from decoder: Decoder) throws {
@@ -81,6 +89,8 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
         unhashed = c.count(.unhashed)
         locked = c.count(.locked)
         undecoded = c.count(.undecoded)
+        sharedAlbums = c.count(.sharedAlbums)
+        unreadable = c.count(.unreadable)
         complete = c.flag(.complete)
         quotaBytes = c.bytes(.quotaBytes)
     }
@@ -97,6 +107,12 @@ public struct ReplicatePlanSummary: Codable, Equatable, Sendable {
     public var favourite = 0
     public var trash = 0
     public var albumRemovals = 0
+    /// Of `albumsFill`, albums matched to an existing target album by title
+    /// alone: nothing is added to them without the owner's confirmation.
+    public var titleFills = 0
+    public var titleFillAdds = 0
+    /// Target albums left alone because they hold other people's photos.
+    public var albumsHeldShared = 0
 
     public init() {}
 
@@ -117,10 +133,16 @@ public struct ReplicatePlanSummary: Codable, Equatable, Sendable {
         case albumsFill = "albums_fill"
         case albumAdds = "album_adds"
         case albumRemovals = "album_removals"
+        case titleFills = "title_fills"
+        case titleFillAdds = "title_fill_adds"
+        case albumsHeldShared = "albums_held_shared"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        titleFills = c.count(.titleFills)
+        titleFillAdds = c.count(.titleFillAdds)
+        albumsHeldShared = c.count(.albumsHeldShared)
         copy = c.count(.copy)
         copyBytes = c.bytes(.copyBytes)
         albumsCreate = c.count(.albumsCreate)
@@ -141,6 +163,8 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
     public var unhashed = 0
     /// Locked Folder items of the reference, left alone.
     public var locked = 0
+    /// Rows Google sent that could not be read: treated like locked ones, left alone.
+    public var unreadable = 0
 
     public init() {}
 
@@ -151,7 +175,7 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case targetTrashed = "target_trashed"
         case untitledAlbums = "untitled_albums"
-        case unhashed, locked
+        case unhashed, locked, unreadable
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +184,7 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
         untitledAlbums = c.count(.untitledAlbums)
         unhashed = c.count(.unhashed)
         locked = c.count(.locked)
+        unreadable = c.count(.unreadable)
     }
 }
 
@@ -242,11 +267,39 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
     public var removalsStillInReference = 0
     /// Trash candidates the bridge could not ask the reference about; they stay pending.
     public var removalsUnchecked = 0
+    /// Albums matched to an existing target album by title that were not
+    /// filled, because the owner did not confirm them for this run.
+    public var titleFillsUnconfirmed = 0
+    /// Archive or favourite changes Google refused; the run went on.
+    public var flagsFailed = 0
 
     public init() {}
 
     init(_ object: [String: Any]) {
         self = model(object, as: Self.self) ?? Self()
+    }
+
+    /// Adds every counter of another try of the same target.
+    public mutating func add(_ other: ReplicateTotals) {
+        copied += other.copied
+        existing += other.existing
+        failed += other.failed
+        albumsCreated += other.albumsCreated
+        albumsFilled += other.albumsFilled
+        albumsFailed += other.albumsFailed
+        albumsAdopted += other.albumsAdopted
+        albumAdds += other.albumAdds
+        archived += other.archived
+        unarchived += other.unarchived
+        favourited += other.favourited
+        unfavourited += other.unfavourited
+        trashed += other.trashed
+        removalsUnconfirmed += other.removalsUnconfirmed
+        albumRemovalsUnsupported += other.albumRemovalsUnsupported
+        removalsStillInReference += other.removalsStillInReference
+        removalsUnchecked += other.removalsUnchecked
+        titleFillsUnconfirmed += other.titleFillsUnconfirmed
+        flagsFailed += other.flagsFailed
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -257,6 +310,8 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         case albumsAdopted = "albums_adopted"
         case removalsStillInReference = "removals_still_in_reference"
         case removalsUnchecked = "removals_unchecked"
+        case titleFillsUnconfirmed = "title_fills_unconfirmed"
+        case flagsFailed = "flags_failed"
         case albumAdds = "album_adds"
         case removalsUnconfirmed = "removals_unconfirmed"
         case albumRemovalsUnsupported = "album_removals_unsupported"
@@ -273,6 +328,8 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         albumsAdopted = c.count(.albumsAdopted)
         removalsStillInReference = c.count(.removalsStillInReference)
         removalsUnchecked = c.count(.removalsUnchecked)
+        titleFillsUnconfirmed = c.count(.titleFillsUnconfirmed)
+        flagsFailed = c.count(.flagsFailed)
         albumAdds = c.count(.albumAdds)
         archived = c.count(.archived)
         unarchived = c.count(.unarchived)
@@ -293,7 +350,8 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
     public var skipped = ReplicatePlanSkipped()
     public var removals = ReplicateRemovals()
     /// The albums the plan creates or fills, by title, so the owner can read
-    /// them before running; entries that add nothing are left out.
+    /// them before running; entries that add nothing are left out, except an
+    /// album held back, which the page lists as left alone.
     public var albums: [ReplicatePlanAlbum] = []
 
     public init() {}
@@ -312,7 +370,7 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
         summary = (try? c.decodeIfPresent(ReplicatePlanSummary.self, forKey: .summary)) ?? ReplicatePlanSummary()
         skipped = (try? c.decodeIfPresent(ReplicatePlanSkipped.self, forKey: .skipped)) ?? ReplicatePlanSkipped()
         removals = (try? c.decodeIfPresent(ReplicateRemovals.self, forKey: .removals)) ?? ReplicateRemovals()
-        albums = ((try? c.decodeIfPresent([ReplicatePlanAlbum].self, forKey: .albums)) ?? []).filter { $0.adds > 0 }
+        albums = ((try? c.decodeIfPresent([ReplicatePlanAlbum].self, forKey: .albums)) ?? []).filter { $0.adds > 0 || $0.held != nil }
     }
 
     public static func read(_ url: URL) throws -> ReplicatePlanFile {
@@ -320,39 +378,100 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
     }
 }
 
+/// Why the bridge did not fill an album in `replicate_album`.
+public enum ReplicateAlbumHold: Equatable, Sendable {
+    /// The target album holds other people's photos.
+    case targetShared
+    /// Matched by title and not confirmed for this run: `added` is 0.
+    case titleUnconfirmed
+    case other
+
+    init(wire: String) {
+        switch wire {
+        case "target_shared": self = .targetShared
+        case "title_unconfirmed": self = .titleUnconfirmed
+        default: self = .other
+        }
+    }
+}
+
+/// How an album of the plan found its place on the target.
+public enum ReplicateAlbumMatch: String, Equatable, Sendable {
+    /// Paired with the target album by an earlier Replicate.
+    case ledger
+    /// Matched to an existing target album by its title alone.
+    case title
+    /// A new album, made for the run.
+    case new
+
+    /// An unknown value reads as `.title`, the kind that asks the owner first.
+    init(wire: String) { self = Self(rawValue: wire) ?? .title }
+}
+
 /// One album entry of the plan: an album the target does not have yet
-/// (`creates`), or one it has that gets `adds` items. A target album of the
-/// same title is filled, whoever it is shared with, which is why the page lists
-/// the titles.
+/// (`creates`), or one it has that gets `adds` items. A target album paired
+/// only by title is filled only on the owner's confirmation, and one that
+/// holds other people's photos is never filled (`held`).
 public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
+    public enum Held: Equatable, Sendable {
+        /// The target album holds other people's photos, so it is shared.
+        case targetShared
+        case other
+    }
+
     public var title: String
     public var creates: Bool
     public var adds: Int
+    /// The target album's id; nil for an album to create. Confirmations
+    /// compare these, never titles: two albums may share one.
+    public var target: String?
+    public var matched: ReplicateAlbumMatch
+    public var held: Held?
+    /// What a held album would have received.
+    public var wouldAdd: Int
 
-    public init(title: String, creates: Bool, adds: Int) {
+    public init(title: String, creates: Bool, adds: Int, target: String? = nil, matched: ReplicateAlbumMatch? = nil, held: Held? = nil, wouldAdd: Int = 0) {
         self.title = title
         self.creates = creates
         self.adds = adds
+        self.target = target
+        self.matched = matched ?? (creates ? .new : .title)
+        self.held = held
+        self.wouldAdd = wouldAdd
     }
 
     /// The item keys of `add` are counted and dropped: a plan can add tens of
     /// thousands of them.
     private struct Skipped: Decodable { init(from decoder: Decoder) throws {} }
 
-    private enum CodingKeys: String, CodingKey { case title, target, add }
+    private enum CodingKeys: String, CodingKey {
+        case title, target, add, matched, held
+        case wouldAdd = "would_add"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = c.text(.title)
-        creates = ((try? c.decodeIfPresent(String.self, forKey: .target)) ?? nil) == nil
+        target = (try? c.decodeIfPresent(String.self, forKey: .target)) ?? nil
         adds = ((try? c.decodeIfPresent([Skipped].self, forKey: .add)) ?? nil)?.count ?? 0
+        wouldAdd = c.count(.wouldAdd)
+        let reason = (try? c.decodeIfPresent(String.self, forKey: .held)) ?? nil
+        held = reason.map { $0 == "target_shared" ? .targetShared : .other }
+        let wire = (try? c.decodeIfPresent(String.self, forKey: .matched)) ?? nil
+        creates = wire.map { ReplicateAlbumMatch(wire: $0) == .new } ?? (target == nil)
+        // The bridge treats an entry that does not say how it was found as matched
+        // by title; so does the page, which then asks the owner.
+        matched = wire.map(ReplicateAlbumMatch.init(wire:)) ?? (creates ? .new : .title)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(title, forKey: .title)
-        try c.encode(creates ? nil : "existing" as String?, forKey: .target)
+        try c.encode(creates ? nil : (target ?? "existing") as String?, forKey: .target)
+        try c.encode(matched.rawValue, forKey: .matched)
+        try c.encode(held.map { $0 == .targetShared ? "target_shared" : "other" } as String?, forKey: .held)
         try c.encode(Array(repeating: "", count: adds), forKey: .add)
+        if wouldAdd > 0 { try c.encode(wouldAdd, forKey: .wouldAdd) }
     }
 }
 

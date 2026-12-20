@@ -527,6 +527,7 @@ private struct EventRow: View {
         case .messages: "message"
         case .archive: "archivebox"
         case .run: "arrow.up.circle"
+        case .replicate: "square.on.square"
         case .network: "network"
         }
     }

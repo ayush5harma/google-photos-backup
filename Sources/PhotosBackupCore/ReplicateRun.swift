@@ -7,9 +7,13 @@ public enum ReplicateEligibility {
         /// for a backup: Replicate fills an account as fast as it can.
         case storageNotChecked
         case noSignIn
+        /// Backups go only to the ticked accounts and this one is not ticked:
+        /// the owner left it out on purpose, so Replicate does not fill it.
+        case leftOutOfBackups
 
         public var text: String {
             switch self {
+            case .leftOutOfBackups: "It is left out of backups (Settings > Account), so Replicate does not fill it"
             case .storageNotChecked: "Its storage check is not done yet (Settings > Account)"
             case .noSignIn: "Its sign-in is missing; sign in again in Settings > Account"
             }
@@ -28,12 +32,15 @@ public enum ReplicateEligibility {
         case referenceSignedOut
         /// Every other account is excluded.
         case noTarget
+        /// Every eligible account has its "Replicate to this account" switch off.
+        case allSwitchedOff
 
         public var text: String {
             switch self {
             case .needsTwoAccounts: "Sign in a second Google account to use Replicate."
             case .referenceSignedOut: "The reference account's sign-in is missing. Sign in again in Settings > Account."
             case .noTarget: "No other account can be replicated to yet."
+            case .allSwitchedOff: "Every account's \"Replicate to this account\" switch is off. Turn one on to preview."
             }
         }
     }
@@ -41,6 +48,9 @@ public enum ReplicateEligibility {
     public struct Result: Equatable, Sendable {
         /// The account the others follow; nil with fewer than two accounts.
         public let reference: BackupAccount?
+        /// Accounts Replicate could fill: each has a switch on the page.
+        public let eligible: [BackupAccount]
+        /// The eligible accounts whose switch is on: the only ones a preview or a run touches.
         public let targets: [BackupAccount]
         public let excluded: [Excluded]
         public let blocked: Blocked?
@@ -51,9 +61,13 @@ public enum ReplicateEligibility {
     ///   - credentials: the accounts that have a credential in the keychain.
     ///   - chosen: the owner's remembered reference; an id that is no longer
     ///     signed in falls back to the first account.
-    public static func evaluate(accounts: [BackupAccount], credentials: Set<String>, chosen: String?) -> Result {
+    ///   - backupChoice: "Back up to"; under `.chosen` an account that is not
+    ///     ticked is left out of backups and is not a target.
+    ///   - switchedOff: accounts whose "Replicate to this account" switch is off.
+    public static func evaluate(accounts: [BackupAccount], credentials: Set<String>, chosen: String?,
+                                backupChoice: AccountsChoice = .all, switchedOff: Set<String> = []) -> Result {
         guard accounts.count >= 2 else {
-            return Result(reference: accounts.first, targets: [], excluded: [], blocked: .needsTwoAccounts)
+            return Result(reference: accounts.first, eligible: [], targets: [], excluded: [], blocked: .needsTwoAccounts)
         }
         let reference = accounts.first { $0.id == chosen } ?? accounts[0]
         var targets: [BackupAccount] = []
@@ -61,14 +75,18 @@ public enum ReplicateEligibility {
         for account in accounts where account.id != reference.id {
             if !credentials.contains(account.id) {
                 excluded.append(Excluded(account: account, reason: .noSignIn))
+            } else if !AccountLibrary.includes(backupChoice, account) {
+                excluded.append(Excluded(account: account, reason: .leftOutOfBackups))
             } else if !account.storageChecked {
                 excluded.append(Excluded(account: account, reason: .storageNotChecked))
             } else {
                 targets.append(account)
             }
         }
-        let blocked: Blocked? = credentials.contains(reference.id) ? (targets.isEmpty ? .noTarget : nil) : .referenceSignedOut
-        return Result(reference: reference, targets: targets, excluded: excluded, blocked: blocked)
+        let on = targets.filter { !switchedOff.contains($0.id) }
+        let noneLeft: Blocked = targets.isEmpty ? .noTarget : .allSwitchedOff
+        let blocked: Blocked? = credentials.contains(reference.id) ? (on.isEmpty ? noneLeft : nil) : .referenceSignedOut
+        return Result(reference: reference, eligible: targets, targets: on, excluded: excluded, blocked: blocked)
     }
 }
 
@@ -99,6 +117,11 @@ public struct ReplicateRunState: Equatable, Sendable {
     /// items the sheet listed. A new preview clears it, so a confirmation
     /// never carries over to a different plan.
     public private(set) var confirmed: [String: Int] = [:]
+    /// The ids of the target albums each plan would fill by title alone, and
+    /// the set the owner confirmed for a target. Ids, never titles: two
+    /// albums may share a title. A new preview clears both.
+    public private(set) var plannedTitleFills: [String: Set<String>] = [:]
+    public private(set) var confirmedTitleFills: [String: Set<String>] = [:]
 
     public init() {}
 
@@ -118,13 +141,16 @@ public struct ReplicateRunState: Equatable, Sendable {
         guard canPreview else { return false }
         plannedRemovals = [:]
         confirmed = [:]
+        plannedTitleFills = [:]
+        confirmedTitleFills = [:]
         phase = .reading
         return true
     }
 
     /// `removals`: the trash count each target's plan holds.
-    public mutating func planned(removals: [String: Int]) {
+    public mutating func planned(removals: [String: Int], titleFills: [String: Set<String>] = [:]) {
         guard phase == .reading else { return }
+        plannedTitleFills = titleFills.filter { !$0.value.isEmpty }
         plannedRemovals = removals.filter { $0.value > 0 }
         phase = .planned
     }
@@ -148,6 +174,32 @@ public struct ReplicateRunState: Equatable, Sendable {
     public func confirmsRemovals(for target: String) -> Bool {
         guard let planned = plannedRemovals[target], planned > 0 else { return false }
         return confirmed[target] == planned
+    }
+
+    /// The sheet's confirming action for albums matched by title: the albums
+    /// it listed, by id, for this target and this run only.
+    @discardableResult
+    public mutating func confirmTitleFills(target: String) -> Bool {
+        guard phase == .planned, let ids = plannedTitleFills[target] else { return false }
+        confirmedTitleFills[target] = ids
+        return true
+    }
+
+    public mutating func withdrawTitleFills(target: String) {
+        guard phase == .planned else { return }
+        confirmedTitleFills[target] = nil
+    }
+
+    /// The only place `allow_title_fills: true` comes from.
+    public func confirmsTitleFills(for target: String) -> Bool {
+        guard let planned = plannedTitleFills[target], !planned.isEmpty else { return false }
+        return confirmedTitleFills[target] == planned
+    }
+
+    /// After a re-plan (a rate-limit hold): the confirmation holds only if
+    /// every album the new plan would fill by title was on the sheet.
+    public func titleFillsStillCovered(for target: String, by ids: Set<String>) -> Bool {
+        ids.isSubset(of: confirmedTitleFills[target] ?? [])
     }
 
     @discardableResult
@@ -174,6 +226,8 @@ public struct ReplicateRunState: Equatable, Sendable {
         phase = .idle
         plannedRemovals = [:]
         confirmed = [:]
+        plannedTitleFills = [:]
+        confirmedTitleFills = [:]
     }
 
     /// A run that ends early. After it a preview starts again from nothing.

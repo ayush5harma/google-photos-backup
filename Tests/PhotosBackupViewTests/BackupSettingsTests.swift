@@ -53,4 +53,12 @@ final class BackupSettingsTests: XCTestCase {
         let again = try JSONDecoder().decode(BackupSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(again.replicateReference, "jane@example.com")
     }
+
+    func testTheReplicateTargetSwitchesAreAnOptionalAdditionWithEveryAccountOn() throws {
+        XCTAssertEqual(try decode(#"{"threads": 4}"#).replicateTargetsOff, [])
+        var settings = BackupSettings()
+        settings.replicateTargetsOff = ["sam@example.com"]
+        let again = try JSONDecoder().decode(BackupSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(again.replicateTargetsOff, ["sam@example.com"])
+    }
 }

@@ -47,7 +47,7 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
                                                    threads: 8, confirmRemovals: false)
         let json = try object(request)
         #expect(Set(json.keys) == ["command", "auth_data", "source_auth_data", "plan", "source", "target", "ledger", "work_dir", "threads",
-                                   "confirm_removals", "max_temp_bytes", "timeout"])
+                                   "confirm_removals", "allow_title_fills", "max_temp_bytes", "timeout"])
         #expect(json["command"] as? String == "replicate-apply")
         #expect(json["auth_data"] as? String == "auth-target")
         #expect(json["source_auth_data"] as? String == "auth-source")
@@ -55,8 +55,17 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         #expect(json["work_dir"] as? String == "/abs/tmp")
         #expect(json["threads"] as? Int == 8)
         #expect(json["confirm_removals"] as? Bool == false)
+        // Sent explicitly, so a bridge default can never decide it for the app.
+        #expect(json["allow_title_fills"] as? Bool == false)
         #expect(json["max_temp_bytes"] as? Int64 == 2_147_483_648)
         #expect(json["timeout"] as? Int == 60)
+    }
+
+    @Test func applyAllowsTitleFillsOnlyWhenAsked() throws {
+        let request = BridgeRequest.replicateApply("t", sourceAuthData: "s", plan: URL(fileURLWithPath: "/p"), source: URL(fileURLWithPath: "/s"),
+                                                   target: URL(fileURLWithPath: "/t"), ledger: URL(fileURLWithPath: "/l"), workDir: URL(fileURLWithPath: "/w"),
+                                                   threads: 1, confirmRemovals: false, allowTitleFills: true)
+        #expect(try object(request)["allow_title_fills"] as? Bool == true)
     }
 
     @Test func oldRequestsGainNoKeys() throws {
@@ -163,6 +172,47 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
             == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: false, added: 2, adopted: true))
     }
 
+    @Test func theTitleMatchGateFieldsDecode() throws {
+        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":3,"complete":true,"shared_albums":2}"#) else { Issue.record("not a snapshot"); return }
+        #expect(report.sharedAlbums == 2)
+        guard case let .snapshot(older) = try event(#"{"type":"snapshot","v":1,"items":3}"#) else { Issue.record("not a snapshot"); return }
+        #expect(older.sharedAlbums == 0)
+        guard case let .plan(summary, _, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{"albums_fill":3,"title_fills":2,"title_fill_adds":9,"albums_held_shared":1},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(summary.titleFills == 2)
+        #expect(summary.titleFillAdds == 9)
+        #expect(summary.albumsHeldShared == 1)
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","title":"Trip","created":false,"added":2,"matched":"title"}"#)
+            == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: false, added: 2, matched: .title))
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","created":true,"added":2,"matched":"something newer"}"#)
+            == .replicateAlbum(source: "s1", target: "t1", title: nil, created: true, added: 2, matched: .title))
+        guard case let .replicateDone(totals) = try event(#"{"type":"replicate_done","v":1,"title_fills_unconfirmed":2,"flags_failed":5}"#) else { Issue.record("not done"); return }
+        #expect(totals.titleFillsUnconfirmed == 2)
+        #expect(totals.flagsFailed == 5)
+        guard case let .replicateDone(older) = try event(#"{"type":"replicate_done","v":1,"copied":1}"#) else { Issue.record("not done"); return }
+        #expect(older.titleFillsUnconfirmed == 0 && older.flagsFailed == 0)
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1","name":"a.jpg","message":"refused","retryable":false}"#)
+            == .replicateFlagFailed(dedup: "d1", name: "a.jpg", count: 1, message: "refused", retryable: false))
+        // A whole refused batch is one line: no dedup, a count.
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":null,"name":"","count":7,"message":"refused","retryable":true}"#)
+            == .replicateFlagFailed(dedup: nil, name: "", count: 7, message: "refused", retryable: true))
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1"}"#)
+            == .replicateFlagFailed(dedup: "d1", name: nil, count: 1, message: "changing the flag failed", retryable: nil))
+    }
+
+    @Test func unreadableRowsDecodeAndAreOptional() throws {
+        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true,"unreadable":4}"#) else { Issue.record("not a snapshot"); return }
+        #expect(report.unreadable == 4)
+        guard case let .snapshot(older) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true}"#) else { Issue.record("not a snapshot"); return }
+        #expect(older.unreadable == 0)
+        guard case let .plan(_, skipped, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{},"skipped":{"locked":2,"unreadable":5},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(skipped.unreadable == 5 && skipped.locked == 2)
+        guard case let .plan(_, none, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(none.unreadable == 0)
+    }
+
     @Test func rejectsReplicateLinesWithoutTheirIdentity() {
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"plan","v":1}"#) }
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_item","v":1,"dedup":"abc"}"#) }
@@ -228,6 +278,57 @@ private extension BridgeEvent {
     }
 }
 
+@Suite struct ReplicateTotalsSumTests {
+    /// Every counter, by reflection, so a counter added later and left out of `add` fails here.
+    @Test func addingTwoTotalsAddsEveryCounter() {
+        func all(_ value: Int) -> ReplicateTotals {
+            var totals = ReplicateTotals()
+            for key in Mirror(reflecting: totals).children.compactMap(\.label) {
+                switch key {
+                case "copied": totals.copied = value
+                case "existing": totals.existing = value
+                case "failed": totals.failed = value
+                case "albumsCreated": totals.albumsCreated = value
+                case "albumsFilled": totals.albumsFilled = value
+                case "albumsFailed": totals.albumsFailed = value
+                case "albumsAdopted": totals.albumsAdopted = value
+                case "albumAdds": totals.albumAdds = value
+                case "archived": totals.archived = value
+                case "unarchived": totals.unarchived = value
+                case "favourited": totals.favourited = value
+                case "unfavourited": totals.unfavourited = value
+                case "trashed": totals.trashed = value
+                case "removalsUnconfirmed": totals.removalsUnconfirmed = value
+                case "albumRemovalsUnsupported": totals.albumRemovalsUnsupported = value
+                case "removalsStillInReference": totals.removalsStillInReference = value
+                case "removalsUnchecked": totals.removalsUnchecked = value
+                case "titleFillsUnconfirmed": totals.titleFillsUnconfirmed = value
+                case "flagsFailed": totals.flagsFailed = value
+                default: Issue.record("a counter this test does not set: \(key)")
+                }
+            }
+            return totals
+        }
+        var sum = all(1)
+        sum.add(all(2))
+        #expect(sum == all(3))
+        let counters = Mirror(reflecting: sum).children.count
+        #expect(counters == 19)
+    }
+}
+
+@Suite struct BridgeExitStatusTests {
+    @Test func anExitStatusWithoutAFatalLineNamesItsKind() {
+        #expect(BridgeProtocol.fatalKind(forExit: 2) == .auth)
+        #expect(BridgeProtocol.fatalKind(forExit: 3) == .network)
+        #expect(BridgeProtocol.fatalKind(forExit: 4) == .request)
+        #expect(BridgeProtocol.fatalKind(forExit: 6) == .rateLimit)
+        #expect(BridgeProtocol.fatalKind(forExit: 1) == nil)
+        #expect(BridgeProtocol.fatalKind(forExit: 0) == nil)
+        #expect(BridgeProtocol.fatalKind(forExit: BridgeProtocol.stoppedStatus) == nil)
+    }
+}
+
 @Suite struct ReplicatePlanAlbumTests {
     @Test func theAlbumsOfAPlanFileAreListedByTitleWithTheirCounts() throws {
         let json = #"""
@@ -239,8 +340,46 @@ private extension BridgeEvent {
         """#
         let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
         // The entry that adds nothing is not listed; two albums may share a title.
-        #expect(file.albums == [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3), ReplicatePlanAlbum(title: "Family", creates: false, adds: 1),
-                                ReplicatePlanAlbum(title: "Trip", creates: false, adds: 2)])
+        #expect(file.albums == [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3),
+                                ReplicatePlanAlbum(title: "Family", creates: false, adds: 1, target: "t2"),
+                                ReplicatePlanAlbum(title: "Trip", creates: false, adds: 2, target: "t4")])
+    }
+
+    @Test func theMatchAndTheHoldOfAnAlbumEntryDecode() throws {
+        let json = #"""
+        {"summary":{},"albums":[
+          {"source":"s1","title":"New","target":null,"matched":"new","held":null,"add":["d1"]},
+          {"source":"s2","title":"Paired","target":"t2","matched":"ledger","held":null,"add":["d2"]},
+          {"source":"s3","title":"By title","target":"t3","matched":"title","held":null,"add":["d3","d4"]},
+          {"source":"s4","title":"Shared","target":"t4","matched":"ledger","held":"target_shared","add":[],"would_add":7},
+          {"source":"s5","title":"Odd","target":"t5","matched":"title","held":"something newer","add":[],"would_add":2}]}
+        """#
+        let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+        #expect(file.albums.map(\.matched) == [.new, .ledger, .title, .ledger, .title])
+        #expect(file.albums.map(\.target) == [nil, "t2", "t3", "t4", "t5"])
+        // A held entry adds nothing, so it is kept for the page on the strength of its hold.
+        #expect(file.albums.map(\.held) == [nil, nil, nil, .targetShared, .other])
+        #expect(file.albums[3].wouldAdd == 7 && file.albums[3].adds == 0)
+        #expect(file.albums.map(\.creates) == [true, false, false, false, false])
+    }
+
+    @Test func anEntryWithoutAMatchIsTreatedAsTitleMatchedAsTheBridgeDoes() throws {
+        let json = #"{"albums":[{"source":"s","title":"Old","target":"t","add":["d"]},{"source":"s2","title":"New","target":null,"add":["d"]}]}"#
+        let albums = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums
+        #expect(albums.map(\.matched) == [.title, .new])
+    }
+
+    @Test func aReplicateAlbumEventCarriesWhyItWasNotFilled() throws {
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"matched":"title","held":"title_unconfirmed"}"#)
+            == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, matched: .title, held: .titleUnconfirmed))
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"matched":"ledger","held":"target_shared"}"#)
+            == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, matched: .ledger, held: .targetShared))
+    }
+
+    @Test func anUnknownMatchIsTreatedAsTitleMatched() throws {
+        // The safe reading of something newer: it asks the owner.
+        let json = #"{"albums":[{"source":"s","title":"Odd","target":"t","matched":"newer","add":["d"]}]}"#
+        #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .title)
     }
 
     @Test func aPlanFileWithoutAlbumsStillReads() throws {

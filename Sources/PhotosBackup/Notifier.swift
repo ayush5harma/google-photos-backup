@@ -95,6 +95,7 @@ final class Notifier: NSObject {
         case .messages: "Messages media backup stopped"
         case .archive: "Messages archive stopped"
         case .run: "Backup stopped"
+        case .replicate: "Replicate stopped"
         case .network: "Can't reach Google Photos"
         case .app: "Photos Backup needs attention"
         }

@@ -5,6 +5,18 @@ public enum BridgeProtocol {
     public static let version = 1
     /// The bridge's EXIT_STOPPED; after it a serve session has ended.
     public static let stoppedStatus: Int32 = 5
+
+    /// The kind an exit status names when no `fatal` line came before it
+    /// (2 auth, 3 network, 4 request, 6 rate limit); nil for any other.
+    public static func fatalKind(forExit code: Int32) -> FatalKind? {
+        switch code {
+        case 2: .auth
+        case 3: .network
+        case 4: .request
+        case 6: .rateLimit
+        default: nil
+        }
+    }
 }
 
 /// What gpmc reports to Google as the uploading device, which decides the
@@ -120,6 +132,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
     public var workDir: String?
     public var scopes: ReplicateScopes?
     public var confirmRemovals: Bool?
+    public var allowTitleFills: Bool?
     public var maxTempBytes: Int64?
 
     enum CodingKeys: String, CodingKey {
@@ -130,6 +143,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
         case out, source, target, ledger, plan, scopes
         case workDir = "work_dir"
         case confirmRemovals = "confirm_removals"
+        case allowTitleFills = "allow_title_fills"
         case maxTempBytes = "max_temp_bytes"
     }
 
@@ -177,8 +191,8 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
 
     /// `authData` is the target's credential, `sourceAuthData` the reference's.
     public static func replicateApply(_ authData: String, sourceAuthData: String, plan: URL, source: URL, target: URL, ledger: URL,
-                                      workDir: URL, threads: Int, confirmRemovals: Bool, maxTempBytes: Int64 = 2_147_483_648,
-                                      timeout: Int = 60) -> BridgeRequest {
+                                      workDir: URL, threads: Int, confirmRemovals: Bool, allowTitleFills: Bool = false,
+                                      maxTempBytes: Int64 = 2_147_483_648, timeout: Int = 60) -> BridgeRequest {
         var request = BridgeRequest(command: "replicate-apply", authData: authData, threads: threads, timeout: timeout)
         request.sourceAuthData = sourceAuthData
         request.plan = plan.path
@@ -187,6 +201,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
         request.ledger = ledger.path
         request.workDir = workDir.path
         request.confirmRemovals = confirmRemovals
+        request.allowTitleFills = allowTitleFills
         request.maxTempBytes = maxTempBytes
         return request
     }
@@ -215,6 +230,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
         try values.encodeIfPresent(workDir, forKey: .workDir)
         try values.encodeIfPresent(scopes, forKey: .scopes)
         try values.encodeIfPresent(confirmRemovals, forKey: .confirmRemovals)
+        try values.encodeIfPresent(allowTitleFills, forKey: .allowTitleFills)
         try values.encodeIfPresent(maxTempBytes, forKey: .maxTempBytes)
     }
 
@@ -270,11 +286,16 @@ public enum BridgeEvent: Equatable, Sendable {
     case replicateProgress(phase: ReplicatePhase, done: Int64, total: Int64, bytesDown: Int64, bytesUp: Int64)
     case replicateItem(dedup: String, mediaKey: String, existing: Bool)
     case replicateItemFailed(dedup: String, name: String?, message: String, retryable: Bool?)
-    case replicateAlbum(source: String, target: String, title: String?, created: Bool, added: Int, adopted: Bool = false)
+    case replicateAlbum(source: String, target: String, title: String?, created: Bool, added: Int, adopted: Bool = false, matched: ReplicateAlbumMatch? = nil, held: ReplicateAlbumHold? = nil)
     /// An album that could not be filled while the run went on (anything but
     /// a rate limit, the network or a refused sign-in, which end the request).
     /// The title is the owner's own text: the page may show it, the timeline never.
     case replicateAlbumFailed(source: String, title: String?, message: String, retryable: Bool?)
+    /// An archive or favourite change Google refused; the run goes on, and the
+    /// page counts them. The name is the owner's own text: never in the timeline.
+    /// `count` is how many flag changes the line stands for: a whole refused batch is one
+    /// line with no dedup and a count above 1.
+    case replicateFlagFailed(dedup: String?, name: String?, count: Int, message: String, retryable: Bool?)
     case replicateDone(ReplicateTotals)
     case unknown(type: String)
 
@@ -348,11 +369,17 @@ public enum BridgeEvent: Equatable, Sendable {
         case "replicate_album":
             guard let source = string("source") else { break }
             return .replicateAlbum(source: source, target: string("target") ?? "", title: string("title"),
-                                   created: object["created"] as? Bool ?? false, added: int("added"), adopted: object["adopted"] as? Bool ?? false)
+                                   created: object["created"] as? Bool ?? false, added: int("added"), adopted: object["adopted"] as? Bool ?? false,
+                                   matched: string("matched").map(ReplicateAlbumMatch.init(wire:)),
+                                   held: string("held").map(ReplicateAlbumHold.init(wire:)))
         case "replicate_album_failed":
             guard let source = string("source") else { break }
             return .replicateAlbumFailed(source: source, title: string("title"), message: string("message") ?? "adding to the album failed",
                                          retryable: object["retryable"] as? Bool)
+        case "replicate_flag_failed":
+            return .replicateFlagFailed(dedup: string("dedup"), name: string("name"),
+                                        count: max(1, (object["count"] as? Int) ?? 1), message: string("message") ?? "changing the flag failed",
+                                        retryable: object["retryable"] as? Bool)
         case "replicate_done":
             return .replicateDone(ReplicateTotals(object))
         default:

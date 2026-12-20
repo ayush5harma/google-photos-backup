@@ -58,6 +58,38 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         #expect(!ReplicateEligibility.Reason.storageNotChecked.text.isEmpty)
     }
 
+    @Test func anAccountLeftOutOfBackupsIsNotATargetWhileBackupsGoToChosenAccounts() {
+        var left = account("left@example.com")
+        left.chosen = false
+        var ticked = account("ticked@example.com")
+        ticked.chosen = true
+        let result = ReplicateEligibility.evaluate(accounts: [a, ticked, left], credentials: [a.id, ticked.id, left.id], chosen: a.id,
+                                                   backupChoice: .chosen)
+        #expect(result.targets == [ticked])
+        #expect(result.excluded == [.init(account: left, reason: .leftOutOfBackups)])
+        #expect(ReplicateEligibility.Reason.leftOutOfBackups.text.contains("left out of backups"))
+        // With "All accounts" every account is in, ticked or not.
+        let all = ReplicateEligibility.evaluate(accounts: [a, ticked, left], credentials: [a.id, ticked.id, left.id], chosen: a.id, backupChoice: .all)
+        #expect(all.targets == [ticked, left])
+    }
+
+    @Test func everyEligibleTargetHasASwitchOnByDefaultAndOnlySwitchedOnOnesAreTouched() {
+        let result = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: a.id, switchedOff: [b.id])
+        #expect(result.eligible == [b, c], "the switch is shown for both")
+        #expect(result.targets == [c])
+        #expect(result.blocked == nil)
+        // A switch belongs to an account, not to the reference: the same account is a target again once another is chosen.
+        let swapped = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: c.id, switchedOff: [b.id])
+        #expect(swapped.targets == [a])
+    }
+
+    @Test func withEveryTargetSwitchedOffThePreviewIsBlockedWithAReason() {
+        let result = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: a.id, switchedOff: [b.id, c.id])
+        #expect(result.targets.isEmpty)
+        #expect(result.blocked == .allSwitchedOff)
+        #expect(ReplicateEligibility.Blocked.allSwitchedOff.text.contains("Replicate to this account"))
+    }
+
     @Test func aReferenceWithoutASignInBlocksThePreview() {
         let result = ReplicateEligibility.evaluate(accounts: [a, b], credentials: [b.id], chosen: a.id)
         #expect(result.blocked == .referenceSignedOut)
@@ -176,6 +208,67 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         var state = ReplicateRunState()
         state.fail(.stopped)
         #expect(state.phase == .idle)
+    }
+}
+
+@Suite struct ReplicateTitleFillConfirmationTests {
+    private func planned(_ fills: [String: Set<String>] = [:]) -> ReplicateRunState {
+        var state = ReplicateRunState()
+        state.beginReading()
+        state.planned(removals: [:], titleFills: fills)
+        return state
+    }
+
+    @Test func nothingIsConfirmedUntilTheOwnerConfirmsThatTarget() {
+        var state = planned(["b": ["t1", "t2"], "c": ["t3"]])
+        #expect(!state.confirmsTitleFills(for: "b"))
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(ok) }
+        #expect(state.confirmsTitleFills(for: "b"))
+        #expect(!state.confirmsTitleFills(for: "c"))
+        state.withdrawTitleFills(target: "b")
+        #expect(!state.confirmsTitleFills(for: "b"))
+    }
+
+    @Test func aTargetWithoutTitleMatchedAlbumsHasNothingToConfirm() {
+        var state = planned(["b": ["t1"]])
+        do { let ok = state.confirmTitleFills(target: "d"); #expect(!ok) }
+        #expect(!state.confirmsTitleFills(for: "d"))
+        var empty = planned(["b": []])
+        do { let ok = empty.confirmTitleFills(target: "b"); #expect(!ok) }
+    }
+
+    @Test func aNewPreviewAndAResetClearTheConfirmation() {
+        var state = planned(["b": ["t1"]])
+        state.confirmTitleFills(target: "b")
+        state.fail(.stopped)
+        do { let ok = state.beginReading(); #expect(ok) }
+        #expect(state.confirmedTitleFills.isEmpty && state.plannedTitleFills.isEmpty)
+        state.planned(removals: [:], titleFills: ["b": ["t1"]])
+        #expect(!state.confirmsTitleFills(for: "b"))
+        state.confirmTitleFills(target: "b")
+        state.reset()
+        #expect(!state.confirmsTitleFills(for: "b") && state.confirmedTitleFills.isEmpty)
+    }
+
+    @Test func aConfirmationIsNotTakenOutsideThePlannedScreen() {
+        var state = ReplicateRunState()
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(!ok) }
+        state = planned(["b": ["t1"]])
+        state.beginApplying()
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(!ok) }
+    }
+
+    @Test func aNewSetOfAlbumsIsCoveredOnlyWhenItIsASubsetOfTheConfirmedIds() {
+        var state = planned(["b": ["t1", "t2"]])
+        state.confirmTitleFills(target: "b")
+        #expect(state.titleFillsStillCovered(for: "b", by: ["t1"]))
+        #expect(state.titleFillsStillCovered(for: "b", by: ["t1", "t2"]))
+        #expect(state.titleFillsStillCovered(for: "b", by: []))
+        // An album that was not on the sheet, even one with the same title, is not covered.
+        #expect(!state.titleFillsStillCovered(for: "b", by: ["t1", "t9"]))
+        // Nothing confirmed covers nothing.
+        #expect(!state.titleFillsStillCovered(for: "c", by: ["t1"]))
+        #expect(state.titleFillsStillCovered(for: "c", by: []))
     }
 }
 
