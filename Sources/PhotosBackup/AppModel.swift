@@ -887,6 +887,10 @@ final class AppModel {
             return
         }
         guard messagesStatus != .scanning else { return }
+        guard !isReplicating else {
+            if !trigger.isAutomatic { log(.messages, "No Messages scan was started: Replicate is running. Start it again once Replicate ends.") }
+            return
+        }
         messagesStatus = .scanning
         let generation = messagesScanGeneration
         let root = MessagesMediaScanner.defaultConfiguration()
@@ -1164,6 +1168,12 @@ final class AppModel {
     /// stop going to it. The other accounts are not touched, and its record
     /// stays, so signing in to it again carries on where it left off.
     func removeAccount(_ id: String) async {
+        // Replicate holds a credential for every account from its start, and a
+        // plan made against this one: it is stopped first, by the person.
+        guard !isReplicating else {
+            log(.account, "\(accountLibrary.account(id)?.title ?? "The account") was not removed: Replicate is running. Stop Replicate first, then remove it.", problem: true)
+            return
+        }
         // A run going to it, among others, stops as a whole: its part would
         // otherwise keep recording into a record being removed.
         let runGoesToIt = engine.lanes.contains { $0.account == id }

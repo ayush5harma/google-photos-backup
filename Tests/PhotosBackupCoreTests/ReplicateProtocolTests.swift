@@ -296,9 +296,17 @@ private extension BridgeEvent {
         #expect(file.albums.map(\.creates) == [true, false, false, false, false])
     }
 
-    @Test func anEntryWithoutAMatchIsTreatedAsPairedNotAsTitleMatched() throws {
-        let json = #"{"albums":[{"source":"s","title":"Old","target":"t","add":["d"]}]}"#
-        #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .ledger)
+    @Test func anEntryWithoutAMatchIsTreatedAsTitleMatchedAsTheBridgeDoes() throws {
+        let json = #"{"albums":[{"source":"s","title":"Old","target":"t","add":["d"]},{"source":"s2","title":"New","target":null,"add":["d"]}]}"#
+        let albums = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums
+        #expect(albums.map(\.matched) == [.title, .new])
+    }
+
+    @Test func aReplicateAlbumEventCarriesWhyItWasNotFilled() throws {
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"matched":"title","held":"title_unconfirmed"}"#)
+            == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, matched: .title, held: .titleUnconfirmed))
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"matched":"ledger","held":"target_shared"}"#)
+            == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, matched: .ledger, held: .targetShared))
     }
 
     @Test func anUnknownMatchIsTreatedAsTitleMatched() throws {

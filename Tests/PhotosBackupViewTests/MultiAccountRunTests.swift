@@ -980,6 +980,31 @@ final class MultiAccountRunTests: XCTestCase {
         XCTAssertFalse(AppModel().accounts.contains { $0.id == secondID }, "and stays removed after a launch")
     }
 
+    /// Replicate holds every account's credential from its start and a plan made
+    /// against it: an account is not removed under it, and nothing is queued
+    /// for a backup that would not start (a device import would stay locked).
+    func testWhileReplicateRunsNoAccountIsRemovedAndNothingIsQueued() async throws {
+        let secondID = GoogleSignIn.normalizedEmail(Self.second)
+        try scenario(["per_account": true])
+        let model = try await twoAccounts()
+        model.replicate.applyFixture(stage: .planned, running: ReplicateApplyProgress(account: "x", index: 1, count: 1))
+        XCTAssertTrue(model.isReplicating)
+
+        await model.removeAccount(secondID)
+        XCTAssertTrue(model.accounts.contains { $0.id == secondID }, "still signed in")
+        XCTAssertNotNil(keychain.load(account: secondID))
+        XCTAssertTrue(model.diagnostics.events.contains { $0.message.contains("Replicate is running") && $0.message.contains("was not removed") })
+
+        model.engine.backUp(messages: try items(2, tag: "replicate-held"), includingPhotos: false)
+        XCTAssertFalse(model.engine.isActive, "no run started for the refused queue")
+        XCTAssertNotNil(model.engine.lastError)
+        XCTAssertTrue(model.diagnostics.events.contains { $0.message.contains("Nothing was queued") })
+
+        model.replicate.applyFixture(stage: .idle)
+        await model.removeAccount(secondID)
+        XCTAssertFalse(model.accounts.contains { $0.id == secondID }, "removable again once Replicate ended")
+    }
+
     /// Review of PR #53, MINOR 3: the legacy "gpmc" item, its delete
     /// refused at the upgrade and again at a fresh sign-in, was moved over
     /// that newer sign-in at the next launch. Now the move throws (the item

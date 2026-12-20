@@ -234,6 +234,66 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.phase, .planned)
     }
 
+    func testAnICloudImportOrAMessagesScanBlocksReplicateWithItsOwnWords() async {
+        for (what, text) in [("An iCloud import", "An iCloud import is running. Replicate can start when it ends."),
+                             ("A Messages scan", "A Messages scan is running. Replicate can start when it ends.")] {
+            host.busyWith = what
+            XCTAssertFalse(controller.canPreview, what)
+            XCTAssertEqual(controller.busyNotice, text)
+            controller.preview()
+            XCTAssertTrue(bridge.requests.isEmpty, what)
+            XCTAssertEqual(controller.notice, text)
+            XCTAssertEqual(controller.state.phase, .idle)
+        }
+        host.busyWith = nil
+        XCTAssertNil(controller.busyNotice)
+        XCTAssertTrue(controller.canPreview)
+    }
+
+    func testAnImportThatBeginsAfterThePreviewStopsReplicate() async {
+        controller.preview()
+        await controller.waitUntilIdle()
+        host.busyWith = "An iCloud import"
+        XCTAssertFalse(controller.canReplicate)
+        controller.replicate()
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 0)
+        XCTAssertEqual(controller.state.phase, .planned)
+    }
+
+    /// Only a run that failed is a problem: a "Backup stopped" notification, and the
+    /// hour's one notification, must not be spent on a held list or a 429 wait.
+    func testOnlyAFailedRunIsLoggedAsAProblemAndUnderItsOwnCategory() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.planHeld = ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete)
+        bridge.snapshotUndecoded = 1
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.applyFailures = [("a.jpg", "refused")]
+        bridge.albumFailures = [("Trip", "400")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished)
+        XCTAssertTrue(host.logged.contains { $0.message.contains("slow down") }, "the 429 wait was logged")
+        XCTAssertTrue(host.logged.allSatisfy { $0.category == .replicate })
+        XCTAssertEqual(host.logged.filter(\.problem).count, 0, host.logged.filter(\.problem).map(\.message).joined(separator: "\n"))
+
+    }
+
+    func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
+        bridge.applyFatal = (.storageFull, "quota")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let problems = host.logged.filter(\.problem)
+        guard problems.count == 1 else { return XCTFail("\(problems.map(\.message))") }
+        XCTAssertTrue(problems[0].message.hasPrefix("Replicate failed"))
+        XCTAssertEqual(problems[0].category, .replicate)
+    }
+
     func testARunningReplicateIsWhatTheBackupSideSees() async {
         bridge.holdApply = true
         controller.preview()
@@ -396,7 +456,7 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, false, false])
         XCTAssertEqual(controller.results[first.id]?.removalsConfirmed, false)
         XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, true)
-        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && $0.problem })
+        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && !$0.problem })
     }
 
     func testAShorterNewTrashListKeepsTheConfirmation() async throws {
@@ -624,7 +684,7 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(try titleAlbumApplies(), [true, false, false])
         XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, true)
         XCTAssertEqual(controller.results[first.id]?.titleFillsConfirmed, false)
-        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && $0.problem })
+        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && !$0.problem })
     }
 
     func testTheSameTitleOnAnotherAlbumIsNotCoveredBecauseIdsAreCompared() async throws {
@@ -713,7 +773,7 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(controller.reads[reference.id]?.locked, 4)
         XCTAssertEqual(controller.reads[reference.id]?.undecoded, 2)
         XCTAssertEqual(controller.reads[reference.id]?.complete, false)
-        XCTAssertTrue(host.logged.contains { $0.message.contains("removals held back") && $0.problem })
+        XCTAssertTrue(host.logged.contains { $0.message.contains("removals held back") && !$0.problem })
     }
 
     func testAPlanTheBridgeRefusesMeansPreviewAgain() async throws {
@@ -800,6 +860,8 @@ final class StubHost: ReplicateHost {
     var referenceChoice: String?
     var threads = 4
     var backupRunning = false
+    /// Names what else holds the accounts; a backup when only `backupRunning` is set.
+    var busyWith: String?
     var logged: [(category: EventCategory, message: String, problem: Bool)] = []
     /// Runs on every timeline line: a test presses Stop at an exact point of a run.
     var onLog: ((String) -> Void)?
@@ -817,7 +879,7 @@ final class StubHost: ReplicateHost {
         set { referenceChoice = newValue }
     }
     var replicateThreads: Int { threads }
-    var isBackupRunning: Bool { backupRunning }
+    var replicateBusyWith: String? { busyWith ?? (backupRunning ? "A backup" : nil) }
 
     func log(_ category: EventCategory, _ message: String, problem: Bool) {
         logged.append((category, message, problem))

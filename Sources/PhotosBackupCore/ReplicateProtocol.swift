@@ -347,6 +347,23 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
     }
 }
 
+/// Why the bridge did not fill an album in `replicate_album`.
+public enum ReplicateAlbumHold: Equatable, Sendable {
+    /// The target album holds other people's photos.
+    case targetShared
+    /// Matched by title and not confirmed for this run: `added` is 0.
+    case titleUnconfirmed
+    case other
+
+    init(wire: String) {
+        switch wire {
+        case "target_shared": self = .targetShared
+        case "title_unconfirmed": self = .titleUnconfirmed
+        default: self = .other
+        }
+    }
+}
+
 /// How an album of the plan found its place on the target.
 public enum ReplicateAlbumMatch: String, Equatable, Sendable {
     /// Paired with the target album by an earlier Replicate.
@@ -387,7 +404,7 @@ public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
         self.creates = creates
         self.adds = adds
         self.target = target
-        self.matched = matched ?? (creates ? .new : .ledger)
+        self.matched = matched ?? (creates ? .new : .title)
         self.held = held
         self.wouldAdd = wouldAdd
     }
@@ -411,8 +428,9 @@ public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
         held = reason.map { $0 == "target_shared" ? .targetShared : .other }
         let wire = (try? c.decodeIfPresent(String.self, forKey: .matched)) ?? nil
         creates = wire.map { ReplicateAlbumMatch(wire: $0) == .new } ?? (target == nil)
-        // A bridge that does not say how an album was found has no gate to ask about.
-        matched = wire.map(ReplicateAlbumMatch.init(wire:)) ?? (creates ? .new : .ledger)
+        // The bridge treats an entry that does not say how it was found as matched
+        // by title; so does the page, which then asks the owner.
+        matched = wire.map(ReplicateAlbumMatch.init(wire:)) ?? (creates ? .new : .title)
     }
 
     public func encode(to encoder: Encoder) throws {

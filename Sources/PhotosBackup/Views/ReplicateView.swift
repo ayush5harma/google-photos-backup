@@ -21,8 +21,8 @@ struct ReplicateView: View {
                     needsTwoAccounts
                 } else {
                     accountsPanel(eligibility)
-                    if replicate.backupIsRunning && !replicate.isRunning {
-                        Banner(symbol: "arrow.up.circle", text: "A backup is running. Replicate can start when it ends.", color: .blue)
+                    if let busy = replicate.busyNotice, !replicate.isRunning {
+                        Banner(symbol: "arrow.up.circle", text: busy, color: .blue)
                     }
                     controls(eligibility)
                     if let notice = replicate.notice {

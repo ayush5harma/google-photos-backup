@@ -274,7 +274,7 @@ public enum BridgeEvent: Equatable, Sendable {
     case replicateProgress(phase: ReplicatePhase, done: Int64, total: Int64, bytesDown: Int64, bytesUp: Int64)
     case replicateItem(dedup: String, mediaKey: String, existing: Bool)
     case replicateItemFailed(dedup: String, name: String?, message: String, retryable: Bool?)
-    case replicateAlbum(source: String, target: String, title: String?, created: Bool, added: Int, adopted: Bool = false, matched: ReplicateAlbumMatch? = nil)
+    case replicateAlbum(source: String, target: String, title: String?, created: Bool, added: Int, adopted: Bool = false, matched: ReplicateAlbumMatch? = nil, held: ReplicateAlbumHold? = nil)
     /// An album that could not be filled while the run went on (anything but
     /// a rate limit, the network or a refused sign-in, which end the request).
     /// The title is the owner's own text: the page may show it, the timeline never.
@@ -356,7 +356,8 @@ public enum BridgeEvent: Equatable, Sendable {
             guard let source = string("source") else { break }
             return .replicateAlbum(source: source, target: string("target") ?? "", title: string("title"),
                                    created: object["created"] as? Bool ?? false, added: int("added"), adopted: object["adopted"] as? Bool ?? false,
-                                   matched: string("matched").map(ReplicateAlbumMatch.init(wire:)))
+                                   matched: string("matched").map(ReplicateAlbumMatch.init(wire:)),
+                                   held: string("held").map(ReplicateAlbumHold.init(wire:)))
         case "replicate_album_failed":
             guard let source = string("source") else { break }
             return .replicateAlbumFailed(source: source, title: string("title"), message: string("message") ?? "adding to the album failed",
