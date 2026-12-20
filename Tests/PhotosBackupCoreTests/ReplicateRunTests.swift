@@ -179,6 +179,67 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
     }
 }
 
+@Suite struct ReplicateTitleFillConfirmationTests {
+    private func planned(_ fills: [String: Set<String>] = [:]) -> ReplicateRunState {
+        var state = ReplicateRunState()
+        state.beginReading()
+        state.planned(removals: [:], titleFills: fills)
+        return state
+    }
+
+    @Test func nothingIsConfirmedUntilTheOwnerConfirmsThatTarget() {
+        var state = planned(["b": ["t1", "t2"], "c": ["t3"]])
+        #expect(!state.confirmsTitleFills(for: "b"))
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(ok) }
+        #expect(state.confirmsTitleFills(for: "b"))
+        #expect(!state.confirmsTitleFills(for: "c"))
+        state.withdrawTitleFills(target: "b")
+        #expect(!state.confirmsTitleFills(for: "b"))
+    }
+
+    @Test func aTargetWithoutTitleMatchedAlbumsHasNothingToConfirm() {
+        var state = planned(["b": ["t1"]])
+        do { let ok = state.confirmTitleFills(target: "d"); #expect(!ok) }
+        #expect(!state.confirmsTitleFills(for: "d"))
+        var empty = planned(["b": []])
+        do { let ok = empty.confirmTitleFills(target: "b"); #expect(!ok) }
+    }
+
+    @Test func aNewPreviewAndAResetClearTheConfirmation() {
+        var state = planned(["b": ["t1"]])
+        state.confirmTitleFills(target: "b")
+        state.fail(.stopped)
+        do { let ok = state.beginReading(); #expect(ok) }
+        #expect(state.confirmedTitleFills.isEmpty && state.plannedTitleFills.isEmpty)
+        state.planned(removals: [:], titleFills: ["b": ["t1"]])
+        #expect(!state.confirmsTitleFills(for: "b"))
+        state.confirmTitleFills(target: "b")
+        state.reset()
+        #expect(!state.confirmsTitleFills(for: "b") && state.confirmedTitleFills.isEmpty)
+    }
+
+    @Test func aConfirmationIsNotTakenOutsideThePlannedScreen() {
+        var state = ReplicateRunState()
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(!ok) }
+        state = planned(["b": ["t1"]])
+        state.beginApplying()
+        do { let ok = state.confirmTitleFills(target: "b"); #expect(!ok) }
+    }
+
+    @Test func aNewSetOfAlbumsIsCoveredOnlyWhenItIsASubsetOfTheConfirmedIds() {
+        var state = planned(["b": ["t1", "t2"]])
+        state.confirmTitleFills(target: "b")
+        #expect(state.titleFillsStillCovered(for: "b", by: ["t1"]))
+        #expect(state.titleFillsStillCovered(for: "b", by: ["t1", "t2"]))
+        #expect(state.titleFillsStillCovered(for: "b", by: []))
+        // An album that was not on the sheet, even one with the same title, is not covered.
+        #expect(!state.titleFillsStillCovered(for: "b", by: ["t1", "t9"]))
+        // Nothing confirmed covers nothing.
+        #expect(!state.titleFillsStillCovered(for: "c", by: ["t1"]))
+        #expect(state.titleFillsStillCovered(for: "c", by: []))
+    }
+}
+
 @Suite struct ReplicateRateMeterTests {
     @Test func rateIsBytesOverTheWindow() throws {
         var meter = ReplicateRateMeter()

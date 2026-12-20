@@ -47,7 +47,7 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
                                                    threads: 8, confirmRemovals: false)
         let json = try object(request)
         #expect(Set(json.keys) == ["command", "auth_data", "source_auth_data", "plan", "source", "target", "ledger", "work_dir", "threads",
-                                   "confirm_removals", "max_temp_bytes", "timeout"])
+                                   "confirm_removals", "allow_title_fills", "max_temp_bytes", "timeout"])
         #expect(json["command"] as? String == "replicate-apply")
         #expect(json["auth_data"] as? String == "auth-target")
         #expect(json["source_auth_data"] as? String == "auth-source")
@@ -55,8 +55,17 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         #expect(json["work_dir"] as? String == "/abs/tmp")
         #expect(json["threads"] as? Int == 8)
         #expect(json["confirm_removals"] as? Bool == false)
+        // Sent explicitly, so a bridge default can never decide it for the app.
+        #expect(json["allow_title_fills"] as? Bool == false)
         #expect(json["max_temp_bytes"] as? Int64 == 2_147_483_648)
         #expect(json["timeout"] as? Int == 60)
+    }
+
+    @Test func applyAllowsTitleFillsOnlyWhenAsked() throws {
+        let request = BridgeRequest.replicateApply("t", sourceAuthData: "s", plan: URL(fileURLWithPath: "/p"), source: URL(fileURLWithPath: "/s"),
+                                                   target: URL(fileURLWithPath: "/t"), ledger: URL(fileURLWithPath: "/l"), workDir: URL(fileURLWithPath: "/w"),
+                                                   threads: 1, confirmRemovals: false, allowTitleFills: true)
+        #expect(try object(request)["allow_title_fills"] as? Bool == true)
     }
 
     @Test func oldRequestsGainNoKeys() throws {
@@ -163,6 +172,31 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
             == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: false, added: 2, adopted: true))
     }
 
+    @Test func theTitleMatchGateFieldsDecode() throws {
+        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":3,"complete":true,"shared_albums":2}"#) else { Issue.record("not a snapshot"); return }
+        #expect(report.sharedAlbums == 2)
+        guard case let .snapshot(older) = try event(#"{"type":"snapshot","v":1,"items":3}"#) else { Issue.record("not a snapshot"); return }
+        #expect(older.sharedAlbums == 0)
+        guard case let .plan(summary, _, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{"albums_fill":3,"title_fills":2,"title_fill_adds":9,"albums_held_shared":1},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(summary.titleFills == 2)
+        #expect(summary.titleFillAdds == 9)
+        #expect(summary.albumsHeldShared == 1)
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","title":"Trip","created":false,"added":2,"matched":"title"}"#)
+            == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: false, added: 2, matched: .title))
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","created":true,"added":2,"matched":"something newer"}"#)
+            == .replicateAlbum(source: "s1", target: "t1", title: nil, created: true, added: 2, matched: .title))
+        guard case let .replicateDone(totals) = try event(#"{"type":"replicate_done","v":1,"title_fills_unconfirmed":2,"flags_failed":5}"#) else { Issue.record("not done"); return }
+        #expect(totals.titleFillsUnconfirmed == 2)
+        #expect(totals.flagsFailed == 5)
+        guard case let .replicateDone(older) = try event(#"{"type":"replicate_done","v":1,"copied":1}"#) else { Issue.record("not done"); return }
+        #expect(older.titleFillsUnconfirmed == 0 && older.flagsFailed == 0)
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1","name":"a.jpg","message":"refused","retryable":false}"#)
+            == .replicateFlagFailed(dedup: "d1", name: "a.jpg", message: "refused", retryable: false))
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1"}"#)
+            == .replicateFlagFailed(dedup: "d1", name: nil, message: "changing the flag failed", retryable: nil))
+    }
+
     @Test func rejectsReplicateLinesWithoutTheirIdentity() {
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"plan","v":1}"#) }
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_item","v":1,"dedup":"abc"}"#) }
@@ -239,8 +273,38 @@ private extension BridgeEvent {
         """#
         let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
         // The entry that adds nothing is not listed; two albums may share a title.
-        #expect(file.albums == [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3), ReplicatePlanAlbum(title: "Family", creates: false, adds: 1),
-                                ReplicatePlanAlbum(title: "Trip", creates: false, adds: 2)])
+        #expect(file.albums == [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3),
+                                ReplicatePlanAlbum(title: "Family", creates: false, adds: 1, target: "t2"),
+                                ReplicatePlanAlbum(title: "Trip", creates: false, adds: 2, target: "t4")])
+    }
+
+    @Test func theMatchAndTheHoldOfAnAlbumEntryDecode() throws {
+        let json = #"""
+        {"summary":{},"albums":[
+          {"source":"s1","title":"New","target":null,"matched":"new","held":null,"add":["d1"]},
+          {"source":"s2","title":"Paired","target":"t2","matched":"ledger","held":null,"add":["d2"]},
+          {"source":"s3","title":"By title","target":"t3","matched":"title","held":null,"add":["d3","d4"]},
+          {"source":"s4","title":"Shared","target":"t4","matched":"ledger","held":"target_shared","add":[],"would_add":7},
+          {"source":"s5","title":"Odd","target":"t5","matched":"title","held":"something newer","add":[],"would_add":2}]}
+        """#
+        let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+        #expect(file.albums.map(\.matched) == [.new, .ledger, .title, .ledger, .title])
+        #expect(file.albums.map(\.target) == [nil, "t2", "t3", "t4", "t5"])
+        // A held entry adds nothing, so it is kept for the page on the strength of its hold.
+        #expect(file.albums.map(\.held) == [nil, nil, nil, .targetShared, .other])
+        #expect(file.albums[3].wouldAdd == 7 && file.albums[3].adds == 0)
+        #expect(file.albums.map(\.creates) == [true, false, false, false, false])
+    }
+
+    @Test func anEntryWithoutAMatchIsTreatedAsPairedNotAsTitleMatched() throws {
+        let json = #"{"albums":[{"source":"s","title":"Old","target":"t","add":["d"]}]}"#
+        #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .ledger)
+    }
+
+    @Test func anUnknownMatchIsTreatedAsTitleMatched() throws {
+        // The safe reading of something newer: it asks the owner.
+        let json = #"{"albums":[{"source":"s","title":"Odd","target":"t","matched":"newer","add":["d"]}]}"#
+        #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .title)
     }
 
     @Test func aPlanFileWithoutAlbumsStillReads() throws {
