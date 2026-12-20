@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## Unreleased
+
+- Replicate: videos, and photos edited in Google Photos, are now copied. In 0.9.0 six videos failed with "Google gave no original download for this item" and one edited photo with a hash mismatch, on the first run against real accounts. The copy now tries the other download addresses Google returns and accepts only a file whose content hash is the item's, so a wrong file is never uploaded.
+- Replicate: an album without a title on an account no longer stops every album from being created there. Only an album that shares photos with the untitled one is held back, and it is listed with the reason.
+- Replicate: every failed copy leaves a line in the bridge log; a failed download also logs the layout of Google's answer, without any address.
+
 ## 0.9.0 (2026-12-20)
 
 - Mac: **Replicate**, a new section. Pick one Google account as the reference and the app brings every other signed-in account in line with it: the same photos, the same albums with the same contents, the same archive and favourites. It copies what was done in Google Photos itself, which a backup from this Mac's library does not (#85).
