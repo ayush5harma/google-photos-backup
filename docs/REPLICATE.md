@@ -290,6 +290,11 @@ In this order:
    reported failed and retryable. An album Google refuses for a reason other
    than the rate limit, the network or the sign-in is reported
    (`replicate_album_failed`) and the next album goes on.
+   Only an entry with `matched: "ledger"` is filled without asking, and
+   apply refuses a plan whose `ledger` entry the ledger file does not pair
+   with that target, or whose `new` entry names a target: the plan sits on
+   disk between preview and apply. Any other entry with a target (title, a
+   missing or an unknown value) counts as matched by title.
    Without `allow_title_fills: true` an album with `matched: "title"` gets
    nothing added and its pairing is not written to the ledger, so the next
    plan says `title` again and the owner is asked again
