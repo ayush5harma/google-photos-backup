@@ -1171,6 +1171,15 @@ final class AppModel {
         if adoption.account.storageChecked { automaticRun(trigger: .signIn) }
     }
 
+    /// A removal the person asked for and the app cannot do yet: said in the
+    /// Settings window, where they are looking, not as a notification (which
+    /// would spend the account category's hourly one on something they caused,
+    /// and carry the address). The timeline line names no account.
+    private func refuseRemoval(of id: String, because reason: String) {
+        connectState = .failed("\(accountLibrary.account(id)?.title ?? "The account") was not removed: \(reason)")
+        log(.account, "An account was not removed: \(reason)", problem: false)
+    }
+
     /// Signs one account out: its credential leaves the keychain and runs
     /// stop going to it. The other accounts are not touched, and its record
     /// stays, so signing in to it again carries on where it left off.
@@ -1178,7 +1187,7 @@ final class AppModel {
         // Replicate holds a credential for every account from its start, and a
         // plan made against this one: it is stopped first, by the person.
         guard !isReplicating else {
-            log(.account, "\(accountLibrary.account(id)?.title ?? "The account") was not removed: Replicate is running. Stop Replicate first, then remove it.", problem: true)
+            refuseRemoval(of: id, because: "Replicate is running. Stop Replicate first, then remove it.")
             return
         }
         // A run going to it, among others, stops as a whole: its part would
@@ -1189,7 +1198,7 @@ final class AppModel {
             runner.stop()
             await engine.stopAndWait()
             guard !engine.isActive else {
-                log(.account, "\(accountLibrary.account(id)?.title ?? "The account") was not removed: the backup to it is still stopping.", problem: true)
+                refuseRemoval(of: id, because: "the backup to it is still stopping.")
                 return
             }
         }
@@ -1299,6 +1308,12 @@ final class AppModel {
     /// an address learns it, or a credential that was filed under the wrong
     /// account moves to its own. Never while a run uses it.
     private func refile(_ id: String, as email: String) {
+        // Replicate holds every account's credential from its start and reads
+        // the records of each: nothing is filed anew under it.
+        guard !isReplicating else {
+            accountStatuses[id] = .connected(email: email)
+            return
+        }
         // Not while a run uses either account's record: refiling can hand
         // one account's record to the other, and the run would write the
         // old one back over it. Any lane's account, not only the active one
