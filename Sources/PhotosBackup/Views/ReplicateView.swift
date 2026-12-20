@@ -229,6 +229,7 @@ struct ReplicateView: View {
                 case .reading:
                     Text(progress.isReference ? "Reading the reference account" : "Reading \(progress.account)").font(.headline)
                     ProgressView(value: Double(progress.index - 1), total: Double(progress.count))
+                    if let hold = progress.hold { holdBanner(hold) }
                     Text("\(progress.isReference ? progress.account + ", " : "")account \(progress.index) of \(progress.count): \(progress.pages.formatted()) pages, \(progress.items.formatted()) items read")
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 case .planning:
@@ -246,6 +247,7 @@ struct ReplicateView: View {
                 Text(progress.verifying ? "Checking \(progress.account)" : "Replicating to \(progress.account)").font(.headline)
                 if progress.verifying {
                     ProgressView()
+                    if let hold = progress.hold { holdBanner(hold) }
                     Text("Reading the account again to see what is left and what the copies cost in storage.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
@@ -365,6 +367,8 @@ struct ReplicateView: View {
                 if !paired.isEmpty {
                     AlbumDisclosure(title: "Paired by an earlier Replicate (\(paired.count.formatted()))", albums: paired,
                                     open: paired.count <= Self.albumListOpenLimit)
+                    Text(Self.pairedAlbumsNote).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !byTitle.isEmpty {
                     // Open: these are the titles to read before anything is added to them.
@@ -406,6 +410,9 @@ struct ReplicateView: View {
     }
 
     static let titleFillsUnconfirmed = "These albums have the same title as one of the reference account's, but Replicate did not pair them. Until you confirm them, nothing is added to them in this run, and they are offered again at the next preview."
+    static let titleSheetIntro = "Each of these albums on this account has the same title as one of the reference account's. Replicate did not make them, and it detects a shared album only when the album holds other people's photos, so an album you shared that has none yet would still be filled."
+    static let pairedAlbumsNote = "Replicate keeps adding to these albums. If you share one from this account after it was paired, what is added is shared too: Replicate detects a shared album only when it holds other people's photos."
+    static let leftOutDuringRun = "This account stopped being a target while the run was going (it was unticked, left out of backups or signed out), so it was not changed from then on. What was done before is counted above."
     static let sharedAlbumsSentence = "An album you have shared from this account shows whatever is added to it to the people it is shared with."
 
     static func titleFillsUnlisted(_ count: Int) -> String {
@@ -494,7 +501,7 @@ struct ReplicateView: View {
                 HStack {
                     Label(account.title, systemImage: "person.crop.circle").font(.headline)
                     Spacer()
-                    Text(result.left == nil ? "Done" : (result.left?.isEmpty == true ? "In line" : "Some work left"))
+                    Text(result.leftOutDuringRun ? "Left out" : result.left == nil ? "Done" : (result.left?.isEmpty == true ? "In line" : "Some work left"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 8) {
@@ -509,6 +516,10 @@ struct ReplicateView: View {
                 if totals.removalsUnconfirmed > 0 {
                     Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them. They stay listed, and the next preview proposes them again until you confirm them.")
                         .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if result.leftOutDuringRun {
+                    Text(Self.leftOutDuringRun).font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if result.countsAreLowerBound {
@@ -634,7 +645,7 @@ struct ReplicateView: View {
         }
     }
 
-    static let albumsRule = "An album of the same title that already exists on another account gets photos only when you confirm it for that account, and an album that holds other people's photos is never filled: a private album is made instead."
+    static let albumsRule = "An album of the same title that already exists on another account gets photos only when you confirm it for that account. An album that holds other people's photos is never filled: for a title match a private album is made instead, and an album paired earlier is left alone and nothing is created."
     static let neverTogether = "Replicate does not start while a backup, an iCloud import or a Messages scan is running, and they do not start while it runs. Stop ends the run cleanly, and Preview then continues where it left off."
 
     private var safetyPanel: some View {
@@ -781,7 +792,7 @@ struct TitleFillSheet: View {
                     Text(accountTitle).foregroundStyle(.secondary)
                 }
             }
-            Text("Each of these albums on this account has the same title as one of the reference account's. Replicate did not make them, so it cannot tell whether they are shared.")
+            Text(ReplicateView.titleSheetIntro)
                 .fixedSize(horizontal: false, vertical: true)
             Text(ReplicateView.sharedAlbumsSentence).fixedSize(horizontal: false, vertical: true)
             List {

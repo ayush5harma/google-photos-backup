@@ -132,6 +132,10 @@ struct ReplicateTargetResult: Equatable {
     /// some counts come from the events it sent and may be short: the read-back
     /// plan is the truth about what is left.
     var countsAreLowerBound = false
+    /// The account stopped being a target while the run was going (unticked in
+    /// "Back up to", the choice of accounts changed, signed out): it was not
+    /// touched from then on, and what was done before is counted above.
+    var leftOutDuringRun = false
 }
 
 /// Google asked the app to slow down: the run waits, then reads the target
@@ -154,6 +158,8 @@ struct ReplicateReadProgress: Equatable {
     var count: Int
     var pages = 0
     var items = 0
+    /// Google's 429 on a read: the same wait as during the apply, shown the same way.
+    var hold: ReplicateHold?
 }
 
 struct ReplicateApplyProgress: Equatable {
@@ -450,6 +456,16 @@ final class ReplicateController {
         var copied: [String: Set<String>] = [:]
         for (offset, party) in job.targets.enumerated() {
             if stopRequested { return end(.stopped) }
+            // Settings can change while a run goes: a target that is no longer one
+            // (unticked, left out, signed out) is not filled, and the Settings change
+            // is not refused.
+            guard stillATarget(party.id) else {
+                var skipped = ReplicateTargetResult()
+                skipped.leftOutDuringRun = true
+                results[party.id] = skipped
+                host.log(.replicate, "Replicate to \(party.mask): left out during the run, so it was not changed", problem: false)
+                continue
+            }
             applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, threads: threads)
             meter.reset()
             var confirm = confirmations[party.id] ?? false
@@ -473,6 +489,15 @@ final class ReplicateController {
             var result = ReplicateTargetResult()
             var done: ReplicateTotals?
             var outcome = Outcome.ok
+            var leftOut = false
+            // What this target did so far, kept for the page whichever way the loop ends.
+            func record() {
+                result.totals = carried
+                if !nothingLeft { result.totals.add(done ?? attempt) }
+                result.countsAreLowerBound = lowerBound
+                result.leftOutDuringRun = leftOut
+                results[party.id] = result
+            }
             while true {
                 // Failures and failed albums belong to the try that reported them:
                 // the next plan lists them again.
@@ -540,11 +565,18 @@ final class ReplicateController {
                          problem: false)
                 applying?.hold = ReplicateHold(until: until, retry: retries, of: Self.rateLimitRetries, threads: width)
                 await wait(until: until)
-                if stopRequested { return end(.stopped) }
+                if stopRequested { record(); return end(.stopped) }
+                if !stillATarget(party.id) {
+                    leftOut = true
+                    nothingLeft = true
+                    outcome = .ok
+                    host.log(.replicate, "Replicate to \(party.mask): left out during the run, so it is not tried again", problem: false)
+                    break
+                }
                 applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, threads: width)
                 meter.reset()
-                guard let fresh = await readAndPlan(job, party) else { return }
-                if stopRequested { return end(.stopped) }
+                guard let fresh = await readAndPlan(job, party) else { record(); return }
+                if stopRequested { record(); return end(.stopped) }
                 plans[party.id] = fresh.plan
                 if confirm, fresh.plan.removalsUnlisted || !Set(fresh.plan.removals.trash.map(\.dedup)).isSubset(of: confirmedTrash) {
                     confirm = false
@@ -562,10 +594,7 @@ final class ReplicateController {
                     break
                 }
             }
-            result.totals = carried
-            if !nothingLeft { result.totals.add(done ?? attempt) }
-            result.countsAreLowerBound = lowerBound
-            results[party.id] = result
+            record()
             copied[party.id] = uploaded
             // An apply that exits 0 without its result is not a success: what it did is not known.
             if let failure = failure(of: outcome, needing: done ?? (nothingLeft ? ReplicateTotals() : nil)) { return end(failure) }
@@ -578,7 +607,7 @@ final class ReplicateController {
         // Read each target again and plan once more: what is left, and the
         // storage the copied items are charged.
         state.beginVerifying()
-        for (offset, party) in job.targets.enumerated() {
+        for (offset, party) in job.targets.enumerated() where results[party.id]?.leftOutDuringRun != true {
             if stopRequested { return end(.stopped) }
             applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, verifying: true)
             guard let again = await readAndPlan(job, party) else { return }
@@ -594,6 +623,13 @@ final class ReplicateController {
         state.finish()
         store.finishRun()
         host.log(.replicate, "Replicate finished", problem: false)
+    }
+
+    /// Read again at each target's turn and before each retry, since Settings
+    /// can change during a run: the account is still ticked for backups, still
+    /// switched on for Replicate, and still signed in.
+    private func stillATarget(_ id: String) -> Bool {
+        eligibility.targets.contains { $0.id == id }
     }
 
     /// Waits for a rate-limit hold in one-second slices, so Stop is heard.
@@ -617,9 +653,12 @@ final class ReplicateController {
             let until = limiter.hitLimit(at: now())
             host.log(.replicate, "Replicate read of \(mask): Google asked to slow down; waiting \(Int(until.timeIntervalSince(now()))) s, then reading again (retry \(holds) of \(Self.rateLimitRetries))",
                      problem: false)
-            applying?.hold = ReplicateHold(until: until, retry: holds, of: Self.rateLimitRetries, threads: 0)
+            let hold = ReplicateHold(until: until, retry: holds, of: Self.rateLimitRetries, threads: 0)
+            applying?.hold = hold
+            reading?.hold = hold
             await wait(until: until)
             applying?.hold = nil
+            reading?.hold = nil
             if stopRequested { return .stopped }
         }
     }

@@ -191,6 +191,17 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertTrue(ReplicateView.neverTogether.contains("they do not start while it runs"))
         XCTAssertTrue(ReplicateView.albumsRule.contains("only when you confirm"))
         XCTAssertTrue(ReplicateView.albumsRule.contains("never filled"))
+        // Both outcomes of a shared album, not only the one that applies to title matches.
+        XCTAssertTrue(ReplicateView.albumsRule.contains("a private album is made instead"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("paired earlier is left alone and nothing is created"))
+    }
+
+    func testTheWordsDoNotImplyAnAlbumAReplicateFilledCanNotBecomeShared() {
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("keeps adding"))
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("what is added is shared too"))
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("only when it holds other people's photos"))
+        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("only when the album holds other people's photos"))
+        XCTAssertFalse(ReplicateView.titleSheetIntro.contains("cannot tell"))
     }
 
     func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
