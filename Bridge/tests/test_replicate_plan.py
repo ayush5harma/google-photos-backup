@@ -140,6 +140,16 @@ class AlbumTests(unittest.TestCase):
         self.assertEqual(result["albums"][0]["target"], "t-mapped")
         self.assertEqual(result["albums"][0]["add"], ["a"])
 
+    def test_a_ledger_target_named_by_the_albums_key_is_found(self):
+        # create_album returns the collection's key; a later snapshot groups
+        # the album under whichever id its entries carry.
+        source = snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])})
+        renamed = album("Not the same title", ["a"])
+        renamed["key"] = "created-id"
+        target = snapshot([("a", item("a"))], albums={"group-id": renamed})
+        led = ledger(["a"], {"s1": {"target": "created-id", "title": "Trip", "members": ["a"]}})
+        self.assertEqual(plan(source, target, led)["albums"][0]["target"], "group-id")
+
     def test_a_ledger_mapping_to_a_vanished_album_falls_back_to_the_title(self):
         source = snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])})
         target = snapshot([("a", item("a"))], albums={"t2": album("Trip", [])})

@@ -102,7 +102,7 @@ def page_collections(page: Any) -> list[dict[str, Any]]:
             continue
         ids = [i for i in (_text(entry.get("1")), _text(_nested(entry, "4", "2", "3"))) if i]
         if ids:
-            found.append({"ids": ids, "title": _text(_nested(entry, "2", "5")), "total": _integer(_nested(entry, "2", "7")),
+            found.append({"ids": ids, "key": _text(entry.get("1")) or ids[0], "title": _text(_nested(entry, "2", "5")), "total": _integer(_nested(entry, "2", "7")),
                           "type": _integer(_nested(entry, "2", "8"))})
     return found
 
@@ -172,8 +172,10 @@ class SnapshotBuilder:
             if not collection or not collection["title"]:
                 untitled += 1
                 continue
+            # "key" is the id the album calls take (the collection's own, d["1"]);
+            # the group id above is whichever of the two ids the entries carry.
             albums[collection_id] = {"title": collection["title"], "total": collection["total"], "type": collection["type"],
-                                     "members": {dedup: entry[0] for dedup, entry in group.items()}}
+                                     "key": collection["key"], "members": {dedup: entry[0] for dedup, entry in group.items()}}
             for dedup, entry in group.items():
                 # Members with no canonical item (someone else's photo in a
                 # shared album): the copy needs a name, a size and a time, and
@@ -273,9 +275,13 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
     resolved: dict[str, str | None] = {}
     # Ledger pairings first, so a title match never takes an album the ledger
     # already gave to another source album.
+    # The ledger may hold a target by the id create_album returned, which a later
+    # snapshot knows as the album's "key" rather than as its group id.
+    by_reference = {album["key"]: tid for tid, album in target_albums.items() if album.get("key")}
+    by_reference.update({tid: tid for tid in target_albums})
     for sid in sorted(source_albums):
-        mapped = ((ledger or {}).get("albums", {}).get(sid) or {}).get("target")
-        if mapped in target_albums and mapped not in taken:
+        mapped = by_reference.get(((ledger or {}).get("albums", {}).get(sid) or {}).get("target"))
+        if mapped is not None and mapped not in taken:
             resolved[sid] = mapped
             taken.add(mapped)
     for sid in sorted(source_albums, key=lambda s: (-len(source_albums[s]["members"]), s)):
@@ -409,3 +415,89 @@ def _absolute(request: dict[str, Any], key: str, host: Any) -> str:
     if not os.path.isabs(value):
         raise host.RequestError(f"`{key}` must be an absolute path")
     return value
+
+
+# ---------------------------------------------------------------------------
+# Commands (take the bridge module as `host`, see the top of this file)
+
+
+class _Throttle:
+    """True at most once per interval, and always when forced."""
+
+    def __init__(self, interval: float = PROGRESS_INTERVAL) -> None:
+        self._interval = interval
+        self._last = 0.0
+        self._lock = threading.Lock()
+
+    def due(self, force: bool = False) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            if force or now - self._last >= self._interval:
+                self._last = now
+                return True
+        return False
+
+
+def validate_snapshot(host: Any, request: dict[str, Any]) -> str:
+    return _absolute(request, "out", host)
+
+
+def run_snapshot(host: Any, request: dict[str, Any], client: Any, emit: Callable[[dict[str, Any]], None], stop: Any,
+                 keep_sessions: bool) -> int:
+    """Read the whole library (a full initial sync, never a delta: see REPLICATE.md rule 4) into `out`."""
+    out = validate_snapshot(host, request)
+    parse = host._db_update_parser()
+    builder = SnapshotBuilder()
+    throttle = _Throttle()
+    complete = True
+
+    def absorb(page: Any) -> str:
+        _, resume, items, deletions = parse(page)
+        builder.add_page(items, deletions, page_collections(page))
+        if throttle.due():
+            emit(host._event("snapshot_progress", pages=builder.pages, items=builder.count))
+        return resume or ""
+
+    with host._kept_sessions(client, keep_sessions):
+        # The first page comes from get_library_state, the rest from the init
+        # pager: the order gpmc's own Client._cache_init walks them in.
+        resume = absorb(client.api.get_library_state(""))
+        seen = {resume}
+        while resume:
+            if stop.requested:
+                raise host.StopRequested
+            resume = absorb(client.api.get_library_page_init(resume))
+            if resume in seen:
+                # A pager that hands back a token it already gave would never
+                # end; what was read is not the whole library.
+                complete = False
+                break
+            seen.add(resume)
+    snapshot = builder.build(complete)
+    write_json_atomic(out, snapshot)
+    emit(host._event("snapshot_progress", pages=builder.pages, items=builder.count))
+    emit(host._event("snapshot", **snapshot_counts(snapshot)))
+    emit(host._event("done"))
+    return host.EXIT_OK
+
+
+def _plan_paths(host: Any, request: dict[str, Any]) -> tuple[str, str, str, str]:
+    return tuple(_absolute(request, key, host) for key in ("source", "target", "ledger", "out"))  # type: ignore[return-value]
+
+
+def run_plan(host: Any, request: dict[str, Any], emit: Callable[[dict[str, Any]], None]) -> int:
+    """Plan from files alone: no sign-in, no network."""
+    source_path, target_path, ledger_path, out = _plan_paths(host, request)
+    scopes = parse_scopes(request.get("scopes"), host.RequestError)
+    source = _check_snapshot(read_json(source_path, "source", host.RequestError), "source", host.RequestError)
+    target = _check_snapshot(read_json(target_path, "target", host.RequestError), "target", host.RequestError)
+    ledger = None
+    if os.path.exists(ledger_path):
+        ledger = read_json(ledger_path, "ledger", host.RequestError)
+        if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
+            raise host.RequestError("ledger is not a ledger this bridge wrote")
+    plan = plan_replicate(source, target, ledger, scopes)
+    write_json_atomic(out, plan)
+    emit(host._event("plan", summary=plan["summary"], skipped=plan["skipped"], alarm=plan["removals"]["alarm"], path=out))
+    emit(host._event("done"))
+    return host.EXIT_OK

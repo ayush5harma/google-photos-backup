@@ -24,6 +24,14 @@ Requests (every field not marked optional is required):
    "album": {"id": "..."} | {"name": "..."}}      optional
   {"command": "add-to-album", "auth_data": "...", "media_keys": [...], "album": {...}}
 
+  {"command": "snapshot", "auth_data": "...", "out": "/abs/file.json"}
+  {"command": "replicate-plan", "source": "/abs", "target": "/abs", "ledger": "/abs", "out": "/abs",
+   "scopes": {...}}                              no auth_data, no network
+  {"command": "replicate-apply", "auth_data": "...", "source_auth_data": "...", "plan": "/abs", ...}
+
+  The three Replicate commands are specified in docs/REPLICATE.md and
+  implemented in replicate.py, loaded when one of them runs.
+
   An album may also carry "split_missing": true: a 404 then finds the keys
   Google no longer has instead of failing the whole call (see
   _add_splitting_missing). "probe_media_keys", which apps before 0.6.0 sent,
@@ -31,7 +39,9 @@ Requests (every field not marked optional is required):
 
 Events all carry "type" and "v" (PROTOCOL_VERSION): version, auth, progress,
 item, item_failed, album, missing_media, album_failed, done, stopped, fatal,
-and served in a serve session.
+and served in a serve session; Replicate adds snapshot_progress, snapshot,
+plan, replicate_progress, replicate_item, replicate_item_failed,
+replicate_album, replicate_album_failed and replicate_done.
 Each item is reported as soon as Google confirms it. A fatal or stopped event
 is always the last line and the exit status names its kind (EXIT_*).
 
@@ -223,7 +233,13 @@ ALBUM_BATCH = 500
 # fakes had it, and every album append after the first batch failed.
 GPMC_SURFACE: dict[str, tuple[str, ...]] = {
     "Client": ("upload", "add_to_album"),
-    "Api": ("bearer_token", "find_remote_media_by_hash", "get_download_urls", "_new_session", "add_media_to_album", "create_album"),
+    "Api": ("bearer_token", "find_remote_media_by_hash", "get_download_urls", "_new_session", "add_media_to_album", "create_album",
+            "get_library_state", "get_library_page_init", "set_archived", "set_favorite", "move_remote_media_to_trash"),
+}
+# Module-level functions the bridge imports from gpmc (Replicate reads library
+# pages through gpmc's own parser). Held by the same tests and the build check.
+GPMC_FUNCTIONS: dict[str, tuple[str, ...]] = {
+    "gpmc.db_update_parser": ("parse_db_update",),
 }
 
 
@@ -282,6 +298,23 @@ def missing_gpmc_surface(client_type: Any, api_type: Any) -> list[str]:
     return [f"{owner}.{name}" for owner, names in GPMC_SURFACE.items() for name in names if not hasattr(owners[owner], name)]
 
 
+def missing_gpmc_functions(import_module: Callable[[str], Any] | None = None) -> list[str]:
+    """The names in GPMC_FUNCTIONS the importable gpmc lacks."""
+    if import_module is None:
+        import importlib
+
+        import_module = importlib.import_module
+    missing = []
+    for module_name, names in GPMC_FUNCTIONS.items():
+        try:
+            module = import_module(module_name)
+        except ImportError:
+            missing.extend(f"{module_name}.{name}" for name in names)
+            continue
+        missing.extend(f"{module_name}.{name}" for name in names if not callable(getattr(module, name, None)))
+    return missing
+
+
 def _vendored_site_packages() -> None:
     """The app bundle ships gpmc and its dependencies beside this file."""
     vendored = Path(__file__).resolve().parent / "site-packages"
@@ -311,6 +344,27 @@ def _gpmc_version() -> str | None:
         return version("gpmc")
     except Exception:
         return None
+
+
+def _db_update_parser() -> Callable[[Any], tuple[str, str | None, list[Any], list[str]]]:
+    """gpmc's parser for one library page (the tests replace this)."""
+    _vendored_site_packages()
+    from gpmc.db_update_parser import parse_db_update
+
+    return parse_db_update
+
+
+def _replicate() -> Any:
+    """replicate.py, imported when a Replicate command runs and not before, so
+    a runtime that carries gpmc_bridge.py alone still serves every other
+    command. Run isolated (-I) the script's folder is not on sys.path."""
+    module = sys.modules.get("replicate")
+    if module is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import replicate as module
+    return module
 
 
 def _event(event_type: str, /, **fields: Any) -> Event:
@@ -1303,6 +1357,9 @@ def _verify_originals(request: Event, client: Any, emit: Emit, stop: StopSignal)
     emit(_event("done", **counts))
     return EXIT_OK if not counts["failed"] else EXIT_INTERNAL
 
+REPLICATE_COMMANDS = ("snapshot", "replicate-plan")
+
+
 def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client_factory, stop: StopSignal | None = None) -> int:
     """Answer one request through emit(); returns the process exit status."""
     stop = stop or StopSignal()
@@ -1319,11 +1376,16 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
         if command == "version":
             emit(_event("version", protocol=PROTOCOL_VERSION, gpmc=_gpmc_version(), python=platform.python_version()))
             return EXIT_OK
-        if command not in ("check-auth", "upload", "add-to-album", "verify-original"):
+        if command not in ("check-auth", "upload", "add-to-album", "verify-original", *REPLICATE_COMMANDS):
             raise RequestError(f"unknown command {command!r}")
 
         # Validate everything that needs no network before authenticating.
-        if command == "upload":
+        host = sys.modules[__name__]
+        if command == "replicate-plan":
+            return _replicate().run_plan(host, request, emit)
+        if command == "snapshot":
+            _replicate().validate_snapshot(host, request)
+        elif command == "upload":
             _items(request)
         elif command == "verify-original":
             _verification_items(request)
@@ -1344,6 +1406,8 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
 
         if command == "verify-original":
             return _verify_originals(request, client, emit, stop)
+        if command == "snapshot":
+            return _replicate().run_snapshot(host, request, client, emit, stop, keep_sessions)
         if command == "check-auth":
             # A bearer token proves the sign-in; a hash lookup proves Google
             # Photos itself accepts the account (gotohp validates the same way).

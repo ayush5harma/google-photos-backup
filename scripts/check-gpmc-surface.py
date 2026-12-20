@@ -17,7 +17,7 @@ import gpmc_bridge  # noqa: E402
 from gpmc import Client  # noqa: E402
 from gpmc.api import Api  # noqa: E402
 
-missing = gpmc_bridge.missing_gpmc_surface(Client, Api)
+missing = gpmc_bridge.missing_gpmc_surface(Client, Api) + gpmc_bridge.missing_gpmc_functions()
 if missing:
     sys.exit("the bundled gpmc lacks " + ", ".join(missing))
 
