@@ -829,7 +829,13 @@ class ConcurrencyTests(ApplyCase):
         self.assertEqual((code, len(self.dst.items)), (0, 3))
 
     def work_dir_bytes(self):
-        return sum(p.stat().st_size for p in Path(self.path("work")).iterdir())
+        total = 0
+        for path in Path(self.path("work")).iterdir():
+            try:
+                total += path.stat().st_size
+            except FileNotFoundError:
+                pass  # removed between the listing and the stat: a sampler race, not a file
+        return total
 
     def test_the_bytes_waiting_on_disk_stay_within_the_bound(self):
         for n in range(12):
@@ -926,6 +932,77 @@ class QualityGuardTests(ApplyCase):
         self.assertNotIn("add_to_existing_album", source)
         for name in ("copy_media", "save_to_library", "save_to_account"):
             self.assertNotIn(name, source, "no server-side copy exists in the code")
+
+
+class CopyBoundTests(ApplyCase):
+    def test_a_file_slightly_larger_than_its_reported_size_is_still_copied(self):
+        a = self.src.add_item("a.jpg", size=40)
+        self.src.items[a]["s"] = len(self.src.data[a]) - 7
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0)
+        self.assertIn(a, self.dst.items)
+        self.assertEqual(of_type(events, "replicate_done")[0]["copied"], 1)
+
+    def test_a_file_far_larger_than_its_reported_size_is_refused_as_too_large(self):
+        a = self.src.add_item("a.jpg", size=40)
+        self.src.items[a]["s"] = 5
+        with mock.patch.object(replicate, "SIZE_SLACK_MIN", 16):
+            code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0)
+        self.assertNotIn(a, self.dst.items)
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertIn("exceeds", failed["message"])
+
+    def test_the_fetches_are_submitted_through_a_window_of_twice_the_threads(self):
+        for n in range(30):
+            self.src.add_item(f"i{n}.jpg")
+        outstanding, peak, lock = [0], [0], threading.Lock()
+        real = replicate.ThreadPoolExecutor
+
+        class Counting(real):
+            def submit(self, fn, *args, **kwargs):
+                counted = "down" in (self._thread_name_prefix or "")
+                if counted:
+                    with lock:
+                        outstanding[0] += 1
+                        peak[0] = max(peak[0], outstanding[0])
+                future = super().submit(fn, *args, **kwargs)
+                if counted:
+                    def release(_):
+                        with lock:
+                            outstanding[0] -= 1
+
+                    future.add_done_callback(release)
+                return future
+
+        self.source.on_download = lambda key: time.sleep(0.005)
+        with mock.patch.object(replicate, "ThreadPoolExecutor", Counting):
+            code, events = self.apply(self.prepare(threads=2))
+        self.assertEqual(code, 0)
+        self.assertEqual(of_type(events, "replicate_done")[0]["copied"], 30)
+        self.assertLessEqual(peak[0], 4)
+        self.assertGreaterEqual(peak[0], 2)
+
+    def test_a_real_stop_request_in_the_copy_ends_it_and_leaves_no_file(self):
+        for n in range(8):
+            self.src.add_item(f"i{n}.jpg")
+        stop = gpmc_bridge.StopSignal()
+        fired = []
+
+        def request_stop(key):
+            # StopSignal.request() is what the SIGTERM handler calls: it sets the
+            # flag and raises StopRequested where it lands (here a download worker).
+            if not fired:
+                fired.append(key)
+                stop.request()
+
+        self.source.on_download = request_stop
+        code, events = self.apply(self.prepare(threads=2), stop=stop)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_STOPPED, "stopped"))
+        time.sleep(0.3)
+        self.assertEqual(self.leftovers(), [])
+        self.assertLess(len(self.dst.items), 8)
+        self.assertNotIn("replicate_done", [e["type"] for e in events])
 
 
 class ServeTests(ApplyCase):

@@ -647,6 +647,11 @@ DEFAULT_THREADS = 4
 DEFAULT_MAX_TEMP_BYTES = 2 * 1024**3
 BATCH = 500
 _TEMP_PREFIX = "replicate-"
+# A snapshot's size is Google's metadata, not a promise about the bytes served:
+# the SHA-1 comparison is the integrity check, and this only bounds the disk
+# a download may fill beyond what was reserved for it.
+SIZE_SLACK_FRACTION = 8
+SIZE_SLACK_MIN = 8 * 1024**2
 
 
 class _RateLimited(Exception):
@@ -845,7 +850,8 @@ class _Applier:
         threads = self.ctx.threads
         down_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="replicate-down")
         up_pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="replicate-up")
-        futures: list[Any] = []
+        uploads: list[Any] = []
+        uploads_lock = threading.Lock()
         flags = host.upload_flags("original")
 
         def finish(entry: dict[str, Any], status: str | None, media_key: str | None = None, message: str = "",
@@ -952,14 +958,16 @@ class _Applier:
                         with self.lock:
                             self.bytes_down += len(chunk)
 
-                    host._stream_original(self.source_client, entry["key"], sink, self.check, max_bytes=size if size > 0 else None)
+                    limit = size + max(size // SIZE_SLACK_FRACTION, SIZE_SLACK_MIN) if size > 0 else self.ctx.max_temp
+                    host._stream_original(self.source_client, entry["key"], sink, self.check, max_bytes=limit)
                 if dedup_of_sha1(digest.digest()) != entry["dedup"]:
                     finish(entry, None, message="the downloaded bytes do not match the content hash", retryable=True)
                     return
                 if entry["time"] > 0:
                     os.utime(path, (entry["time"] / 1000, entry["time"] / 1000))
                 self.check()
-                futures.append(up_pool.submit(send, entry, path, amount))
+                with uploads_lock:
+                    uploads.append(up_pool.submit(send, entry, path, amount))
                 handed_over = True
             except (_Aborted, host.StopRequested):
                 pass
@@ -971,9 +979,22 @@ class _Applier:
                     release_space(amount)
 
         try:
-            futures.extend(down_pool.submit(fetch, entry) for entry in entries)
+            # A sliding window, not every fetch up front: with 56,000 queued
+            # futures each pass over them cost 48 ms (measured), and nothing
+            # waits behind the disk bound but the window itself.
+            remaining = iter(entries)
+            window = 2 * threads
+            fetching: list[Any] = []
             while True:
-                pending = [future for future in list(futures) if not future.done()]
+                fetching = [future for future in fetching if not future.done()]
+                while len(fetching) < window and not self.abort.is_set():
+                    entry = next(remaining, None)
+                    if entry is None:
+                        break
+                    fetching.append(down_pool.submit(fetch, entry))
+                with uploads_lock:
+                    uploads[:] = [future for future in uploads if not future.done()]
+                    pending = fetching + uploads
                 if not pending:
                     break
                 wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)

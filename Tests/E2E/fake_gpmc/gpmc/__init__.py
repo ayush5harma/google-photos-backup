@@ -684,16 +684,16 @@ def _library_rows(space: dict[str, Any], scenario: dict[str, Any]) -> tuple[list
     numbers db_update_parser reads), and the collection list."""
 
     def row(media_key: str, name: str, size: int, when: int, sha1: str, collection: str, canonical: bool,
-            archived: int = 0, favourite: int = 0, trash: int = 0, quota: int = 0) -> dict:
+            archived: int = 0, favourite: int = 0, trash: int = 0, quota: int = 0, locked: int = 0) -> dict:
         return {"1": media_key, "2": {"1": {"1": collection}, "4": name, "5": [] if canonical else [{"1": 27}], "7": when, "10": size,
                                       "21": {"1": _dedup(sha1)}, "16": {"3": trash}, "29": {"1": archived}, "31": {"1": favourite},
-                                      "35": {"2": quota}}, "5": {"1": 1}}
+                                      "35": {"2": quota}, "39": {"1": locked}}, "5": {"1": 1}}
 
     rows, collections = [], []
     by_key = {key: sha1 for sha1, key in space["media"].items()}
     for sha1, item in space["items"].items():
         rows.append(row(space["media"][sha1], item["name"], item["size"], item["time"], sha1, "", True,
-                        item["archived"], item["favourite"], item["trash"], item["quota"]))
+                        item["archived"], item["favourite"], item["trash"], item["quota"], int(item.get("locked", 0))))
     for album_id, album in space["albums"].items():
         # The collection's own key is the id create_album returns; the album id
         # is the second id every entry may carry instead.

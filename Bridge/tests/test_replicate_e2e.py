@@ -162,6 +162,28 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertGreater(data["albums"][next(iter(data["albums"]))]["total"], 0)
         self.assertEqual(stat.S_IMODE(os.stat(self.path("source.json")).st_mode), 0o600)
 
+    def test_a_locked_reference_item_is_flagged_and_never_copied(self):
+        self.seed()
+
+        def lock_b(data):
+            space = data["accounts"]["ref@example.com"]
+            sha1 = next(sha for sha, item in space["items"].items() if item["name"] == "b.jpg")
+            space["items"][sha1]["locked"] = 1
+
+        self.edit_google(lock_b)
+        events = self.snapshot(REF, "source.json")
+        data = json.loads(Path(self.path("source.json")).read_text())
+        self.assertEqual({i["n"]: i["l"] for i in data["items"].values()}, {"a.jpg": 0, "b.jpg": 1, "c.jpg": 0, "d.jpg": 0, "e.jpg": 0})
+        self.assertEqual(self.of_type(events, "snapshot")[0]["locked"], 1)
+        self.snapshot(DST, "target.json")
+        plan, plan_events = self.plan()
+        self.assertEqual(self.of_type(plan_events, "plan")[0]["skipped"]["locked"], 1)
+        self.assertNotIn("b.jpg", [entry["name"] for entry in plan["copy"]])
+        self.assertEqual(plan["archive"]["set"], [], "b.jpg was the archived one")
+        code, _, err = self.send(self.apply_request())
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("b.jpg", {i["name"] for i in self.space("dst@example.com")["items"].values()})
+
     def test_snapshot_reads_the_album_entries_carrying_either_of_the_two_ids(self):
         for carried in ("album_id", "key"):
             self.given(entry_collection=carried)

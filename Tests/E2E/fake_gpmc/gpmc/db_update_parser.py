@@ -3,7 +3,7 @@ decoded field numbers gpmc 0.9.0's does (media key d["1"], collection id
 d["2"]["1"]["1"], name d["2"]["4"], props d["2"]["5"] with 27 marking an album
 entry, time d["2"]["7"], size d["2"]["10"], dedup key under d["2"]["21"],
 trash d["2"]["16"]["3"], archived d["2"]["29"]["1"], favourite d["2"]["31"]["1"],
-quota d["2"]["35"]["2"]), so the bridge's reading of a page is held to those
+quota d["2"]["35"]["2"], Locked Folder d["2"]["39"]["1"] == 1), so the bridge's reading of a page is held to those
 numbers, not to whatever the fake invented. Deletions are field "9"; the
 collection list (field "3") is left to the caller, as in gpmc 0.9.0."""
 
@@ -27,7 +27,7 @@ def _media_item(d):
         is_canonical=not any(isinstance(prop, dict) and prop.get("1") == 27 for prop in props),
         collection_id=str(_nested(d2, "1", "1") or ""), size_bytes=int(d2.get("10") or 0), utc_timestamp=int(d2.get("7") or 0),
         quota_charged_bytes=int(_nested(d2, "35", "2") or 0), trash_timestamp=int(_nested(d2, "16", "3") or 0),
-        is_archived=_nested(d2, "29", "1") == 1, is_favorite=_nested(d2, "31", "1") == 1)
+        is_archived=_nested(d2, "29", "1") == 1, is_favorite=_nested(d2, "31", "1") == 1, is_locked=_nested(d2, "39", "1") == 1)
 
 
 def _items(data, key):
