@@ -170,19 +170,19 @@ class LibraryPageDecodeTests(unittest.TestCase):
         for title in ("Hi", "P1", "xo", "hihi", "hi", "Pa", "8D", "pq"):
             with self.subTest(title=title):
                 raw = self.serve(page(collections=[collection("ck1", "album-1", title), collection("ck2", "album-2", "Trip")]))
-                found, undecoded = replicate.scan_page(raw)
+                found, undecoded = replicate.scan_page(raw)[:2]
                 self.assertEqual(undecoded, 0)
                 self.assertEqual([(c["title"], c["ids"]) for c in found], [(title, ["ck1", "album-1"]), ("Trip", ["ck2", "album-2"])])
 
     def test_a_collection_with_a_different_field_shape_is_counted_not_guessed(self):
         odd = ld(1, b"ck3") + ld(2, ld(5, b"Goa") + ld(7, b"x") + vi(8, 1)) + ld(4, ld(2, ld(3, b"album-3")))
         raw = self.serve(page(collections=[collection("ck1", "album-1", "Trip"), odd]))
-        found, undecoded = replicate.scan_page(raw)
+        found, undecoded = replicate.scan_page(raw)[:2]
         self.assertEqual(undecoded, 1)
         self.assertIn("Trip", [c["title"] for c in found])
 
     def test_a_collection_id_that_parses_as_protobuf_stays_a_string(self):
-        found, undecoded = replicate.scan_page(self.serve(page(collections=[collection("\x08\x01zz", "\x12\x02ab", "Trip")])))
+        found, undecoded = replicate.scan_page(self.serve(page(collections=[collection("\x08\x01zz", "\x12\x02ab", "Trip")])))[:2]
         self.assertEqual((undecoded, found[0]["ids"]), (0, ["\x08\x01zz", "\x12\x02ab"]))
 
     def test_a_whole_snapshot_from_encoded_pages_through_gpmc(self):
@@ -194,8 +194,8 @@ class LibraryPageDecodeTests(unittest.TestCase):
                         media("entry-1", odd, "A.JPG", canonical=False, collection="album-1")],
                        [collection(self.odd[1], "album-1", "Hi"), collection("ck2", "album-2", "Trip")])
         raw, _, items = self.read(content, "get_library_state")
-        collections, undecoded = replicate.scan_page(raw)
-        builder.add_page(items, [], collections, undecoded)
+        scan = replicate.scan_page(raw)
+        builder.add_page(items, [], scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
         data = builder.build(True)
         self.assertEqual((data["complete"], data["undecoded"], data["unhashed"], data["untitled"]), (True, 0, 0, 0))
         self.assertEqual(sorted(data["items"]), sorted([odd, plain]))
@@ -208,9 +208,9 @@ class LibraryPageDecodeTests(unittest.TestCase):
 
     def snapshot_of(self, content):
         raw, _, items = self.read(content)
-        collections, undecoded = replicate.scan_page(raw)
+        scan = replicate.scan_page(raw)
         builder = replicate.SnapshotBuilder()
-        builder.add_page(items, [], collections, undecoded)
+        builder.add_page(items, [], scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
         return builder.build(True), items
 
     def test_a_later_rows_locked_flag_in_another_wire_type_is_counted_not_read_as_unlocked(self):
@@ -247,6 +247,179 @@ class LibraryPageDecodeTests(unittest.TestCase):
                 row = next(i for i in items if i.media_key == "AF1QipA")
                 self.assertEqual((row.trash_timestamp, row.is_archived, row.is_favorite, row.quota_charged_bytes, row.is_locked), (99, True, True, 77, True))
                 self.assertEqual(data["undecoded"], 0)
+
+    # -- what a tripped row does to the plan --------------------------------
+
+    EMPTY_TARGET = {"v": 1, "complete": True, "account": "t", "items": {}, "albums": {}, "album_only": {}, "untitled": 0,
+                    "unhashed": 0, "undecoded": 0, "locked": 0, "unreadable": 0}
+
+    def plan_of(self, source, ledger=None, target=None):
+        source = dict(source, account="s")
+        return replicate.plan_replicate(source, target or self.EMPTY_TARGET, ledger, {})
+
+    def touched(self, plan):
+        """Every dedup key the plan would act on in any way."""
+        keys = {entry["dedup"] for entry in plan["copy"]}
+        keys.update(key for entry in plan["albums"] for key in entry["add"])
+        keys.update(key for side in ("archive", "favourite") for action in plan[side].values() for key in action)
+        keys.update(entry["dedup"] for entry in plan["removals"]["trash"])
+        keys.update(entry["dedup"] for entry in plan["removals"]["album"])
+        return keys
+
+    def test_a_locked_item_on_a_row_the_guard_trips_on_is_never_copied_added_or_trashed(self):
+        # Row one has field 39 as a message, row two as a varint, which
+        # blackboxprotobuf files under "39-1": gpmc then reads row two as
+        # unlocked. Row two IS the Locked Folder item here.
+        rows = [self.body("AF1QipA", ld(39, vi(1, 0))), self.body("AF1QipB", vi(39, 1))]
+        data, items = self.snapshot_of(page(rows))
+        locked_dedup = dedup_with_prefix(b"AF1QipB")
+        self.assertEqual([bool(i.is_locked) for i in items], [False, False], "gpmc itself cannot tell")
+        self.assertEqual(data["items"][locked_dedup]["u"], 1)
+        self.assertEqual((data["unreadable"], data["undecoded"], data["complete"]), (1, 1, False))
+        # even if the snapshot were complete and a ledger held the item
+        data["complete"] = True
+        target = dict(self.EMPTY_TARGET, items={locked_dedup: {"k": "t-1", "n": "a.jpg", "s": 5, "t": 1, "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}})
+        for ledger_target in (self.EMPTY_TARGET, target):
+            plan = self.plan_of(data, {"v": 1, "library": [locked_dedup], "albums": {}}, ledger_target)
+            self.assertNotIn(locked_dedup, self.touched(plan))
+            self.assertEqual(plan["skipped"]["unreadable"], 1)
+        self.assertEqual({e["dedup"] for e in self.plan_of(data)["copy"]}, {dedup_with_prefix(b"AF1QipA")})
+
+    def test_a_trashed_item_on_a_row_the_guard_trips_on_is_not_copied_back(self):
+        rows = [self.body("AF1QipA", ld(16, vi(3, 5))), self.body("AF1QipB", vi(16, 1))]
+        data, items = self.snapshot_of(page(rows))
+        self.assertEqual(data["items"][dedup_with_prefix(b"AF1QipB")]["u"], 1)
+        self.assertEqual({e["dedup"] for e in self.plan_of(data)["copy"]}, set())  # A is trashed, B unreadable
+
+    def test_a_tripped_target_row_is_left_alone_and_not_uploaded_over(self):
+        rows = [self.body("AF1QipA", ld(39, vi(1, 0))), self.body("AF1QipB", vi(39, 1))]
+        target, _ = self.snapshot_of(page(rows))
+        target["account"] = "t"
+        source = dict(self.EMPTY_TARGET, items={dedup_with_prefix(b"AF1QipB"): {"k": "s-1", "n": "a.jpg", "s": 5, "t": 1, "a": 1, "f": 1, "x": 0, "q": 0, "l": 0}}, account="s")
+        plan = replicate.plan_replicate(source, target, None, {})
+        self.assertEqual(self.touched(plan), set())
+
+    def test_an_unreadable_album_entry_is_dropped_from_the_album_which_reads_as_partial(self):
+        def entry(key, name, digest, props):
+            return ld(1, key) + ld(2, ld(4, name) + ld(1, ld(1, b"album-1")) + ld(21, ld(1, digest.encode())) + ld(5, props))
+
+        good, worse = dedup_with_prefix(b"good"), dedup_with_prefix(b"worse")
+        # the props group changes the wire type of an unpinned inner field between rows: "5-1" on the third
+        rows = [media("AF1QipA", good, "A.JPG"), entry(b"entry-1", b"A.JPG", good, vi(1, 27) + vi(3, 5)),
+                entry(b"entry-2", b"C.JPG", worse, vi(1, 27) + ld(3, b"zz"))]
+        data, _ = self.snapshot_of(page(rows, [collection("ck1", "album-1", "Trip", total=2)]))
+        album = next(iter(data["albums"].values()))
+        self.assertEqual(list(album["members"]), [good])
+        self.assertEqual(album["unreadable"], 1)
+        plan = self.plan_of(data)
+        self.assertTrue(plan["albums"][0]["partial"])
+        self.assertEqual(plan["albums"][0]["add"], [good])
+        self.assertNotIn(worse, plan["albums"][0]["add"])
+        self.assertEqual(data["items"][worse]["u"], 1)
+
+    def test_a_row_with_no_usable_key_is_counted_only(self):
+        data, _ = self.snapshot_of(page([self.body("AF1QipA"), ld(2, ld(4, b"x.jpg"))]))
+        self.assertEqual((data["undecoded"], data["unreadable"], data["complete"]), (1, 0, False))
+
+    # -- scalars are left to the decoder -----------------------------------
+
+    def scalar_row(self, key, field, value, wire):
+        """A row whose `field` (a path of numbers) is `value` in the given wire type."""
+        import struct
+
+        def leaf(number):
+            if wire == "varint":
+                return vi(number, value)
+            if wire == "fixed64":
+                return varint(number << 3 | 1) + struct.pack("<Q", value)
+            return varint(number << 3 | 5) + struct.pack("<I", value)
+
+        base = {7: vi(7, 1700000000000), 10: vi(10, 5)}
+        if len(field) == 1:
+            base[field[0]] = leaf(field[0])
+            tail = b"".join(base.values())
+        else:
+            tail = base[7] + base[10] + ld(field[0], leaf(field[1]))
+        digest = dedup_with_prefix(key.encode())
+        return ld(1, key.encode()) + ld(2, ld(4, b"a.jpg") + tail + ld(21, ld(1, digest.encode())))
+
+    def test_a_scalar_reads_as_an_int_in_every_wire_type_and_trips_nothing(self):
+        # Pinning a scalar as int asserted its wire type; a fixed64 leaf then read
+        # as 0 with the row under an alternate key. Left open, all three read.
+        positions = {(7,): "t", (10,): "s", (16, 3): "x", (35, 2): "q", (29, 1): "a", (31, 1): "f", (39, 1): "l"}
+        for field, column in positions.items():
+            for wire in ("varint", "fixed64", "fixed32"):
+                with self.subTest(field=field, wire=wire):
+                    value = 1700000000000 if field == (7,) and wire != "fixed32" else 7 if field in ((7,), (10,)) else 1
+                    data, items = self.snapshot_of(page([self.scalar_row("AF1QipA", field, value, wire)]))
+                    self.assertEqual((data["undecoded"], data["unreadable"], data["complete"]), (0, 0, True))
+                    item = data["items"][dedup_with_prefix(b"AF1QipA")]
+                    self.assertEqual(item[column] if column in "ts" else bool(item[column]), value if column in "ts" else True)
+
+    def test_a_props_flag_in_every_wire_type_reads(self):
+        for wire in ("varint", "fixed64", "fixed32"):
+            with self.subTest(wire=wire):
+                data, items = self.snapshot_of(page([self.scalar_row("AF1QipA", (5, 1), 27, wire)]))
+                self.assertEqual((items[0].is_canonical, data["undecoded"]), (False, 0))
+
+    def test_a_container_whose_first_row_is_unusual_does_not_change_the_rows_after_it(self):
+        for odd in (vi(16, 5), ld(16, b"\xff\xff")):
+            with self.subTest(odd=odd):
+                data, items = self.snapshot_of(page([self.body("AF1QipA", odd), self.body("AF1QipB", ld(16, vi(3, 6))), self.body("AF1QipC", ld(16, vi(3, 7)))]))
+                self.assertEqual({i.media_key: i.trash_timestamp for i in items}, {"AF1QipA": 0, "AF1QipB": 6, "AF1QipC": 7})
+                self.assertEqual(data["unreadable"], 1)
+
+    # -- the page and its root ------------------------------------------------
+
+    def test_a_clash_at_the_root_is_counted_and_the_snapshot_is_incomplete(self):
+        good = ld(2, self.body("AF1QipA"))
+        token = ld(1, b"tok")
+        cases = {"an item sent as a varint": token + good + vi(2, 5), "a collection sent as a varint": token + good + vi(3, 7),
+                 "the token sent as a varint": vi(1, 5) + good, "a deletion sent as a varint": token + good + vi(9, 3)}
+        for label, root in cases.items():
+            with self.subTest(label):
+                raw = self.serve(ld(1, root))
+                scan = replicate.scan_page(raw)
+                self.assertGreaterEqual(scan.undecoded, 1)
+                builder = replicate.SnapshotBuilder()
+                builder.add_page(self.parse(raw)[2], [], scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
+                self.assertFalse(builder.build(True)["complete"])
+
+    def test_a_media_key_that_is_not_utf8_is_counted_not_dropped_uncounted(self):
+        # The row lands in root "2-1", which gpmc never reads; alone on the page it is the whole item list.
+        for rows in ([self.body("AF1QipA"), ld(1, b"\xffAF") + ld(2, ld(4, b"b.jpg"))], [ld(1, b"\xffAF") + ld(2, ld(4, b"b.jpg"))]):
+            raw = self.serve(page(rows))
+            self.assertIn("2-1", raw["1"])
+            self.assertEqual(replicate.scan_page(raw).undecoded, 1)
+
+    def test_a_page_whose_root_is_missing_or_not_a_message_is_counted(self):
+        for raw in ({}, {"1": 5}, {"1-1": {"1": "x"}}, None):
+            with self.subTest(raw=raw):
+                self.assertEqual(replicate.scan_page(raw).undecoded, 1)
+
+    def test_a_deletion_that_does_not_read_as_pinned_is_counted(self):
+        good = ld(9, ld(1, vi(1, 1) + ld(2, ld(1, b"AF1QipA"))))
+        raw = self.serve(ld(1, ld(1, b"tok") + good))
+        self.assertEqual((replicate.scan_page(raw).undecoded, self.parse(raw)[3]), (0, ["AF1QipA"]))
+        for bad in (ld(9, vi(1, 3)), ld(9, ld(1, ld(1, b"x") + ld(2, ld(1, b"AF1QipA")))), ld(9, ld(1, vi(1, 1) + vi(2, 4)))):
+            with self.subTest(bad=bad):
+                self.assertEqual(replicate.scan_page(self.serve(ld(1, ld(1, b"tok") + good + bad))).undecoded, 1)
+
+    def test_the_dedup_key_comes_from_field_21_1_even_when_another_key_of_21_sorts_first(self):
+        digest = dedup_with_prefix(b"z")
+        row = ld(1, b"AF1QipA") + ld(2, ld(4, b"a.jpg") + vi(7, 1) + vi(10, 5) + ld(21, ld(12, b"other") + ld(1, digest.encode())))
+        raw = self.serve(page([row]))
+        items = self.parse(raw)[2]
+        self.assertNotEqual(items[0].dedup_key, digest, "gpmc takes the first key that starts with 1")
+        builder = replicate.SnapshotBuilder()
+        scan = replicate.scan_page(raw)
+        builder.add_page(items, [], scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
+        self.assertEqual(list(builder.build(True)["items"]), [digest])
+
+    def test_a_hash_only_row_takes_its_dedup_key_from_field_13(self):
+        sha1 = hashlib.sha1(b"x").digest()
+        raw = self.serve(page([ld(1, b"AF1QipA") + ld(2, ld(4, b"a.jpg") + ld(13, ld(1, sha1)))]))
+        self.assertEqual(replicate.scan_page(raw).dedups, {"AF1QipA": replicate.dedup_of_sha1(sha1)})
 
     def test_an_item_gpmc_could_not_parse_is_counted_instead_of_dropped_silently(self):
         # parse_db_update logs and skips an entry without a media key.

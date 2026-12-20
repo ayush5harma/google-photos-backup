@@ -388,7 +388,7 @@ class PlanCommandTests(Scratch):
         self.assertEqual(mode(self.path("plan.json")), 0o600)
         event = of_type(events, "plan")[0]
         self.assertEqual((event["summary"], event["alarm"], event["path"]), (plan["summary"], False, self.path("plan.json")))
-        self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed", "locked"})
+        self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed", "locked", "unreadable"})
         self.assertEqual(event["held"], {"removals": None, "album_create": None})
         self.assertEqual(events[-1]["type"], "done")
 
