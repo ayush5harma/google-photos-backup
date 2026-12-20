@@ -100,11 +100,15 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         #expect(try event(#"{"type":"replicate_album","v":1,"source":"s1","target":"t1","title":"Trip","created":true,"added":12}"#)
             == .replicateAlbum(source: "s1", target: "t1", title: "Trip", created: true, added: 12))
 
+        #expect(try event(#"{"type":"replicate_album_failed","v":1,"source":"s1","title":"Trip","message":"400 Bad Request","retryable":false}"#)
+            == .replicateAlbumFailed(source: "s1", title: "Trip", message: "400 Bad Request", retryable: false))
+
         var totals = ReplicateTotals()
+        totals.albumsFailed = 1
         totals.copied = 9; totals.existing = 1; totals.failed = 2; totals.albumsCreated = 1; totals.albumsFilled = 3; totals.albumAdds = 30
         totals.archived = 4; totals.unarchived = 1; totals.favourited = 2; totals.unfavourited = 0; totals.trashed = 5
         totals.removalsUnconfirmed = 0; totals.albumRemovalsUnsupported = 6
-        #expect(try event(#"{"type":"replicate_done","v":1,"copied":9,"existing":1,"failed":2,"albums_created":1,"albums_filled":3,"album_adds":30,"archived":4,"unarchived":1,"favourited":2,"unfavourited":0,"trashed":5,"removals_unconfirmed":0,"album_removals_unsupported":6}"#)
+        #expect(try event(#"{"type":"replicate_done","v":1,"copied":9,"existing":1,"failed":2,"albums_created":1,"albums_filled":3,"albums_failed":1,"album_adds":30,"archived":4,"unarchived":1,"favourited":2,"unfavourited":0,"trashed":5,"removals_unconfirmed":0,"album_removals_unsupported":6}"#)
             == .replicateDone(totals))
     }
 
@@ -115,6 +119,9 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
             == .replicateProgress(phase: .unknown, done: 0, total: 0, bytesDown: 0, bytesUp: 0))
         #expect(try event(#"{"type":"replicate_item_failed","v":1,"dedup":"abc","message":"x"}"#)
             == .replicateItemFailed(dedup: "abc", name: nil, message: "x", retryable: nil))
+        #expect(try event(#"{"type":"replicate_album_failed","v":1,"source":"s1"}"#)
+            == .replicateAlbumFailed(source: "s1", title: nil, message: "adding to the album failed", retryable: nil))
+        // A bridge older than the albums_failed counter leaves it at zero.
         #expect(try event(#"{"type":"replicate_done","v":1,"copied":2,"something_new":9}"#).isDone(copied: 2))
         let snapshot = try event(#"{"type":"snapshot","v":1,"items":3}"#)
         if case let .snapshot(report) = snapshot { #expect(report.items == 3 && !report.complete) } else { Issue.record("not a snapshot") }
@@ -125,6 +132,7 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_item","v":1,"dedup":"abc"}"#) }
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_item_failed","v":1}"#) }
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_album","v":1}"#) }
+        #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_album_failed","v":1}"#) }
     }
 
     @Test func theOlderEventsStillDecode() throws {
@@ -185,6 +193,14 @@ private extension BridgeEvent {
 }
 
 @Suite struct ReplicateSnapshotFileTests {
+    // What Bridge/replicate.py writes: the album_only block, the unhashed count
+    // and the album "key" are extra to docs/REPLICATE.md and must not matter.
+    @Test func toleratesTheKeysTheBridgeAdds() throws {
+        let json = #"{"v":1,"taken_at":"2026-12-20T01:02:03Z","complete":false,"untitled":1,"unhashed":2,"items":{"a":{"k":"k1","n":"A","s":1,"t":0,"a":0,"f":0,"x":0,"q":7}},"albums":{"al1":{"title":"Trip","total":2,"type":1,"key":"AF1Q","members":{"a":"k1"}}},"album_only":{"z":{"n":"theirs.jpg","s":3,"t":5}}}"#
+        let file = try JSONDecoder().decode(ReplicateSnapshotFile.self, from: Data(json.utf8))
+        #expect(file.charged(for: ["a"]).bytes == 7)
+    }
+
     @Test func chargesOnlyTheCopiedItemsTheTargetHoldsNow() throws {
         let json = #"{"v":1,"complete":true,"items":{"a":{"k":"k1","n":"A","s":1,"t":0,"a":0,"f":0,"x":0,"q":0},"b":{"k":"k2","q":4096},"c":{"k":"k3","q":10},"d":{"k":"k4"}},"albums":{}}"#
         let file = try JSONDecoder().decode(ReplicateSnapshotFile.self, from: Data(json.utf8))

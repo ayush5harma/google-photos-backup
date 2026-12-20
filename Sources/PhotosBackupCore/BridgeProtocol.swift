@@ -271,6 +271,10 @@ public enum BridgeEvent: Equatable, Sendable {
     case replicateItem(dedup: String, mediaKey: String, existing: Bool)
     case replicateItemFailed(dedup: String, name: String?, message: String, retryable: Bool?)
     case replicateAlbum(source: String, target: String, title: String?, created: Bool, added: Int)
+    /// An album that could not be filled while the run went on (anything but
+    /// a rate limit, the network or a refused sign-in, which end the request).
+    /// The title is the owner's own text: the page may show it, the timeline never.
+    case replicateAlbumFailed(source: String, title: String?, message: String, retryable: Bool?)
     case replicateDone(ReplicateTotals)
     case unknown(type: String)
 
@@ -344,6 +348,10 @@ public enum BridgeEvent: Equatable, Sendable {
             guard let source = string("source") else { break }
             return .replicateAlbum(source: source, target: string("target") ?? "", title: string("title"),
                                    created: object["created"] as? Bool ?? false, added: int("added"))
+        case "replicate_album_failed":
+            guard let source = string("source") else { break }
+            return .replicateAlbumFailed(source: source, title: string("title"), message: string("message") ?? "adding to the album failed",
+                                         retryable: object["retryable"] as? Bool)
         case "replicate_done":
             return .replicateDone(ReplicateTotals(object))
         default:

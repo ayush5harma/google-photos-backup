@@ -161,6 +161,9 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
     public var failed = 0
     public var albumsCreated = 0
     public var albumsFilled = 0
+    /// Albums the bridge reported as failed and went on without; 0 from a
+    /// bridge that predates the counter.
+    public var albumsFailed = 0
     public var albumAdds = 0
     public var archived = 0
     public var unarchived = 0
@@ -181,6 +184,7 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         case copied, existing, failed, archived, unarchived, favourited, unfavourited, trashed
         case albumsCreated = "albums_created"
         case albumsFilled = "albums_filled"
+        case albumsFailed = "albums_failed"
         case albumAdds = "album_adds"
         case removalsUnconfirmed = "removals_unconfirmed"
         case albumRemovalsUnsupported = "album_removals_unsupported"
@@ -193,6 +197,7 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         failed = c.count(.failed)
         albumsCreated = c.count(.albumsCreated)
         albumsFilled = c.count(.albumsFilled)
+        albumsFailed = c.count(.albumsFailed)
         albumAdds = c.count(.albumAdds)
         archived = c.count(.archived)
         unarchived = c.count(.unarchived)
