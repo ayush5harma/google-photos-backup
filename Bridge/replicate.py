@@ -1115,9 +1115,7 @@ class _Applier:
         decoded = self.source_client.api.get_download_urls(entry["key"])
         candidates = host._original_candidates(decoded)
         if not candidates:
-            under_five, under_one = host._answer_shape(decoded)
-            log.info("no download address for %s; keys under 1.5: %s; keys under 1: %s", dedup, " ".join(under_five) or "none",
-                     " ".join(under_one) or "none")
+            log.info("no download address for %s; answer: %s", dedup, " ".join(host._answer_shape(decoded)) or "empty")
             raise _NoOriginal
         outcomes: list[str] = []
         refused: BaseException | None = None
@@ -1158,7 +1156,7 @@ class _Applier:
                 return
             wrong = True
             outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if 0 < expected and count < expected else "hash differs"))
-        log.info("no original for %s: %s", dedup, "; ".join(outcomes))
+        log.info("no original for %s: %s; answer: %s", dedup, "; ".join(outcomes), " ".join(host._answer_shape(decoded)) or "empty")
         # A candidate that failed in transit may have been the right one: that
         # stays retryable. Only when addresses answered with other bytes is the
         # item not an original Google will give.

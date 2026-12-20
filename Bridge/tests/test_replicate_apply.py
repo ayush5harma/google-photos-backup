@@ -1463,7 +1463,7 @@ class OriginalAddressTests(ApplyCase):
         (failed,) = of_type(events, "replicate_item_failed")
         self.assertEqual((failed["message"], failed["retryable"]), (NO_ADDRESS, False))
         text = "\n".join(lines)
-        self.assertIn(f"no download address for {dedup}; keys under 1.5: 1 9; keys under 1: 5 7", text)
+        self.assertIn(f"no download address for {dedup}; answer: 1.5.1=text(14) 1.5.9.1=text(1) 1.7=text(12)", text)
         self.assertNotIn("not an address", text)
         self.assertNotIn("secret value", text)
         self.assertEqual(self.target.upload_calls, [])
@@ -1472,7 +1472,7 @@ class OriginalAddressTests(ApplyCase):
         dedup, key = self.given()
         self.source.answers[key] = {"2": "x"}
         _, lines = self.run_copy()
-        self.assertIn(f"no download address for {dedup}; keys under 1.5: none; keys under 1: none", "\n".join(lines))
+        self.assertIn(f"no download address for {dedup}; answer: 2=text(1)", "\n".join(lines))
 
     def test_an_address_off_the_google_hosts_is_not_a_candidate(self):
         dedup, key = self.given()

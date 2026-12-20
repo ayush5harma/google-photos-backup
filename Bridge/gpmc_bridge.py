@@ -1441,16 +1441,18 @@ def _original_candidates(decoded: Any) -> list[tuple[str, str]]:
     photo whose `1.5.2.6` was not the file its dedup key hashes, so the rest of
     `1.5` is searched too. Which address holds what is not measured: the caller
     proves a candidate by hashing its bytes. Order: `1.5.2.6`, then `1.5.3`
-    (keys 6, 5, the rest), then any other address under `1.5`, and `1.5.2.5`
-    last. Values are never logged; the paths are what a log may carry.
+    (keys 6, 5, the rest), then any other address under `1.5`, then one
+    anywhere else in the answer, and `1.5.2.5` last. Values are never logged; the paths are what a log may carry.
     """
-    root = decoded.get("1") if isinstance(decoded, dict) else None
-    root = root.get("5") if isinstance(root, dict) else None
     found: list[tuple[tuple[Any, ...], str]] = []
 
     def walk(node: Any, path: tuple[str, ...]) -> None:
-        if len(path) > 8:
+        if len(path) > 10:
             return
+        if isinstance(node, bytes) and node.startswith(b"https://"):
+            # A text field the decoder left as bytes is still an address.
+            with contextlib.suppress(UnicodeDecodeError):
+                node = node.decode("ascii")
         if isinstance(node, str):
             try:
                 _original_url(node)
@@ -1464,23 +1466,25 @@ def _original_candidates(decoded: Any) -> list[tuple[str, str]]:
             for index, value in enumerate(node):
                 walk(value, path + (str(index),))
 
-    walk(root, ())
+    walk(decoded, ())
 
     def rank(path: tuple[str, ...]) -> tuple[int, int, tuple[tuple[int, str], ...]]:
         order = tuple(_field_order(part) for part in path)
-        if path[:2] == ("2", "6"):
+        if path[:4] == ("1", "5", "2", "6"):
             return (0, 0, order)
-        if path[:2] == ("2", "5"):
-            return (3, 0, order)
-        if path[:1] == ("3",):
-            return (1, {"6": 0, "5": 1}.get(path[1] if len(path) > 1 else "", 2), order)
-        return (2, 0, order)
+        if path[:4] == ("1", "5", "2", "5"):
+            return (4, 0, order)
+        if path[:3] == ("1", "5", "3"):
+            return (1, {"6": 0, "5": 1}.get(path[3] if len(path) > 3 else "", 2), order)
+        # Outside `1.5` nothing is documented at all; the hash check makes
+        # trying such an address safe, and it comes after everything in `1.5`.
+        return (2 if path[:2] == ("1", "5") else 3, 0, order)
 
     candidates, seen = [], set()
     for path, url in sorted(found, key=lambda pair: rank(pair[0])):
         if url not in seen:
             seen.add(url)
-            candidates.append(("1.5." + ".".join(path), url))
+            candidates.append((".".join(path), url))
     if len(candidates) > MAX_ORIGINAL_CANDIDATES and candidates[-1][0] == "1.5.2.5":
         # The edited photo is the last resort and the one a "remix" copy may
         # hash to (2026-12-20); it keeps its place when others crowd it out.
@@ -1495,14 +1499,45 @@ def _host_suffix(url: str) -> str:
     return next((suffix for suffix in ("googleusercontent.com", "googlevideo.com") if host == suffix or host.endswith("." + suffix)), "other")
 
 
-def _answer_shape(decoded: Any) -> tuple[list[str], list[str]]:
-    """The keys (never the values) present under `["1"]["5"]` and under
-    `["1"]` of a `get_download_urls` answer, for a log line."""
-    def keys(node: Any) -> list[str]:
-        return sorted((str(key)[:16] for key in node), key=_field_order)[:20] if isinstance(node, dict) else []
+def _answer_shape(decoded: Any, limit: int = 80) -> list[str]:
+    """The skeleton of a `get_download_urls` answer for a log line: each
+    leaf's field path and kind, never a value. A kind is `url(<host suffix>)`
+    for an address `_original_url` accepts, `text(<length>)`, `bytes(<length>)`
+    or `number`. It is how a real answer's layout gets measured without
+    anyone reading an account's download addresses (2026-12-20: no public
+    source documents where a video's original sits).
+    """
+    lines: list[str] = []
 
-    top = decoded.get("1") if isinstance(decoded, dict) else None
-    return keys(top.get("5") if isinstance(top, dict) else None), keys(top)
+    def walk(node: Any, path: tuple[str, ...]) -> None:
+        if len(lines) >= limit or len(path) > 10:
+            return
+        if isinstance(node, dict):
+            for key in sorted(node, key=_field_order):
+                walk(node[key], path + (str(key)[:16],))
+            return
+        if isinstance(node, list):
+            for index, value in enumerate(node[:4]):
+                walk(value, path + (f"[{index}]",))
+            return
+        if isinstance(node, bytes) and node.startswith(b"https://"):
+            with contextlib.suppress(UnicodeDecodeError):
+                node = node.decode("ascii")
+        if isinstance(node, str):
+            try:
+                kind = f"url({_host_suffix(_original_url(node))})"
+            except ValueError:
+                kind = f"text({len(node)})"
+        elif isinstance(node, bytes):
+            kind = f"bytes({len(node)})"
+        elif isinstance(node, (int, float)):
+            kind = "number"
+        else:
+            kind = type(node).__name__
+        lines.append(".".join(path) + "=" + kind)
+
+    walk(decoded, ())
+    return lines
 
 
 def verify_original(client: Any, item: Event, stop: StopSignal | None = None) -> Event:

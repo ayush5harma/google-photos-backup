@@ -66,9 +66,19 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(bridge._host_suffix("https://lh3.googleusercontent.com/x?secret=1"), "googleusercontent.com")
 
     def test_the_answer_shape_holds_keys_and_never_values(self):
-        shape = bridge._answer_shape({"1": {"5": {"10": "secret", "2": {"6": "secret"}}, "3": "secret"}})
-        self.assertEqual(shape, (["2", "10"], ["3", "5"]))
-        self.assertEqual(bridge._answer_shape(None), ([], []))
+        shape = bridge._answer_shape({"1": {"5": {"10": "secret", "2": {"6": "https://lh3.googleusercontent.com/secret", "7": b"https://video.googlevideo.com/secret"},
+                                                  "4": [7, b"\x00secret"]}, "3": "secret"}})
+        self.assertEqual(shape, ["1.3=text(6)", "1.5.2.6=url(googleusercontent.com)", "1.5.2.7=url(googlevideo.com)",
+                                 "1.5.4.[0]=number", "1.5.4.[1]=bytes(7)", "1.5.10=text(6)"])
+        self.assertNotIn("secret", " ".join(shape))
+        self.assertEqual(bridge._answer_shape(None), ["=NoneType"])
+        self.assertEqual(bridge._answer_shape({}), [])
+        self.assertEqual(len(bridge._answer_shape({str(n): n for n in range(500)})), 80)
+
+    def test_an_address_outside_1_5_is_a_candidate_after_everything_in_it(self):
+        found = bridge._original_candidates({"1": {"5": {"2": {"5": "https://lh3.googleusercontent.com/edited"}, "9": "https://lh3.googleusercontent.com/nine"},
+                                                   "8": {"1": b"https://v.googlevideo.com/eight"}}})
+        self.assertEqual([path for path, _ in found], ["1.5.9", "1.8.1", "1.5.2.5"])
 
 
 if __name__ == "__main__":
