@@ -363,6 +363,51 @@ private extension BridgeEvent {
         #expect(file.albums.map(\.creates) == [true, false, false, false, false])
     }
 
+    @Test func anAlbumHeldBecauseAnUntitledAlbumMayBeTheSameOneDecodes() throws {
+        let json = #"""
+        {"summary":{},"albums":[
+          {"source":"s1","title":"Winter","target":null,"add":[],"partial":false,"matched":"new","held":"target_untitled","would_add":7},
+          {"source":"s2","title":"Spring","target":null,"matched":"new","held":null,"add":["d1"]}]}
+        """#
+        let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+        // Kept for the page on the strength of its hold, though it adds nothing; it is not an album to create.
+        #expect(file.albums.map(\.title) == ["Winter", "Spring"])
+        #expect(file.albums.map(\.held) == [.targetUntitled, nil])
+        #expect(file.albums[0].wouldAdd == 7 && file.albums[0].adds == 0)
+        #expect(file.albums[0].creates && file.albums[0].matched == .new)
+        // It survives the round trip the controller's tests and snapshots rely on.
+        let again = try JSONDecoder().decode(ReplicatePlanFile.self, from: JSONEncoder().encode(file))
+        #expect(again.albums.map(\.held) == [.targetUntitled, nil])
+    }
+
+    @Test func anUnknownHoldOfAPlanEntryIsStillHeldNeverNotHeld() throws {
+        let json = #"{"albums":[{"source":"s","title":"Odd","target":null,"matched":"new","held":"a_reason_from_the_future","add":[],"would_add":4}]}"#
+        let albums = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums
+        #expect(albums.map(\.held) == [.other], "kept, and held: an entry the bridge held is never read as one to create")
+        #expect(albums.first?.wouldAdd == 4)
+    }
+
+    @Test func aReplicateAlbumEventCanCarryTheUntitledHold() throws {
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"","created":false,"added":0,"matched":"new","held":"target_untitled"}"#)
+            == .replicateAlbum(source: "s", target: "", title: nil, created: false, added: 0, matched: .new, held: .targetUntitled))
+        #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"held":"from_the_future"}"#)
+            == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, held: .other))
+    }
+
+    @Test func theUntitledHoldCountOfThePlanSummaryDecodesAndDefaultsToZero() throws {
+        guard case let .plan(summary, _, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{"albums_create":2,"albums_held_untitled":3},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(summary.albumsHeldUntitled == 3)
+        #expect(summary.albumsCreate == 2)
+        guard case let .plan(older, _, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{"albums_create":2},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(older.albumsHeldUntitled == 0)
+        // Held albums are work deliberately not done: a plan with nothing else is still empty.
+        var onlyHeld = ReplicatePlanSummary()
+        onlyHeld.albumsHeldUntitled = 3; onlyHeld.albumsHeldShared = 1
+        #expect(onlyHeld.isEmpty)
+    }
+
     @Test func anEntryWithoutAMatchIsTreatedAsTitleMatchedAsTheBridgeDoes() throws {
         let json = #"{"albums":[{"source":"s","title":"Old","target":"t","add":["d"]},{"source":"s2","title":"New","target":null,"add":["d"]}]}"#
         let albums = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums
