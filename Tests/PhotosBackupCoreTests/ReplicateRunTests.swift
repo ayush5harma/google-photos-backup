@@ -264,6 +264,7 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         #expect(state.titleFillsStillCovered(for: "b", by: ["t1"]))
         #expect(state.titleFillsStillCovered(for: "b", by: ["t1", "t2"]))
         #expect(state.titleFillsStillCovered(for: "b", by: []))
+        #expect(!state.titleFillsStillCovered(for: "b", by: [], listed: false), "an unreadable list is unknown, not empty")
         // An album that was not on the sheet, even one with the same title, is not covered.
         #expect(!state.titleFillsStillCovered(for: "b", by: ["t1", "t9"]))
         // Nothing confirmed covers nothing.

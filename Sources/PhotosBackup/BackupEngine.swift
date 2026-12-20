@@ -451,7 +451,12 @@ final class BackupEngine {
     /// - Parameter files: files the picker handed over for picks PhotoKit
     ///   cannot see (hidden photos when the Hidden album is locked).
     func backUp(picked ids: [String], files: [String: URL] = [:]) {
-        guard !refusedByReplicate(.picker) else { return }
+        // The copies of hidden picks live in the temp folder until a run uses them:
+        // a refused request would leave them there until the next launch.
+        guard !refusedByReplicate(.picker) else {
+            for url in files.values { PickedFile.discard(url) }
+            return
+        }
         for (id, url) in files {
             if let old = pickedFiles[id], old != url { PickedFile.discard(old) }
             pickedFiles[id] = url

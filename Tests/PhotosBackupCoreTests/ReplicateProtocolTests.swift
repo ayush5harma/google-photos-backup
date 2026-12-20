@@ -369,6 +369,13 @@ private extension BridgeEvent {
         #expect(albums.map(\.matched) == [.title, .new])
     }
 
+    @Test func anUnknownMatchValueOfAPlanEntryIsTreatedAsTitleMatched() throws {
+        let json = #"{"albums":[{"source":"s","title":"Odd","target":"t","matched":"paired-by-magic","add":["d"]}]}"#
+        let albums = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums
+        #expect(albums.map(\.matched) == [.title], "a value this build does not know can never read as a pairing the owner already agreed to")
+        #expect(albums.map(\.creates) == [false])
+    }
+
     @Test func aReplicateAlbumEventCarriesWhyItWasNotFilled() throws {
         #expect(try event(#"{"type":"replicate_album","v":1,"source":"s","target":"t","created":false,"added":0,"matched":"title","held":"title_unconfirmed"}"#)
             == .replicateAlbum(source: "s", target: "t", title: nil, created: false, added: 0, matched: .title, held: .titleUnconfirmed))
