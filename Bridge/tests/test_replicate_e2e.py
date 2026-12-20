@@ -352,6 +352,29 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual(len(self.space("dst@example.com")["items"]), 1)
         self.assertEqual(os.listdir(self.path("work")), [])
 
+    def test_originals_at_other_addresses_are_copied_and_the_unprovable_ones_fail_by_wording(self):
+        self.seed()
+        self.read_both()
+        self.plan()
+        self.given(download_layout={"b.jpg": "video", "c.jpg": "remix", "d.jpg": "wrong_only", "e.jpg": "none"})
+        code, events, err = self.send(self.apply_request())
+        self.assertEqual(code, 0, err)
+        failed = {e["name"]: (e["message"], e["retryable"]) for e in self.of_type(events, "replicate_item_failed")}
+        self.assertEqual(failed, {"d.jpg": ("Google's download for this item is not the original file", False),
+                                  "e.jpg": ("Google gave no original download for this item", False)})
+        self.assertEqual({i["name"] for i in self.space("dst@example.com")["items"].values()}, {"a.jpg", "b.jpg", "c.jpg", "theirs.jpg"})
+        ref = self.space("ref@example.com")["items"]
+        dst = self.space("dst@example.com")["items"]
+        for sha1, item in ref.items():
+            if item["name"] in ("b.jpg", "c.jpg"):
+                self.assertEqual(dst[sha1]["data"], item["data"], item["name"])
+        self.assertIn("came from field 1.5.3.5 (googleusercontent.com)", err)
+        self.assertIn("came from field 1.5.2.5 (googleusercontent.com)", err)
+        self.assertIn("keys under 1.5: 1; keys under 1: 5", err)
+        self.assertEqual(err.count(" failed: "), 2)
+        self.assertNotIn("lh3.googleusercontent.com/fake", err + json.dumps(events))
+        self.assertEqual(os.listdir(self.path("work")), [])
+
     def test_the_download_never_carries_the_accounts_credentials(self):
         self.seed()
         self.read_both()
