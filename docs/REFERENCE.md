@@ -241,12 +241,19 @@ the other accounts.
   next time. When the reference could not be read completely, no removals are
   proposed at all.
 - Photos in the Locked Folder are left alone on every account.
-- A shared album arrives on the other accounts as a private album. Check the
-  list of existing albums that get photos added: an album you have shared
-  from a target account shares whatever is added to it, and the app cannot
-  tell which albums are shared.
-- Replicate and a backup never run at the same time. Stop ends the run after
-  the photo in hand, and the next preview continues from what is there.
+- A shared album arrives on the other accounts as a private album.
+- Nothing is added to an album other people can see without your word. An
+  album on a target that already holds other people's photos is left alone.
+  An existing album that only has the same title as one on the reference
+  gets photos added after you confirm that account's list of titles, once;
+  an album you have shared from that account shares whatever is added to it,
+  and the app cannot tell that such an album is shared while it holds only
+  your own photos.
+- An account left out of backups is not a target, and each target has its own
+  switch, so you can try Replicate on one account first.
+- Replicate does not start while a backup, an iCloud import or a Messages
+  scan is running, and they do not start while it runs. Stop ends the run
+  after the photo in hand, and the next preview continues from what is there.
 
 The bridge commands, the files and the planning rules are in
 [REPLICATE.md](REPLICATE.md).
@@ -587,7 +594,8 @@ shortcuts.
   takes.
 - Replicate cannot take a photo out of an album, delete an album or restore
   from the trash (gpmc has no call for the first two); it lists what you
-  would do by hand. It does not know which albums are shared.
+  would do by hand. It knows an album is shared only when it holds other
+  people's photos.
 - Replicate is in the Mac app only.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original

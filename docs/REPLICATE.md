@@ -82,7 +82,14 @@ lists album removals but cannot apply them; trashing is supported.
 9. **A trash is confirmed twice.** By the owner, and by the reference: just
    before an item is trashed on a target the reference is asked for it by
    content hash, and an item it still holds is not trashed.
-10. **Private data stays local.** Snapshots, plans and ledgers are 0600 files
+10. **Nothing is added to an album other people can see, unless the owner
+    says so.** A target album that holds other people's photos is shared for
+    certain and is never added to. An existing target album paired only by
+    its title is added to only with `allow_title_fills: true`, which the app
+    sends after the owner has seen the titles and confirmed for that
+    account; an album Replicate made itself, or one confirmed once, is paired
+    in the ledger and needs no asking again.
+11. **Private data stays local.** Snapshots, plans and ledgers are 0600 files
    under the app's Application Support folder; snapshots are deleted when a
    run ends. Titles, file names and addresses are redacted before they reach
    the timeline or a diagnostic report.
@@ -108,7 +115,7 @@ until no resume token is left. Writes `out` atomically with mode 0600:
  "items": {"<dedup_key>": {"k": "<media key>", "n": "IMG_1.HEIC", "s": 123, "t": 1700000000000,
                           "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}},
  "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1, "key": "<collection id>",
-                           "fields": ["1", "2", "4"],
+                           "fields": ["1", "2", "4"], "others": 0,
                            "members": {"<dedup_key>": "<album entry media key>"}}},
  "album_only": {"<dedup_key>": {"n": "IMG_9.JPG", "s": 456, "t": 1700000000000}},
  "untitled": 0, "unhashed": 0, "undecoded": 0, "locked": 0}
@@ -132,6 +139,9 @@ until no resume token is left. Writes `out` atomically with mode 0600:
 - `fields` lists the field numbers of the album's collection entry, and
   `type` its type. Nothing acts on either yet: they are kept so that a
   shared album can be told from a private one once that is measured.
+- `others` is the number of an album's members that have no canonical item
+  in this account: other people's photos. It is a floor, not a test: a
+  shared album that so far holds only the owner's photos has 0.
 - `undecoded` counts items and collections that did not have the pinned
   types, and keys of blackboxprotobuf's alternate-type form (`5-1`) where
   the snapshot reads. Any makes `complete` false.
@@ -140,7 +150,7 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   not carry them.
 - Events: `snapshot_progress {pages, items}` at most twice a second, then
   `snapshot {items, albums, entries, archived, favourites, trashed, untitled,
-  unhashed, undecoded, locked, complete, quota_bytes}` and `done`.
+  unhashed, undecoded, locked, shared_albums, complete, quota_bytes}` and `done`.
 
 ### `replicate-plan`
 
@@ -160,7 +170,7 @@ Writes `out` (0600):
  "copy": [{"dedup": "...", "key": "<source media key>", "name": "IMG_1.HEIC", "size": 123,
            "time": 1700000000000, "album_only": false}],
  "albums": [{"source": "<album id>", "title": "Trip", "target": "<album id>" , "add": ["<dedup>"],
-             "partial": false}],
+             "partial": false, "matched": "title", "held": null}],
  "archive": {"set": ["<dedup>"], "clear": ["<dedup>"]},
  "favourite": {"set": ["<dedup>"], "clear": ["<dedup>"]},
  "removals": {"trash": [{"dedup": "...", "name": "IMG_2.HEIC"}],
@@ -169,6 +179,7 @@ Writes `out` (0600):
               "albums_deleted": ["Old trip"], "alarm": false},
  "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0, "locked": 0},
  "summary": {"copy": 1, "copy_bytes": 123, "albums_create": 0, "albums_fill": 1, "album_adds": 1,
+             "title_fills": 1, "title_fill_adds": 1, "albums_held_shared": 0,
              "archive": 1, "favourite": 0, "trash": 1, "album_removals": 1}}
 ```
 
@@ -203,7 +214,14 @@ the same for the target, and X the target's trashed items:
   read differs from the collection's `total`. A source album with no target
   and nothing that can be added is left out, so that planning again after a
   run reaches an empty plan; an album already mapped stays in with an empty
-  `add`, so the ledger keeps the pairing.
+  `add`, so the ledger keeps the pairing. `matched` says how the target was
+  found: `ledger`, `title` or `new`. A target album with `others` above zero
+  is never a title candidate (the source album gets a new private album);
+  one the ledger maps keeps its pairing but gets nothing added: `held` is
+  `"target_shared"`, `add` is empty and `would_add` says how many were held
+  back. Matching by the album's `type` is deliberately not done: what its
+  values mean is not measured, and a shared reference album must still pair
+  with its private mirror on a target.
 - **archive**, **favourite**: for every key in both S and T whose flag
   differs, and for every key in `copy` whose source flag is set.
 - **removals** (`removals`, and only when a ledger exists): `trash` is every
@@ -225,7 +243,8 @@ Events: `plan {summary, skipped, alarm, held, path}` and `done`.
 {"command": "replicate-apply", "auth_data": "<target>", "source_auth_data": "<source>",
  "plan": "/abs/plan.json", "source": "/abs/source.json", "target": "/abs/target.json",
  "ledger": "/abs/ledger.json", "work_dir": "/abs/tmp", "threads": 8,
- "confirm_removals": false, "max_temp_bytes": 2147483648, "timeout": 60}
+ "confirm_removals": false, "allow_title_fills": false,
+ "max_temp_bytes": 2147483648, "timeout": 60}
 ```
 
 `threads` defaults to 4 and `max_temp_bytes` to 2 GiB. Refused before any
@@ -255,8 +274,15 @@ In this order:
    is still missing is created once more. An album Google refuses for a reason other
    than the rate limit, the network or the sign-in is reported
    (`replicate_album_failed`) and the next album goes on.
+   Without `allow_title_fills: true` an album with `matched: "title"` gets
+   nothing added and its pairing is not written to the ledger, so the next
+   plan says `title` again and the owner is asked again
+   (`title_fills_unconfirmed`). A held album is skipped.
 3. **Archive and favourites.** `set_archived` in batches of 500,
-   `set_favorite` one key at a time on the thread pool.
+   `set_favorite` one key at a time on the thread pool. A change Google
+   refuses for a reason other than a rate limit, the sign-in or the network
+   is reported (`replicate_flag_failed`, `flags_failed`) and the run goes on;
+   a refused archive batch is halved down to single keys first.
 4. **Removals.** Only with `confirm_removals: true`, and never from a source
    snapshot that is not complete. Each candidate is first looked up in the
    reference by content hash (`find_remote_media_by_hash`): one the
@@ -291,11 +317,13 @@ Events:
 - `replicate_item {dedup, media_key, status}` with status `uploaded` or
   `existing`, as Google confirms each copy.
 - `replicate_item_failed {dedup, name, message, retryable}`.
-- `replicate_album {source, target, title, created, added, adopted?}` after each album.
+- `replicate_album {source, target, title, created, added, matched, held, adopted?}` after each
+  album; `held` is null, `target_shared` or `title_unconfirmed`.
+- `replicate_flag_failed {dedup, name, message, retryable}`.
 - `replicate_album_failed {source, title, message, retryable}`.
 - `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed,
-  albums_adopted, album_adds, archived, unarchived, favourited, unfavourited, trashed,
-  removals_unconfirmed, removals_still_in_reference, removals_unchecked,
+  albums_adopted, album_adds, title_fills_unconfirmed, archived, unarchived, favourited,
+  unfavourited, flags_failed, trashed, removals_unconfirmed, removals_still_in_reference, removals_unchecked,
   album_removals_unsupported}` and `done`.
 
 An HTTP 429 anywhere ends the request with `fatal {kind: "rate_limit"}`, as an
@@ -321,10 +349,14 @@ command.
   size, albums to create and to fill, archive and favourite changes, and
   removals.
 - **Albums** to create, and existing albums that get photos added, are listed
-  by title per target before a run. The second list matters: Replicate adds
-  to a target's album with the same title, and if that album is shared from
-  the target account, its members see what is added. The bridge cannot tell
-  a shared album yet (see `fields`), so the page says so in words.
+  by title per target before a run. Existing albums are split into those
+  paired by an earlier Replicate and those matched by title. The second
+  group gets photos only after the owner confirms it for that account, from
+  a sheet that lists the titles: an album shared from the target account
+  shares what is added to it, and the bridge can only tell a shared album
+  that already holds other people's photos. Those are listed as left alone.
+- **Targets.** An account left out of backups is not a target, and every
+  target has its own switch, so Replicate can be tried on one account.
 - **Held back.** The page says when no removals are proposed because the
   reference could not be read whole, and when no albums are created on a
   target because its own albums could not all be read. It shows the Locked
