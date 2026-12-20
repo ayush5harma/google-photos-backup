@@ -612,7 +612,7 @@ final class StubBridge: ReplicateBridge {
             let fresh = applied.contains(target)
             let summary = fresh ? ReplicatePlanSummary() : planSummary(second: isSecond)
             if writesPlanFile { try planFile(second: isSecond, fresh: fresh).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8) }
-            onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? ""))
+            onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? "", held: ReplicatePlanHeld()))
             return 0
         case "replicate-apply":
             for (phase, done, total, down, up) in applyProgress {

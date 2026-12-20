@@ -50,6 +50,10 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
     public var trashed = 0
     public var untitled = 0
     public var unhashed = 0
+    /// Locked Folder items: never readable by the bridge, never copied.
+    public var locked = 0
+    /// Rows the bridge could not read; any above zero makes `complete` false.
+    public var undecoded = 0
     /// False when the read ended early: a plan against it raises the alarm.
     public var complete = false
     public var quotaBytes: Int64 = 0
@@ -61,7 +65,7 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case items, albums, entries, archived, favourites, trashed, untitled, unhashed, complete
+        case items, albums, entries, archived, favourites, trashed, untitled, unhashed, locked, undecoded, complete
         case quotaBytes = "quota_bytes"
     }
 
@@ -75,6 +79,8 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
         trashed = c.count(.trashed)
         untitled = c.count(.untitled)
         unhashed = c.count(.unhashed)
+        locked = c.count(.locked)
+        undecoded = c.count(.undecoded)
         complete = c.flag(.complete)
         quotaBytes = c.bytes(.quotaBytes)
     }
@@ -133,6 +139,8 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
     public var targetTrashed = 0
     public var untitledAlbums = 0
     public var unhashed = 0
+    /// Locked Folder items of the reference, left alone.
+    public var locked = 0
 
     public init() {}
 
@@ -143,7 +151,7 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case targetTrashed = "target_trashed"
         case untitledAlbums = "untitled_albums"
-        case unhashed
+        case unhashed, locked
     }
 
     public init(from decoder: Decoder) throws {
@@ -151,7 +159,60 @@ public struct ReplicatePlanSkipped: Codable, Equatable, Sendable {
         targetTrashed = c.count(.targetTrashed)
         untitledAlbums = c.count(.untitledAlbums)
         unhashed = c.count(.unhashed)
+        locked = c.count(.locked)
     }
+}
+
+/// What the planner held back on purpose, and why (`held` of the plan event).
+/// A reason this app does not know is kept as `.other`, so the page still says
+/// that the step was held.
+public struct ReplicatePlanHeld: Decodable, Equatable, Sendable {
+    public enum Removals: Equatable, Sendable {
+        /// The reference could not be read completely: no removal is proposed.
+        case sourceIncomplete
+        case other
+    }
+
+    public enum AlbumCreate: Equatable, Sendable {
+        /// Some of the target's own albums could not be read.
+        case targetIncomplete
+        /// The target has albums without a title, so an existing one of the same name cannot be ruled out.
+        case targetUntitled
+        case other
+    }
+
+    public var removals: Removals?
+    public var albumCreate: AlbumCreate?
+
+    public init(removals: Removals? = nil, albumCreate: AlbumCreate? = nil) {
+        self.removals = removals
+        self.albumCreate = albumCreate
+    }
+
+    init(_ object: [String: Any]) {
+        self = model(object, as: Self.self) ?? Self()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case removals
+        case albumCreate = "album_create"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let removal = try? c.decodeIfPresent(String.self, forKey: .removals)
+        removals = removal.map { $0 == "source_incomplete" ? .sourceIncomplete : .other }
+        let create = try? c.decodeIfPresent(String.self, forKey: .albumCreate)
+        albumCreate = create.map {
+            switch $0 {
+            case "target_incomplete": .targetIncomplete
+            case "target_untitled": .targetUntitled
+            default: .other
+            }
+        }
+    }
+
+    public var isEmpty: Bool { removals == nil && albumCreate == nil }
 }
 
 /// The `replicate_done` event.
@@ -164,6 +225,9 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
     /// Albums the bridge reported as failed and went on without; 0 from a
     /// bridge that predates the counter.
     public var albumsFailed = 0
+    /// Albums Google made although it answered an error: the run keeps them
+    /// rather than creating a second one.
+    public var albumsAdopted = 0
     public var albumAdds = 0
     public var archived = 0
     public var unarchived = 0
@@ -173,6 +237,9 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
     /// Removals the plan held that the request did not confirm.
     public var removalsUnconfirmed = 0
     public var albumRemovalsUnsupported = 0
+    /// Trash candidates the reference turned out to still hold: not trashed,
+    /// they stay pending.
+    public var removalsStillInReference = 0
 
     public init() {}
 
@@ -185,6 +252,8 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         case albumsCreated = "albums_created"
         case albumsFilled = "albums_filled"
         case albumsFailed = "albums_failed"
+        case albumsAdopted = "albums_adopted"
+        case removalsStillInReference = "removals_still_in_reference"
         case albumAdds = "album_adds"
         case removalsUnconfirmed = "removals_unconfirmed"
         case albumRemovalsUnsupported = "album_removals_unsupported"
@@ -198,6 +267,8 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         albumsCreated = c.count(.albumsCreated)
         albumsFilled = c.count(.albumsFilled)
         albumsFailed = c.count(.albumsFailed)
+        albumsAdopted = c.count(.albumsAdopted)
+        removalsStillInReference = c.count(.removalsStillInReference)
         albumAdds = c.count(.albumAdds)
         archived = c.count(.archived)
         unarchived = c.count(.unarchived)
@@ -217,26 +288,67 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
     public var summary = ReplicatePlanSummary()
     public var skipped = ReplicatePlanSkipped()
     public var removals = ReplicateRemovals()
+    /// The albums the plan creates or fills, by title, so the owner can read
+    /// them before running; entries that add nothing are left out.
+    public var albums: [ReplicatePlanAlbum] = []
 
     public init() {}
 
-    public init(summary: ReplicatePlanSummary, skipped: ReplicatePlanSkipped, removals: ReplicateRemovals) {
+    public init(summary: ReplicatePlanSummary, skipped: ReplicatePlanSkipped, removals: ReplicateRemovals, albums: [ReplicatePlanAlbum] = []) {
         self.summary = summary
         self.skipped = skipped
         self.removals = removals
+        self.albums = albums
     }
 
-    private enum CodingKeys: String, CodingKey { case summary, skipped, removals }
+    private enum CodingKeys: String, CodingKey { case summary, skipped, removals, albums }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         summary = (try? c.decodeIfPresent(ReplicatePlanSummary.self, forKey: .summary)) ?? ReplicatePlanSummary()
         skipped = (try? c.decodeIfPresent(ReplicatePlanSkipped.self, forKey: .skipped)) ?? ReplicatePlanSkipped()
         removals = (try? c.decodeIfPresent(ReplicateRemovals.self, forKey: .removals)) ?? ReplicateRemovals()
+        albums = ((try? c.decodeIfPresent([ReplicatePlanAlbum].self, forKey: .albums)) ?? []).filter { $0.adds > 0 }
     }
 
     public static func read(_ url: URL) throws -> ReplicatePlanFile {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+}
+
+/// One album entry of the plan: an album the target does not have yet
+/// (`creates`), or one it has that gets `adds` items. A target album of the
+/// same title is filled, whoever it is shared with, which is why the page lists
+/// the titles.
+public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
+    public var title: String
+    public var creates: Bool
+    public var adds: Int
+
+    public init(title: String, creates: Bool, adds: Int) {
+        self.title = title
+        self.creates = creates
+        self.adds = adds
+    }
+
+    /// The item keys of `add` are counted and dropped: a plan can add tens of
+    /// thousands of them.
+    private struct Skipped: Decodable { init(from decoder: Decoder) throws {} }
+
+    private enum CodingKeys: String, CodingKey { case title, target, add }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = c.text(.title)
+        creates = ((try? c.decodeIfPresent(String.self, forKey: .target)) ?? nil) == nil
+        adds = ((try? c.decodeIfPresent([Skipped].self, forKey: .add)) ?? nil)?.count ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(title, forKey: .title)
+        try c.encode(creates ? nil : "existing" as String?, forKey: .target)
+        try c.encode(Array(repeating: "", count: adds), forKey: .add)
     }
 }
 

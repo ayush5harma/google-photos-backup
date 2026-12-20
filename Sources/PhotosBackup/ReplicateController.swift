@@ -68,6 +68,16 @@ struct ReplicateTargetPlan: Equatable {
     /// The plan file could not be read, so the removals cannot be listed by
     /// name; none is ever applied that the owner has not seen listed.
     var removalsUnlisted = false
+    /// What the planner held back on purpose, and why.
+    var held = ReplicatePlanHeld()
+    /// The albums the plan creates or fills, by title, read from the plan file.
+    var albums: [ReplicatePlanAlbum] = []
+    var albumsUnlisted = false
+
+    var albumsToCreate: [ReplicatePlanAlbum] { albums.filter(\.creates) }
+    /// Albums the target already has that get photos added: whoever that
+    /// account shares them with sees what is added.
+    var albumsToFill: [ReplicatePlanAlbum] { albums.filter { !$0.creates } }
 
     /// Items the warning sheet lists, and the number a confirmation covers.
     var removalCount: Int { removalsUnlisted ? 0 : removals.trash.count }
@@ -329,17 +339,12 @@ final class ReplicateController {
         for (offset, party) in job.targets.enumerated() {
             if stopRequested { return end(.stopped) }
             reading = ReplicateReadProgress(step: .planning, account: party.title, isReference: false, index: offset + 1, count: job.targets.count)
-            var found: (ReplicatePlanSummary, ReplicatePlanSkipped, Bool)?
-            let outcome = await execute(planRequest(job, party)) { event in
-                if case let .plan(summary, skipped, alarm, _) = event { found = (summary, skipped, alarm) }
-            }
-            if let failure = failure(of: outcome, needing: found) { return end(failure) }
-            guard let found else { return end(.message("The uploader did not report a plan.")) }
-            let file = await Self.readPlan(store.planURL(target: party.id))
-            plans[party.id] = ReplicateTargetPlan(summary: found.0, skipped: found.1, alarm: found.2 || (file?.removals.alarm ?? false),
-                                                  removals: file?.removals ?? ReplicateRemovals(), removalsUnlisted: file == nil)
-            host.log(.run, "Replicate planned \(party.mask): \(found.0.copy) to copy, \(found.0.trash) removal\(found.0.trash == 1 ? "" : "s")"
-                + (found.2 ? ", alarm raised" : ""), problem: found.2)
+            guard let plan = await planTarget(job, party) else { return }
+            plans[party.id] = plan
+            host.log(.run, "Replicate planned \(party.mask): \(plan.summary.copy) to copy, \(plan.summary.trash) removal\(plan.summary.trash == 1 ? "" : "s")"
+                + (plan.alarm ? ", alarm raised" : "")
+                + (plan.held.removals != nil ? ", removals held back" : "") + (plan.held.albumCreate != nil ? ", album creation held back" : ""),
+                     problem: plan.alarm || !plan.held.isEmpty)
         }
         reading = nil
         state.planned(removals: plans.mapValues(\.removalCount))
@@ -518,16 +523,24 @@ final class ReplicateController {
             if case let .snapshot(found) = event { report = found }
         }
         if let failure = failure(of: outcome, needing: report) { end(failure); return nil }
-        var found: (ReplicatePlanSummary, ReplicatePlanSkipped, Bool)?
-        outcome = await execute(planRequest(job, party)) { event in
-            if case let .plan(summary, skipped, alarm, _) = event { found = (summary, skipped, alarm) }
+        guard let plan = await planTarget(job, party) else { return nil }
+        return (plan, report)
+    }
+
+    /// Plans one target against the reference's snapshot and reads the plan
+    /// file for what the page lists by name; nil (the run already ended) when
+    /// the plan fails.
+    private func planTarget(_ job: Job, _ party: Party) async -> ReplicateTargetPlan? {
+        var found: (ReplicatePlanSummary, ReplicatePlanSkipped, Bool, ReplicatePlanHeld)?
+        let outcome = await execute(planRequest(job, party)) { event in
+            if case let .plan(summary, skipped, alarm, _, held) = event { found = (summary, skipped, alarm, held) }
         }
         if let failure = failure(of: outcome, needing: found) { end(failure); return nil }
         guard let found else { end(.message("The uploader did not report a plan.")); return nil }
         let file = await Self.readPlan(store.planURL(target: party.id))
-        let plan = ReplicateTargetPlan(summary: found.0, skipped: found.1, alarm: found.2 || (file?.removals.alarm ?? false),
-                                       removals: file?.removals ?? ReplicateRemovals(), removalsUnlisted: file == nil)
-        return (plan, report)
+        return ReplicateTargetPlan(summary: found.0, skipped: found.1, alarm: found.2 || (file?.removals.alarm ?? false),
+                                   removals: file?.removals ?? ReplicateRemovals(), removalsUnlisted: file == nil,
+                                   held: found.3, albums: file?.albums ?? [], albumsUnlisted: file == nil)
     }
 
     private func planRequest(_ job: Job, _ party: Party) -> BridgeRequest {
@@ -584,7 +597,13 @@ final class ReplicateController {
             }
             store.harden()
             if stopRequested || stoppedEvent || code == BridgeProtocol.stoppedStatus { return .stopped }
-            if let fatal { return fatal.0 == .rateLimit ? .rateLimited : .failed(Self.describe(fatal.0, fatal.1)) }
+            if let fatal {
+                if fatal.0 == .request, request.command == "replicate-apply" {
+                    // The bridge refuses a plan that does not belong to the snapshots or accounts it was given.
+                    return .failed("This plan no longer matches the accounts it was made for, so nothing was changed. Preview again.")
+                }
+                return fatal.0 == .rateLimit ? .rateLimited : .failed(Self.describe(fatal.0, fatal.1))
+            }
             if code != 0 { return .failed("The uploader ended unexpectedly (exit \(code)).") }
             return .ok
         } catch {

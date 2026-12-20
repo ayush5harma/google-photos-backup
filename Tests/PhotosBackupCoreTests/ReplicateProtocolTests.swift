@@ -82,7 +82,7 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         var skipped = ReplicatePlanSkipped()
         skipped.targetTrashed = 2
         #expect(try event(#"{"type":"plan","v":1,"summary":{"copy":1,"copy_bytes":123,"albums_create":0,"albums_fill":1,"album_adds":1,"archive":1,"favourite":0,"trash":1,"album_removals":1},"skipped":{"target_trashed":2,"untitled_albums":0,"unhashed":0},"alarm":true,"path":"/abs/plan.json"}"#)
-            == .plan(summary: summary, skipped: skipped, alarm: true, path: "/abs/plan.json"))
+            == .plan(summary: summary, skipped: skipped, alarm: true, path: "/abs/plan.json", held: ReplicatePlanHeld()))
 
         #expect(try event(#"{"type":"replicate_progress","v":1,"phase":"copy","done":4,"total":10,"bytes_down":4096,"bytes_up":2048}"#)
             == .replicateProgress(phase: .copy, done: 4, total: 10, bytesDown: 4096, bytesUp: 2048))
@@ -114,7 +114,7 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
 
     @Test func toleratesMissingAndNewFields() throws {
         #expect(try event(#"{"type":"plan","v":1,"path":"/p","future":1}"#)
-            == .plan(summary: ReplicatePlanSummary(), skipped: ReplicatePlanSkipped(), alarm: false, path: "/p"))
+            == .plan(summary: ReplicatePlanSummary(), skipped: ReplicatePlanSkipped(), alarm: false, path: "/p", held: ReplicatePlanHeld()))
         #expect(try event(#"{"type":"replicate_progress","v":1,"phase":"teleport"}"#)
             == .replicateProgress(phase: .unknown, done: 0, total: 0, bytesDown: 0, bytesUp: 0))
         #expect(try event(#"{"type":"replicate_item_failed","v":1,"dedup":"abc","message":"x"}"#)
@@ -125,6 +125,36 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         #expect(try event(#"{"type":"replicate_done","v":1,"copied":2,"something_new":9}"#).isDone(copied: 2))
         let snapshot = try event(#"{"type":"snapshot","v":1,"items":3}"#)
         if case let .snapshot(report) = snapshot { #expect(report.items == 3 && !report.complete) } else { Issue.record("not a snapshot") }
+    }
+
+    // Fields the bridge added after the contract was first written; an older bridge omits all of them.
+    @Test func decodesTheLockedUndecodedHeldAndAdoptedFields() throws {
+        let snapshot = try event(#"{"type":"snapshot","v":1,"items":5,"locked":7,"undecoded":2,"complete":false,"account":"opaque"}"#)
+        guard case let .snapshot(report) = snapshot else { Issue.record("not a snapshot"); return }
+        #expect(report.locked == 7)
+        #expect(report.undecoded == 2)
+        #expect(!report.complete)
+
+        let plan = try event(#"{"type":"plan","v":1,"path":"/p","summary":{},"skipped":{"locked":3},"alarm":false,"held":{"removals":"source_incomplete","album_create":"target_untitled"},"source_account":"a","target_account":"b"}"#)
+        guard case let .plan(_, skipped, _, _, held) = plan else { Issue.record("not a plan"); return }
+        #expect(skipped.locked == 3)
+        #expect(held == ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetUntitled))
+        #expect(!held.isEmpty)
+
+        for (text, expected) in [("target_incomplete", ReplicatePlanHeld.AlbumCreate.targetIncomplete), ("a_reason_from_the_future", .other)] {
+            guard case let .plan(_, _, _, _, held) = try event(#"{"type":"plan","v":1,"path":"/p","held":{"removals":null,"album_create":"\#(text)"}}"#)
+            else { Issue.record("not a plan"); return }
+            #expect(held.albumCreate == expected)
+            #expect(held.removals == nil)
+        }
+        guard case let .plan(_, _, _, _, none) = try event(#"{"type":"plan","v":1,"path":"/p","held":{"removals":null,"album_create":null}}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(none.isEmpty)
+
+        let done = try event(#"{"type":"replicate_done","v":1,"copied":1,"albums_adopted":2,"removals_still_in_reference":4}"#)
+        guard case let .replicateDone(totals) = done else { Issue.record("not done"); return }
+        #expect(totals.albumsAdopted == 2)
+        #expect(totals.removalsStillInReference == 4)
     }
 
     @Test func rejectsReplicateLinesWithoutTheirIdentity() {
@@ -189,6 +219,28 @@ private extension BridgeEvent {
 
     @Test func anEmptySummaryIsNothingToDo() {
         #expect(ReplicatePlanSummary().isEmpty)
+    }
+}
+
+@Suite struct ReplicatePlanAlbumTests {
+    @Test func theAlbumsOfAPlanFileAreListedByTitleWithTheirCounts() throws {
+        let json = #"""
+        {"summary":{},"albums":[
+          {"source":"s1","title":"Trip","target":null,"add":["d1","d2","d3"],"partial":false},
+          {"source":"s2","title":"Family","target":"t2","add":["d4"],"partial":true},
+          {"source":"s3","title":"Nothing to add","target":"t3","add":[],"partial":false},
+          {"source":"s4","title":"Trip","target":"t4","add":["d5","d6"],"partial":false}]}
+        """#
+        let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+        // The entry that adds nothing is not listed; two albums may share a title.
+        #expect(file.albums == [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3), ReplicatePlanAlbum(title: "Family", creates: false, adds: 1),
+                                ReplicatePlanAlbum(title: "Trip", creates: false, adds: 2)])
+    }
+
+    @Test func aPlanFileWithoutAlbumsStillReads() throws {
+        let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(#"{"summary":{"copy":1}}"#.utf8))
+        #expect(file.albums.isEmpty)
+        #expect(file.summary.copy == 1)
     }
 }
 

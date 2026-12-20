@@ -266,7 +266,7 @@ public enum BridgeEvent: Equatable, Sendable {
     // Replicate (docs/REPLICATE.md), protocol 1 additions.
     case snapshotProgress(pages: Int, items: Int)
     case snapshot(SnapshotReport)
-    case plan(summary: ReplicatePlanSummary, skipped: ReplicatePlanSkipped, alarm: Bool, path: String)
+    case plan(summary: ReplicatePlanSummary, skipped: ReplicatePlanSkipped, alarm: Bool, path: String, held: ReplicatePlanHeld)
     case replicateProgress(phase: ReplicatePhase, done: Int64, total: Int64, bytesDown: Int64, bytesUp: Int64)
     case replicateItem(dedup: String, mediaKey: String, existing: Bool)
     case replicateItemFailed(dedup: String, name: String?, message: String, retryable: Bool?)
@@ -333,7 +333,8 @@ public enum BridgeEvent: Equatable, Sendable {
             guard let path = string("path") else { break }
             return .plan(summary: ReplicatePlanSummary(object["summary"] as? [String: Any] ?? [:]),
                          skipped: ReplicatePlanSkipped(object["skipped"] as? [String: Any] ?? [:]),
-                         alarm: object["alarm"] as? Bool ?? false, path: path)
+                         alarm: object["alarm"] as? Bool ?? false, path: path,
+                         held: ReplicatePlanHeld(object["held"] as? [String: Any] ?? [:]))
         case "replicate_progress":
             return .replicateProgress(phase: ReplicatePhase(rawValue: string("phase") ?? "") ?? .unknown, done: int64("done"),
                                       total: int64("total"), bytesDown: int64("bytes_down"), bytesUp: int64("bytes_up"))
