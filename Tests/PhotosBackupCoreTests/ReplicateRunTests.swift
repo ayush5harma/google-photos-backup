@@ -191,6 +191,9 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         #expect(rates.down == 4_000_000)
         #expect(rates.up == 1_000_000)
         #expect(meter.description == "4.0 MB/s down, 1.0 MB/s up")
+        // The page shows the two directions on lines of their own.
+        #expect(meter.downDescription == "4.0 MB/s")
+        #expect(meter.upDescription == "1.0 MB/s")
     }
 
     @Test func oldReadingsLeaveTheWindow() throws {

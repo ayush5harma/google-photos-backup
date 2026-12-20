@@ -105,6 +105,9 @@ struct ReplicateView: View {
                 if let blocked = eligibility.blocked, blocked != .needsTwoAccounts {
                     Banner(symbol: "exclamationmark.triangle", text: blocked.text, color: .orange)
                 }
+                if let reference = eligibility.reference, let read = replicate.reads[reference.id] {
+                    referenceRead(read)
+                }
                 if !eligibility.targets.isEmpty {
                     Divider()
                     Text("Brought in line with the reference").font(.subheadline.weight(.semibold))
@@ -131,6 +134,34 @@ struct ReplicateView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// What the read of the reference found, first thing: an incomplete read
+    /// or items Replicate cannot match are what the owner checks on a real
+    /// account before trusting a plan.
+    private func referenceRead(_ read: SnapshotReport) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Read of the reference: \(read.items.formatted()) photos, \(read.albums.formatted()) albums").font(.callout)
+            if !read.complete {
+                Banner(symbol: "exclamationmark.octagon.fill",
+                       text: "The reference account was not read completely, so photos it did not return look as if they had been deleted, and may be listed for removal. Preview again before replicating, and check any removal list closely.",
+                       color: .red, title: "Incomplete read")
+            }
+            readFacts(read, isReference: true)
+        }
+    }
+
+    /// Counts the read could not use, stated plainly; nothing when there are none.
+    @ViewBuilder
+    private func readFacts(_ read: SnapshotReport, isReference: Bool) -> some View {
+        if read.untitled > 0 || read.unhashed > 0 || (!isReference && !read.complete) {
+            VStack(alignment: .leading, spacing: 2) {
+                if !isReference && !read.complete { Text("This account was not read completely.") }
+                if read.untitled > 0 { Text("\(read.untitled.formatted()) album\(read.untitled == 1 ? "" : "s") without a title, which Replicate skips") }
+                if read.unhashed > 0 { Text("\(read.unhashed.formatted()) item\(read.unhashed == 1 ? "" : "s") with no content hash, which Replicate cannot match and skips") }
+            }
+            .font(.callout).foregroundStyle(.orange)
         }
     }
 
@@ -188,14 +219,38 @@ struct ReplicateView: View {
                         Text("\(progress.phase.label): \(progress.done.formatted()) of \(progress.total.formatted())")
                             .monospacedDigit()
                     }
-                    HStack(spacing: 18) {
-                        Text("\(progress.bytesDown.byteString) downloaded")
-                        Text("\(progress.bytesUp.byteString) uploaded")
-                        if let rate = progress.rate { Text(rate) }
+                    if let hold = progress.hold {
+                        holdBanner(hold)
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Download: \(progress.bytesDown.byteString) so far" + (progress.rateDown.map { ", \($0)" } ?? ""),
+                                  systemImage: "arrow.down.circle")
+                            Label("Upload: \(progress.bytesUp.byteString) so far" + (progress.rateUp.map { ", \($0)" } ?? ""),
+                                  systemImage: "arrow.up.circle")
+                        }
+                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    Text("Account \(progress.index) of \(progress.count)").font(.callout).foregroundStyle(.secondary)
+                    Text("Account \(progress.index) of \(progress.count)"
+                        + (progress.threads > 0 ? ", \(progress.threads) at a time" : ""))
+                        .font(.callout).foregroundStyle(.secondary)
                 }
+            }
+        }
+    }
+
+    /// Google's 429: the run waits, then reads the account again and goes on
+    /// with fewer threads. Stop still works.
+    private func holdBanner(_ hold: ReplicateHold) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "hourglass").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Google asked the app to slow down").font(.callout.weight(.semibold))
+                HStack(spacing: 4) {
+                    Text("Waiting")
+                    Text(timerInterval: Date.now...max(hold.until, Date.now), countsDown: true).monospacedDigit()
+                    Text("then trying again with \(hold.threads) at a time (retry \(hold.retry) of \(hold.of)).")
+                }
+                .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -216,6 +271,7 @@ struct ReplicateView: View {
                            text: "The reference account may not have been read completely, or a large share of this account would be moved to the trash. Check the lists before confirming anything.",
                            color: .red, title: "Look closely at this one")
                 }
+                if let read = replicate.reads[account.id] { readFacts(read, isReference: false) }
                 if plan.hasWork {
                     VStack(spacing: 8) {
                         row("Photos to copy", summary.copy == 0 ? "None" : "\(summary.copy.formatted()), \(summary.copyBytes.byteString)")
@@ -265,7 +321,7 @@ struct ReplicateView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         HStack {
-                            Text("\(summary.trash.formatted()) to move to the trash. Without your confirmation, nothing is removed.")
+                            Text("\(summary.trash.formatted()) to move to the trash. Without your confirmation, nothing is removed, and the removals stay listed here until you confirm them.")
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
@@ -300,12 +356,19 @@ struct ReplicateView: View {
                     if totals.existing > 0 { row("Already there", totals.existing.formatted()) }
                     row("Failed", totals.failed.formatted())
                     row("Albums created, filled", "\(totals.albumsCreated.formatted()), \(totals.albumsFilled.formatted())")
+                    if totals.albumsFailed > 0 { row("Albums that failed", totals.albumsFailed.formatted()) }
                     row("Archive, favourites changed", "\((totals.archived + totals.unarchived).formatted()), \((totals.favourited + totals.unfavourited).formatted())")
                     if result.removalsConfirmed || totals.trashed > 0 { row("Moved to the trash", totals.trashed.formatted()) }
                 }
                 if totals.removalsUnconfirmed > 0 {
-                    Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them.")
+                    Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them. They stay listed, and the next preview proposes them again until you confirm them.")
                         .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if result.confirmationLapsed {
+                    Text("Google asked the app to slow down and the plan was made again. It listed removals you had not seen, so this account went on without removals. Preview again to review them.")
+                        .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if totals.albumRemovalsUnsupported > 0 {
                     Text("\(totals.albumRemovalsUnsupported.formatted()) items still to take out of albums by hand.")
@@ -317,6 +380,22 @@ struct ReplicateView: View {
                     Text(left.isEmpty ? "Checked again: nothing is left to do." : leftLine(left))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if !result.failedAlbums.isEmpty {
+                    DisclosureGroup("Albums that failed") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(result.failedAlbums.enumerated()), id: \.offset) { _, album in
+                                Text("\(album.title): \(album.message)").font(.callout).foregroundStyle(.secondary)
+                            }
+                            if totals.albumsFailed > result.failedAlbums.count {
+                                Text("and \((totals.albumsFailed - result.failedAlbums.count).formatted()) more")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                            Text("A new preview shows whether they still need filling.").font(.callout).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                    }
                 }
                 if !result.failures.isEmpty {
                     DisclosureGroup("Files that failed") {

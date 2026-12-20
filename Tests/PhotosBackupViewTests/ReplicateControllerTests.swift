@@ -268,14 +268,14 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.phase, .finished)
     }
 
-    func testAnOutOfRoomOrRateLimitedRunFailsWithWordsAndCanStartAgain() async throws {
-        bridge.applyFatal = (.rateLimit, "429")
+    func testAnOutOfRoomRunFailsWithWordsAndCanStartAgain() async throws {
+        bridge.applyFatal = (.storageFull, "quota")
         controller.preview()
         await controller.waitUntilIdle()
         controller.replicate()
         await controller.waitUntilIdle()
         guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
-        XCTAssertTrue(text.contains("slow down"))
+        XCTAssertTrue(text.contains("out of storage"))
         XCTAssertEqual(controller.notice, text)
         // Not the second target: one account at a time, and the run ends at the first failure.
         XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1)
@@ -287,6 +287,192 @@ final class ReplicateControllerTests: XCTestCase {
         controller.preview()
         await controller.waitUntilIdle()
         XCTAssertEqual(controller.state.phase, .failed(.message("The uploader is not installed.")))
+    }
+
+    // MARK: - Rate limit
+
+    /// A clock the tests move by sleeping: no test waits for a minute.
+    @MainActor
+    final class FakeClock {
+        var date = Date(timeIntervalSince1970: 10_000)
+        var slept: [TimeInterval] = []
+        var onSleep: (() -> Void)?
+        func sleep(_ seconds: TimeInterval) async {
+            slept.append(seconds)
+            date += seconds
+            onSleep?()
+        }
+    }
+
+    private func controller(clock: FakeClock) -> ReplicateController {
+        ReplicateController(host: host, store: store, bridge: bridge, now: { clock.date }, sleep: { await clock.sleep($0) })
+    }
+
+    private func appliedThreads() throws -> [Int?] {
+        try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["threads"] as? Int }
+    }
+
+    func testARateLimitHoldsReadsAndPlansAgainAndAppliesWithHalfTheThreads() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        host.threads = 8
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 2
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        let before = bridge.requests.count
+        controller.replicate()
+        await controller.waitUntilIdle()
+
+        // First target: apply, read, plan, apply, read, plan, apply; then the second target and the verification.
+        let sequence = bridge.requests.dropFirst(before).map(\.command)
+        XCTAssertEqual(Array(sequence.prefix(7)), ["replicate-apply", "snapshot", "replicate-plan", "replicate-apply", "snapshot", "replicate-plan", "replicate-apply"])
+        XCTAssertEqual(try appliedThreads(), [8, 4, 2, 8], "halved each time, never for the next target")
+        // The rate-limit rule: a minute, then two, each shown to the page as a countdown.
+        XCTAssertEqual(clock.slept.reduce(0, +), 180, accuracy: 0.001)
+        XCTAssertEqual(controller.state.phase, .finished)
+        // The re-read signs in as the target again, with no reference credential.
+        let reads = try bridge.requests.dropFirst(before).prefix(6).filter { $0.command == "snapshot" }.map(json)
+        XCTAssertEqual(reads.map { $0["auth_data"] as? String }, ["AUTH-FIRST", "AUTH-FIRST"])
+        // The new plan has the same two removals the owner confirmed, so the confirmation carries over.
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, true, true, false])
+        XCTAssertEqual(controller.results[first.id]?.removalsConfirmed, true)
+        XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, false)
+        // What the failed tries copied before the limit still counts.
+        XCTAssertGreaterThanOrEqual(controller.results[first.id]?.totals.copied ?? 0, 2)
+    }
+
+    func testAConfirmationLapsesWhenTheNewPlanWouldTrashSomethingTheOwnerDidNotSee() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.firstTrash.append(("d9", "IMG_NEW.HEIC")) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, false, false])
+        XCTAssertEqual(controller.results[first.id]?.removalsConfirmed, false)
+        XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, true)
+        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && $0.problem })
+    }
+
+    func testAShorterNewTrashListKeepsTheConfirmation() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.firstTrash.removeLast() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, true, false])
+        XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, false)
+    }
+
+    func testAfterThreeRetriesTheRunFailsAsBefore() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        host.threads = 16
+        bridge.applyFatal = (.rateLimit, "429")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try appliedThreads(), [16, 8, 4, 2])
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("slow down"))
+        XCTAssertEqual(clock.slept.reduce(0, +), 60 + 120 + 240, accuracy: 0.001)
+        XCTAssertTrue(controller.canPreview)
+        XCTAssertNil(controller.applying)
+    }
+
+    func testThreadsNeverGoBelowOne() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        host.threads = 2
+        bridge.applyFatal = (.rateLimit, "429")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try appliedThreads(), [2, 1, 1, 1])
+    }
+
+    func testTheCountdownIsOnThePageAndStopEndsTheWait() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.applyFatal = (.rateLimit, "429")
+        controller.preview()
+        await controller.waitUntilIdle()
+        var seen: ReplicateHold?
+        clock.onSleep = { [unowned self] in
+            seen = seen ?? controller.applying?.hold
+            controller.stop()
+        }
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(seen?.retry, 1)
+        XCTAssertEqual(seen?.of, 3)
+        XCTAssertEqual(seen?.threads, 2)
+        XCTAssertEqual(seen?.until, Date(timeIntervalSince1970: 10_000 + 60))
+        XCTAssertEqual(controller.state.phase, .failed(.stopped))
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1, "stopped before it tried again")
+        XCTAssertEqual(clock.slept.count, 1)
+    }
+
+    func testOnlyTheTargetThatWasLimitedLosesThreads() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        host.threads = 6
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try appliedThreads(), [6, 3, 6])
+    }
+
+    func testNothingPrivateReachesTheTimelineDuringARateLimit() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertTrue(host.logged.contains { $0.message.contains("slow down") })
+        for line in host.logged.map(\.message) {
+            for secret in ["alpha.reference", "bravo.target", "AUTH-", "IMG_"] { XCTAssertFalse(line.contains(secret), line) }
+        }
+    }
+
+    // MARK: - Albums that failed
+
+    func testAFailedAlbumIsCountedShownAndItsTitleStaysOutOfTheTimeline() async throws {
+        bridge.albumFailures = [("Summer in Jibhi", "400 Bad Request")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, "an album failure does not end the run")
+        let result = try XCTUnwrap(controller.results[first.id])
+        XCTAssertEqual(result.totals.albumsFailed, 1)
+        XCTAssertEqual(result.failedAlbums, [ReplicateFailedAlbum(title: "Summer in Jibhi", message: "400 Bad Request")])
+        XCTAssertEqual(controller.results[second.id]?.failedAlbums, [])
+        XCTAssertTrue(host.logged.contains { $0.message.contains("1 album failed") })
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("Jibhi"), line) }
     }
 
     // MARK: - Progress, the timeline
@@ -307,7 +493,8 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(progress.total, 10)
         XCTAssertEqual(progress.bytesDown, 9_000_000)
         XCTAssertEqual(progress.bytesUp, 5_000_000)
-        XCTAssertEqual(progress.rate, "3.0 MB/s down, 2.0 MB/s up")
+        XCTAssertEqual(progress.rateDown, "3.0 MB/s")
+        XCTAssertEqual(progress.rateUp, "2.0 MB/s")
         XCTAssertEqual(progress.account, first.title)
         controller.stop()
         await controller.waitUntilIdle()
@@ -376,6 +563,13 @@ final class StubBridge: ReplicateBridge {
     var secondHasWork = true
     var launchError: String?
     var applyFatal: (FatalKind, String)?
+    /// How many applies end in `applyFatal` before one goes through.
+    var applyFatalTimes = Int.max
+    /// Runs after a fatal, to change what the next plan finds.
+    var afterFatal: (@MainActor () -> Void)?
+    var firstTrash: [(String, String)] = [("d7", "IMG_2.HEIC"), ("d8", "IMG_9.HEIC")]
+    var albumFailures: [(String, String)] = []
+    private var fatalsFired = 0
     var applyFailures: [(String, String)] = []
     var applyProgress: [(ReplicatePhase, Int64, Int64, Int64, Int64)] = []
 
@@ -429,9 +623,13 @@ final class StubBridge: ReplicateBridge {
                 onEvent(.stopped)
                 return BridgeProtocol.stoppedStatus
             }
-            if let applyFatal {
+            if let applyFatal, fatalsFired < applyFatalTimes {
+                fatalsFired += 1
+                // The copies made before a limit are reported as they happen.
+                onEvent(.replicateItem(dedup: "d1", mediaKey: "k1", existing: false))
                 onEvent(.fatal(kind: applyFatal.0, message: applyFatal.1))
-                return 6
+                afterFatal?()
+                return applyFatal.0 == .rateLimit ? 6 : 1
             }
             let isFirst = request.authData == "AUTH-FIRST"
             for (name, message) in applyFailures where isFirst {
@@ -439,7 +637,11 @@ final class StubBridge: ReplicateBridge {
             }
             onEvent(.replicateItem(dedup: "d1", mediaKey: "k1", existing: false))
             onEvent(.replicateItem(dedup: "d2", mediaKey: "k2", existing: false))
+            for (title, message) in albumFailures where isFirst {
+                onEvent(.replicateAlbumFailed(source: "s1", title: title, message: message, retryable: false))
+            }
             var totals = ReplicateTotals()
+            totals.albumsFailed = isFirst ? albumFailures.count : 0
             totals.copied = isFirst ? 2 : 1
             totals.failed = isFirst ? applyFailures.count : 0
             totals.trashed = request.confirmRemovals == true ? 2 : 0
@@ -458,13 +660,14 @@ final class StubBridge: ReplicateBridge {
         summary.copyBytes = 2_048
         summary.albumsFill = 1
         summary.albumAdds = 2
-        summary.trash = second ? 0 : 2
+        summary.trash = second ? 0 : firstTrash.count
         return summary
     }
 
     private func planFile(second: Bool, fresh: Bool) -> String {
+        let trash = firstTrash.map { #"{"dedup":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
         let removals = second || fresh ? #"{"trash":[],"album":[],"albums_deleted":[],"alarm":false}"#
-            : #"{"trash":[{"dedup":"d7","name":"IMG_2.HEIC"},{"dedup":"d8","name":"IMG_9.HEIC"}],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
+            : #"{"trash":[\#(trash)],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
         return #"{"v":1,"copy":[],"albums":[],"removals":\#(removals),"skipped":{},"summary":{}}"#
     }
 

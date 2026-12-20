@@ -213,6 +213,9 @@ public struct ReplicateRateMeter: Equatable, Sendable {
         return (Double(max(0, last.down - first.down)) / span, Double(max(0, last.up - first.up)) / span)
     }
 
+    public var downDescription: String? { rates().map { ThroughputMeter.speed($0.down) } }
+    public var upDescription: String? { rates().map { ThroughputMeter.speed($0.up) } }
+
     /// "12.3 MB/s down, 4.1 MB/s up"; nil before a rate exists.
     public var description: String? {
         rates().map { "\(ThroughputMeter.speed($0.down)) down, \(ThroughputMeter.speed($0.up)) up" }
