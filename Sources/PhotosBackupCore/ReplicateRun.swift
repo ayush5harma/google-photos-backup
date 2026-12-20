@@ -1,0 +1,211 @@
+import Foundation
+
+/// Which accounts Replicate reads from and writes to, decided without UI.
+public enum ReplicateEligibility {
+    public enum Reason: String, Equatable, Sendable {
+        /// An account added next to others waits for its storage check, as
+        /// for a backup: Replicate fills an account as fast as it can.
+        case storageNotChecked
+        case noSignIn
+
+        public var text: String {
+            switch self {
+            case .storageNotChecked: "Its storage check is not done yet (Settings > Account)"
+            case .noSignIn: "Its sign-in is missing; sign in again in Settings > Account"
+            }
+        }
+    }
+
+    public struct Excluded: Equatable, Sendable {
+        public let account: BackupAccount
+        public let reason: Reason
+    }
+
+    public enum Blocked: Equatable, Sendable {
+        /// Fewer than two accounts are signed in.
+        case needsTwoAccounts
+        /// The reference has no usable sign-in.
+        case referenceSignedOut
+        /// Every other account is excluded.
+        case noTarget
+
+        public var text: String {
+            switch self {
+            case .needsTwoAccounts: "Sign in a second Google account to use Replicate."
+            case .referenceSignedOut: "The reference account's sign-in is missing. Sign in again in Settings > Account."
+            case .noTarget: "No other account can be replicated to yet."
+            }
+        }
+    }
+
+    public struct Result: Equatable, Sendable {
+        /// The account the others follow; nil with fewer than two accounts.
+        public let reference: BackupAccount?
+        public let targets: [BackupAccount]
+        public let excluded: [Excluded]
+        public let blocked: Blocked?
+    }
+
+    /// - Parameters:
+    ///   - accounts: signed in, not removed, in run order (AccountLibrary.accounts).
+    ///   - credentials: the accounts that have a credential in the keychain.
+    ///   - chosen: the owner's remembered reference; an id that is no longer
+    ///     signed in falls back to the first account.
+    public static func evaluate(accounts: [BackupAccount], credentials: Set<String>, chosen: String?) -> Result {
+        guard accounts.count >= 2 else {
+            return Result(reference: accounts.first, targets: [], excluded: [], blocked: .needsTwoAccounts)
+        }
+        let reference = accounts.first { $0.id == chosen } ?? accounts[0]
+        var targets: [BackupAccount] = []
+        var excluded: [Excluded] = []
+        for account in accounts where account.id != reference.id {
+            if !credentials.contains(account.id) {
+                excluded.append(Excluded(account: account, reason: .noSignIn))
+            } else if !account.storageChecked {
+                excluded.append(Excluded(account: account, reason: .storageNotChecked))
+            } else {
+                targets.append(account)
+            }
+        }
+        let blocked: Blocked? = credentials.contains(reference.id) ? (targets.isEmpty ? .noTarget : nil) : .referenceSignedOut
+        return Result(reference: reference, targets: targets, excluded: excluded, blocked: blocked)
+    }
+}
+
+/// Where a Replicate run stands. Pure: the controller moves it, the view
+/// reads it, and the one rule that matters is `confirmsRemovals`.
+public struct ReplicateRunState: Equatable, Sendable {
+    public enum Failure: Equatable, Sendable {
+        case stopped
+        case message(String)
+    }
+
+    public enum Phase: Equatable, Sendable {
+        case idle
+        /// Snapshots and plans: nothing is written to any account.
+        case reading
+        case planned
+        case applying
+        /// The target read again after the copy, and planned once more.
+        case verifying
+        case finished
+        case failed(Failure)
+    }
+
+    public private(set) var phase: Phase = .idle
+    /// Trash removals in the current plan, by target account id.
+    public private(set) var plannedRemovals: [String: Int] = [:]
+    /// What the owner confirmed on each target's warning sheet: the number of
+    /// items the sheet listed. A new preview clears it, so a confirmation
+    /// never carries over to a different plan.
+    public private(set) var confirmed: [String: Int] = [:]
+
+    public init() {}
+
+    public var isRunning: Bool {
+        switch phase {
+        case .reading, .applying, .verifying: true
+        case .idle, .planned, .finished, .failed: false
+        }
+    }
+
+    /// A preview may be started from any state that is not running.
+    public var canPreview: Bool { !isRunning }
+    public var canApply: Bool { phase == .planned }
+
+    @discardableResult
+    public mutating func beginReading() -> Bool {
+        guard canPreview else { return false }
+        plannedRemovals = [:]
+        confirmed = [:]
+        phase = .reading
+        return true
+    }
+
+    /// `removals`: the trash count each target's plan holds.
+    public mutating func planned(removals: [String: Int]) {
+        guard phase == .reading else { return }
+        plannedRemovals = removals.filter { $0.value > 0 }
+        phase = .planned
+    }
+
+    /// The warning sheet's confirming action. Only for a target whose plan
+    /// holds removals, and only while the plan is on screen.
+    @discardableResult
+    public mutating func confirmRemovals(target: String) -> Bool {
+        guard phase == .planned, let count = plannedRemovals[target] else { return false }
+        confirmed[target] = count
+        return true
+    }
+
+    public mutating func withdrawConfirmation(target: String) {
+        guard phase == .planned else { return }
+        confirmed[target] = nil
+    }
+
+    /// The only place `confirm_removals: true` comes from: the owner
+    /// confirmed exactly the removals this plan holds for the target.
+    public func confirmsRemovals(for target: String) -> Bool {
+        guard let planned = plannedRemovals[target], planned > 0 else { return false }
+        return confirmed[target] == planned
+    }
+
+    @discardableResult
+    public mutating func beginApplying() -> Bool {
+        guard canApply else { return false }
+        phase = .applying
+        return true
+    }
+
+    public mutating func beginVerifying() {
+        guard phase == .applying else { return }
+        phase = .verifying
+    }
+
+    public mutating func finish() {
+        guard phase == .verifying else { return }
+        phase = .finished
+    }
+
+    /// A run that ends early. After it a preview starts again from nothing.
+    public mutating func fail(_ failure: Failure) {
+        guard isRunning else { return }
+        phase = .failed(failure)
+    }
+}
+
+/// Download and upload speed over the last ten seconds, from the bridge's
+/// running byte counts (`replicate_progress` at most twice a second).
+public struct ReplicateRateMeter: Equatable, Sendable {
+    public static let window: TimeInterval = 10
+
+    private struct Mark: Equatable, Sendable {
+        let at: Date
+        let down: Int64
+        let up: Int64
+    }
+
+    private var marks: [Mark] = []
+
+    public init() {}
+
+    public mutating func record(down: Int64, up: Int64, at now: Date) {
+        marks.append(Mark(at: now, down: down, up: up))
+        while marks.count > 2, marks[1].at <= now.addingTimeInterval(-Self.window) { marks.removeFirst() }
+    }
+
+    public mutating func reset() { marks = [] }
+
+    /// Bytes per second down and up; nil until two readings a second apart.
+    public func rates() -> (down: Double, up: Double)? {
+        guard let first = marks.first, let last = marks.last else { return nil }
+        let span = last.at.timeIntervalSince(first.at)
+        guard span >= 1 else { return nil }
+        return (Double(max(0, last.down - first.down)) / span, Double(max(0, last.up - first.up)) / span)
+    }
+
+    /// "12.3 MB/s down, 4.1 MB/s up"; nil before a rate exists.
+    public var description: String? {
+        rates().map { "\(ThroughputMeter.speed($0.down)) down, \(ThroughputMeter.speed($0.up)) up" }
+    }
+}
