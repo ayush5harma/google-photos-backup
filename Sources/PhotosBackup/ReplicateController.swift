@@ -370,6 +370,7 @@ final class ReplicateController {
             if stopRequested { return end(.stopped) }
             reading = ReplicateReadProgress(step: .planning, account: party.title, isReference: false, index: offset + 1, count: job.targets.count)
             guard let plan = await planTarget(job, party) else { return }
+            if stopRequested { return end(.stopped) }
             plans[party.id] = plan
             host.log(.run, "Replicate planned \(party.mask): \(plan.summary.copy) to copy, \(plan.summary.trash) removal\(plan.summary.trash == 1 ? "" : "s")"
                 + (plan.alarm ? ", alarm raised" : "")
@@ -498,6 +499,7 @@ final class ReplicateController {
                 applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, threads: width)
                 meter.reset()
                 guard let fresh = await readAndPlan(job, party) else { return }
+                if stopRequested { return end(.stopped) }
                 plans[party.id] = fresh.plan
                 if confirm, fresh.plan.removalsUnlisted || !Set(fresh.plan.removals.trash.map(\.dedup)).isSubset(of: confirmedTrash) {
                     confirm = false
@@ -537,6 +539,7 @@ final class ReplicateController {
             applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, verifying: true)
             guard let again = await readAndPlan(job, party) else { return }
             let charge = await Self.readCharge(store.snapshotURL(account: party.id), copied: copied[party.id] ?? [])
+            if stopRequested { return end(.stopped) }
             results[party.id]?.left = again.plan.summary
             results[party.id]?.charge = charge
             if let charge {
@@ -627,6 +630,9 @@ final class ReplicateController {
     }
 
     private func execute(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async -> Outcome {
+        // A Stop pressed while the controller was reading a file finds no child
+        // to end: the request that would follow it must not start.
+        if stopRequested { return .stopped }
         var fatal: (FatalKind, String)?
         var stoppedEvent = false
         do {

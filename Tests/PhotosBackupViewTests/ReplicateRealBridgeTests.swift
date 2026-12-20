@@ -291,6 +291,32 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "b.jpg", "c.jpg"]])
     }
 
+    /// One Stop through the real child: SIGTERM ends the copy at a file boundary,
+    /// the bridge says `stopped`, and the controller sends nothing after it (no
+    /// verification read, no second target).
+    func testAStopEndsTheRealBridgeAndNothingFollowsIt() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+        // Each file takes eight seconds (both are fetched at once), so the copy is certainly still going when Stop arrives.
+        try fake.given(["per_account": true, "page_size": 3, "delay": 8.0])
+        controller.replicate()
+        for _ in 0..<400 where bridge.threadCounts.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(bridge.threadCounts.count, 1)
+        try await Task.sleep(for: .milliseconds(1_500))
+        let started = Date()
+        controller.stop()
+        await controller.waitUntilIdle()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "the child ended on SIGTERM rather than finishing the copy")
+
+        XCTAssertEqual(controller.state.phase, .failed(.stopped))
+        XCTAssertEqual(bridge.log.last?.0, "replicate-apply", "no read or plan follows a Stop")
+        let stopped = events("replicate-apply") { event -> Bool? in if case .stopped = event { true } else { nil } }
+        XCTAssertEqual(stopped, [true])
+        XCTAssertFalse(store.hasRunFiles)
+        XCTAssertTrue(controller.canPreview)
+    }
+
     /// An album Google refuses is reported and counted, the run goes on, and
     /// the read-back plan says the album still needs filling.
     func testAnAlbumGoogleRefusesIsCountedAndTheRunGoesOn() async throws {

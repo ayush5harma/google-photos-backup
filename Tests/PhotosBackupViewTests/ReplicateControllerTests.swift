@@ -273,6 +273,37 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.phase, .finished)
     }
 
+    /// A Stop pressed between a retry's re-plan and its next apply finds no child
+    /// to end (the plan file is being read), so the loop itself has to hear it.
+    func testAStopDuringTheReplanAfterARateLimitLaunchesNoFurtherRequest() async throws {
+        controller = controller(clock: FakeClock())
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.firstTrash.append(("d9", "IMG_NEW.HEIC")) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        // The new plan lists a removal the owner did not see: that line is written right after the re-plan.
+        host.onLog = { [unowned self] message in if message.contains("did not confirm") { controller.stop() } }
+        controller.replicate()
+        await controller.waitUntilIdle()
+
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1, "no apply after the Stop")
+        XCTAssertEqual(controller.state.phase, .failed(.stopped))
+        XCTAssertNil(controller.applying)
+    }
+
+    func testAStopBeforeARequestIsSentSendsNothing() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        let before = bridge.requests.count
+        host.onLog = { [unowned self] message in if message.hasPrefix("Replicate started") { controller.stop() } }
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(bridge.requests.count, before)
+        XCTAssertEqual(controller.state.phase, .failed(.stopped))
+    }
+
     func testAnOutOfRoomRunFailsWithWordsAndCanStartAgain() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()
@@ -770,6 +801,8 @@ final class StubHost: ReplicateHost {
     var threads = 4
     var backupRunning = false
     var logged: [(category: EventCategory, message: String, problem: Bool)] = []
+    /// Runs on every timeline line: a test presses Stop at an exact point of a run.
+    var onLog: ((String) -> Void)?
 
     init(accounts: [BackupAccount], credentials: [String: String]) {
         self.accounts = accounts
@@ -788,6 +821,7 @@ final class StubHost: ReplicateHost {
 
     func log(_ category: EventCategory, _ message: String, problem: Bool) {
         logged.append((category, message, problem))
+        onLog?(message)
     }
 }
 
