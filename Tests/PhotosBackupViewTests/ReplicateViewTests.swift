@@ -68,13 +68,24 @@ final class ReplicateViewTests: XCTestCase {
         totals.copied = 9
         finished.applyFixture(stage: .finished, plans: [target.id: plan(trash: 0)],
                               results: [target.id: ReplicateTargetResult(totals: totals, left: ReplicatePlanSummary(), charge: ReplicateCharge())])
+        // The reference read was incomplete, with items the read could not use.
+        let incomplete = controller(accounts)
+        var read = SnapshotReport()
+        read.items = 100; read.albums = 4; read.untitled = 2; read.unhashed = 5; read.complete = false
+        incomplete.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read])
+        // A rate-limit hold, with the countdown.
+        let holding = controller(accounts)
+        var progress = ReplicateApplyProgress(account: target.title, index: 1, count: 1, done: 5, total: 10, bytesDown: 5_000_000, bytesUp: 4_000_000, threads: 8)
+        progress.rateDown = "3.0 MB/s"
+        progress.hold = ReplicateHold(until: Date().addingTimeInterval(60), retry: 1, of: 3, threads: 4)
+        holding.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], running: progress)
         // Fewer than two accounts, and no target at all: the empty states.
         let single = controller([reference])
         let noTarget = controller([reference, waiting])
 
         let page = CGSize(width: 760, height: 1_800)
         var inks: [String: Double] = [:]
-        for (name, view) in [("start", start), ("planned", planned), ("finished", finished), ("single", single), ("noTarget", noTarget)] {
+        for (name, view) in [("start", start), ("planned", planned), ("finished", finished), ("incomplete", incomplete), ("holding", holding), ("single", single), ("noTarget", noTarget)] {
             inks[name] = ink(ReplicateView(replicate: view), size: page)
             XCTAssertGreaterThan(inks[name] ?? 0, 0.02, "\(name) drew almost nothing")
             // Never a minimum taller than a screen: the page scrolls.
@@ -83,6 +94,8 @@ final class ReplicateViewTests: XCTestCase {
         // A plan puts more on the page than the page before the preview.
         XCTAssertGreaterThan(inks["planned"] ?? 0, inks["start"] ?? 1)
         XCTAssertGreaterThan(inks["finished"] ?? 0, inks["start"] ?? 1)
+        // The incomplete read adds its banner and counts to the same plan.
+        XCTAssertGreaterThan(inks["incomplete"] ?? 0, 0.02)
     }
 
     func testTheEmptyStatesSayWhyAndTheTargetRulesAreVisible() {

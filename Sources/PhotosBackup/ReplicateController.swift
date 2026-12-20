@@ -650,7 +650,7 @@ final class ReplicateController {
 
     /// Snapshot fixtures only: a state to draw, without a bridge or a file.
     func applyFixture(stage: FixtureStage, plans: [String: ReplicateTargetPlan] = [:], results: [String: ReplicateTargetResult] = [:],
-                      reads: [String: SnapshotReport] = [:], confirm: [String] = []) {
+                      reads: [String: SnapshotReport] = [:], confirm: [String] = [], running: ReplicateApplyProgress? = nil) {
         state = ReplicateRunState()
         self.plans = plans
         self.results = results
@@ -662,6 +662,11 @@ final class ReplicateController {
         state.beginReading()
         state.planned(removals: plans.mapValues(\.removalCount))
         for target in confirm { state.confirmRemovals(target: target) }
+        if let running {
+            state.beginApplying()
+            applying = running
+            return
+        }
         guard stage == .finished else { return }
         state.beginApplying()
         state.beginVerifying()

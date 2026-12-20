@@ -87,7 +87,8 @@ enum SnapshotFixture {
             }
             if wanted("replicate") {
                 for (scene, file, height) in [(ReplicateScene.start, "replicate-start", 1000), (.planned, "replicate-plan", 1500),
-                                              (.finished, "replicate-finished", 1500)] {
+                                              (.finished, "replicate-finished", 1500), (.applying, "replicate-applying", 1300), (.holding, "replicate-holding", 1300),
+                                              (.incomplete, "replicate-incomplete", 1500)] {
                     applyReplicate(to: model, scene)
                     await render(ReplicateView(replicate: model.replicate).environment(\.controlActiveState, .active),
                                  size: CGSize(width: 820, height: CGFloat(height)), appearance: appearance,
@@ -328,6 +329,12 @@ enum SnapshotFixture {
         case planned
         /// Replicated and checked again.
         case finished
+        /// Copying to the work account, with the two transfer rates.
+        case applying
+        /// The same, while Google has asked the app to slow down.
+        case holding
+        /// Previewed, but the reference account was not read completely.
+        case incomplete
         /// The empty state: only one account is signed in.
         case oneAccount
     }
@@ -346,7 +353,9 @@ enum SnapshotFixture {
         var reads: [String: SnapshotReport] = [:]
         for (id, items, albums) in [(GoogleSignIn.normalizedEmail(accountEmail), 28_334, 203), (family, 17_902, 118), (work, 3_120, 9)] {
             var report = SnapshotReport()
-            report.items = items; report.albums = albums; report.complete = true
+            report.items = items; report.albums = albums; report.complete = scene != .incomplete || id != GoogleSignIn.normalizedEmail(accountEmail)
+            // What the owner checks first on a real account.
+            if id == GoogleSignIn.normalizedEmail(accountEmail) { report.untitled = 3; report.unhashed = 14 }
             reads[id] = report
         }
         guard scene != .start else {
@@ -374,6 +383,15 @@ enum SnapshotFixture {
         let workPlan = ReplicateTargetPlan(summary: workSummary, skipped: ReplicatePlanSkipped(), alarm: true,
                                            removals: ReplicateRemovals(trash: names(120, from: 5_001), alarm: true))
         let plans = [family: familyPlan, work: workPlan]
+        if scene == .holding || scene == .applying {
+            var progress = ReplicateApplyProgress(account: workEmail, index: 2, count: 2, phase: .copy, done: 8_410, total: 25_214,
+                                                  bytesDown: 21_600_000_000, bytesUp: 21_100_000_000, threads: 16)
+            progress.rateDown = "38.2 MB/s"
+            progress.rateUp = "35.9 MB/s"
+            if scene == .holding { progress.hold = ReplicateHold(until: Date().addingTimeInterval(95), retry: 1, of: 3, threads: 8) }
+            model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, running: progress)
+            return
+        }
         guard scene == .finished else {
             model.replicate.applyFixture(stage: .planned, plans: plans, reads: reads, confirm: [work])
             return
@@ -382,6 +400,7 @@ enum SnapshotFixture {
         familyTotals.copied = 1_203; familyTotals.existing = 0; familyTotals.failed = 1; familyTotals.albumsCreated = 2; familyTotals.albumsFilled = 5
         familyTotals.albumAdds = 311; familyTotals.archived = 18; familyTotals.favourited = 4; familyTotals.removalsUnconfirmed = 12
         familyTotals.albumRemovalsUnsupported = 3
+        familyTotals.albumsFailed = 1
         var workTotals = ReplicateTotals()
         workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
         workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120
@@ -393,7 +412,8 @@ enum SnapshotFixture {
         workCharge.found = 25_214
         let results = [
             family: ReplicateTargetResult(totals: familyTotals, left: familyLeft, charge: charge,
-                                          failures: [ReplicateFailedItem(name: "IMG_4120.MOV", message: "Google could not process this file (400)")]),
+                                          failures: [ReplicateFailedItem(name: "IMG_4120.MOV", message: "Google could not process this file (400)")],
+                                          failedAlbums: [ReplicateFailedAlbum(title: "Iceland, June 2025", message: "400 Client Error: Bad Request")]),
             work: ReplicateTargetResult(totals: workTotals, left: ReplicatePlanSummary(), charge: workCharge, removalsConfirmed: true),
         ]
         model.replicate.applyFixture(stage: .finished, plans: plans, results: results, reads: reads, confirm: [work])
