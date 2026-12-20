@@ -74,10 +74,18 @@ struct ReplicateTargetPlan: Equatable {
     var albums: [ReplicatePlanAlbum] = []
     var albumsUnlisted = false
 
-    var albumsToCreate: [ReplicatePlanAlbum] { albums.filter(\.creates) }
-    /// Albums the target already has that get photos added: whoever that
-    /// account shares them with sees what is added.
-    var albumsToFill: [ReplicatePlanAlbum] { albums.filter { !$0.creates } }
+    var albumsToCreate: [ReplicatePlanAlbum] { albums.filter { $0.creates && $0.held == nil } }
+    /// Existing albums an earlier Replicate paired with the reference's: filled
+    /// without asking, since the pairing was the owner's earlier decision.
+    var albumsPaired: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched != .title } }
+    /// Existing albums matched by title alone: nothing is added to them
+    /// unless the owner confirms this list for this account and this run.
+    var albumsTitleMatched: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched == .title } }
+    /// Albums left alone because they hold other people's photos, so they are shared.
+    var albumsHeld: [ReplicatePlanAlbum] { albums.filter { $0.held != nil } }
+    var albumsToFill: [ReplicatePlanAlbum] { albumsPaired + albumsTitleMatched }
+    /// What a confirmation covers: ids, never titles, since two albums may share one.
+    var titleMatchedIDs: Set<String> { Set(albumsTitleMatched.compactMap(\.target)) }
 
     /// Items the warning sheet lists, and the number a confirmation covers.
     var removalCount: Int { removalsUnlisted ? 0 : removals.trash.count }
@@ -109,6 +117,11 @@ struct ReplicateTargetResult: Equatable {
     /// retry the new plan listed something they had not seen, so the target
     /// went on without removals.
     var confirmationLapsed = false
+    /// The owner confirmed this target's albums matched by title, so they were filled.
+    var titleFillsConfirmed = false
+    /// Confirmed, but after a rate-limit retry the new plan matched an album
+    /// the owner had not seen, so the target went on without title fills.
+    var titleFillsLapsed = false
 }
 
 /// Google asked the app to slow down: the run waits, then reads the target
@@ -243,6 +256,20 @@ final class ReplicateController {
 
     func removalsConfirmed(for target: String) -> Bool { state.confirmsRemovals(for: target) }
 
+    /// The albums sheet's confirming action: this target's albums matched by
+    /// title are filled in this run. Never when the plan file could not be read,
+    /// since then no title was listed.
+    func confirmTitleFills(for target: String) {
+        guard plans[target]?.albumsUnlisted == false else { return }
+        state.confirmTitleFills(target: target)
+    }
+
+    func withdrawTitleFills(for target: String) {
+        state.withdrawTitleFills(target: target)
+    }
+
+    func titleFillsConfirmed(for target: String) -> Bool { state.confirmsTitleFills(for: target) }
+
     private func discardPlan() {
         plans = [:]
         results = [:]
@@ -343,11 +370,13 @@ final class ReplicateController {
             plans[party.id] = plan
             host.log(.run, "Replicate planned \(party.mask): \(plan.summary.copy) to copy, \(plan.summary.trash) removal\(plan.summary.trash == 1 ? "" : "s")"
                 + (plan.alarm ? ", alarm raised" : "")
-                + (plan.held.removals != nil ? ", removals held back" : "") + (plan.held.albumCreate != nil ? ", album creation held back" : ""),
+                + (plan.held.removals != nil ? ", removals held back" : "") + (plan.held.albumCreate != nil ? ", album creation held back" : "")
+                + (plan.albumsHeld.isEmpty ? "" : ", \(plan.albumsHeld.count) shared album\(plan.albumsHeld.count == 1 ? "" : "s") left alone")
+                + (plan.titleMatchedIDs.isEmpty ? "" : ", \(plan.titleMatchedIDs.count) matched by title awaiting confirmation"),
                      problem: plan.alarm || !plan.held.isEmpty)
         }
         reading = nil
-        state.planned(removals: plans.mapValues(\.removalCount))
+        state.planned(removals: plans.mapValues(\.removalCount), titleFills: plans.mapValues(\.titleMatchedIDs))
         host.log(.run, "Replicate preview finished", problem: false)
     }
 
@@ -379,18 +408,19 @@ final class ReplicateController {
         // What each confirmation covers is settled now: later changes to the
         // page cannot reach a run that has begun.
         let confirmations = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, state.confirmsRemovals(for: $0.id)) })
+        let titleConfirmations = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, state.confirmsTitleFills(for: $0.id)) })
         let threads = host.replicateThreads
         stopRequested = false
         notice = nil
         results = [:]
         guard state.beginApplying() else { return }
         task = Task { [weak self] in
-            await self?.runApply(job, confirmations: confirmations, threads: threads)
+            await self?.runApply(job, confirmations: confirmations, titleConfirmations: titleConfirmations, threads: threads)
             self?.task = nil
         }
     }
 
-    private func runApply(_ job: Job, confirmations: [String: Bool], threads: Int) async {
+    private func runApply(_ job: Job, confirmations: [String: Bool], titleConfirmations: [String: Bool], threads: Int) async {
         host.log(.run, "Replicate started: reference \(job.reference.mask), \(job.targets.count) target\(job.targets.count == 1 ? "" : "s"), \(threads) at a time", problem: false)
         var copied: [String: Set<String>] = [:]
         for (offset, party) in job.targets.enumerated() {
@@ -402,6 +432,9 @@ final class ReplicateController {
             // only trash a subset of it.
             let confirmedTrash = Set(plans[party.id]?.removals.trash.map(\.dedup) ?? [])
             var lapsed = false
+            // Albums matched by title are filled only for a target whose owner confirmed that list.
+            var allowTitleFills = titleConfirmations[party.id] ?? false
+            var titleLapsed = false
             var width = threads
             var limiter = RateLimiter()
             var retries = 0
@@ -413,12 +446,14 @@ final class ReplicateController {
             while true {
                 // Failures and failed albums belong to the try that reported them:
                 // the next plan lists them again.
-                result = ReplicateTargetResult(removalsConfirmed: confirm, confirmationLapsed: lapsed)
+                result = ReplicateTargetResult(removalsConfirmed: confirm, confirmationLapsed: lapsed,
+                                               titleFillsConfirmed: allowTitleFills, titleFillsLapsed: titleLapsed)
                 done = nil
                 let request = BridgeRequest.replicateApply(party.auth, sourceAuthData: job.reference.auth, plan: store.planURL(target: party.id),
                                                            source: store.snapshotURL(account: job.reference.id), target: store.snapshotURL(account: party.id),
                                                            ledger: store.ledgerURL(reference: job.reference.id, target: party.id),
-                                                           workDir: store.workDirectory, threads: width, confirmRemovals: confirm)
+                                                           workDir: store.workDirectory, threads: width, confirmRemovals: confirm,
+                                                           allowTitleFills: allowTitleFills)
                 outcome = await execute(request) { event in
                     switch event {
                     case let .replicateProgress(phase, doneCount, total, down, up):
@@ -465,6 +500,11 @@ final class ReplicateController {
                     confirm = false
                     lapsed = true
                     host.log(.run, "Replicate to \(party.mask): the new plan lists removals the owner did not confirm, so this account goes on without removals", problem: true)
+                }
+                if allowTitleFills, !state.titleFillsStillCovered(for: party.id, by: fresh.plan.titleMatchedIDs) {
+                    allowTitleFills = false
+                    titleLapsed = true
+                    host.log(.run, "Replicate to \(party.mask): the new plan matches albums by title that the owner did not confirm, so this account goes on without filling them", problem: true)
                 }
                 if !fresh.plan.hasWork {
                     outcome = .ok
@@ -669,7 +709,7 @@ final class ReplicateController {
 
     /// Snapshot fixtures only: a state to draw, without a bridge or a file.
     func applyFixture(stage: FixtureStage, plans: [String: ReplicateTargetPlan] = [:], results: [String: ReplicateTargetResult] = [:],
-                      reads: [String: SnapshotReport] = [:], confirm: [String] = [], running: ReplicateApplyProgress? = nil) {
+                      reads: [String: SnapshotReport] = [:], confirm: [String] = [], confirmTitleFills: [String] = [], running: ReplicateApplyProgress? = nil) {
         state = ReplicateRunState()
         self.plans = plans
         self.results = results
@@ -679,8 +719,9 @@ final class ReplicateController {
         notice = nil
         guard stage != .idle else { return }
         state.beginReading()
-        state.planned(removals: plans.mapValues(\.removalCount))
+        state.planned(removals: plans.mapValues(\.removalCount), titleFills: plans.mapValues(\.titleMatchedIDs))
         for target in confirm { state.confirmRemovals(target: target) }
+        for target in confirmTitleFills { state.confirmTitleFills(target: target) }
         if let running {
             state.beginApplying()
             applying = running

@@ -463,6 +463,192 @@ final class ReplicateControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - Albums matched by title alone
+
+    private func titleAlbumApplies() throws -> [Bool?] {
+        try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["allow_title_fills"] as? Bool }
+    }
+
+    func testAlbumsMatchedByTitleAreSplitFromThosePairedEarlierAndFilledOnlyOnConfirmation() async throws {
+        bridge.titleAlbums = [("t5", "Holidays"), ("t6", "Pets")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(plan.albumsPaired.map(\.title), ["Family"])
+        XCTAssertEqual(plan.albumsTitleMatched.map(\.title), ["Holidays", "Pets"])
+        XCTAssertEqual(plan.titleMatchedIDs, ["t5", "t6"])
+        XCTAssertEqual(plan.albumsToCreate.map(\.title), ["Summer in Jibhi"])
+        XCTAssertEqual(controller.plans[second.id]?.titleMatchedIDs, [])
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [false, false], "an unconfirmed run sends false, explicitly")
+        XCTAssertEqual(controller.results[first.id]?.totals.titleFillsUnconfirmed, 2)
+        XCTAssertEqual(controller.results[first.id]?.titleFillsConfirmed, false)
+    }
+
+    func testTheConfirmationIsPerTargetAndSendsTrueOnlyForThatTarget() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
+        controller.confirmTitleFills(for: first.id)
+        controller.confirmTitleFills(for: second.id)
+        XCTAssertTrue(controller.titleFillsConfirmed(for: first.id))
+        XCTAssertFalse(controller.titleFillsConfirmed(for: second.id), "nothing matched by title on the second account")
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [true, false])
+        XCTAssertEqual(controller.results[first.id]?.titleFillsConfirmed, true)
+        XCTAssertEqual(controller.results[first.id]?.totals.titleFillsUnconfirmed, 0)
+        // Confirming title fills confirms no removal, and the reverse.
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [false, false])
+    }
+
+    func testConfirmingRemovalsDoesNotAllowTitleFills() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [false, false])
+    }
+
+    func testAConfirmationCanBeWithdrawn() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.withdrawTitleFills(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [false, false])
+    }
+
+    func testANewPreviewClearsTheTitleConfirmation() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [false, false])
+    }
+
+    func testChoosingAnotherReferenceClearsTheTitleConfirmation() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.chooseReference(second.id)
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
+    }
+
+    func testAPlanFileThatCannotBeReadCannotBeConfirmedForTitleFills() async throws {
+        bridge.writesPlanFile = false
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [false, false])
+    }
+
+    func testARateLimitRetryKeepsTheConfirmationWhenTheNewSetIsASubset() async throws {
+        controller = controller(clock: FakeClock())
+        bridge.titleAlbums = [("t5", "Holidays"), ("t6", "Pets")]
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.titleAlbums.removeLast() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [true, true, false])
+        XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, false)
+    }
+
+    func testARateLimitRetryDropsTheConfirmationWhenAnAlbumWasNotOnTheSheet() async throws {
+        controller = controller(clock: FakeClock())
+        bridge.titleAlbums = [("t5", "Holidays")]
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.titleAlbums.append(("t7", "Pets")) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [true, false, false])
+        XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, true)
+        XCTAssertEqual(controller.results[first.id]?.titleFillsConfirmed, false)
+        XCTAssertTrue(host.logged.contains { $0.message.contains("did not confirm") && $0.problem })
+    }
+
+    func testTheSameTitleOnAnotherAlbumIsNotCoveredBecauseIdsAreCompared() async throws {
+        controller = controller(clock: FakeClock())
+        bridge.titleAlbums = [("t5", "Holidays")]
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        // The album the owner saw is gone and another one with the same title took its place.
+        bridge.afterFatal = { [bridge] in bridge?.titleAlbums = [("t8", "Holidays")] }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try titleAlbumApplies(), [true, false, false])
+        XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, true)
+    }
+
+    func testSharedAlbumsAreHeldAndListedAndNeverCountAsFills() async throws {
+        bridge.heldAlbums = [("t9", "Family trip", 12)]
+        bridge.referenceSharedAlbums = 3
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(plan.albumsHeld.map(\.title), ["Family trip"])
+        XCTAssertEqual(plan.albumsHeld.map(\.wouldAdd), [12])
+        XCTAssertEqual(plan.albumsHeld.map(\.held), [.targetShared])
+        XCTAssertTrue(plan.albumsToFill.isEmpty || !plan.albumsToFill.map(\.title).contains("Family trip"))
+        XCTAssertTrue(plan.titleMatchedIDs.isEmpty)
+        XCTAssertEqual(plan.summary.albumsHeldShared, 1)
+        XCTAssertEqual(controller.reads[reference.id]?.sharedAlbums, 3)
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("Family trip"), line) }
+        XCTAssertTrue(host.logged.contains { $0.message.contains("shared album") })
+    }
+
+    func testFailedFlagsAreCountedAndTheirNamesStayOutOfTheTimeline() async throws {
+        bridge.flagFailures = [("secret-name.heic", "refused")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.results[first.id]?.totals.flagsFailed, 1)
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("secret-name"), line) }
+    }
+
+    func testTitlesOfAlbumsMatchedByTitleStayOutOfTheTimeline() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("Holidays"), line) }
+    }
+
     // MARK: - What the preview shows before anything runs
 
     func testTheAlbumTitlesAreReadFromThePlanFileAndStayOutOfTheTimeline() async throws {
@@ -626,6 +812,12 @@ final class StubBridge: ReplicateBridge {
     var planHeld = ReplicatePlanHeld()
     var snapshotLocked = 0
     var snapshotUndecoded = 0
+    /// Existing albums of the first target the plan would fill by title alone (id, title).
+    var titleAlbums: [(String, String)] = []
+    /// Albums of the first target held back because they hold other people's photos (id, title, would add).
+    var heldAlbums: [(String, String, Int)] = []
+    var flagFailures: [(String, String)] = []
+    var referenceSharedAlbums = 0
     private var fatalsFired = 0
     var applyFailures: [(String, String)] = []
     var applyProgress: [(ReplicatePhase, Int64, Int64, Int64, Int64)] = []
@@ -661,6 +853,7 @@ final class StubBridge: ReplicateBridge {
             report.albums = 2
             report.locked = snapshotLocked
             report.undecoded = snapshotUndecoded
+            report.sharedAlbums = who == "reference" ? referenceSharedAlbums : 0
             report.complete = snapshotUndecoded == 0
             onEvent(.snapshot(report))
             return 0
@@ -704,6 +897,11 @@ final class StubBridge: ReplicateBridge {
             totals.copied = isFirst ? 2 : 1
             totals.failed = isFirst ? applyFailures.count : 0
             totals.trashed = request.confirmRemovals == true ? 2 : 0
+            if isFirst {
+                for (name, message) in flagFailures { onEvent(.replicateFlagFailed(dedup: "ff", name: name, message: message, retryable: false)) }
+                totals.flagsFailed = flagFailures.count
+                totals.titleFillsUnconfirmed = request.allowTitleFills == true ? 0 : titleAlbums.count
+            }
             onEvent(.replicateDone(totals))
             applied.insert(request.target ?? "")
             return 0
@@ -720,6 +918,11 @@ final class StubBridge: ReplicateBridge {
         summary.albumsFill = 1
         summary.albumAdds = 2
         summary.trash = second ? 0 : firstTrash.count
+        if !second {
+            summary.titleFills = titleAlbums.count
+            summary.albumsFill += titleAlbums.count
+            summary.albumsHeldShared = heldAlbums.count
+        }
         return summary
     }
 
@@ -727,7 +930,16 @@ final class StubBridge: ReplicateBridge {
         let trash = firstTrash.map { #"{"dedup":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
         let removals = second || fresh ? #"{"trash":[],"album":[],"albums_deleted":[],"alarm":false}"#
             : #"{"trash":[\#(trash)],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
-        let albums = second ? "[]" : #"[{"source":"s1","title":"Summer in Jibhi","target":null,"add":["d1","d2","d3"],"partial":false},{"source":"s2","title":"Family","target":"t2","add":["d4"],"partial":false},{"source":"s3","title":"Nothing to add","target":"t3","add":[],"partial":false}]"#
+        var entries = [#"{"source":"s1","title":"Summer in Jibhi","target":null,"matched":"new","add":["d1","d2","d3"],"partial":false}"#,
+                       #"{"source":"s2","title":"Family","target":"t2","matched":"ledger","add":["d4"],"partial":false}"#,
+                       #"{"source":"s3","title":"Nothing to add","target":"t3","matched":"ledger","add":[],"partial":false}"#]
+        for (id, title) in titleAlbums {
+            entries.append(#"{"source":"s-\#(id)","title":"\#(title)","target":"\#(id)","matched":"title","held":null,"add":["d5","d6"],"partial":false}"#)
+        }
+        for (id, title, would) in heldAlbums {
+            entries.append(#"{"source":"s-\#(id)","title":"\#(title)","target":"\#(id)","matched":"ledger","held":"target_shared","add":[],"would_add":\#(would),"partial":false}"#)
+        }
+        let albums = second ? "[]" : "[" + entries.joined(separator: ",") + "]"
         return #"{"v":1,"copy":[],"albums":\#(albums),"removals":\#(removals),"skipped":{},"summary":{}}"#
     }
 
