@@ -568,12 +568,11 @@ extension AppModel: ReplicateHost {
         set { settings.replicateReference = newValue }
     }
 
-    /// Replicate runs one fixed width, with no climb to find a better one: a
-    /// number chosen in Settings is used as chosen, and Automatic starts where
-    /// an automatic backup does (UploadParallelism.initial), since Google
-    /// takes about 4 to 6 commits at once from one account (measured
-    /// 2026-11-05, see AccountRunner) and nothing here adapts to a refusal.
-    var replicateThreads: Int { settings.threadsAutomatic ? UploadParallelism.initial : settings.threads }
+    /// The owner wants the whole uplink and downlink: Automatic sends the
+    /// width a backup ramps up to (UploadParallelism.automaticCap), not the
+    /// width it starts at, because Replicate has no climb of its own; a
+    /// number chosen in Settings is sent as chosen.
+    var replicateThreads: Int { settings.parallelUploadCap }
 
     var isBackupRunning: Bool { isBackingUp }
 }

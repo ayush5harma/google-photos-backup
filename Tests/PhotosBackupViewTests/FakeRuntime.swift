@@ -2,7 +2,8 @@ import Foundation
 @testable import PhotosBackup
 import PhotosBackupCore
 
-/// The real Bridge/gpmc_bridge.py beside Tests/E2E/fake_gpmc, copied into a
+/// The real Bridge/gpmc_bridge.py and Bridge/replicate.py (imported lazily
+/// beside it by the Replicate commands) beside Tests/E2E/fake_gpmc, copied into a
 /// scratch folder the way Tests/E2E/make_fake_runtime.sh lays them out. The
 /// fake finds its scenario beside site-packages, since the app gives the
 /// bridge no environment of its own. Nothing here reaches Google, the
@@ -26,6 +27,8 @@ struct FakeRuntime {
         try files.createDirectory(at: bridgeDirectory, withIntermediateDirectories: true)
         try files.copyItem(at: bridge ?? repo.appendingPathComponent("Bridge/gpmc_bridge.py"), to: bridgeDirectory.appendingPathComponent("gpmc_bridge.py"))
         try files.copyItem(at: repo.appendingPathComponent("Tests/E2E/fake_gpmc"), to: bridgeDirectory.appendingPathComponent("site-packages"))
+        // Always the repository's: an older bridge under test has no Replicate commands to match.
+        try files.copyItem(at: repo.appendingPathComponent("Bridge/replicate.py"), to: bridgeDirectory.appendingPathComponent("replicate.py"))
         runtime = BridgeRuntime(python: URL(fileURLWithPath: Self.python), script: bridgeDirectory.appendingPathComponent("gpmc_bridge.py"))
         staging = root.appendingPathComponent("staging", isDirectory: true)
         logs = root.appendingPathComponent("logs", isDirectory: true)
