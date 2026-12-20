@@ -150,7 +150,7 @@ class SnapshotTests(Scratch):
         pages = [page([row("a"), row("a", canonical=False, collection="album-1"), row("b", canonical=False, collection="album-1")],
                       [collection("ck-1", "album-1", "Trip", 2)])]
         data = self.run_and_read(pages)
-        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"],
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1,
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -212,6 +212,16 @@ class SnapshotTests(Scratch):
     def test_a_credential_without_an_address_gives_an_empty_account(self):
         self.snapshot([page([row("a")])], auth_data="androidId=abc&Token=t")
         self.assertEqual(self.read("s.json")["account"], "")
+
+    def test_an_album_counts_the_members_that_are_other_peoples_photos(self):
+        pages = [page([row("a"), row("a", canonical=False, collection="c1"), row("b", canonical=False, collection="c1"),
+                       row("c", canonical=False, collection="c1"), row("d", canonical=False, collection="c2")],
+                      [collection("k1", "c1", "Shared", 3), collection("k2", "c2", "Mine", 1)])]
+        pages[0]["_items"].append(row("d"))
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Shared": 2, "Mine": 0})
+        self.assertEqual(of_type(events, "snapshot")[0]["shared_albums"], 1)
 
     def undecoded_snapshot(self, raw_pages):
         code, events, _ = self.snapshot(raw_pages)

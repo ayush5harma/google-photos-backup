@@ -28,8 +28,8 @@ def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, 
             "undecoded": undecoded, "locked": sum(1 for value in items.values() if value.get("l"))}
 
 
-def album(title, members, total=None, type_=1):
-    return {"title": title, "total": len(members) if total is None else total, "type": type_,
+def album(title, members, total=None, type_=1, others=0):
+    return {"title": title, "total": len(members) if total is None else total, "type": type_, "others": others,
             "members": {key: f"entry-{title}-{key}" for key in members}}
 
 
@@ -116,7 +116,8 @@ class AlbumTests(unittest.TestCase):
         source = snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": album("Trip", ["a", "b"])})
         target = snapshot([("a", item("a"))])
         result = plan(source, target)
-        self.assertEqual(result["albums"], [{"source": "s1", "title": "Trip", "target": None, "add": ["a", "b"], "partial": False}])
+        self.assertEqual(result["albums"], [{"source": "s1", "title": "Trip", "target": None, "add": ["a", "b"], "partial": False,
+                                             "matched": "new", "held": None}])
         self.assertEqual(result["summary"]["albums_create"], 1)
         self.assertEqual(result["summary"]["album_adds"], 2)
 
@@ -220,7 +221,8 @@ class AlbumTests(unittest.TestCase):
         source = snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])})
         target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"])})
         result = plan(source, target)
-        self.assertEqual(result["albums"], [{"source": "s1", "title": "Trip", "target": "t1", "add": [], "partial": False}])
+        self.assertEqual(result["albums"], [{"source": "s1", "title": "Trip", "target": "t1", "add": [], "partial": False,
+                                             "matched": "title", "held": None}])
         self.assertEqual(result["summary"]["albums_fill"], 0)
 
     def test_partial_when_the_members_read_differ_from_the_total(self):
@@ -358,7 +360,8 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
     def test_the_plan_carries_both_snapshot_times_and_a_summary(self):
         result = plan(snapshot(taken="2026-12-20T01:00:00Z"), snapshot(taken="2026-12-20T02:00:00Z"))
         self.assertEqual((result["v"], result["source_taken_at"], result["target_taken_at"]), (1, "2026-12-20T01:00:00Z", "2026-12-20T02:00:00Z"))
-        self.assertEqual(set(result["summary"]), {"copy", "copy_bytes", "albums_create", "albums_fill", "album_adds", "archive", "favourite", "trash", "album_removals"})
+        self.assertEqual(set(result["summary"]), {"copy", "copy_bytes", "albums_create", "albums_fill", "title_fills", "title_fill_adds", "albums_held_shared",
+                                                      "album_adds", "archive", "favourite", "trash", "album_removals"})
         self.assertTrue(replicate.is_empty(result))
 
     def test_the_planner_changes_none_of_its_inputs(self):
@@ -623,10 +626,85 @@ class HeldTests(unittest.TestCase):
         self.assertEqual(([r["dedup"] for r in again["removals"]["trash"]], [r["dedup"] for r in again["removals"]["album"]]), (["gone"], ["moved"]))
 
 
-def ledger_after(result, source, after, targets, previous):
+class SharedAlbumTests(unittest.TestCase):
+    """Nothing lands in an album other people can see."""
+
+    def source(self):
+        return snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": album("Trip", ["a", "b"])})
+
+    def test_a_target_album_with_a_foreign_member_is_never_a_title_candidate(self):
+        target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=1)})
+        result = plan(self.source(), target)
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"]), (None, "new", None))
+        self.assertEqual(entry["add"], ["a", "b"])
+        self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_held_shared"], result["summary"]["title_fills"]), (1, 0, 0))
+
+    def test_a_private_album_of_the_same_title_is_still_matched_when_a_shared_one_also_exists(self):
+        target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=2), "t2": album("Trip", ["a"])})
+        (entry,) = plan(self.source(), target)["albums"]
+        self.assertEqual((entry["target"], entry["matched"]), ("t2", "title"))
+
+    def test_a_ledger_mapped_shared_target_keeps_its_mapping_but_its_fill_is_held(self):
+        target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=1)})
+        led = ledger(["a"], {"s1": {"target": "t1", "title": "Trip", "members": ["a"]}})
+        result = plan(self.source(), target, led)
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), ("t1", "ledger", "target_shared", [], 1))
+        self.assertEqual((result["summary"]["albums_held_shared"], result["summary"]["albums_fill"], result["summary"]["album_adds"]), (1, 0, 0))
+        self.assertTrue(replicate.is_empty(plan(snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])}),
+                                                snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=1)}), led)))
+
+    def test_a_held_shared_album_still_copies_its_photos_into_the_main_library(self):
+        target = snapshot([], albums={"t1": album("Trip", [], others=1)})
+        led = ledger([], {"s1": {"target": "t1", "title": "Trip", "members": []}})
+        result = plan(self.source(), target, led)
+        self.assertEqual(copied(result), ["a", "b"])
+        self.assertEqual(result["albums"][0]["would_add"], 2)
+
+    def test_every_entry_says_how_it_was_matched(self):
+        source = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))],
+                          albums={"s1": album("Ledger", ["a"]), "s2": album("Title", ["b"]), "s3": album("Brand new", ["c"])})
+        target = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))], albums={"t1": album("Other name", []), "t2": album("Title", [])})
+        led = ledger("a", {"s1": {"target": "t1", "title": "Ledger", "members": []}})
+        result = plan(source, target, led)
+        self.assertEqual({e["title"]: (e["matched"], e["held"]) for e in result["albums"]},
+                         {"Ledger": ("ledger", None), "Title": ("title", None), "Brand new": ("new", None)})
+        self.assertEqual((result["summary"]["title_fills"], result["summary"]["title_fill_adds"]), (1, 1))
+
+    def test_a_title_match_with_nothing_to_add_is_not_a_title_fill(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", ["a", "b"])})
+        result = plan(self.source(), target)
+        self.assertEqual((result["albums"][0]["matched"], result["summary"]["title_fills"], result["summary"]["title_fill_adds"]), ("title", 0, 0))
+
+
+class IncompleteTargetLedgerTests(unittest.TestCase):
+    def test_pending_keys_are_carried_forward_when_the_target_read_was_incomplete(self):
+        source = snapshot([("kept", item("kept"))], albums={"s1": album("Trip", ["kept"])})
+        target = snapshot([("kept", item("kept"))], albums={"t1": album("Trip", ["kept"])}, complete=False)
+        led = ledger(["kept", "gone"], {"s1": {"target": "t1", "title": "Trip", "members": ["kept", "moved"]}})
+        first = plan(source, target, led)
+        written = ledger_after(first, source, target, {"s1": "t1"}, led, target_complete=False)
+        self.assertEqual(sorted(written["library"]), ["gone", "kept"])
+        self.assertEqual(written["albums"]["s1"]["members"], ["kept", "moved"])
+        whole = ledger_after(first, source, target, {"s1": "t1"}, led, target_complete=True)
+        self.assertEqual((whole["library"], whole["albums"]["s1"]["members"]), (["kept"], ["kept"]))
+
+    def test_a_key_trashed_in_this_run_is_not_carried(self):
+        source = snapshot([("kept", item("kept"))])
+        target = snapshot([("kept", item("kept"))], complete=False)
+        led = ledger(["kept", "gone"])
+        first = plan(source, target, led)
+        held = {"kept"}
+        written = replicate.build_ledger(source, first, led, held, {}, {}, target_complete=False, trashed={"gone"})
+        self.assertEqual(written["library"], ["kept"])
+
+
+def ledger_after(result, source, after, targets, previous, target_complete=True):
     held = {key for key, value in after["items"].items() if not value["x"]}
     members = {album_id: set(value["members"]) for album_id, value in after["albums"].items()}
-    return replicate.build_ledger(source, result, previous, held, members, targets, written_at="2026-12-20T03:00:00Z")
+    return replicate.build_ledger(source, result, previous, held, members, targets, written_at="2026-12-20T03:00:00Z",
+                                  target_complete=target_complete)
 
 
 def apply_to_target(result, source, target, confirm=False):
