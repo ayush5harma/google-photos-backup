@@ -821,6 +821,7 @@ class BindingTests(ApplyCase):
         request = self.prepare()
         shouting = self.dst.auth.replace("dst@example.com", "DST@Example.com")
         self.factory_calls.clear()
+        self.target.calls.clear()
         code, events = self.apply({**request, "auth_data": shouting})
         self.assertEqual(code, gpmc_bridge.EXIT_AUTH if events[-1].get("kind") == "auth" else gpmc_bridge.EXIT_OK, events[-1])
         self.assertNotEqual(events[-1].get("kind"), "request")
@@ -1014,6 +1015,114 @@ class TitleFillTests(ApplyCase):
     def test_the_allowance_must_be_a_boolean(self):
         code, events = self.apply({**self.prepare(), "allow_title_fills": "yes"})
         self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
+
+
+class MatchedGateTests(ApplyCase):
+    """The plan file sits on disk between preview and apply: what `matched` says
+    must not be able to skip the title confirmation."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [self.a])
+        self.dst.items[self.a] = dict(self.src.items[self.a], k="dst-a")
+        self.dst.data[self.a] = self.src.data[self.a]
+        self.old = self.dst.add_album("Trip", [])
+        self.dst.albums[self.old]["members"] = {}
+
+    def edit_plan(self, request, change):
+        path = request["plan"]
+        plan = json.loads(Path(path).read_text())
+        change(plan["albums"][0])
+        Path(path).write_text(json.dumps(plan))
+
+    def refused(self, request):
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [], "refused before any sign-in")
+        self.assertEqual(self.calls("add_media_to_album"), [])
+        return events[-1]["message"]
+
+    def test_a_missing_or_unknown_matched_with_a_target_needs_the_allowance_and_reports_title(self):
+        for label, change in (("missing", lambda e: e.pop("matched")), ("unknown", lambda e: e.update(matched="friend")),
+                              ("null", lambda e: e.update(matched=None))):
+            with self.subTest(label):
+                request = self.prepare()
+                self.edit_plan(request, change)
+                code, events = self.apply(request)
+                self.assertEqual(code, 0, events[-1])
+                self.assertEqual(self.calls("add_media_to_album"), [])
+                self.assertEqual(self.dst.albums[self.old]["members"], {})
+                self.assertEqual(self.ledger()["albums"] if os.path.exists(self.path("ledger.json")) else {}, {})
+                (album,) = of_type(events, "replicate_album")
+                self.assertEqual((album["matched"], album["held"], album["added"]), ("title", "title_unconfirmed", 0))
+                self.assertEqual(of_type(events, "replicate_done")[0]["title_fills_unconfirmed"], 1)
+
+    def test_with_the_allowance_an_unknown_matched_is_filled_and_reported_as_title(self):
+        request = self.prepare(allow_title_fills=True)
+        self.edit_plan(request, lambda e: e.update(matched="friend"))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0, events[-1])
+        self.assertEqual(len(self.dst.albums[self.old]["members"]), 1)
+        self.assertEqual(of_type(events, "replicate_album")[0]["matched"], "title")
+
+    def test_a_ledger_entry_the_ledger_does_not_pair_is_refused(self):
+        request = self.prepare()
+        self.edit_plan(request, lambda e: e.update(matched="ledger"))
+        self.assertIn("ledger", self.refused(request))
+
+    def test_a_ledger_entry_paired_with_another_target_is_refused(self):
+        self.apply(self.prepare(allow_title_fills=True))
+        other = self.dst.add_album("Elsewhere", [])
+        self.factory_calls.clear()
+        self.target.calls.clear()
+        request = self.prepare()
+        self.assertEqual([e["matched"] for e in self.plan["albums"]], ["ledger"])
+        self.edit_plan(request, lambda e: e.update(target=other))
+        self.refused(request)
+
+    def test_a_ledger_entry_without_a_target_is_refused(self):
+        self.apply(self.prepare(allow_title_fills=True))
+        self.factory_calls.clear()
+        self.target.calls.clear()
+        request = self.prepare()
+        self.edit_plan(request, lambda e: e.update(target=None))
+        self.refused(request)
+
+    def test_a_ledger_entry_the_ledger_pairs_is_filled_without_the_allowance(self):
+        self.apply(self.prepare(allow_title_fills=True))
+        b = self.src.add_item("b.jpg")
+        album = self.src.albums[next(iter(self.src.albums))]
+        album["members"][b], album["total"] = "entry-b", 2
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0, events[-1])
+        self.assertEqual(len(self.dst.albums[self.old]["members"]), 2)
+        self.assertEqual(of_type(events, "replicate_album")[0]["matched"], "ledger")
+
+    def test_a_ledger_entry_may_name_the_target_by_the_key_the_create_returned(self):
+        self.apply(self.prepare(allow_title_fills=True))
+        request = self.prepare()
+        # The ledger holds the id create_album returned; the snapshot knows the album's group id and its key.
+        self.dst.albums[self.old]["key"] = "created-key"
+        target = json.loads(Path(request["target"]).read_text())
+        target["albums"][self.old]["key"] = "created-key"
+        Path(request["target"]).write_text(json.dumps(target))
+        ledger = self.ledger()
+        next(iter(ledger["albums"].values()))["target"] = "created-key"
+        Path(request["ledger"]).write_text(json.dumps(ledger))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0, events[-1])
+
+    def test_a_new_entry_with_a_target_is_refused(self):
+        request = self.prepare(allow_title_fills=True)
+        self.edit_plan(request, lambda e: e.update(matched="new"))
+        self.assertIn("new", self.refused(request))
+
+    def test_a_new_entry_without_a_target_still_creates(self):
+        del self.dst.albums[self.old]
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, len(self.dst.albums)), (0, 1))
+        self.assertEqual(of_type(events, "replicate_album")[0]["matched"], "new")
 
 
 class FlagAndRemovalTests(ApplyCase):

@@ -853,7 +853,8 @@ class _Aborted(BaseException):
     Exception it sees, and this must pass through it untouched."""
 
 
-def _check_plan(plan: Any, error: type[Exception]) -> dict[str, Any]:
+def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None = None,
+                target: dict[str, Any] | None = None) -> dict[str, Any]:
     def entries(container: Any, name: str, fields: dict[str, type]) -> None:
         listing = container.get(name) if isinstance(container, dict) else None
         if not isinstance(listing, list) or not all(
@@ -864,9 +865,24 @@ def _check_plan(plan: Any, error: type[Exception]) -> dict[str, Any]:
         raise error("plan is not a plan this bridge wrote")
     entries(plan, "copy", {"dedup": str, "key": str, "name": str, "size": int, "time": int})
     entries(plan, "albums", {"source": str, "title": str, "add": list})
+    paired = (ledger or {}).get("albums") or {}
+    target_albums = (target or {}).get("albums") or {}
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
             raise error("plan `albums` is malformed")
+        # The plan file sits on disk between preview and apply, and `matched`
+        # is what lets an album be filled without the title confirmation, so
+        # the two shapes that would skip it are refused: a "ledger" entry the
+        # ledger does not pair with that album (the ledger may hold the id
+        # create_album returned, which the snapshot calls the album's "key"),
+        # and a "new" entry that already names a target.
+        matched, album_target = album.get("matched"), album.get("target")
+        if matched == "ledger":
+            recorded = (paired.get(album["source"]) or {}).get("target") if isinstance(paired.get(album["source"]), dict) else None
+            if album_target is None or recorded is None or recorded not in (album_target, (target_albums.get(album_target) or {}).get("key")):
+                raise error("plan `albums` has an album marked as paired by the ledger that the ledger does not pair")
+        elif matched == "new" and album_target is not None:
+            raise error("plan `albums` has a new album that already names a target")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
             keys = (plan.get(name) or {}).get(side)
@@ -898,7 +914,7 @@ def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
     max_temp = request.get("max_temp_bytes", DEFAULT_MAX_TEMP_BYTES)
     if type(max_temp) is not int or max_temp <= 0:
         raise host.RequestError("`max_temp_bytes` must be a positive integer")
-    plan = _check_plan(read_json(paths["plan"], "plan", host.RequestError), host.RequestError)
+    plan_file = read_json(paths["plan"], "plan", host.RequestError)
     source = _check_snapshot(read_json(paths["source"], "source", host.RequestError), "source", host.RequestError)
     target = _check_snapshot(read_json(paths["target"], "target", host.RequestError), "target", host.RequestError)
     ledger = None
@@ -906,6 +922,7 @@ def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
         ledger = read_json(paths["ledger"], "ledger", host.RequestError)
         if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
             raise host.RequestError("ledger is not a ledger this bridge wrote")
+    plan = _check_plan(plan_file, host.RequestError, ledger, target)
     # The plan, the snapshots, the ledger and the sign-ins must all describe
     # the same pair of accounts, and the plan the snapshots it was made from.
     for side, snapshot, auth in (("source", source, source_auth), ("target", target, target_auth)):
@@ -989,7 +1006,18 @@ class _Applier:
         self.space = threading.Condition()
 
     def _title_only(self, entry: dict[str, Any]) -> bool:
-        return entry["target"] is not None and entry.get("matched", "title") == "title" and not self.ctx.allow_title
+        # Only a pairing the ledger recorded (checked against the ledger file in
+        # _check_plan) is filled without the allowance; a missing or unknown
+        # `matched` is a title match.
+        return entry["target"] is not None and entry.get("matched") != "ledger" and not self.ctx.allow_title
+
+    @staticmethod
+    def _reported(entry: dict[str, Any]) -> str:
+        """`matched` as the events say it: an entry with a target the ledger
+        did not vouch for is a title match whatever the plan file called it."""
+        if entry.get("target") is None:
+            return "new"
+        return "ledger" if entry.get("matched") == "ledger" else "title"
 
     # -- shared pieces ------------------------------------------------------
 
@@ -1228,11 +1256,11 @@ class _Applier:
                 if entry["add"]:
                     self.counts["title_fills_unconfirmed"] += 1
                 self.emit(host._event("replicate_album", source=entry["source"], target=target_id, title=entry["title"], created=False, added=0,
-                                      matched=entry.get("matched", "title"), held="title_unconfirmed"))
+                                      matched=self._reported(entry), held="title_unconfirmed"))
             elif not keys:
                 # Nothing to put in; an existing pairing is still recorded.
                 self.emit(host._event("replicate_album", source=entry["source"], target=target_id, title=entry["title"], created=False, added=0,
-                                      matched=entry.get("matched", "title"), held=entry.get("held")))
+                                      matched=self._reported(entry), held=entry.get("held")))
             elif target_id is None:
                 self._record_album(entry, {"name": entry["title"], "split_missing": True}, keys, defer=deferred)
             else:
@@ -1274,7 +1302,7 @@ class _Applier:
             if failure is None:
                 extra = {"adopted": True} if adopted else {}
                 self.emit(host._event("replicate_album", source=entry["source"], target=final_id, title=entry["title"], created=created,
-                                      added=len(added), matched=entry.get("matched", "title"), **extra))
+                                      added=len(added), matched="new" if adopted else self._reported(entry), **extra))
             else:
                 self.counts["albums_failed"] += 1
                 self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], message=failure[0],
