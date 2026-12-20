@@ -277,7 +277,7 @@ struct ReplicateView: View {
                 HStack(spacing: 4) {
                     Text("Waiting")
                     Text(timerInterval: Date.now...max(hold.until, Date.now), countsDown: true).monospacedDigit()
-                    Text("then trying again with \(hold.threads) at a time (retry \(hold.retry) of \(hold.of)).")
+                    Text((hold.threads > 0 ? "then trying again with \(hold.threads) at a time" : "then reading again") + " (retry \(hold.retry) of \(hold.of)).")
                 }
                 .font(.callout).foregroundStyle(.secondary)
             }
@@ -503,6 +503,11 @@ struct ReplicateView: View {
                 if totals.removalsUnconfirmed > 0 {
                     Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them. They stay listed, and the next preview proposes them again until you confirm them.")
                         .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if result.countsAreLowerBound {
+                    Text("Google asked the app to slow down or a step ended early, so these counts may be short. The check below, made by reading the account again, is what is true.")
+                        .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if result.confirmationLapsed {

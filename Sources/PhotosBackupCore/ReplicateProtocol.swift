@@ -271,6 +271,29 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         self = model(object, as: Self.self) ?? Self()
     }
 
+    /// Adds every counter of another try of the same target.
+    public mutating func add(_ other: ReplicateTotals) {
+        copied += other.copied
+        existing += other.existing
+        failed += other.failed
+        albumsCreated += other.albumsCreated
+        albumsFilled += other.albumsFilled
+        albumsFailed += other.albumsFailed
+        albumsAdopted += other.albumsAdopted
+        albumAdds += other.albumAdds
+        archived += other.archived
+        unarchived += other.unarchived
+        favourited += other.favourited
+        unfavourited += other.unfavourited
+        trashed += other.trashed
+        removalsUnconfirmed += other.removalsUnconfirmed
+        albumRemovalsUnsupported += other.albumRemovalsUnsupported
+        removalsStillInReference += other.removalsStillInReference
+        removalsUnchecked += other.removalsUnchecked
+        titleFillsUnconfirmed += other.titleFillsUnconfirmed
+        flagsFailed += other.flagsFailed
+    }
+
     private enum CodingKeys: String, CodingKey {
         case copied, existing, failed, archived, unarchived, favourited, unfavourited, trashed
         case albumsCreated = "albums_created"

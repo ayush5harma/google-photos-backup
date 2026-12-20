@@ -506,8 +506,121 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, true, true, false])
         XCTAssertEqual(controller.results[first.id]?.removalsConfirmed, true)
         XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, false)
-        // What the failed tries copied before the limit still counts.
-        XCTAssertGreaterThanOrEqual(controller.results[first.id]?.totals.copied ?? 0, 2)
+        // Each failed try copied one item before its limit, and the last try reported two: all of it counts.
+        XCTAssertEqual(controller.results[first.id]?.totals.copied, 4)
+        XCTAssertEqual(controller.results[first.id]?.countsAreLowerBound, true, "the failed tries sent no replicate_done")
+        XCTAssertEqual(controller.results[second.id]?.countsAreLowerBound, false)
+    }
+
+    func testEveryCountOfAFailedTryIsCarriedAcrossARetry() async throws {
+        controller = controller(clock: FakeClock())
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.eventsBeforeFatal = [.replicateAlbum(source: "s", target: "t", title: "Trip", created: true, added: 3),
+                                    .replicateAlbum(source: "s2", target: "t2", title: "Pets", created: false, added: 2, adopted: true),
+                                    .replicateFlagFailed(dedup: "f", name: "x.heic", message: "refused", retryable: false),
+                                    .replicateItemFailed(dedup: "g", name: "y.heic", message: "bad", retryable: false),
+                                    .replicateAlbumFailed(source: "s3", title: "Odd", message: "400", retryable: false)]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let totals = try XCTUnwrap(controller.results[first.id]?.totals)
+        XCTAssertEqual(totals.albumsCreated, 1)
+        XCTAssertEqual(totals.albumsFilled, 1)
+        XCTAssertEqual(totals.albumsAdopted, 1)
+        XCTAssertEqual(totals.albumAdds, 5)
+        XCTAssertEqual(totals.flagsFailed, 1)
+        XCTAssertEqual(totals.failed, 1)
+        XCTAssertEqual(totals.albumsFailed, 1)
+        XCTAssertEqual(totals.copied, 3, "one copied before the limit, two in the last try")
+        XCTAssertEqual(controller.results[first.id]?.countsAreLowerBound, true)
+        // The names of the failed file stay on the page, never the timeline.
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("x.heic") || line.contains("y.heic"), line) }
+    }
+
+    func testA429DuringTheReReadAfterTheRunIsHeldAndRetriedNotFatal() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.snapshotRateLimits = 2
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(clock.slept.reduce(0, +), 60 + 120, accuracy: 0.001, "the same rule: a minute, then two")
+        XCTAssertEqual(controller.results[first.id]?.left, ReplicatePlanSummary())
+        XCTAssertEqual(commands().filter { $0 == "snapshot" }.count, 3 + 2 + 2, "the limited reads are asked again")
+    }
+
+    func testA429ThatNeverEndsInTheReReadFailsAfterThreeHolds() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.snapshotRateLimits = 99
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("slow down"))
+        XCTAssertEqual(clock.slept.reduce(0, +), 60 + 120 + 240, accuracy: 0.001)
+    }
+
+    func testAnApplyThatExitsCleanlyWithoutAResultIsAFailure() async throws {
+        bridge.omitDone = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("without a result"), text)
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1, "the run ends at the first one")
+    }
+
+    func testAnExitStatusWithoutAFatalLineIsMappedToItsKind() async throws {
+        let clock = FakeClock()
+        controller = controller(clock: clock)
+        bridge.exitWithoutFatal = 6
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, "a 429 without a fatal line is held and retried like one with it")
+        XCTAssertEqual(clock.slept.reduce(0, +), 60, accuracy: 0.001)
+
+        let other = StubBridge(store: store, accountNames: bridge.accountNamesForTest)
+        other.exitWithoutFatal = 2
+        let again = ReplicateController(host: host, store: store, bridge: other, now: { Date(timeIntervalSince1970: 5_000) })
+        again.preview()
+        await again.waitUntilIdle()
+        again.replicate()
+        await again.waitUntilIdle()
+        guard case let .failed(.message(text)) = again.state.phase else { return XCTFail("\(again.state.phase)") }
+        XCTAssertTrue(text.contains("Sign in again"), text)
+    }
+
+    func testATrashListThatDoesNotMatchItsCountIsNeverConfirmable() async throws {
+        bridge.malformedTrash = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        // The summary counts two removals; the file yielded one readable entry, so the list is not trusted.
+        XCTAssertEqual(controller.plans[first.id]?.summary.trash, 2)
+        XCTAssertEqual(controller.plans[first.id]?.removalsUnlisted, true)
+        controller.confirmRemovals(for: first.id)
+        XCTAssertFalse(controller.removalsConfirmed(for: first.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).first?["confirm_removals"] as? Bool, false)
+    }
+
+    func testAnAlbumListThatDoesNotMatchItsSummaryCannotBeConfirmedForTitleFills() async throws {
+        bridge.titleAlbums = [("t5", "Holidays")]
+        bridge.summaryTitleFillsExtra = 1
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[first.id]?.albumsUnlisted, true)
+        controller.confirmTitleFills(for: first.id)
+        XCTAssertFalse(controller.titleFillsConfirmed(for: first.id))
     }
 
     func testAConfirmationLapsesWhenTheNewPlanWouldTrashSomethingTheOwnerDidNotSee() async throws {
@@ -991,12 +1104,25 @@ final class StubBridge: ReplicateBridge {
     var heldAlbums: [(String, String, Int)] = []
     var flagFailures: [(String, String)] = []
     var referenceSharedAlbums = 0
+    /// Events a try emits before its fatal, as a bridge does while it works.
+    var eventsBeforeFatal: [BridgeEvent] = []
+    /// Snapshots after the first apply that end in a 429 before one goes through.
+    var snapshotRateLimits = 0
+    /// An apply that exits 0 and never says `replicate_done`.
+    var omitDone = false
+    /// An apply that ends with this exit status and no `fatal` line.
+    var exitWithoutFatal: Int32?
+    /// A plan file whose second trash entry cannot be read, though the summary counts two.
+    var malformedTrash = false
+    /// The summary claims more title-matched albums than the file lists.
+    var summaryTitleFillsExtra = 0
     private var fatalsFired = 0
     var applyFailures: [(String, String)] = []
     var applyProgress: [(ReplicatePhase, Int64, Int64, Int64, Int64)] = []
 
     private let store: ReplicateStore
     private let accountNames: [String: String]
+    var accountNamesForTest: [String: String] { accountNames }
     private var held: CheckedContinuation<Void, Never>?
     private var applied: Set<String> = []
 
@@ -1016,6 +1142,11 @@ final class StubBridge: ReplicateBridge {
         requests.append(request)
         switch request.command {
         case "snapshot":
+            if snapshotRateLimits > 0, requests.contains(where: { $0.command == "replicate-apply" }) {
+                snapshotRateLimits -= 1
+                onEvent(.fatal(kind: .rateLimit, message: "429"))
+                return 6
+            }
             let who = accountNames[request.out ?? ""] ?? "?"
             // Every item of the second read of the first target carries a charge on one of two copies.
             let charged = who == "first" && requests.filter({ $0.command == "snapshot" }).count > 3
@@ -1043,6 +1174,10 @@ final class StubBridge: ReplicateBridge {
             for (phase, done, total, down, up) in applyProgress {
                 onEvent(.replicateProgress(phase: phase, done: done, total: total, bytesDown: down, bytesUp: up))
             }
+            if let exitWithoutFatal {
+                self.exitWithoutFatal = nil
+                return exitWithoutFatal
+            }
             if holdApply {
                 await withCheckedContinuation { held = $0 }
                 onEvent(.stopped)
@@ -1052,6 +1187,7 @@ final class StubBridge: ReplicateBridge {
                 fatalsFired += 1
                 // The copies made before a limit are reported as they happen.
                 onEvent(.replicateItem(dedup: "d1", mediaKey: "k1", existing: false))
+                for event in eventsBeforeFatal { onEvent(event) }
                 onEvent(.fatal(kind: applyFatal.0, message: applyFatal.1))
                 afterFatal?()
                 return applyFatal.0 == .rateLimit ? 6 : 1
@@ -1075,7 +1211,7 @@ final class StubBridge: ReplicateBridge {
                 totals.flagsFailed = flagFailures.count
                 totals.titleFillsUnconfirmed = request.allowTitleFills == true ? 0 : titleAlbums.count
             }
-            onEvent(.replicateDone(totals))
+            if !omitDone { onEvent(.replicateDone(totals)) }
             applied.insert(request.target ?? "")
             return 0
         default:
@@ -1092,17 +1228,19 @@ final class StubBridge: ReplicateBridge {
         summary.albumAdds = 2
         summary.trash = second ? 0 : firstTrash.count
         if !second {
-            summary.titleFills = titleAlbums.count
+            summary.titleFills = titleAlbums.count + summaryTitleFillsExtra
             summary.albumsFill += titleAlbums.count
             summary.albumsHeldShared = heldAlbums.count
+            summary.albumsCreate = 1
         }
         return summary
     }
 
     private func planFile(second: Bool, fresh: Bool) -> String {
         let trash = firstTrash.map { #"{"dedup":"\#($0.0)","name":"\#($0.1)"}"# }.joined(separator: ",")
+        let broken = #"{"dedup":"d7","name":"IMG_2.HEIC"},{"dedup":9}"#
         let removals = second || fresh ? #"{"trash":[],"album":[],"albums_deleted":[],"alarm":false}"#
-            : #"{"trash":[\#(trash)],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
+            : #"{"trash":[\#(malformedTrash ? broken : trash)],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
         var entries = [#"{"source":"s1","title":"Summer in Jibhi","target":null,"matched":"new","add":["d1","d2","d3"],"partial":false}"#,
                        #"{"source":"s2","title":"Family","target":"t2","matched":"ledger","add":["d4"],"partial":false}"#,
                        #"{"source":"s3","title":"Nothing to add","target":"t3","matched":"ledger","add":[],"partial":false}"#]

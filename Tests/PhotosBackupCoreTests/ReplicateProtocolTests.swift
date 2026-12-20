@@ -262,6 +262,57 @@ private extension BridgeEvent {
     }
 }
 
+@Suite struct ReplicateTotalsSumTests {
+    /// Every counter, by reflection, so a counter added later and left out of `add` fails here.
+    @Test func addingTwoTotalsAddsEveryCounter() {
+        func all(_ value: Int) -> ReplicateTotals {
+            var totals = ReplicateTotals()
+            for key in Mirror(reflecting: totals).children.compactMap(\.label) {
+                switch key {
+                case "copied": totals.copied = value
+                case "existing": totals.existing = value
+                case "failed": totals.failed = value
+                case "albumsCreated": totals.albumsCreated = value
+                case "albumsFilled": totals.albumsFilled = value
+                case "albumsFailed": totals.albumsFailed = value
+                case "albumsAdopted": totals.albumsAdopted = value
+                case "albumAdds": totals.albumAdds = value
+                case "archived": totals.archived = value
+                case "unarchived": totals.unarchived = value
+                case "favourited": totals.favourited = value
+                case "unfavourited": totals.unfavourited = value
+                case "trashed": totals.trashed = value
+                case "removalsUnconfirmed": totals.removalsUnconfirmed = value
+                case "albumRemovalsUnsupported": totals.albumRemovalsUnsupported = value
+                case "removalsStillInReference": totals.removalsStillInReference = value
+                case "removalsUnchecked": totals.removalsUnchecked = value
+                case "titleFillsUnconfirmed": totals.titleFillsUnconfirmed = value
+                case "flagsFailed": totals.flagsFailed = value
+                default: Issue.record("a counter this test does not set: \(key)")
+                }
+            }
+            return totals
+        }
+        var sum = all(1)
+        sum.add(all(2))
+        #expect(sum == all(3))
+        let counters = Mirror(reflecting: sum).children.count
+        #expect(counters == 19)
+    }
+}
+
+@Suite struct BridgeExitStatusTests {
+    @Test func anExitStatusWithoutAFatalLineNamesItsKind() {
+        #expect(BridgeProtocol.fatalKind(forExit: 2) == .auth)
+        #expect(BridgeProtocol.fatalKind(forExit: 3) == .network)
+        #expect(BridgeProtocol.fatalKind(forExit: 4) == .request)
+        #expect(BridgeProtocol.fatalKind(forExit: 6) == .rateLimit)
+        #expect(BridgeProtocol.fatalKind(forExit: 1) == nil)
+        #expect(BridgeProtocol.fatalKind(forExit: 0) == nil)
+        #expect(BridgeProtocol.fatalKind(forExit: BridgeProtocol.stoppedStatus) == nil)
+    }
+}
+
 @Suite struct ReplicatePlanAlbumTests {
     @Test func theAlbumsOfAPlanFileAreListedByTitleWithTheirCounts() throws {
         let json = #"""

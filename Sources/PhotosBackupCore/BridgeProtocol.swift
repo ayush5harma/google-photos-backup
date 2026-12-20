@@ -5,6 +5,18 @@ public enum BridgeProtocol {
     public static let version = 1
     /// The bridge's EXIT_STOPPED; after it a serve session has ended.
     public static let stoppedStatus: Int32 = 5
+
+    /// The kind an exit status names when no `fatal` line came before it
+    /// (2 auth, 3 network, 4 request, 6 rate limit); nil for any other.
+    public static func fatalKind(forExit code: Int32) -> FatalKind? {
+        switch code {
+        case 2: .auth
+        case 3: .network
+        case 4: .request
+        case 6: .rateLimit
+        default: nil
+        }
+    }
 }
 
 /// What gpmc reports to Google as the uploading device, which decides the
