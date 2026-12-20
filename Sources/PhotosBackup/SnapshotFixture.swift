@@ -417,6 +417,7 @@ enum SnapshotFixture {
         familyTotals.albumsFailed = 1
         familyTotals.albumsAdopted = 1
         familyTotals.removalsStillInReference = 2
+        familyTotals.removalsUnchecked = 1
         var workTotals = ReplicateTotals()
         workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
         workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120

@@ -117,6 +117,70 @@ final class ReplicateRealBridgeTests: XCTestCase {
         return result
     }
 
+
+    /// Takes an item out of an account the way Google deleting it would: the
+    /// item, its media key and its album entries. Returns what restore needs.
+    private func dropItem(_ email: String, name: String) throws -> (sha1: String, item: [String: Any], key: String) {
+        var saved: (String, [String: Any], String)?
+        try editLedger { accounts in
+            var space = accounts[email] as? [String: Any] ?? [:]
+            var items = space["items"] as? [String: Any] ?? [:]
+            var media = space["media"] as? [String: String] ?? [:]
+            guard let (sha1, value) = items.first(where: { ($0.value as? [String: Any])?["name"] as? String == name }),
+                  let item = value as? [String: Any], let key = media[sha1] else { return }
+            saved = (sha1, item, key)
+            items[sha1] = nil
+            media[sha1] = nil
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            for id in Array(albums.keys) {
+                let kept = (albums[id]?["media_keys"] as? [String] ?? []).filter { $0 != key }
+                albums[id]?["media_keys"] = kept
+            }
+            space["items"] = items
+            space["media"] = media
+            space["albums"] = albums
+            accounts[email] = space
+        }
+        return try XCTUnwrap(saved, "\(name) is not in \(email)")
+    }
+
+    private func restoreItem(_ email: String, _ saved: (sha1: String, item: [String: Any], key: String)) throws {
+        try editLedger { accounts in
+            var space = accounts[email] as? [String: Any] ?? [:]
+            var items = space["items"] as? [String: Any] ?? [:]
+            var media = space["media"] as? [String: String] ?? [:]
+            items[saved.sha1] = saved.item
+            media[saved.sha1] = saved.key
+            space["items"] = items
+            space["media"] = media
+            accounts[email] = space
+        }
+    }
+
+    /// An album whose title is not text: the bridge counts it as undecoded and the read is incomplete.
+    private func garbleAlbumTitles(_ email: String) throws {
+        try editLedger { accounts in
+            var space = accounts[email] as? [String: Any] ?? [:]
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            for id in albums.keys { albums[id]?["name"] = 7 }
+            space["albums"] = albums
+            accounts[email] = space
+        }
+    }
+
+    private func authCalls() throws -> Int {
+        ((try fake.ledger()["counters"] as? [String: Any])?["auth"] as? Int) ?? 0
+    }
+
+    /// Previews and replicates once, so the target holds a, b, c and a ledger exists.
+    private func firstRun() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+    }
+
     private func events<T>(_ command: String, _ pick: (BridgeEvent) -> T?) -> [T] {
         bridge.log.filter { $0.0 == command }.flatMap { $0.1 }.compactMap(pick)
     }
@@ -244,6 +308,119 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(try held("dst@example.com").keys.sorted(), ["a.jpg", "b.jpg", "c.jpg"])
         XCTAssertEqual(try held("dst@example.com")["b.jpg"]?.archived, true, "archive and favourites still ran")
         XCTAssertFalse(host.logged.contains { $0.message.contains("Trip") })
+    }
+
+    // MARK: - What the review asked to see in the real bridge
+
+    func testALockedFolderItemOfTheReferenceIsCountedAndNeverCopied() async throws {
+        try editLedger { self.setFlags(&$0, "ref@example.com", name: "b.jpg", ["locked": 1]) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+        XCTAssertEqual(controller.reads[reference.id]?.locked, 1, "the page shows the locked count")
+        XCTAssertEqual(controller.plans[target.id]?.skipped.locked, 1)
+        XCTAssertEqual(controller.plans[target.id]?.summary.copy, 1, "only c.jpg: a.jpg is there, b.jpg is locked")
+        XCTAssertEqual(controller.plans[target.id]?.summary.archive, 0, "b.jpg was the archived one")
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(Set(try held("dst@example.com").keys), ["a.jpg", "c.jpg"], "the fake's target does not hold the locked item")
+        XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "c.jpg"]])
+        XCTAssertEqual(controller.results[target.id]?.left, ReplicatePlanSummary(), "nothing is left to do")
+    }
+
+    func testAnUndecodableReferenceReadProposesNoRemovalsAndTrashesNothing() async throws {
+        try await firstRun()
+        // The reference drops c.jpg, and the owner confirms that removal in a complete preview.
+        try editLedger { self.setFlags(&$0, "ref@example.com", name: "c.jpg", ["trash": 1]) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.removals.trash.map(\.name), ["c.jpg"])
+        controller.confirmRemovals(for: target.id)
+        XCTAssertTrue(controller.removalsConfirmed(for: target.id))
+
+        // Then the reference cannot be read completely, and there is new work so a run is possible.
+        try garbleAlbumTitles("ref@example.com")
+        try await upload(Self.referenceAuth, ["d.jpg"])
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+        XCTAssertEqual(controller.reads[reference.id]?.complete, false)
+        XCTAssertGreaterThan(controller.reads[reference.id]?.undecoded ?? 0, 0)
+        let plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertEqual(plan.held.removals, .sourceIncomplete, "the removals block says why none is proposed")
+        XCTAssertEqual(plan.summary.trash, 0)
+        XCTAssertEqual(plan.removalCount, 0)
+        XCTAssertFalse(plan.alarm, "an incomplete read is no longer an alarm, removals are simply not planned")
+        XCTAssertFalse(controller.removalsConfirmed(for: target.id), "the earlier confirmation did not survive a new preview")
+        controller.confirmRemovals(for: target.id)
+        XCTAssertFalse(controller.removalsConfirmed(for: target.id), "and there is nothing to confirm")
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(bridge.confirmFlags.last, false)
+        XCTAssertEqual(controller.results[target.id]?.totals.trashed, 0)
+        let flags = try held("dst@example.com")
+        XCTAssertEqual(flags["c.jpg"]?.trash, false, "nothing was trashed")
+        XCTAssertNotNil(flags["d.jpg"], "the new photo was copied")
+    }
+
+    func testAPlanMadeForAnotherTargetIsRefusedAndNothingChanges() async throws {
+        let other = Self.account("oth@example.com")
+        try await upload("androidId=abc&Email=oth%40example.com&lang=en_US&Token=aas_et%2Ffake-oth", ["z.jpg"])
+        host.accounts = [reference, target, other]
+        host.credentials[other.id] = "androidId=abc&Email=oth%40example.com&lang=en_US&Token=aas_et%2Ffake-oth"
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+
+        // The two plan files swap places: the first apply is for dst with the plan made for oth.
+        let first = store.planURL(target: target.id), second = store.planURL(target: other.id)
+        let firstData = try Data(contentsOf: first), secondData = try Data(contentsOf: second)
+        try secondData.write(to: first)
+        try firstData.write(to: second)
+        let authBefore = try authCalls()
+        let uploadsBefore = fake.uploads.count
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("Preview again"), text)
+        XCTAssertEqual(bridge.log.filter { $0.0 == "replicate-apply" }.count, 1, "the run ended at the first refusal")
+        XCTAssertEqual(try authCalls(), authBefore, "refused before any sign-in")
+        XCTAssertEqual(fake.uploads.count, uploadsBefore)
+        XCTAssertEqual(Set(try held("dst@example.com").keys), ["a.jpg"], "the target is unchanged")
+        XCTAssertEqual(Set(try held("oth@example.com").keys), ["z.jpg"])
+        XCTAssertTrue(controller.canPreview)
+    }
+
+    func testAConfirmedRemovalTheReferenceStillHoldsIsNotTrashedAndStaysPending() async throws {
+        try await firstRun()
+        // The reference's read no longer shows c.jpg, and the owner confirms its removal.
+        let saved = try dropItem("ref@example.com", name: "c.jpg")
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.removals.trash.map(\.name), ["c.jpg"])
+        controller.confirmRemovals(for: target.id)
+
+        // But the reference does hold it when the bridge asks, just before the trash.
+        try restoreItem("ref@example.com", saved)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(bridge.confirmFlags.last, true)
+        let result = try XCTUnwrap(controller.results[target.id])
+        XCTAssertEqual(result.totals.trashed, 0)
+        XCTAssertEqual(result.totals.removalsStillInReference, 1)
+        XCTAssertEqual(try held("dst@example.com")["c.jpg"]?.trash, false)
+        XCTAssertEqual(result.left?.trash, 1, "still pending in the read-back plan")
+
+        // The next preview reads the reference again: it holds c.jpg, so nothing is proposed.
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.removals.trash, [])
     }
 
     func testAnUnconfirmedRemovalLeavesTheItemAndAConfirmedOneTrashesIt() async throws {

@@ -240,6 +240,8 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
     /// Trash candidates the reference turned out to still hold: not trashed,
     /// they stay pending.
     public var removalsStillInReference = 0
+    /// Trash candidates the bridge could not ask the reference about; they stay pending.
+    public var removalsUnchecked = 0
 
     public init() {}
 
@@ -254,6 +256,7 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         case albumsFailed = "albums_failed"
         case albumsAdopted = "albums_adopted"
         case removalsStillInReference = "removals_still_in_reference"
+        case removalsUnchecked = "removals_unchecked"
         case albumAdds = "album_adds"
         case removalsUnconfirmed = "removals_unconfirmed"
         case albumRemovalsUnsupported = "album_removals_unsupported"
@@ -269,6 +272,7 @@ public struct ReplicateTotals: Codable, Equatable, Sendable {
         albumsFailed = c.count(.albumsFailed)
         albumsAdopted = c.count(.albumsAdopted)
         removalsStillInReference = c.count(.removalsStillInReference)
+        removalsUnchecked = c.count(.removalsUnchecked)
         albumAdds = c.count(.albumAdds)
         archived = c.count(.archived)
         unarchived = c.count(.unarchived)
