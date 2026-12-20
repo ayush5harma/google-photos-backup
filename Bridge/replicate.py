@@ -60,12 +60,24 @@ def is_content_hash(dedup_key: str, media_key: str = "") -> bool:
         return False
 
 
+def normalise_email(email: str) -> str:
+    """Lower case; for Gmail and Googlemail, which treat dots and a +suffix in
+    the local part as nothing, the canonical form of the same mailbox."""
+    address = email.strip().lower()
+    local, _, domain = address.rpartition("@")
+    if domain in ("gmail.com", "googlemail.com"):
+        return local.split("+", 1)[0].replace(".", "") + "@gmail.com"
+    return address
+
+
 def account_id(email: str | None) -> str:
-    """The first 16 hex of SHA-256 of the lower-cased address ("" when none):
-    enough to tell two accounts apart, nothing that names one."""
+    """The first 16 hex of SHA-256 of the normalised address ("" when none):
+    enough to tell two accounts apart, nothing that names one. Two spellings of
+    one Gmail mailbox give one id, so the same-account check cannot be passed
+    by writing the address with a dot."""
     if not email:
         return ""
-    return hashlib.sha256(email.lower().encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(normalise_email(email).encode("utf-8")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -1277,7 +1289,7 @@ class _Applier:
         still missing, once, and leave a second failure for the next run."""
         host = self.host
         try:
-            collections, sound = self._read_collections()
+            collections, sound, built = self._read_collections()
         except (host.StopRequested, _RateLimited):
             raise
         except Exception as error:
@@ -1309,8 +1321,19 @@ class _Applier:
             # Not an album the snapshot had, nor one this run made or adopted
             # already (two source albums may share a title).
             known = snapshot_ids | set(self.album_targets.values()) | adopted_ids
-            match = next((c for c in collections if c["title"] == entry["title"] and not known.intersection(c["ids"])), None)
-            if match is not None:
+            same_title = [c for c in collections if c["title"] == entry["title"] and not known.intersection(c["ids"])]
+            # What a failed create can have left behind is an album of this
+            # title holding at most the keys it sent and none of anyone else's
+            # photos; anything else is somebody's album and is never filled.
+            match = [c for c in same_title if c["total"] <= len(keys) and not any((built.get(i) or {}).get("others", 0) > 0 for i in c["ids"])]
+            # Several fit (two source albums of one title): the one holding exactly what was sent is the one.
+            match = [c for c in match if c["total"] == len(keys)] if len([c for c in match if c["total"] == len(keys)]) == 1 else match
+            if same_title and len(match) != 1:
+                self.counts["albums_failed"] += 1
+                self.emit(host._event("replicate_album_failed", source=entry["source"], title=entry["title"], retryable=True,
+                                      message="an album of this title exists that this run did not make and cannot be taken for it"))
+            elif match:
+                match = match[0]
                 adopted_ids.update(match["ids"])
                 self.counts["albums_adopted"] += 1
                 adopted_entry = {**entry, "target": match["key"]}
@@ -1319,26 +1342,28 @@ class _Applier:
                 self._record_album(entry, {"name": entry["title"], "split_missing": True}, keys, final_failure_retryable=True)
             self.progress("albums", number + 1, len(deferred))
 
-    def _read_collections(self) -> tuple[list[dict[str, Any]], bool]:
-        """Every collection the target has now (a read of the library's
-        collection list; no items are parsed), and whether the read is
-        trustworthy: False when an entry could not be decoded or the pager
-        repeated a token, in which case an album may have been missed."""
+    def _read_collections(self) -> tuple[list[dict[str, Any]], bool, dict[str, dict[str, Any]]]:
+        """Every collection the target has now, whether the read is trustworthy
+        (False when an entry could not be decoded or the pager repeated a
+        token, in which case an album may have been missed), and the albums as
+        a snapshot would build them, to see whose photos an album holds."""
         host = self.host
         found: list[dict[str, Any]] = []
         api = self.client.api
+        parse = host._db_update_parser()
+        builder = SnapshotBuilder()
         page = api.get_library_state("")
         seen: set[str] = set()
-        sound = True
         while True:
             scan = scan_page(page)
             found.extend(scan.collections)
-            sound = sound and scan.undecoded == 0
+            _, _, items, deletions = parse(page)
+            builder.add_page(items, deletions, scan.collections, scan.undecoded, scan.unreadable, scan.dedups)
             resume = _utf8(_nested(page, "1", "1"))
             if not isinstance(resume, str) or not resume:
-                return found, sound
+                return found, builder.undecoded == 0, builder.build(True)["albums"]
             if resume in seen:
-                return found, False
+                return found, False, {}
             seen.add(resume)
             if self.stop.requested:
                 raise host.StopRequested
@@ -1381,12 +1406,20 @@ class _Applier:
         message, retryable, _ = _describe(self.host, error)
         name = (self.target["items"].get(dedup) or self.source["items"].get(dedup) or {}).get("n", "")
         self.counts["flags_failed"] += 1
-        self.emit(self.host._event("replicate_flag_failed", dedup=dedup, name=name, message=message, retryable=retryable))
+        self.emit(self.host._event("replicate_flag_failed", dedup=dedup, name=name, count=1, message=message, retryable=retryable))
 
     def _set_archived(self, call: Callable[..., Any], keys: list[str], flag: bool) -> int:
         """Archive or unarchive the keys; on a refusal that is not the end of the
         request, halve the batch down to single keys so one bad key does not
-        fail its neighbours. Returns how many went through."""
+        fail its neighbours. Returns how many went through.
+
+        When Google refuses every key (measured as a risk, not on a real run: a
+        first run carries about 28,000 archive keys), halving costs about 999
+        calls per 500-key batch. So after the whole batch and both halves have
+        been refused, three single keys (first, middle, last) are tried; if
+        those are refused too the refusal is systematic and the batch fails as
+        a whole, with one event carrying a count. Setting a flag twice is
+        harmless, so a probe that succeeds is simply sent again."""
         try:
             call(self.client.api.set_archived, dedup_keys=keys, is_archived=flag)
             return len(keys)
@@ -1396,10 +1429,45 @@ class _Applier:
             if len(keys) == 1:
                 self._flag_failed(keys[0], error)
                 return 0
+            return self._halve(call, keys, flag, error, first=True)
+
+    def _try_archived(self, call: Callable[..., Any], keys: list[str], flag: bool) -> BaseException | None:
         if self.stop.requested:
             raise self.host.StopRequested
+        try:
+            call(self.client.api.set_archived, dedup_keys=keys, is_archived=flag)
+            return None
+        except Exception as error:
+            if self._ends_request(error):
+                raise
+            return error
+
+    def _halve(self, call: Callable[..., Any], keys: list[str], flag: bool, error: BaseException, first: bool = False) -> int:
+        """`keys` as a batch was refused with `error`: settle each half."""
         half = len(keys) // 2
-        return self._set_archived(call, keys[:half], flag) + self._set_archived(call, keys[half:], flag)
+        parts = [keys[:half], keys[half:]]
+        attempts = [(part, self._try_archived(call, part, flag)) for part in parts]
+        if first and all(failure is not None for _, failure in attempts):
+            probes = [keys[0], keys[half], keys[-1]]
+            if all(self._try_archived(call, [key], flag) is not None for key in probes):
+                self._flag_batch_failed(keys, error)
+                return 0
+            attempts = [(part, None) if self._try_archived(call, part, flag) is None else (part, error) for part in parts]
+        done = 0
+        for part, failure in attempts:
+            if failure is None:
+                done += len(part)
+            elif len(part) == 1:
+                self._flag_failed(part[0], failure)
+            else:
+                done += self._halve(call, part, flag, failure)
+        return done
+
+    def _flag_batch_failed(self, keys: list[str], error: BaseException) -> None:
+        """A whole batch Google refused key by key: one event, with the count."""
+        message, retryable, _ = _describe(self.host, error)
+        self.counts["flags_failed"] += len(keys)
+        self.emit(self.host._event("replicate_flag_failed", dedup=None, name="", count=len(keys), message=message, retryable=retryable))
 
     def flags(self) -> None:
         host = self.host

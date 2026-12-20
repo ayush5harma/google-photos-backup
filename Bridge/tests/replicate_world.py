@@ -220,9 +220,27 @@ class _TargetApi:
     def _collections_page(self):
         if self.client.library_error:
             raise self.client.library_error
+        account = self.client.account
         entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"]}, "4": {"2": {"3": group}}}
-                   for group, album in self.client.account.albums.items()]
-        return {"1": {"1": "", "3": entries}}
+                   for group, album in account.albums.items()]
+        return {"1": {"1": "", "3": entries}, "_items": self._rows()}
+
+    def _rows(self):
+        """The library's item rows in the shape parse_world hands the bridge: a
+        canonical row per item, an album-entry row per album member."""
+        account = self.client.account
+
+        def row(media_key, name, dedup, canonical, collection, size, time, trashed=0, locked=0):
+            return SimpleNamespace(media_key=media_key, file_name=name, dedup_key=dedup, is_canonical=canonical, collection_id=collection,
+                                   size_bytes=size, utc_timestamp=time, is_archived=False, is_favorite=False, trash_timestamp=trashed,
+                                   quota_charged_bytes=0, is_locked=bool(locked))
+
+        rows = [row(item["k"], item["n"], dedup, True, "", item["s"], item["t"], item["x"], item.get("l", 0)) for dedup, item in account.items.items()]
+        for group, album in account.albums.items():
+            for dedup, entry_key in album["members"].items():
+                meta = account.items.get(dedup) or account.only.get(dedup) or {"n": dedup, "s": 0, "t": 0}
+                rows.append(row(entry_key, meta["n"], dedup, False, group, meta["s"], meta["t"]))
+        return rows
 
     def add_media_to_album(self, album_media_key, media_keys):
         if self.client.add_errors:
@@ -325,6 +343,11 @@ class TargetClient:
         self.account.counter += 1
         return {"k": f"{self.account.email}-mk-{self.account.counter}", "n": name, "s": len(data), "t": int(path.stat().st_mtime * 1000),
                 "a": 0, "f": 0, "x": 0, "q": 0}
+
+
+def parse_world(raw):
+    """Stand-in for gpmc's parse_db_update over the fake pages."""
+    return "", "", list(raw.get("_items", [])), []
 
 
 class LateError:
