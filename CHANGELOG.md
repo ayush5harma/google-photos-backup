@@ -4,7 +4,8 @@ What changed in each release, newest first. Downloads and full notes are on the 
 
 ## Unreleased
 
-- Replicate: a copy no longer depends on the one download address gpmc documents. On the first run against real accounts 0.9.0 failed six videos with "Google gave no original download for this item" and one photo edited in Google Photos with a hash mismatch. The copy now tries the other addresses in Google's answer and accepts only a file whose content hash is the item's, so a wrong file is never uploaded. Whether this copies real videos is not confirmed yet; the bridge log names the field a copy came from, or the layout of the answer when none worked.
+- Replicate: videos are now copied. On the first run against real accounts 0.9.0 failed six videos with "Google gave no original download for this item": gpmc documents one download address and a video's original is at another. The copy now tries the other addresses in Google's answer and accepts only a file whose content hash is the item's, so a wrong file is never uploaded. Measured on real accounts: all six videos (up to 131 MB) were copied, with nothing charged to storage.
+- Replicate: a copy that Google Photos itself made of a photo (a "remix") is still not copied, because Google serves no file that matches its content hash. It is listed under the files that failed, with "Google's download for this item is not the original file".
 - Replicate: an album without a title on an account no longer stops every album from being created there. Only an album that shares photos with the untitled one is held back, and it is listed with the reason.
 - Replicate: every failed copy leaves a line in the bridge log; a failed download also logs the layout of Google's answer, without any address.
 

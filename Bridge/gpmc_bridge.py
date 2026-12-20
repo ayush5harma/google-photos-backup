@@ -1440,8 +1440,11 @@ def _original_candidates(decoded: Any) -> list[tuple[str, str]]:
     gpmc documents only `1.5.2.5` (the edited photo) and `1.5.2.6` (the
     original). A real run (2026-12-20) found videos with no `1.5.2.6`, and a
     photo whose `1.5.2.6` was not the file its dedup key hashes, so the rest of
-    `1.5` is searched too. Which address holds what is not measured: the caller
-    proves a candidate by hashing its bytes. Order: `1.5.2.6`, then `1.5.3`
+    `1.5` is searched too. Measured on 2026-12-21 with real accounts: six
+    videos (.mp4 and .mov) had their original at `1.5.3.5`, and nothing at
+    `1.5.2`; a copy Google Photos itself made of a photo ("remix") had both
+    `1.5.2.6` and `1.5.2.5` and neither served the bytes its key hashes. The
+    rest is not measured, so the caller proves a candidate by hashing its bytes. Order: `1.5.2.6`, then `1.5.3`
     (keys 6, 5, the rest), then any other address under `1.5`, then one
     anywhere else in the answer, and `1.5.2.5` last. Values are never logged; the paths are what a log may carry.
     """

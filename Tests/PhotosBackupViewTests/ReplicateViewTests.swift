@@ -176,6 +176,11 @@ final class ReplicateViewTests: XCTestCase {
         left.copy = 4
         let both = ReplicateView.leftReading(left)
         XCTAssertTrue(both.contains("left to do, 4 photos to copy"))
+        // One of a thing reads as one (the first real run showed "1 albums to create or fill").
+        var single = ReplicatePlanSummary()
+        single.copy = 1; single.albumsFill = 1; single.archive = 1; single.trash = 1; single.albumRemovals = 1
+        XCTAssertEqual(ReplicateView.leftReading(single),
+                       "Checked again: left to do, 1 photo to copy, 1 album to create or fill, 1 archive or favourite change, 1 removal, 1 album removal to do by hand. Preview again to continue.")
         XCTAssertTrue(both.contains("2 albums were not created on purpose"))
         // Nothing held, nothing added to the sentence.
         XCTAssertEqual(ReplicateView.leftReading(ReplicatePlanSummary()), "Checked again: nothing is left to do.")

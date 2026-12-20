@@ -664,10 +664,11 @@ struct ReplicateView: View {
     private static func leftLine(_ left: ReplicatePlanSummary) -> String {
         var parts: [String] = []
         if left.copy > 0 { parts.append("\(left.copy.formatted()) photo\(left.copy == 1 ? "" : "s") to copy") }
-        if left.albumsCreate + left.albumsFill > 0 { parts.append("\((left.albumsCreate + left.albumsFill).formatted()) albums to create or fill") }
-        if left.archive + left.favourite > 0 { parts.append("\((left.archive + left.favourite).formatted()) archive or favourite changes") }
-        if left.trash > 0 { parts.append("\(left.trash.formatted()) removals") }
-        if left.albumRemovals > 0 { parts.append("\(left.albumRemovals.formatted()) album removals to do by hand") }
+        func counted(_ count: Int, _ noun: String) -> String { "\(count.formatted()) \(noun)\(count == 1 ? "" : "s")" }
+        if left.albumsCreate + left.albumsFill > 0 { parts.append(counted(left.albumsCreate + left.albumsFill, "album") + " to create or fill") }
+        if left.archive + left.favourite > 0 { parts.append(counted(left.archive + left.favourite, "archive or favourite change")) }
+        if left.trash > 0 { parts.append(counted(left.trash, "removal")) }
+        if left.albumRemovals > 0 { parts.append(counted(left.albumRemovals, "album removal") + " to do by hand") }
         return "Checked again: left to do, " + parts.joined(separator: ", ") + ". Preview again to continue."
     }
 

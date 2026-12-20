@@ -292,8 +292,11 @@ In this order:
    copy taken from another field logs `original for <dedup> came from field
    <path> (<host suffix>)`; one that finds nothing logs each address's field
    path and outcome and the answer's skeleton (field paths and kinds, never
-   a value). Which field holds a video's original is not measured yet: that
-   log line is the measurement. The file then has its modification time set to `time`, uploaded to the target with
+   a value). Measured on 2026-12-21 with real accounts: six videos (.mp4
+   and .mov, up to 131 MB) had their original at `1.5.3.5` and all six were
+   copied; a copy Google Photos itself made of a photo (a "remix") had
+   `1.5.2.6` and `1.5.2.5`, neither served the bytes its key hashes, and it
+   is not copied. Other layouts are not measured. The file then has its modification time set to `time`, uploaded to the target with
    `upload_flags("original")`, and deleted. `threads` downloads and `threads`
    uploads run at once; downloads pause while the files waiting on disk
    exceed `max_temp_bytes` (a single larger file still goes, alone).
