@@ -123,6 +123,25 @@ def _entries(value: Any) -> list[Any]:
     return [value] if isinstance(value, dict) else value if isinstance(value, list) else []
 
 
+# Body fields of a media item the snapshot reads (the list is beside
+# gpmc_bridge.LIBRARY_PAGE_TYPE), the alternate-type check inside each, and the
+# paths that must hold an int.
+_ITEM_BODY = ("1", "4", "5", "7", "10", "13", "16", "21", "29", "31", "35", "39")
+_ITEM_INNER = {"1": ("1",), "13": ("1",), "21": ("1",), "16": ("3",), "29": ("1",), "31": ("1",), "35": ("2",), "39": ("1",)}
+_ITEM_INTS = (("7",), ("10",), ("16", "3"), ("29", "1"), ("31", "1"), ("35", "2"), ("39", "1"))
+
+
+def _item_unreadable(entry: Any) -> bool:
+    body = entry.get("2") if isinstance(entry, dict) else None
+    if (not isinstance(body, dict) or _alternates(entry, ("1", "2")) or entry.get("1") is None  # gpmc drops an item without a key
+            or _alternates(body, _ITEM_BODY) or any(_alternates(body.get(field), inner) for field, inner in _ITEM_INNER.items())):
+        return True
+    if any(_alternates(prop, ("1",)) for prop in _entries(body.get("5"))):
+        return True
+    # gpmc's _to_int turns a dict or bytes into 0, which would read as "not locked".
+    return any(value is not None and type(value) is not int for value in (_nested(body, *path) for path in _ITEM_INTS))
+
+
 def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
     """The album list of one library page, and how many entries could not be read.
 
@@ -136,13 +155,7 @@ def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
     albums, so the snapshot says it is incomplete instead of mapping a
     garbled title.
     """
-    undecoded = 0
-    for entry in _entries(_nested(page, "1", "2")):
-        body = entry.get("2") if isinstance(entry, dict) else None
-        if (not isinstance(entry, dict) or _alternates(entry, ("1", "2")) or not isinstance(body, dict)
-                or _alternates(body, ("1", "4", "7", "10", "13", "21"))
-                or any(_alternates(body.get(field), ("1",)) for field in ("1", "13", "21"))):
-            undecoded += 1
+    undecoded = sum(1 for entry in _entries(_nested(page, "1", "2")) if _item_unreadable(entry))
     found = []
     for entry in _entries(_nested(page, "1", "3")):
         details = _nested(entry, "2") or ({} if isinstance(entry, dict) else None)

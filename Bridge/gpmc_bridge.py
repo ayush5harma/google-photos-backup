@@ -270,19 +270,33 @@ def _message(**fields: Any) -> dict[str, Any]:
 # and the entries after it shift to alternate-type keys such as "5-1".
 # Measured on random pages 2026-12-20: 108 of 20,000 lost the first item's
 # hash, and a title of one or two characters ("Hi", "P1", "xo", "hihi") first
-# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every key, id,
-# title and hash the snapshot reads, by field path from the page root:
-#   1.1 resume token; 1.2.1 media key; 1.2.2.1.1 collection id; 1.2.2.4 file
-#   name; 1.2.2.13.1 content hash (bytes: gpmc's fallback reads it); 1.2.2.21.1
-#   dedup key; 1.3.1 collection key; 1.3.2.5 title; 1.3.2.7 total; 1.3.2.8 type;
-#   1.3.4.2.3 album id.
+# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every field the
+# snapshot's values depend on, by path from the page root (1 = the page's
+# sync root, 1.2 = a media item, 1.2.2 = its body, 1.3 = a collection):
+#   Page:  1.1 resume token (string).
+#   Item (gpmc's _parse_media_item, 0.9.0, every field the snapshot stores or
+#   groups by):
+#     1.2.1 media key (string); 1.2.2.1.1 collection id (string); 1.2.2.4 file
+#     name (string); 1.2.2.5.1 props, 27 marks an album entry (int; the group
+#     repeats); 1.2.2.7 capture time and 1.2.2.10 size (int); 1.2.2.13.1 content
+#     hash (bytes: the fallback when 21 is absent); 1.2.2.16.3 trash time,
+#     1.2.2.29.1 archived, 1.2.2.31.1 favourite, 1.2.2.35.2 quota bytes and
+#     1.2.2.39.1 Locked Folder (all int); 1.2.2.21.1 dedup key (string).
+#     Fields gpmc reads that the snapshot never stores (caption 3, type, origin,
+#     timezone, geo, photo and video metadata) are left alone on purpose.
+#   Collection: 1.3.1 key; 1.3.2.5 title; 1.3.4.2.3 album id (strings);
+#     1.3.2.7 total and 1.3.2.8 type (int).
+# replicate.scan_page counts, rather than trusts, a row where any of these came
+# back under an alternate-type key or with the wrong type.
+_STRING, _INT, _BYTES = {"type": "string"}, {"type": "int"}, {"type": "bytes"}
 LIBRARY_PAGE_TYPE: dict[str, Any] = {"1": _message(**{
-    "1": {"type": "string"},
-    "2": _message(**{"1": {"type": "string"}, "2": _message(**{
-        "1": _message(**{"1": {"type": "string"}}), "4": {"type": "string"},
-        "13": _message(**{"1": {"type": "bytes"}}), "21": _message(**{"1": {"type": "string"}})})}),
-    "3": _message(**{"1": {"type": "string"}, "2": _message(**{"5": {"type": "string"}, "7": {"type": "int"}, "8": {"type": "int"}}),
-                     "4": _message(**{"2": _message(**{"3": {"type": "string"}})})})})}
+    "1": _STRING,
+    "2": _message(**{"1": _STRING, "2": _message(**{
+        "1": _message(**{"1": _STRING}), "4": _STRING, "5": _message(**{"1": _INT}), "7": _INT, "10": _INT,
+        "13": _message(**{"1": _BYTES}), "16": _message(**{"3": _INT}), "21": _message(**{"1": _STRING}),
+        "29": _message(**{"1": _INT}), "31": _message(**{"1": _INT}), "35": _message(**{"2": _INT}), "39": _message(**{"1": _INT})})}),
+    "3": _message(**{"1": _STRING, "2": _message(**{"5": _STRING, "7": _INT, "8": _INT}),
+                     "4": _message(**{"2": _message(**{"3": _STRING})})})})}
 LIBRARY_PAGE_CALLS = ("get_library_state", "get_library_page_init")
 _decode_hint = threading.local()
 

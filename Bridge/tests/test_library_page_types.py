@@ -201,6 +201,64 @@ class LibraryPageDecodeTests(unittest.TestCase):
         self.assertEqual(sorted(data["items"]), sorted([odd, plain]))
         self.assertEqual({a["title"]: sorted(a["members"]) for a in data["albums"].values()}, {"Hi": [odd]})
 
+    def body(self, key, extra=b"", name="a.jpg", dedup=None):
+        """An item whose body is built by hand, to put any field in any wire type."""
+        digest = dedup or dedup_with_prefix(key.encode())
+        return ld(1, key.encode()) + ld(2, ld(4, name.encode()) + vi(7, 1700000000000) + vi(10, 5) + ld(21, ld(1, digest.encode())) + extra)
+
+    def snapshot_of(self, content):
+        raw, _, items = self.read(content)
+        collections, undecoded = replicate.scan_page(raw)
+        builder = replicate.SnapshotBuilder()
+        builder.add_page(items, [], collections, undecoded)
+        return builder.build(True), items
+
+    def test_a_later_rows_locked_flag_in_another_wire_type_is_counted_not_read_as_unlocked(self):
+        # The reviewer's reproduction: row one has field 39 as a message, row two as a varint,
+        # which blackboxprotobuf files under "39-1"; is_locked then reads False.
+        data, items = self.snapshot_of(page([self.body("AF1QipA", ld(39, vi(1, 0))), self.body("AF1QipB", vi(39, 1))]))
+        self.assertEqual([bool(i.is_locked) for i in items], [False, False], "gpmc itself cannot tell")
+        self.assertEqual((data["undecoded"], data["complete"]), (1, False))
+
+    def test_a_locked_flag_whose_inner_field_has_another_type_is_counted(self):
+        data, _ = self.snapshot_of(page([self.body("AF1QipA", ld(39, vi(1, 0))), self.body("AF1QipB", ld(39, ld(1, b"\x01")))]))
+        self.assertEqual((data["undecoded"], data["complete"]), (1, False))
+
+    def test_a_props_field_that_changes_type_is_counted_so_an_album_entry_is_not_taken_for_an_item(self):
+        # "5-1" (props filed under an alternate type because an unpinned inner
+        # field changed wire type between rows) made an album entry read as a
+        # canonical item. Pinning 5.1 does not stop blackboxprotobuf guessing
+        # the other inner fields, so the row is counted.
+        data, items = self.snapshot_of(page([self.body("AF1QipA", ld(5, vi(1, 1) + vi(3, 5))),
+                                            self.body("AF1QipB", ld(5, vi(1, 27) + ld(3, b"zz")))]))
+        self.assertEqual([i.is_canonical for i in items], [True, True], "gpmc itself cannot tell")
+        self.assertEqual((data["undecoded"], data["complete"]), (1, False))
+
+    def test_props_with_the_same_shape_in_every_row_read_as_gpmc_reads_them(self):
+        data, items = self.snapshot_of(page([self.body("AF1QipA", ld(5, vi(1, 1))), self.body("AF1QipB", ld(5, vi(1, 27)))]))
+        self.assertEqual(([i.is_canonical for i in items], data["undecoded"]), ([True, False], 0))
+
+    def test_the_flags_trash_and_quota_read_the_same_first_on_a_page_or_later(self):
+        flags = ld(16, vi(3, 99)) + ld(29, vi(1, 1)) + ld(31, vi(1, 1)) + ld(35, vi(2, 77)) + ld(39, vi(1, 1))
+        for order in ("first", "later"):
+            with self.subTest(order):
+                rows = [self.body("AF1QipA", flags), self.body("AF1QipB")]
+                data, items = self.snapshot_of(page(rows if order == "first" else rows[::-1]))
+                row = next(i for i in items if i.media_key == "AF1QipA")
+                self.assertEqual((row.trash_timestamp, row.is_archived, row.is_favorite, row.quota_charged_bytes, row.is_locked), (99, True, True, 77, True))
+                self.assertEqual(data["undecoded"], 0)
+
+    def test_an_item_gpmc_could_not_parse_is_counted_instead_of_dropped_silently(self):
+        # parse_db_update logs and skips an entry without a media key.
+        data, items = self.snapshot_of(page([self.body("AF1QipA"), ld(2, ld(4, b"x.jpg"))]))
+        self.assertEqual((len(items), data["undecoded"], data["complete"]), (1, 1, False))
+
+    def test_a_flag_of_the_wrong_type_is_counted(self):
+        for extra in (ld(29, ld(1, b"x")), ld(16, ld(3, b"x")), ld(35, ld(2, b"x"))):
+            with self.subTest(extra=extra):
+                data, _ = self.snapshot_of(page([self.body("AF1QipA", ld(29, vi(1, 1))), self.body("AF1QipB", extra)]))
+                self.assertGreaterEqual(data["undecoded"], 1)
+
     def test_locked_items_are_flagged(self):
         _, _, items = self.read(page([media("AF1QipA", dedup_with_prefix(b"\x01"), locked=True), media("AF1QipB", dedup_with_prefix(b"\x02"))]))
         self.assertEqual([bool(i.is_locked) for i in items], [True, False])
