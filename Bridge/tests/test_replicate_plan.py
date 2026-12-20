@@ -309,13 +309,23 @@ class RemovalTests(unittest.TestCase):
         led = ledger("ab", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b"]}})
         self.assertEqual(plan(source, target, led)["removals"]["album"], [])
 
-    def test_an_item_that_left_the_library_is_listed_for_both_trash_and_album(self):
+    def test_an_item_planned_for_the_trash_is_not_also_an_album_removal(self):
         source = snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])})
         target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", ["a", "b"])})
         led = ledger("ab", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b"]}})
         result = plan(source, target, led)
         self.assertEqual([r["dedup"] for r in result["removals"]["trash"]], ["b"])
-        self.assertEqual([r["dedup"] for r in result["removals"]["album"]], ["b"])
+        # Trashing it takes it out of the target's albums; listing it twice would show it twice.
+        self.assertEqual(result["removals"]["album"], [])
+        self.assertEqual((result["summary"]["trash"], result["summary"]["album_removals"]), (1, 0))
+
+    def test_a_member_dropped_from_an_album_but_still_in_the_library_stays_an_album_removal(self):
+        source = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))], albums={"s1": album("Trip", ["a"])})
+        target = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))], albums={"t1": album("Trip", ["a", "b", "c"])})
+        led = ledger("abc", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b", "c"]}})
+        result = plan(source, target, led)
+        self.assertEqual([r["dedup"] for r in result["removals"]["album"]], ["b", "c"])
+        self.assertEqual(result["removals"]["trash"], [])
 
     def test_albums_the_source_no_longer_has_are_named_and_not_acted_on(self):
         target = snapshot([("a", item("a"))], albums={"t1": album("Old trip", ["a"])})
@@ -372,7 +382,8 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
         first = plan(source, target, led)
         self.assertFalse(replicate.is_empty(first))
 
-        after_target, targets = apply_to_target(first, source, target)
+        # Confirmed: an unconfirmed removal stays pending by design (PendingRemovalTests).
+        after_target, targets = apply_to_target(first, source, target, confirm=True)
         new_ledger = ledger_after(first, source, after_target, targets, led)
         second = plan(source, after_target, new_ledger)
         self.assertTrue(replicate.is_empty(second), second)
@@ -389,6 +400,73 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
         after, targets = apply_to_target(first, source, target, confirm=True)
         second = plan(source, after, ledger_after(first, source, after, targets, led))
         self.assertTrue(replicate.is_empty(second), second)
+
+
+class PendingRemovalTests(unittest.TestCase):
+    """An unconfirmed removal is offered again on every run until it is applied
+    or no longer applies: the ledger an apply writes keeps what proposes it."""
+
+    def setup_gone_and_dropped(self):
+        source = snapshot([("kept", item("kept")), ("moved", item("moved"))], albums={"s1": album("Trip", ["kept"])})
+        target = snapshot([("kept", item("kept")), ("moved", item("moved")), ("gone", item("gone", name="GONE.JPG"))],
+                          albums={"t1": album("Trip", ["kept", "moved"])})
+        led = ledger(["kept", "moved", "gone"], {"s1": {"target": "t1", "title": "Trip", "members": ["kept", "moved"]}})
+        return source, target, led
+
+    def removals(self, result):
+        removals = result["removals"]
+        return ([r["dedup"] for r in removals["trash"]], [(r["source"], r["dedup"]) for r in removals["album"]])
+
+    def test_an_unconfirmed_run_leaves_the_same_removals_for_the_next_plan(self):
+        source, target, led = self.setup_gone_and_dropped()
+        first = plan(source, target, led)
+        self.assertEqual(self.removals(first), (["gone"], [("s1", "moved")]))
+        after, targets = apply_to_target(first, source, target, confirm=False)
+        written = ledger_after(first, source, after, targets, led)
+        self.assertIn("gone", written["library"])
+        self.assertIn("moved", written["albums"]["s1"]["members"])
+        for _ in range(2):
+            again = plan(source, after, written)
+            self.assertEqual(self.removals(again), self.removals(first))
+            self.assertEqual(again["summary"], first["summary"])
+            written = ledger_after(again, source, after, targets, written)
+
+    def test_a_confirmed_run_drops_the_trashed_ones_and_keeps_the_album_removal(self):
+        source, target, led = self.setup_gone_and_dropped()
+        first = plan(source, target, led)
+        after, targets = apply_to_target(first, source, target, confirm=True)
+        written = ledger_after(first, source, after, targets, led)
+        self.assertNotIn("gone", written["library"])
+        again = plan(source, after, written)
+        # Album removals are never applied, so they wait for the source or the target to change.
+        self.assertEqual(self.removals(again), ([], [("s1", "moved")]))
+
+    def test_a_pending_album_removal_ends_when_the_target_album_no_longer_has_the_item(self):
+        source, target, led = self.setup_gone_and_dropped()
+        first = plan(source, target, led)
+        after, targets = apply_to_target(first, source, target, confirm=True)
+        written = ledger_after(first, source, after, targets, led)
+        del after["albums"]["t1"]["members"]["moved"]
+        self.assertEqual(self.removals(plan(source, after, written)), ([], []))
+
+    def test_a_pending_removal_ends_when_the_source_has_the_item_again(self):
+        source, target, led = self.setup_gone_and_dropped()
+        first = plan(source, target, led)
+        after, targets = apply_to_target(first, source, target, confirm=False)
+        written = ledger_after(first, source, after, targets, led)
+        source["items"]["gone"] = item("gone")
+        self.assertEqual(self.removals(plan(source, after, written))[0], [])
+
+    def test_everything_else_is_still_idempotent_with_removals_pending(self):
+        source, target, led = self.setup_gone_and_dropped()
+        source["items"]["new"] = item("new", archived=1)
+        first = plan(source, target, led)
+        after, targets = apply_to_target(first, source, target, confirm=False)
+        again = plan(source, after, ledger_after(first, source, after, targets, led))
+        summary = dict(again["summary"])
+        self.assertEqual((summary["trash"], summary["album_removals"]), (1, 1))
+        for name in ("copy", "copy_bytes", "albums_create", "albums_fill", "album_adds", "archive", "favourite"):
+            self.assertEqual(summary[name], 0, name)
 
 
 def ledger_after(result, source, after, targets, previous):

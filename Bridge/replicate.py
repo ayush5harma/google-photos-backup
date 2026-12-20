@@ -314,6 +314,9 @@ def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     library = ledger.get("library", [])
     trash = [{"dedup": key, "name": names.get(key, "")} for key in library if key not in live_source and key in held]
     pairing = {entry["source"]: entry for entry in album_entries if entry["target"]}
+    # An item that goes to the trash leaves the target's albums with it; it is
+    # not listed a second time as an album removal.
+    trashing = {entry["dedup"] for entry in trash}
     album_removals = []
     for sid, recorded in ledger.get("albums", {}).items():
         entry = pairing.get(sid)
@@ -321,7 +324,7 @@ def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[
             continue
         still_there = target["albums"][entry["target"]]["members"]
         for key in recorded.get("members", []):
-            if key not in source_albums[sid]["members"] and key in still_there:
+            if key not in source_albums[sid]["members"] and key in still_there and key not in trashing:
                 album_removals.append({"source": sid, "target": entry["target"], "title": entry["title"], "dedup": key,
                                        "name": names.get(key, "")})
     deleted = [recorded.get("title", "") for sid, recorded in ledger.get("albums", {}).items() if sid not in source["albums"]]
@@ -343,15 +346,27 @@ def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[st
     album the plan covered (a created album included). A source album the plan
     did not reach keeps its pairing from `previous`; one the source no longer
     has is dropped.
+
+    A removal the plan listed and the run did not apply stays pending: a trash
+    candidate still in `held` keeps its place in `library`, and an album-removal
+    candidate keeps its place in that album's `members`, so the next plan offers
+    it again. (Trashing pops the key from `held`; album removals are never
+    applied, as gpmc 0.9.0 has no call for them.)
     """
+    pending_album: dict[str, list[str]] = {}
+    for removal in plan["removals"]["album"]:
+        pending_album.setdefault(removal["source"], []).append(removal["dedup"])
     albums: dict[str, Any] = {sid: recorded for sid, recorded in ((previous or {}).get("albums") or {}).items() if sid in source["albums"]}
     for entry in plan["albums"]:
         tid = album_targets.get(entry["source"])
         if tid is None:
             continue
         members = source["albums"][entry["source"]]["members"]
-        albums[entry["source"]] = {"target": tid, "title": entry["title"], "members": [key for key in members if key in album_members.get(tid, ())]}
+        kept = [key for key in members if key in album_members.get(tid, ())]
+        albums[entry["source"]] = {"target": tid, "title": entry["title"],
+                                   "members": kept + [key for key in pending_album.get(entry["source"], []) if key not in kept]}
     library = [key for key, item in source["items"].items() if not item["x"] and key in held]
+    library += [removal["dedup"] for removal in plan["removals"]["trash"] if removal["dedup"] in held and removal["dedup"] not in library]
     return {"v": SCHEMA, "written_at": written_at or _now(), "library": library, "albums": albums}
 
 
@@ -956,16 +971,21 @@ class _Applier:
             return
         call = host._album_caller(self.stop)
         done = 0
-        for start in range(0, len(trash), BATCH):
-            if self.stop.requested:
-                raise host.StopRequested
-            batch = trash[start:start + BATCH]
-            call(self.client.api.move_remote_media_to_trash, dedup_keys=batch)
-            for key in batch:
-                self.held.pop(key, None)
-            self.counts["trashed"] += len(batch)
-            done += len(batch)
-            self.progress("removals", done, len(trash))
+        try:
+            for start in range(0, len(trash), BATCH):
+                if self.stop.requested:
+                    raise host.StopRequested
+                batch = trash[start:start + BATCH]
+                call(self.client.api.move_remote_media_to_trash, dedup_keys=batch)
+                for key in batch:
+                    self.held.pop(key, None)
+                self.counts["trashed"] += len(batch)
+                done += len(batch)
+                self.progress("removals", done, len(trash))
+        except BaseException:
+            # Batches that went through are recorded as applied, the rest stay pending.
+            self.write_ledger()
+            raise
         # gpmc 0.9.0 has no call that takes an item out of an album.
         self.counts["album_removals_unsupported"] = len(album)
         self.progress("removals", done, len(trash), force=True)
