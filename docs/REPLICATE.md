@@ -1,0 +1,235 @@
+# Replicate: design and bridge contract
+
+[Back to the technical reference](REFERENCE.md) · Issue #85
+
+Replicate brings every other signed-in Google account in line with one
+reference account chosen by the owner: the same photos, the same albums with
+the same contents, the same archive and favourite state. A normal backup fills
+each account from the Mac's Photos library; Replicate copies what was done in
+Google Photos itself.
+
+## What was measured before building
+
+On a gpmc library cache of a real account (2026-11-30, 109,993 rows):
+
+- 28,334 rows are canonical library items; 81,659 are not. Every
+  non-canonical row is one album entry: its `collection_id` is the album's id
+  (182 ids equal the album ids Google's web listing gives; group sizes equal
+  the album sizes, for example 1,295 and 1,295).
+- An album entry has its own media key, different from the library item's.
+  The two are joined by `dedup_key`, which is the URL-safe base64 of the
+  content SHA-1 (81,501 of 81,659 entries have a library item with the same
+  key; the other 158 are items that exist only inside an album, such as other
+  people's photos in a shared album).
+- `is_archived` matched the account's archive exactly (6,412). The row also
+  carries `is_favorite`, `trash_timestamp` and `quota_charged_bytes`.
+
+So the mobile sync gpmc already speaks is enough to read a whole account. Not
+yet measured on a live account: the album list with titles (sync field 3,
+whose parser gpmc 0.9.0 has commented out), and downloading an item that
+exists only inside an album.
+
+gpmc 0.9.0 has no call that takes an item out of an album. Replicate therefore
+lists album removals but cannot apply them; trashing is supported.
+
+## Rules
+
+1. **Nothing counts against storage.** Every byte that lands in an account is
+   sent by `Client.upload` with `upload_flags("original")` (the Pixel XL
+   commit), exactly as a backup does. No server-side copy or "save to
+   library" call exists in the code. After a run the target is read again and
+   `quota_charged_bytes` of every copied item is reported.
+2. **Match by content.** Items are matched across accounts by `dedup_key`,
+   never by media key or file name.
+3. **Additive unless confirmed.** Removals are planned only against a ledger
+   of the last completed run (so "the target has something extra" is never a
+   removal), shown in full, and applied only when the request says
+   `confirm_removals: true`. A removal is a move to the trash.
+4. **A full read every time.** A snapshot is a complete initial sync, not a
+   delta: the 2026-11-30 cache held 572 album ids for 203 live albums, so a
+   delta cache keeps entries of albums that no longer exist.
+5. **Both directions busy.** Downloads from the reference and uploads to the
+   target overlap: an item starts uploading as soon as it is on disk.
+6. **Resumable.** The ledger is rewritten after every album the run creates,
+   so a stopped run never creates the same album twice.
+7. **Private data stays local.** Snapshots, plans and ledgers are 0600 files
+   under the app's Application Support folder; snapshots are deleted when a
+   run ends. Titles, file names and addresses are redacted before they reach
+   the timeline or a diagnostic report.
+
+## Bridge commands (protocol 1, additions only)
+
+All three follow the existing conventions of `Bridge/gpmc_bridge.py`: one JSON
+request, newline-delimited events carrying `type` and `v`, `fatal`/`stopped`
+last, the same exit codes, `auth_data` only in the request body, usable both
+one-shot and in a `serve` session.
+
+### `snapshot`
+
+```json
+{"command": "snapshot", "auth_data": "...", "out": "/abs/snapshot.json", "timeout": 60}
+```
+
+Walks `Api.get_library_state("")` and then `Api.get_library_page_init(token)`
+until no resume token is left. Writes `out` atomically with mode 0600:
+
+```json
+{"v": 1, "taken_at": "2026-12-20T01:02:03Z", "complete": true,
+ "items": {"<dedup_key>": {"k": "<media key>", "n": "IMG_1.HEIC", "s": 123, "t": 1700000000000,
+                          "a": 0, "f": 0, "x": 0, "q": 0}},
+ "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1,
+                           "members": {"<dedup_key>": "<album entry media key>"}}},
+ "untitled": 0}
+```
+
+- `items` holds canonical items only, keyed by `dedup_key`. `a` archived, `f`
+  favourite, `x` trashed, `q` quota charged bytes, `t` capture time in
+  milliseconds. An item whose dedup key is not a content hash (gpmc falls
+  back to the media key) is left out and counted in `unhashed`.
+- `albums` is built from the non-canonical items grouped by `collection_id`,
+  with title, total and type from the collection list (sync field 3). The
+  collection is looked up by both of its ids (`d["1"]` and
+  `d["4"]["2"]["3"]`), because which of the two the items carry is not
+  measured yet. A group whose collection has no title is not written and is
+  counted in `untitled`.
+- Events: `snapshot_progress {pages, items}` at most twice a second, then
+  `snapshot {items, albums, entries, archived, favourites, trashed, untitled,
+  unhashed, complete, quota_bytes}` and `done`.
+
+### `replicate-plan`
+
+```json
+{"command": "replicate-plan", "source": "/abs/source.json", "target": "/abs/target.json",
+ "ledger": "/abs/ledger.json", "out": "/abs/plan.json",
+ "scopes": {"photos": true, "albums": true, "archive": true, "favourites": true, "removals": true}}
+```
+
+No `auth_data`, no network. `ledger` may name a file that does not exist.
+Writes `out` (0600):
+
+```json
+{"v": 1, "source_taken_at": "...", "target_taken_at": "...",
+ "copy": [{"dedup": "...", "key": "<source media key>", "name": "IMG_1.HEIC", "size": 123,
+           "time": 1700000000000, "album_only": false}],
+ "albums": [{"source": "<album id>", "title": "Trip", "target": "<album id>" , "add": ["<dedup>"],
+             "partial": false}],
+ "archive": {"set": ["<dedup>"], "clear": ["<dedup>"]},
+ "favourite": {"set": ["<dedup>"], "clear": ["<dedup>"]},
+ "removals": {"trash": [{"dedup": "...", "name": "IMG_2.HEIC"}],
+              "album": [{"source": "<album id>", "target": "<album id>", "title": "Trip",
+                         "dedup": "...", "name": "IMG_3.HEIC"}],
+              "albums_deleted": ["Old trip"], "alarm": false},
+ "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0},
+ "summary": {"copy": 1, "copy_bytes": 123, "albums_create": 0, "albums_fill": 1, "album_adds": 1,
+             "archive": 1, "favourite": 0, "trash": 1, "album_removals": 1}}
+```
+
+With S the source's canonical items that are not trashed, T the same for the
+target, and X the target's trashed items:
+
+- **copy** (`photos`): every key in S that is in neither T nor X. With
+  `albums`, also every album member that has no canonical item in the source
+  and is in neither T nor X (`album_only: true`, `key` is the album entry's
+  media key). A key in X is never restored; it is counted in
+  `skipped.target_trashed`.
+- **albums** (`albums`): one entry per titled source album with at least one
+  member. `target` is, in order: the album the ledger maps this source album
+  to, if the target still has it; else a target album with the same title
+  that no other source album has taken, the one sharing the most members
+  when several have the title (ties: the larger, then the smaller id); else
+  `null`, meaning create. Source albums are resolved in order of size,
+  largest first, so two source albums with one title take two target albums.
+  `add` is every member the target album lacks that is, or after `copy` will
+  be, in the target's library. `partial` is true when the number of members
+  read differs from the collection's `total`.
+- **archive**, **favourite**: for every key in both S and T whose flag
+  differs, and for every key in `copy` whose source flag is set.
+- **removals** (`removals`, and only when a ledger exists): `trash` is every
+  key the ledger says was in the source that is no longer in S and is in T.
+  `album` is every member the ledger recorded for a mapped album that the
+  source album (still existing, not `partial`) no longer has and the target
+  album still has. `albums_deleted` names ledger albums the source no longer
+  has; nothing is done about them. `alarm` is true when the source snapshot
+  is not `complete`, or `trash` is more than the larger of 50 and 5 percent
+  of the ledger's library.
+- A scope that is false leaves its part of the plan empty.
+
+Events: `plan {summary, skipped, alarm, path}` and `done`.
+
+### `replicate-apply`
+
+```json
+{"command": "replicate-apply", "auth_data": "<target>", "source_auth_data": "<source>",
+ "plan": "/abs/plan.json", "source": "/abs/source.json", "target": "/abs/target.json",
+ "ledger": "/abs/ledger.json", "work_dir": "/abs/tmp", "threads": 8,
+ "confirm_removals": false, "max_temp_bytes": 2147483648, "timeout": 60}
+```
+
+In this order:
+
+1. **Copy.** Each item is downloaded from the source account (the original
+   URL of `get_download_urls(key)`, the same checks as `verify-original`:
+   Google hosts only, no credentials on the download), written under
+   `work_dir`, its SHA-1 compared with `dedup` (a mismatch fails the item),
+   its modification time set to `time`, uploaded to the target with
+   `upload_flags("original")`, and deleted. `threads` downloads and `threads`
+   uploads run at once; downloads pause while the files waiting on disk
+   exceed `max_temp_bytes` (a single larger file still goes, alone).
+2. **Albums.** Create (`create_album`) or fill (`add_media_to_album`, 500
+   keys a call, the existing retry and refusal handling). The ledger is
+   rewritten after every album.
+3. **Archive and favourites.** `set_archived` in batches of 500,
+   `set_favorite` one key at a time on the thread pool.
+4. **Removals.** Only with `confirm_removals: true`:
+   `move_remote_media_to_trash` in batches of 500. Album removals are counted
+   as `unsupported`.
+5. **Ledger.** Written (0600, atomic) with what is now true:
+
+```json
+{"v": 1, "written_at": "...", "library": ["<dedup>"],
+ "albums": {"<source album id>": {"target": "<album id>", "title": "Trip", "members": ["<dedup>"]}}}
+```
+
+   `library` is every key of S that the target now holds; `members` is every
+   member of the source album the target album now holds.
+
+Events:
+
+- `replicate_progress {phase, done, total, bytes_down, bytes_up}` with phase
+  `copy`, `albums`, `archive`, `favourite` or `removals`, at most twice a
+  second and once at the end of each phase.
+- `replicate_item {dedup, media_key, status}` with status `uploaded` or
+  `existing`, as Google confirms each copy.
+- `replicate_item_failed {dedup, name, message, retryable}`.
+- `replicate_album {source, target, title, created, added}` after each album.
+- `replicate_done {copied, existing, failed, albums_created, albums_filled, album_adds,
+  archived, unarchived, favourited, unfavourited, trashed, removals_unconfirmed,
+  album_removals_unsupported}` and `done`.
+
+An HTTP 429 anywhere ends the request with `fatal {kind: "rate_limit"}`, as an
+upload does; the ledger written so far stands and the next run continues.
+
+## The app
+
+- A **Replicate** section in the sidebar. The owner picks the reference
+  account; every other signed-in account whose storage check passed is a
+  target.
+- **Preview** reads the reference and each target (`snapshot`), plans each
+  target (`replicate-plan`) and shows per target: photos to copy and their
+  size, albums to create and to fill, archive and favourite changes, and
+  removals.
+- **Removals** are listed by name in a warning sheet per target. They are
+  applied only after the owner confirms that sheet; without it the run is
+  additive. Album removals are shown as "do by hand".
+- **Replicate** applies each target's plan (`replicate-apply`), then reads the
+  target again and plans once more: what is left, and the storage charged for
+  the copied items, are the result shown.
+- Replicate and a backup never run at the same time.
+- Files live under `Application Support/<bundle id>/Replicate/`: snapshots and
+  plans for the length of a run, one ledger per reference and target pair.
+
+## Not in this version
+
+- Taking an item out of an album on a target.
+- Restoring something from a target's trash.
+- Windows, Android and iOS screens (the bridge commands are shared).
