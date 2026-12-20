@@ -354,11 +354,13 @@ struct ReplicateView: View {
         let create = plan.albumsToCreate
         let paired = plan.albumsPaired
         let byTitle = plan.albumsTitleMatched
-        let held = plan.albumsHeld
+        let held = plan.albumsHeldShared
+        let untitled = plan.albumsHeldUntitled
+        let unknown = plan.albumsHeldUnknown
         if plan.albumsUnlisted && plan.summary.titleFills > 0 {
             Text(Self.titleFillsUnlisted(plan.summary.titleFills)).font(.callout).foregroundStyle(.secondary)
         }
-        if !create.isEmpty || !paired.isEmpty || !byTitle.isEmpty || !held.isEmpty {
+        if !create.isEmpty || !paired.isEmpty || !byTitle.isEmpty || !held.isEmpty || !untitled.isEmpty || !unknown.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 if !create.isEmpty {
@@ -381,6 +383,19 @@ struct ReplicateView: View {
                         .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                     AlbumDisclosure(title: "Left alone (\(held.count.formatted()))", albums: held, open: held.count <= Self.albumListOpenLimit)
+                }
+                if !untitled.isEmpty {
+                    // Open: the titles are what the owner looks for in Google Photos to name or remove the album.
+                    Label(Self.heldUntitledNote, systemImage: "rectangle.stack.badge.minus")
+                        .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    AlbumDisclosure(title: "Not created (\(untitled.count.formatted()))", albums: untitled, open: untitled.count <= Self.albumListOpenLimit)
+                }
+                if !unknown.isEmpty {
+                    Label(Self.heldUnknownLine(unknown.count), systemImage: "questionmark.circle")
+                        .font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    AlbumDisclosure(title: "Held back (\(unknown.count.formatted()))", albums: unknown, open: unknown.count <= Self.albumListOpenLimit)
                 }
             }
         }
@@ -421,6 +436,14 @@ struct ReplicateView: View {
 
     static func heldSharedLine(_ count: Int) -> String {
         "\(count.formatted()) album\(count == 1 ? " is" : "s are") left alone on this account because \(count == 1 ? "it holds" : "they hold") other people's photos, so \(count == 1 ? "it is" : "they are") shared."
+    }
+
+    /// Said once above the list of albums not created for this reason; the titles below it are the albums to look for.
+    static let heldUntitledNote = "Not created: an album without a title on this account already holds some of these photos, so it may be the same album. Give that album a title in Google Photos, or remove it, and preview again."
+
+    /// An album the bridge held for a reason this version does not know: held, never filled or created.
+    static func heldUnknownLine(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? " is" : "s are") held back on this account for a reason this version of Photos Backup does not know, so nothing is created or added."
     }
 
     /// Past this many the list says "and N more": a plan can hold hundreds.
@@ -569,7 +592,7 @@ struct ReplicateView: View {
                 Divider()
                 storageLine(result.charge)
                 if let left = result.left {
-                    Text(left.isEmpty ? "Checked again: nothing is left to do." : leftLine(left))
+                    Text(Self.leftReading(left))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -625,7 +648,20 @@ struct ReplicateView: View {
         }
     }
 
-    private func leftLine(_ left: ReplicatePlanSummary) -> String {
+    /// What a fresh plan still finds. Albums held back are work deliberately not
+    /// done, so they never make the account "Some work left", but the owner is told
+    /// the one that is theirs to resolve (the untitled album) rather than "nothing is left".
+    static func leftReading(_ left: ReplicatePlanSummary) -> String {
+        let base = left.isEmpty ? "Checked again: nothing is left to do." : leftLine(left)
+        guard left.albumsHeldUntitled > 0 else { return base }
+        return base + " " + heldUntitledResult(left.albumsHeldUntitled)
+    }
+
+    static func heldUntitledResult(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? " was" : "s were") not created on purpose: an album without a title on this account already holds some of the same photos. Give the untitled album a title in Google Photos, or remove it, and preview again."
+    }
+
+    private static func leftLine(_ left: ReplicatePlanSummary) -> String {
         var parts: [String] = []
         if left.copy > 0 { parts.append("\(left.copy.formatted()) photo\(left.copy == 1 ? "" : "s") to copy") }
         if left.albumsCreate + left.albumsFill > 0 { parts.append("\((left.albumsCreate + left.albumsFill).formatted()) albums to create or fill") }

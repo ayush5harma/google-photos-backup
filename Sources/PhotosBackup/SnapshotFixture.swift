@@ -342,6 +342,35 @@ enum SnapshotFixture {
         case oneAccount
     }
 
+    /// The family account's plan of the Replicate fixture, apart from the model
+    /// so a test can draw the same data (the model cannot be built outside the sandbox).
+    static func familyReplicatePlan() -> ReplicateTargetPlan {
+        func names(_ count: Int, from first: Int) -> [ReplicateRemovals.TrashEntry] {
+            (0..<count).map { ReplicateRemovals.TrashEntry(dedup: "fixture-\(first + $0)", name: "IMG_\(first + $0).HEIC") }
+        }
+        var familySummary = ReplicatePlanSummary()
+        familySummary.copy = 1_204; familySummary.copyBytes = 3_800_000_000; familySummary.albumsCreate = 2; familySummary.albumsFill = 5
+        familySummary.albumAdds = 311; familySummary.archive = 18; familySummary.favourite = 4; familySummary.trash = 12; familySummary.albumRemovals = 3
+        familySummary.titleFills = 2; familySummary.titleFillAdds = 20; familySummary.albumsHeldShared = 1; familySummary.albumsHeldUntitled = 1
+        var familySkipped = ReplicatePlanSkipped()
+        familySkipped.targetTrashed = 7; familySkipped.unreadable = 4
+        return ReplicateTargetPlan(
+            summary: familySummary, skipped: familySkipped, alarm: false,
+            removals: ReplicateRemovals(trash: names(12, from: 4_102),
+                                        album: [.init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "x", name: "IMG_3310.HEIC"),
+                                                .init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "y", name: "IMG_3311.HEIC"),
+                                                .init(source: "a2", target: "b2", title: "Family", dedup: "z", name: "IMG_0412.MOV")],
+                                        albumsDeleted: ["Old trip"], alarm: false),
+            albums: [ReplicatePlanAlbum(title: "Iceland, June 2025", creates: true, adds: 212), ReplicatePlanAlbum(title: "Winter 2025", creates: true, adds: 41),
+                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38, target: "fixture-t1", matched: .ledger),
+                     ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6, target: "fixture-t2", matched: .ledger),
+                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14, target: "fixture-t3", matched: .title),
+                     ReplicatePlanAlbum(title: "Holidays 2019", creates: false, adds: 6, target: "fixture-t4", matched: .title),
+                     ReplicatePlanAlbum(title: "Grandparents", creates: false, adds: 0, target: "fixture-t5", matched: .ledger, held: .targetShared, wouldAdd: 23),
+                     // Held per album: an album without a title on this account holds some of the same photos.
+                     ReplicatePlanAlbum(title: "Summer in Jibhi", creates: true, adds: 0, matched: .new, held: .targetUntitled, wouldAdd: 7)])
+    }
+
     /// Made-up plans for the family and work accounts of the accounts
     /// fixture; the file names and albums are invented.
     static func applyReplicate(to model: AppModel, _ scene: ReplicateScene) {
@@ -372,25 +401,7 @@ enum SnapshotFixture {
         func names(_ count: Int, from first: Int) -> [ReplicateRemovals.TrashEntry] {
             (0..<count).map { ReplicateRemovals.TrashEntry(dedup: "fixture-\(first + $0)", name: "IMG_\(first + $0).HEIC") }
         }
-        var familySummary = ReplicatePlanSummary()
-        familySummary.copy = 1_204; familySummary.copyBytes = 3_800_000_000; familySummary.albumsCreate = 2; familySummary.albumsFill = 5
-        familySummary.albumAdds = 311; familySummary.archive = 18; familySummary.favourite = 4; familySummary.trash = 12; familySummary.albumRemovals = 3
-        familySummary.titleFills = 2; familySummary.titleFillAdds = 20; familySummary.albumsHeldShared = 1
-        var familySkipped = ReplicatePlanSkipped()
-        familySkipped.targetTrashed = 7; familySkipped.unreadable = 4
-        let familyPlan = ReplicateTargetPlan(
-            summary: familySummary, skipped: familySkipped, alarm: false,
-            removals: ReplicateRemovals(trash: names(12, from: 4_102),
-                                        album: [.init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "x", name: "IMG_3310.HEIC"),
-                                                .init(source: "a1", target: "b1", title: "Iceland, June 2025", dedup: "y", name: "IMG_3311.HEIC"),
-                                                .init(source: "a2", target: "b2", title: "Family", dedup: "z", name: "IMG_0412.MOV")],
-                                        albumsDeleted: ["Old trip"], alarm: false),
-            albums: [ReplicatePlanAlbum(title: "Iceland, June 2025", creates: true, adds: 212), ReplicatePlanAlbum(title: "Winter 2025", creates: true, adds: 41),
-                     ReplicatePlanAlbum(title: "Family", creates: false, adds: 38, target: "fixture-t1", matched: .ledger),
-                     ReplicatePlanAlbum(title: "Recipes", creates: false, adds: 6, target: "fixture-t2", matched: .ledger),
-                     ReplicatePlanAlbum(title: "School photos", creates: false, adds: 14, target: "fixture-t3", matched: .title),
-                     ReplicatePlanAlbum(title: "Holidays 2019", creates: false, adds: 6, target: "fixture-t4", matched: .title),
-                     ReplicatePlanAlbum(title: "Grandparents", creates: false, adds: 0, target: "fixture-t5", matched: .ledger, held: .targetShared, wouldAdd: 23)])
+        let familyPlan = familyReplicatePlan()
         var workSummary = ReplicatePlanSummary()
         workSummary.copy = 25_214; workSummary.copyBytes = 61_400_000_000; workSummary.albumsCreate = 109; workSummary.albumsFill = 9
         workSummary.albumAdds = 9_820; workSummary.archive = 1_204; workSummary.favourite = 311; workSummary.trash = 120
@@ -431,7 +442,7 @@ enum SnapshotFixture {
         workTotals.copied = 25_214; workTotals.albumsCreated = 109; workTotals.albumsFilled = 9; workTotals.albumAdds = 9_820
         workTotals.archived = 1_204; workTotals.favourited = 311; workTotals.trashed = 120
         var familyLeft = ReplicatePlanSummary()
-        familyLeft.copy = 1; familyLeft.trash = 12; familyLeft.albumRemovals = 3
+        familyLeft.copy = 1; familyLeft.trash = 12; familyLeft.albumRemovals = 3; familyLeft.albumsHeldUntitled = 1
         var charge = ReplicateCharge()
         charge.found = 1_203
         var workCharge = ReplicateCharge()

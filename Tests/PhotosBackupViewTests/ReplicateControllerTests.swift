@@ -1072,6 +1072,30 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertTrue(host.logged.contains { $0.message.contains("shared album") })
     }
 
+    func testAnAlbumHeldForAnUntitledOneIsListedNotCreatedAndNamedNowhereButThePage() async throws {
+        bridge.heldUntitledAlbums = [("Winter in Jibhi", 7)]
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(plan.albumsHeldUntitled.map(\.title), ["Winter in Jibhi"])
+        XCTAssertEqual(plan.albumsHeldUntitled.map(\.wouldAdd), [7])
+        XCTAssertEqual(plan.albumsHeldShared.count, 0)
+        XCTAssertFalse(plan.albumsToCreate.contains { $0.title == "Winter in Jibhi" }, "the held album is not among those to create")
+        XCTAssertFalse(plan.albumsToFill.contains { $0.title == "Winter in Jibhi" })
+        XCTAssertEqual(plan.summary.albumsCreate, plan.albumsToCreate.count, "the bridge's count and the list agree, so the list stays confirmable")
+        XCTAssertFalse(plan.albumsUnlisted)
+        XCTAssertEqual(plan.summary.albumsHeldUntitled, 1)
+        for line in host.logged.map(\.message) { XCTAssertFalse(line.contains("Winter in Jibhi"), line) }
+        XCTAssertTrue(host.logged.contains { $0.message.contains("Replicate planned") && $0.message.contains("1 album not created because an untitled album") })
+    }
+
+    func testAHeldAlbumNoteSaysOnlyHowManyAndNeverWhich() {
+        XCTAssertEqual(ReplicateController.heldAlbumsNote(shared: 0, untitled: 0, unknown: 0), "")
+        XCTAssertEqual(ReplicateController.heldAlbumsNote(shared: 1, untitled: 0, unknown: 0), ", 1 shared album left alone")
+        XCTAssertEqual(ReplicateController.heldAlbumsNote(shared: 2, untitled: 3, unknown: 1),
+                       ", 2 shared albums left alone, 3 albums not created because an untitled album may be the same one, 1 album held for a reason this version does not know")
+    }
+
     func testFailedFlagsAreCountedAndTheirNamesStayOutOfTheTimeline() async throws {
         bridge.flagFailures = [("secret-name.heic", "refused")]
         controller.preview()
@@ -1275,6 +1299,8 @@ final class StubBridge: ReplicateBridge {
     var titleAlbums: [(String, String)] = []
     /// Albums of the first target held back because they hold other people's photos (id, title, would add).
     var heldAlbums: [(String, String, Int)] = []
+    /// Reference albums the bridge did not create because an untitled album may be the same one: (title, would add).
+    var heldUntitledAlbums: [(String, Int)] = []
     var flagFailures: [(String, String)] = []
     var referenceSharedAlbums = 0
     /// Events a try emits before its fatal, as a bridge does while it works.
@@ -1412,6 +1438,7 @@ final class StubBridge: ReplicateBridge {
             summary.titleFills = titleAlbums.count + summaryTitleFillsExtra
             summary.albumsFill += titleAlbums.count
             summary.albumsHeldShared = heldAlbums.count
+            summary.albumsHeldUntitled = heldUntitledAlbums.count
             summary.albumsCreate = 1
         }
         return summary
@@ -1430,6 +1457,9 @@ final class StubBridge: ReplicateBridge {
         }
         for (id, title, would) in heldAlbums {
             entries.append(#"{"source":"s-\#(id)","title":"\#(title)","target":"\#(id)","matched":"ledger","held":"target_shared","add":[],"would_add":\#(would),"partial":false}"#)
+        }
+        for (title, would) in heldUntitledAlbums {
+            entries.append(#"{"source":"s-\#(title)","title":"\#(title)","target":null,"matched":"new","held":"target_untitled","add":[],"would_add":\#(would),"partial":false}"#)
         }
         let albums = second ? "[]" : "[" + entries.joined(separator: ",") + "]"
         return #"{"v":1,"copy":[],"albums":\#(albums),"removals":\#(removals),"skipped":{},"summary":{}}"#
