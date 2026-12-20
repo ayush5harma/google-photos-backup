@@ -87,6 +87,11 @@ class Account:
         return None
 
 
+def download_url(token):
+    """A signed-looking address the fake serves from `SourceClient.served[token]`."""
+    return f"{DOWNLOAD}{token}?secret=signed"
+
+
 class _Response:
     def __init__(self, status, data, on_chunk=None):
         self.status_code, self.data, self.headers, self.on_chunk = status, data, {}, on_chunk
@@ -130,6 +135,8 @@ class _SourceApi:
     def get_download_urls(self, media_key):
         if media_key in self.client.url_errors:
             raise self.client.url_errors[media_key]
+        if media_key in self.client.answers:
+            return self.client.answers[media_key]
         return {"1": {"5": {"2": {"6": f"{DOWNLOAD}{media_key}?secret=signed"}}}}
 
     def _new_session(self):
@@ -156,6 +163,11 @@ class SourceClient:
         self.api = _SourceApi(self)
         self.calls = []
         self.url_errors = {}
+        # media key -> the whole get_download_urls answer to give instead of the
+        # documented 1.5.2.6 one; its addresses are download_url(token) and the
+        # bytes behind each token are in `served`.
+        self.answers = {}
+        self.served = {}       # token -> bytes (or an int HTTP status) a download_url(token) address answers
         self.statuses = {}     # media key -> HTTP status to answer
         self.corrupt = set()   # media keys served with flipped bytes
         self.on_download = None
@@ -168,6 +180,11 @@ class SourceClient:
             self.on_download(key)
         if key in self.statuses:
             return _Response(self.statuses[key], b"")
+        if key in self.served:
+            served = self.served[key]
+            if isinstance(served, int):
+                return _Response(served, b"")
+            return _Response(200, served, self.on_chunk)
         data = self.account.blob_by_key(key)
         if data is None:
             return _Response(404, b"")
