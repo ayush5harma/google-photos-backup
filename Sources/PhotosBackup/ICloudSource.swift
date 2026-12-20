@@ -140,6 +140,10 @@ final class ICloudSource {
     func backUp(reclaimAfterBackup: Bool = false) {
         guard operation == nil, hasConfirmedSelection,
               phase == .ready || phase == .finished || phase == .stopped || phase == .failed else { return }
+        guard !model.isReplicating else {
+            notice = "Replicate is running. Start this backup when it ends."
+            return
+        }
         guard runtimeAvailable else {
             notice = "The iCloud helper is unavailable. Reinstall Photos Backup and try again."
             return

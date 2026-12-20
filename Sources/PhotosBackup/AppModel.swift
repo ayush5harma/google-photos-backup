@@ -54,6 +54,10 @@ struct BackupSettings: Codable, Equatable {
     /// Dated copies of chat.db kept beside the readable archive; 0 keeps none.
     var archiveSnapshotsToKeep = 7
 
+    /// The account Replicate brings the others in line with (an account id);
+    /// nil until chosen, then the first account. Older settings lack the key.
+    var replicateReference: String?
+
     init() {}
 
     private enum CodingKeys: String, CodingKey {
@@ -62,6 +66,7 @@ struct BackupSettings: Codable, Equatable {
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case reuploadEdits
         case messagesArchive, archiveFolder, archiveAutomatically, archiveAttachments, archiveContactNames, archiveSnapshotsToKeep
+        case replicateReference
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +102,7 @@ struct BackupSettings: Codable, Equatable {
         archiveAttachments = try value(.archiveAttachments, archiveAttachments)
         archiveContactNames = try value(.archiveContactNames, archiveContactNames)
         archiveSnapshotsToKeep = Self.snapshotRange.clamp(try value(.archiveSnapshotsToKeep, archiveSnapshotsToKeep))
+        replicateReference = try values.decodeIfPresent(String.self, forKey: .replicateReference)
     }
 
     /// The most uploads a run may have going at once; with Automatic off, also
@@ -294,6 +300,9 @@ final class AppModel {
     @ObservationIgnored lazy var connectedDevice = ConnectedDeviceSource()
     /// The readable Messages archive (conversations, attachments, chat.db copies).
     @ObservationIgnored lazy var archive = MessagesArchiveController(model: self)
+    /// Brings the other accounts in line with a reference account.
+    @ObservationIgnored lazy var replicate = ReplicateController(host: self, store: ReplicateStore(supportDirectory: paths.support),
+                                                                 bridge: ProcessReplicateBridge(workDirectory: paths.logs, log: paths.bridgeLog))
     /// Network and power, for the "pause on..." settings.
     let conditions = ConditionsMonitor()
     /// Run history, the event timeline, storage and the diagnostic report.
@@ -778,7 +787,10 @@ final class AppModel {
     var isBackingUp: Bool { engine.isActive || runner.isRunning }
     /// Anything that runs the bundled Python or writes a record: an update
     /// waits for all of it, the same list a quit waits for.
-    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning }
+    var hasRunningWork: Bool { isBackingUp || archive.isRunning || iCloud.isRunning || isMessagesScanning || replicate.isRunning }
+    /// Replicate holds every account it reads or fills; no backup starts
+    /// beside it (AccountRunner.start, BackupEngine.start, ICloudSource).
+    var isReplicating: Bool { replicate.isRunning }
 
     /// False while a pass is on an added account: picks and device imports,
     /// which only the primary account takes, wait for it to come back.

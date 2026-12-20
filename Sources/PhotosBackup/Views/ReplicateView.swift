@@ -1,0 +1,462 @@
+import PhotosBackupCore
+import SwiftUI
+
+/// The sidebar's Replicate section: choose a reference account, preview what
+/// the other accounts lack, and bring them in line (docs/REPLICATE.md).
+struct ReplicateView: View {
+    @Environment(AppModel.self) private var model
+    /// The target whose removals the warning sheet lists.
+    @State private var reviewing: ReviewTarget?
+
+    private var replicate: ReplicateController { model.replicate }
+
+    var body: some View {
+        let eligibility = replicate.eligibility
+        ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                introduction
+                if eligibility.blocked == .needsTwoAccounts {
+                    needsTwoAccounts
+                } else {
+                    accountsPanel(eligibility)
+                    if replicate.backupIsRunning && !replicate.isRunning {
+                        Banner(symbol: "arrow.up.circle", text: "A backup is running. Replicate can start when it ends.", color: .blue)
+                    }
+                    controls(eligibility)
+                    if let notice = replicate.notice {
+                        Banner(symbol: "exclamationmark.triangle", text: notice, color: .orange)
+                    }
+                    if let reading = replicate.reading { readingPanel(reading) }
+                    if let applying = replicate.applying { applyingPanel(applying) }
+                    ForEach(eligibility.targets) { target in
+                        if let result = replicate.results[target.id] {
+                            resultPanel(target, result)
+                        } else if let plan = replicate.plans[target.id] {
+                            planPanel(target, plan)
+                        }
+                    }
+                }
+                safetyPanel
+            }
+            .readablePage()
+        }
+        .navigationTitle("Replicate")
+        .navigationSubtitle("Make other accounts match one")
+        .sheet(item: $reviewing) { review in
+            RemovalWarningSheet(accountTitle: review.title, plan: replicate.plans[review.id], onConfirm: {
+                replicate.confirmRemovals(for: review.id)
+                reviewing = nil
+            }, onCancel: { reviewing = nil })
+        }
+        .task {
+            #if DEBUG
+            if Snapshots.isRequested { return }
+            #endif
+            replicate.discardLeftovers()
+        }
+    }
+
+    struct ReviewTarget: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    // MARK: - Header
+
+    private var introduction: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Replicate").font(.largeTitle.bold())
+            Text("Pick one account as the reference. Replicate brings every other account in line with it: the same photos, the same albums with the same contents, the same archive and favourites. It copies what was done in Google Photos itself, which a backup from this Mac's library does not.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var needsTwoAccounts: some View {
+        Card {
+            ContentUnavailableView {
+                Label("Two Accounts Needed", systemImage: "person.2")
+            } description: {
+                Text("Replicate copies from one Google account to another. Sign in a second account in Settings, then come back.")
+            } actions: {
+                Button("Open Account Settings") { AppRouter.shared.openSettings(.account) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+            .frame(maxWidth: .infinity, minHeight: 240)
+        }
+    }
+
+    // MARK: - Accounts
+
+    private func accountsPanel(_ eligibility: ReplicateEligibility.Result) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Accounts", systemImage: "person.2").font(.headline)
+                Picker("Reference account", selection: Binding(get: { eligibility.reference?.id ?? "" },
+                                                               set: { replicate.chooseReference($0) })) {
+                    ForEach(replicate.accounts) { account in
+                        Text(account.title).tag(account.id)
+                    }
+                }
+                .disabled(replicate.isRunning)
+                Text("Nothing is changed on the reference account. It is only read.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if let blocked = eligibility.blocked, blocked != .needsTwoAccounts {
+                    Banner(symbol: "exclamationmark.triangle", text: blocked.text, color: .orange)
+                }
+                if !eligibility.targets.isEmpty {
+                    Divider()
+                    Text("Brought in line with the reference").font(.subheadline.weight(.semibold))
+                    ForEach(eligibility.targets) { target in
+                        HStack {
+                            Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                            Text(target.title)
+                            Spacer()
+                            if let read = replicate.reads[target.id] {
+                                Text("\(read.items.formatted()) photos, \(read.albums.formatted()) albums")
+                                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                if !eligibility.excluded.isEmpty {
+                    Divider()
+                    Text("Not a target").font(.subheadline.weight(.semibold))
+                    ForEach(eligibility.excluded, id: \.account.id) { entry in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.account.title)
+                            Text(entry.reason.text).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Controls
+
+    private func controls(_ eligibility: ReplicateEligibility.Result) -> some View {
+        HStack(spacing: 12) {
+            if replicate.isRunning {
+                Button("Stop") { replicate.stop() }
+            } else {
+                Button(replicate.state.phase == .idle ? "Preview" : "Preview Again") { replicate.preview() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!replicate.canPreview)
+                Button("Replicate") { replicate.replicate() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!replicate.canReplicate)
+            }
+            if case .planned = replicate.state.phase, !replicate.plans.values.contains(where: \.hasWork) {
+                Text("Every account is already in line.").foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    // MARK: - Progress
+
+    private func readingPanel(_ progress: ReplicateReadProgress) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                switch progress.step {
+                case .reading:
+                    Text(progress.isReference ? "Reading the reference account" : "Reading \(progress.account)").font(.headline)
+                    ProgressView(value: Double(progress.index - 1), total: Double(progress.count))
+                    Text("\(progress.isReference ? progress.account + ", " : "")account \(progress.index) of \(progress.count): \(progress.pages.formatted()) pages, \(progress.items.formatted()) items read")
+                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                case .planning:
+                    Text("Planning \(progress.account)").font(.headline)
+                    ProgressView(value: Double(progress.index - 1), total: Double(progress.count))
+                    Text("Target \(progress.index) of \(progress.count)").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func applyingPanel(_ progress: ReplicateApplyProgress) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(progress.verifying ? "Checking \(progress.account)" : "Replicating to \(progress.account)").font(.headline)
+                if progress.verifying {
+                    ProgressView()
+                    Text("Reading the account again to see what is left and what the copies cost in storage.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1))) {
+                        Text("\(progress.phase.label): \(progress.done.formatted()) of \(progress.total.formatted())")
+                            .monospacedDigit()
+                    }
+                    HStack(spacing: 18) {
+                        Text("\(progress.bytesDown.byteString) downloaded")
+                        Text("\(progress.bytesUp.byteString) uploaded")
+                        if let rate = progress.rate { Text(rate) }
+                    }
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    Text("Account \(progress.index) of \(progress.count)").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    // MARK: - Plan
+
+    private func planPanel(_ account: BackupAccount, _ plan: ReplicateTargetPlan) -> some View {
+        let summary = plan.summary
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(account.title, systemImage: "person.crop.circle").font(.headline)
+                    Spacer()
+                    Text(plan.hasWork ? "Ready to replicate" : "In line").font(.callout).foregroundStyle(.secondary)
+                }
+                if plan.alarm {
+                    Banner(symbol: "exclamationmark.octagon.fill",
+                           text: "The reference account may not have been read completely, or a large share of this account would be moved to the trash. Check the lists before confirming anything.",
+                           color: .red, title: "Look closely at this one")
+                }
+                if plan.hasWork {
+                    VStack(spacing: 8) {
+                        row("Photos to copy", summary.copy == 0 ? "None" : "\(summary.copy.formatted()), \(summary.copyBytes.byteString)")
+                        row("Albums to create", summary.albumsCreate.formatted())
+                        row("Albums to fill", "\(summary.albumsFill.formatted()), \(summary.albumAdds.formatted()) items to add")
+                        row("Archive changes", summary.archive.formatted())
+                        row("Favourite changes", summary.favourite.formatted())
+                    }
+                } else {
+                    Text("Nothing to copy or change.").foregroundStyle(.secondary)
+                }
+                removalsRow(account, plan)
+                if plan.skipped.targetTrashed > 0 || plan.skipped.untitledAlbums > 0 || plan.skipped.unhashed > 0 {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 2) {
+                        if plan.skipped.targetTrashed > 0 {
+                            Text("\(plan.skipped.targetTrashed.formatted()) already in this account's trash, not restored")
+                        }
+                        if plan.skipped.untitledAlbums > 0 { Text("\(plan.skipped.untitledAlbums.formatted()) albums without a title, skipped") }
+                        if plan.skipped.unhashed > 0 { Text("\(plan.skipped.unhashed.formatted()) items Replicate cannot match by content, skipped") }
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func removalsRow(_ account: BackupAccount, _ plan: ReplicateTargetPlan) -> some View {
+        let summary = plan.summary
+        if summary.trash > 0 || summary.albumRemovals > 0 {
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Removals", systemImage: "trash").font(.subheadline.weight(.semibold))
+                if summary.trash > 0 {
+                    if replicate.removalsConfirmed(for: account.id) {
+                        HStack {
+                            Label("\(plan.removalCount.formatted()) item\(plan.removalCount == 1 ? "" : "s") will be moved to the trash",
+                                  systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("Undo") { replicate.withdrawRemovals(for: account.id) }
+                                .disabled(replicate.isRunning)
+                        }
+                    } else if plan.removalsUnlisted {
+                        Text("\(summary.trash.formatted()) removal\(summary.trash == 1 ? "" : "s") planned, but the list could not be read, so none will be applied.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack {
+                            Text("\(summary.trash.formatted()) to move to the trash. Without your confirmation, nothing is removed.")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Review\u{2026}") { reviewing = ReviewTarget(id: account.id, title: account.title) }
+                                .disabled(replicate.isRunning)
+                        }
+                    }
+                }
+                if summary.albumRemovals > 0 {
+                    Text("\(summary.albumRemovals.formatted()) item\(summary.albumRemovals == 1 ? "" : "s") to take out of albums: do by hand in Google Photos. Replicate cannot do this yet.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    // MARK: - Result
+
+    private func resultPanel(_ account: BackupAccount, _ result: ReplicateTargetResult) -> some View {
+        let totals = result.totals
+        return Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(account.title, systemImage: "person.crop.circle").font(.headline)
+                    Spacer()
+                    Text(result.left == nil ? "Done" : (result.left?.isEmpty == true ? "In line" : "Some work left"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                VStack(spacing: 8) {
+                    row("Photos copied", totals.copied.formatted())
+                    if totals.existing > 0 { row("Already there", totals.existing.formatted()) }
+                    row("Failed", totals.failed.formatted())
+                    row("Albums created, filled", "\(totals.albumsCreated.formatted()), \(totals.albumsFilled.formatted())")
+                    row("Archive, favourites changed", "\((totals.archived + totals.unarchived).formatted()), \((totals.favourited + totals.unfavourited).formatted())")
+                    if result.removalsConfirmed || totals.trashed > 0 { row("Moved to the trash", totals.trashed.formatted()) }
+                }
+                if totals.removalsUnconfirmed > 0 {
+                    Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if totals.albumRemovalsUnsupported > 0 {
+                    Text("\(totals.albumRemovalsUnsupported.formatted()) items still to take out of albums by hand.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Divider()
+                storageLine(result.charge)
+                if let left = result.left {
+                    Text(left.isEmpty ? "Checked again: nothing is left to do." : leftLine(left))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !result.failures.isEmpty {
+                    DisclosureGroup("Files that failed") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(result.failures.enumerated()), id: \.offset) { _, failure in
+                                Text("\(failure.name): \(failure.message)").font(.callout).foregroundStyle(.secondary)
+                            }
+                            if totals.failed > result.failures.count {
+                                Text("and \((totals.failed - result.failures.count).formatted()) more")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func storageLine(_ charge: ReplicateCharge?) -> some View {
+        if let charge {
+            if charge.bytes == 0 {
+                Label("Nothing the copies added counts against this account's storage.", systemImage: "checkmark.seal")
+                    .foregroundStyle(.green)
+            } else {
+                Label("\(charge.items.formatted()) copied item\(charge.items == 1 ? "" : "s") count against this account's storage: \(charge.bytes.byteString).",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        } else {
+            Label("Storage charged for the copies could not be read.", systemImage: "questionmark.circle")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func leftLine(_ left: ReplicatePlanSummary) -> String {
+        var parts: [String] = []
+        if left.copy > 0 { parts.append("\(left.copy.formatted()) photos to copy") }
+        if left.albumsCreate + left.albumsFill > 0 { parts.append("\((left.albumsCreate + left.albumsFill).formatted()) albums to create or fill") }
+        if left.archive + left.favourite > 0 { parts.append("\((left.archive + left.favourite).formatted()) archive or favourite changes") }
+        if left.trash > 0 { parts.append("\(left.trash.formatted()) removals") }
+        if left.albumRemovals > 0 { parts.append("\(left.albumRemovals.formatted()) album removals to do by hand") }
+        return "Checked again: left to do, " + parts.joined(separator: ", ") + ". Preview again to continue."
+    }
+
+    // MARK: - Pieces
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+
+    private var safetyPanel: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("What Replicate does and does not do", systemImage: "checkmark.shield").font(.headline)
+                Text("Photos are matched by their content, never by name. Every copy is uploaded as an original-quality upload, as a backup does, so it is not charged to storage; after a run each target is read again and any charge is shown.")
+                Text("Replicate only adds, unless you confirm a list of removals for an account. A removal moves an item to that account's trash, and only for items the reference account has dropped since the last Replicate. Taking an item out of an album, and restoring from a trash, are not available yet.")
+                    .foregroundStyle(.secondary)
+                Text("Replicate and a backup never run at the same time. Stop ends the run cleanly, and Preview then continues where it left off.")
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Lists, by file name, what would be moved to a target's trash. Confirming
+/// is the one way a removal ever runs.
+struct RemovalWarningSheet: View {
+    let accountTitle: String
+    let plan: ReplicateTargetPlan?
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        let trash = plan?.removals.trash ?? []
+        let byHand = plan?.removals.album ?? []
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "trash.circle.fill")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 30))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Move \(trash.count.formatted()) item\(trash.count == 1 ? "" : "s") to the trash?").font(.title2.bold())
+                    Text(accountTitle).foregroundStyle(.secondary)
+                }
+            }
+            Text("These were in the reference account when Replicate last ran and are gone from it now. They would be moved to this account's trash, where Google keeps them for 60 days. Nothing else is removed.")
+                .fixedSize(horizontal: false, vertical: true)
+            if plan?.alarm == true {
+                Banner(symbol: "exclamationmark.octagon.fill",
+                       text: "The reference account may not have been read completely, or this is a large share of the account. Make sure these are items you meant to delete.",
+                       color: .red, title: "Look closely")
+            }
+            List {
+                Section("To the trash (\(trash.count.formatted()))") {
+                    ForEach(Array(trash.enumerated()), id: \.offset) { _, entry in
+                        Text(entry.name.isEmpty ? "Unnamed file" : entry.name).textSelection(.enabled)
+                    }
+                }
+                if !byHand.isEmpty {
+                    Section("Not applied: take out of albums by hand (\(byHand.count.formatted()))") {
+                        ForEach(Array(byHand.enumerated()), id: \.offset) { _, entry in
+                            Text("\(entry.name.isEmpty ? "Unnamed file" : entry.name), in \(entry.title)").textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 220)
+            HStack {
+                Spacer()
+                Button("Keep Everything", action: onCancel).keyboardShortcut(.cancelAction)
+                Button("Move \(trash.count.formatted()) item\(trash.count == 1 ? "" : "s") to the trash on \(accountTitle)", role: .destructive, action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(trash.isEmpty)
+            }
+            .controlSize(.large)
+        }
+        .padding(22)
+        .frame(width: 560)
+    }
+}
+
+extension ReplicatePhase {
+    var label: String {
+        switch self {
+        case .copy: "Copying photos"
+        case .albums: "Albums"
+        case .archive: "Archive"
+        case .favourite: "Favourites"
+        case .removals: "Moving to the trash"
+        case .unknown: "Working"
+        }
+    }
+}

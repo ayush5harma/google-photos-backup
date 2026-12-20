@@ -4,7 +4,7 @@ import SwiftUI
 enum AppSection: String, CaseIterable, Identifiable {
     // Settings moved to the Settings window (Command-,); a stored "settings"
     // selection falls back to home.
-    case home, albums, devices, icloud, messages, activity
+    case home, albums, devices, icloud, replicate, messages, activity
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .albums: "Albums"
         case .devices: "Connected device"
         case .icloud: "iCloud Photos"
+        case .replicate: "Replicate"
         case .messages: "Messages"
         case .activity: "Activity"
         }
@@ -25,6 +26,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .albums: "rectangle.stack"
         case .devices: "iphone.and.arrow.forward"
         case .icloud: "icloud"
+        case .replicate: "rectangle.on.rectangle"
         case .messages: "message"
         case .activity: "clock.arrow.circlepath"
         }
@@ -204,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitting = true
         model.engine.stop()
         model.iCloud.stopForQuit()
+        model.replicate.stop()
         if isSystemQuit {
             let deadline = Date().addingTimeInterval(Self.stopWait)
             while isBusy, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
@@ -221,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
 
     /// A run is recording what Google confirmed, or the archive is writing.
-    private var isBusy: Bool { model.engine.isActive || model.archive.isRunning || model.iCloud.isRunning }
+    private var isBusy: Bool { model.engine.isActive || model.archive.isRunning || model.iCloud.isRunning || model.replicate.isRunning }
 
     /// The quit Apple event carries a reason only when the system sent it
     /// (log out, restart, shut down); Command-Q and the Quit button have none.
@@ -235,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         BridgeProcess.terminateAll()
         model.iCloud.stopForQuit()
+        model.replicate.discardLeftovers(atQuit: true)
         // Items are recorded as they stream in but saved per batch; a quit
         // that outlasted the stop wait must not drop them.
         model.saveState()
@@ -294,6 +298,7 @@ struct RootView: View {
             case .albums: AlbumsView(section: $section)
             case .devices: ConnectedDeviceView()
             case .icloud: ICloudSourceView()
+            case .replicate: ReplicateView()
             case .messages: MessagesView(section: $section)
             case .activity: ActivityView(section: $section)
             }

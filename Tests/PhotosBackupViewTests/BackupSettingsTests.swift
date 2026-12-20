@@ -43,4 +43,14 @@ final class BackupSettingsTests: XCTestCase {
         XCTAssertEqual(again.parallelUploadCap, 2)
         XCTAssertEqual(BackupSettings().quality, .original)
     }
+
+    func testTheReplicateReferenceIsAnOptionalAddition() throws {
+        // Settings saved before Replicate have no such key and still decode.
+        XCTAssertNil(try decode(#"{"threads": 4}"#).replicateReference)
+        XCTAssertNil(BackupSettings().replicateReference)
+        var settings = BackupSettings()
+        settings.replicateReference = "jane@example.com"
+        let again = try JSONDecoder().decode(BackupSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(again.replicateReference, "jane@example.com")
+    }
 }

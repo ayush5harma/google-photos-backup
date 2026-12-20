@@ -1,0 +1,475 @@
+import Foundation
+@testable import PhotosBackup
+import PhotosBackupCore
+import XCTest
+
+/// The Replicate controller against a stand-in bridge: no process, no
+/// keychain, no network, no support folder of the app's own.
+@MainActor
+final class ReplicateControllerTests: XCTestCase {
+    // Distinctive local parts, so a leak into the timeline is easy to see.
+    private let reference = account("alpha.reference@example.com")
+    private let first = account("bravo.target@example.com")
+    private let second = account("charlie.target@example.com")
+    private var support: URL!
+    private var host: StubHost!
+    private var bridge: StubBridge!
+    private var controller: ReplicateController!
+    private var store: ReplicateStore!
+
+    private static func account(_ email: String, checked: Bool = true) -> BackupAccount {
+        BackupAccount(id: GoogleSignIn.normalizedEmail(email), email: email, stateFile: "x.json", addedAt: Date(timeIntervalSince1970: 0),
+                      storageChecked: checked)
+    }
+
+    override func setUp() async throws {
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("replicate-controller-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        store = ReplicateStore(supportDirectory: support)
+        host = StubHost(accounts: [reference, first, second], credentials: [
+            reference.id: "AUTH-REFERENCE", first.id: "AUTH-FIRST", second.id: "AUTH-SECOND",
+        ])
+        bridge = StubBridge(store: store, accountNames: [
+            store.snapshotURL(account: reference.id).path: "reference", store.snapshotURL(account: first.id).path: "first",
+            store.snapshotURL(account: second.id).path: "second",
+        ])
+        controller = ReplicateController(host: host, store: store, bridge: bridge, now: { Date(timeIntervalSince1970: 5_000) })
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: support)
+    }
+
+    private func commands() -> [String] { bridge.requests.map(\.command) }
+
+    private func json(_ request: BridgeRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: request.encoded()) as? [String: Any])
+    }
+
+    private func waitForApply() async {
+        for _ in 0..<400 where !bridge.requests.contains(where: { $0.command == "replicate-apply" }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    // MARK: - Preview, apply, verify
+
+    func testPreviewThenApplyThenVerifyIsExactlyThisSequenceOfRequests() async throws {
+        controller.preview()
+        XCTAssertTrue(controller.isRunning)
+        await controller.waitUntilIdle()
+
+        XCTAssertEqual(commands(), ["snapshot", "snapshot", "snapshot", "replicate-plan", "replicate-plan"])
+        XCTAssertEqual(controller.state.phase, .planned)
+        XCTAssertEqual(controller.plans[first.id]?.removalCount, 2)
+        XCTAssertEqual(controller.plans[second.id]?.removalCount, 0)
+        XCTAssertEqual(controller.plans[first.id]?.removals.trash.map(\.name), ["IMG_2.HEIC", "IMG_9.HEIC"])
+        XCTAssertEqual(controller.reads[reference.id]?.items, 10)
+        XCTAssertTrue(store.hasRunFiles, "Replicate needs the snapshots and plans from the preview")
+
+        // Snapshots: the reference once, then each target, each with its own credential.
+        let snapshots = try bridge.requests.prefix(3).map(json)
+        XCTAssertEqual(snapshots.map { $0["auth_data"] as? String }, ["AUTH-REFERENCE", "AUTH-FIRST", "AUTH-SECOND"])
+        XCTAssertEqual(snapshots.map { $0["out"] as? String }, [reference, first, second].map { store.snapshotURL(account: $0.id).path })
+        for snapshot in snapshots { XCTAssertNil(snapshot["source_auth_data"]) }
+        // Plans: no credential at all, source is always the reference's snapshot.
+        let plans = try bridge.requests.suffix(2).map(json)
+        for plan in plans {
+            XCTAssertNil(plan["auth_data"])
+            XCTAssertNil(plan["source_auth_data"])
+            XCTAssertEqual(plan["source"] as? String, store.snapshotURL(account: reference.id).path)
+        }
+        XCTAssertEqual(plans.map { $0["target"] as? String }, [first, second].map { store.snapshotURL(account: $0.id).path })
+        XCTAssertEqual(plans.map { $0["ledger"] as? String },
+                       [first, second].map { store.ledgerURL(reference: reference.id, target: $0.id).path })
+
+        controller.confirmRemovals(for: first.id)
+        XCTAssertTrue(controller.removalsConfirmed(for: first.id))
+        host.threads = 6
+        controller.replicate()
+        XCTAssertEqual(controller.state.phase, .applying)
+        await controller.waitUntilIdle()
+
+        XCTAssertEqual(commands(), ["snapshot", "snapshot", "snapshot", "replicate-plan", "replicate-plan",
+                                    "replicate-apply", "replicate-apply",
+                                    "snapshot", "replicate-plan", "snapshot", "replicate-plan"])
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        // Each apply writes to its own target and reads from the reference.
+        XCTAssertEqual(applies.map { $0["auth_data"] as? String }, ["AUTH-FIRST", "AUTH-SECOND"])
+        XCTAssertEqual(applies.map { $0["source_auth_data"] as? String }, ["AUTH-REFERENCE", "AUTH-REFERENCE"])
+        // Removals are confirmed for the target whose sheet the owner confirmed, and only for it.
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, false])
+        XCTAssertEqual(applies.map { $0["threads"] as? Int }, [6, 6])
+        XCTAssertEqual(applies.map { $0["plan"] as? String }, [first, second].map { store.planURL(target: $0.id).path })
+        XCTAssertEqual(applies.map { $0["target"] as? String }, [first, second].map { store.snapshotURL(account: $0.id).path })
+        XCTAssertEqual(applies.map { $0["work_dir"] as? String }, [store.workDirectory.path, store.workDirectory.path])
+        // The verification reads the target again, then plans against the reference's snapshot.
+        let verifySnapshots = try bridge.requests.suffix(4).filter { $0.command == "snapshot" }.map(json)
+        XCTAssertEqual(verifySnapshots.map { $0["auth_data"] as? String }, ["AUTH-FIRST", "AUTH-SECOND"])
+
+        XCTAssertEqual(controller.state.phase, .finished)
+        XCTAssertEqual(controller.results[first.id]?.totals.copied, 2)
+        XCTAssertEqual(controller.results[first.id]?.totals.trashed, 2)
+        XCTAssertEqual(controller.results[first.id]?.removalsConfirmed, true)
+        XCTAssertEqual(controller.results[second.id]?.removalsConfirmed, false)
+        XCTAssertEqual(controller.results[first.id]?.left, ReplicatePlanSummary())
+        // The fresh read of the first target charges 4096 bytes for one of its two copied items.
+        XCTAssertEqual(controller.results[first.id]?.charge?.found, 2)
+        XCTAssertEqual(controller.results[first.id]?.charge?.items, 1)
+        XCTAssertEqual(controller.results[first.id]?.charge?.bytes, 4096)
+        XCTAssertEqual(controller.results[second.id]?.charge?.bytes, 0)
+        XCTAssertFalse(store.hasRunFiles, "snapshots and plans are removed when the run ends")
+    }
+
+    func testAnUnconfirmedTargetNeverGetsConfirmedRemovals() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [false, false])
+    }
+
+    func testAConfirmationIsLostWhenThePreviewIsRunAgain() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.removalsConfirmed(for: first.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [false, false])
+    }
+
+    func testRemovalsThatCannotBeListedByNameAreNeverConfirmed() async throws {
+        bridge.writesPlanFile = false
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[first.id]?.removalsUnlisted, true)
+        controller.confirmRemovals(for: first.id)
+        XCTAssertFalse(controller.removalsConfirmed(for: first.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.first?["confirm_removals"] as? Bool, false)
+    }
+
+    func testAnAccountWithNothingToDoIsNotApplied() async throws {
+        bridge.secondHasWork = false
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-FIRST"])
+        XCTAssertNil(controller.results[second.id])
+    }
+
+    // MARK: - Targets
+
+    func testOnlyAccountsPastTheirStorageCheckAreRead() async throws {
+        host.accounts = [reference, first, Self.account("delta.waiting@example.com", checked: false)]
+        host.credentials["delta.waiting@example.com"] = "AUTH-DELTA"
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(commands(), ["snapshot", "snapshot", "replicate-plan"])
+        XCTAssertFalse(try bridge.requests.map(json).contains { $0["auth_data"] as? String == "AUTH-DELTA" })
+        XCTAssertEqual(controller.eligibility.excluded.map(\.reason), [.storageNotChecked])
+    }
+
+    func testFewerThanTwoAccountsStartNothing() async {
+        host.accounts = [reference]
+        XCTAssertFalse(controller.canPreview)
+        controller.preview()
+        XCTAssertTrue(bridge.requests.isEmpty)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertNotNil(controller.notice)
+    }
+
+    func testTheReferenceChoiceIsRememberedAndFollowedByTheRequests() async throws {
+        controller.chooseReference(second.id)
+        XCTAssertEqual(host.referenceChoice, second.id)
+        controller.preview()
+        await controller.waitUntilIdle()
+        let snapshots = try bridge.requests.prefix(3).map(json)
+        XCTAssertEqual(snapshots.first?["auth_data"] as? String, "AUTH-SECOND")
+        XCTAssertEqual(Set(snapshots.dropFirst().compactMap { $0["auth_data"] as? String }), ["AUTH-REFERENCE", "AUTH-FIRST"])
+    }
+
+    func testChoosingAnotherReferenceDropsThePlan() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned)
+        controller.chooseReference(first.id)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertTrue(controller.plans.isEmpty)
+        XCTAssertFalse(store.hasRunFiles)
+    }
+
+    // MARK: - Busy
+
+    func testAPreviewWillNotStartWhileABackupRuns() async {
+        host.backupRunning = true
+        XCTAssertFalse(controller.canPreview)
+        controller.preview()
+        XCTAssertTrue(bridge.requests.isEmpty)
+        XCTAssertFalse(controller.isRunning)
+        XCTAssertNotNil(controller.notice)
+    }
+
+    func testReplicateWillNotStartIfABackupBeganAfterThePreview() async {
+        controller.preview()
+        await controller.waitUntilIdle()
+        let before = bridge.requests.count
+        host.backupRunning = true
+        XCTAssertFalse(controller.canReplicate)
+        controller.replicate()
+        XCTAssertEqual(bridge.requests.count, before)
+        XCTAssertEqual(controller.state.phase, .planned)
+    }
+
+    func testARunningReplicateIsWhatTheBackupSideSees() async {
+        bridge.holdApply = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.isRunning)
+        controller.replicate()
+        XCTAssertTrue(controller.isRunning)
+        await waitForApply()
+        XCTAssertTrue(controller.isRunning)
+        controller.stop()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(controller.isRunning)
+    }
+
+    // MARK: - Stop and failure
+
+    func testStopEndsTheBridgeAndARunCanStartAgain() async throws {
+        bridge.holdApply = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await waitForApply()
+        controller.stop()
+        XCTAssertTrue(bridge.terminated)
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .failed(.stopped))
+        XCTAssertFalse(store.hasRunFiles)
+        XCTAssertTrue(controller.canPreview)
+
+        bridge.holdApply = false
+        bridge.terminated = false
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished)
+    }
+
+    func testAnOutOfRoomOrRateLimitedRunFailsWithWordsAndCanStartAgain() async throws {
+        bridge.applyFatal = (.rateLimit, "429")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        guard case let .failed(.message(text)) = controller.state.phase else { return XCTFail("\(controller.state.phase)") }
+        XCTAssertTrue(text.contains("slow down"))
+        XCTAssertEqual(controller.notice, text)
+        // Not the second target: one account at a time, and the run ends at the first failure.
+        XCTAssertEqual(bridge.requests.filter { $0.command == "replicate-apply" }.count, 1)
+        XCTAssertTrue(controller.canPreview)
+    }
+
+    func testABridgeThatCannotStartFailsThePreview() async {
+        bridge.launchError = "The uploader is not installed."
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .failed(.message("The uploader is not installed.")))
+    }
+
+    // MARK: - Progress, the timeline
+
+    func testProgressAndTheTransferRateComeFromTheEvents() async throws {
+        bridge.holdApply = true
+        bridge.applyProgress = [(.copy, 3, 10, 3_000_000, 1_000_000), (.copy, 6, 10, 9_000_000, 5_000_000)]
+        var clock = Date(timeIntervalSince1970: 100)
+        controller = ReplicateController(host: host, store: store, bridge: bridge, now: { defer { clock += 2 }; return clock })
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await waitForApply()
+        // The stub plays the progress events, then holds until stopped.
+        let progress = try XCTUnwrap(controller.applying)
+        XCTAssertEqual(progress.phase, .copy)
+        XCTAssertEqual(progress.done, 6)
+        XCTAssertEqual(progress.total, 10)
+        XCTAssertEqual(progress.bytesDown, 9_000_000)
+        XCTAssertEqual(progress.bytesUp, 5_000_000)
+        XCTAssertEqual(progress.rate, "3.0 MB/s down, 2.0 MB/s up")
+        XCTAssertEqual(progress.account, first.title)
+        controller.stop()
+        await controller.waitUntilIdle()
+    }
+
+    func testNothingPrivateReachesTheTimeline() async throws {
+        bridge.applyFailures = [("IMG_SECRET_BIRTHDAY.HEIC", "503")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(host.logged.isEmpty)
+        for line in host.logged.map(\.message) {
+            // The raw redactor is not in play here: what the controller writes must already be clean.
+            for secret in ["alpha.reference", "bravo.target", "charlie.target", "AUTH-", "IMG_", "Birthday", "Trip", "Old trip"] {
+                XCTAssertFalse(line.contains(secret), "\(secret) in: \(line)")
+            }
+        }
+        XCTAssertTrue(host.logged.contains { $0.message.contains("b***@example.com") })
+        // The failed file is on the page, by name, for the owner.
+        XCTAssertEqual(controller.results[first.id]?.failures.first?.name, "IMG_SECRET_BIRTHDAY.HEIC")
+    }
+}
+
+// MARK: - Stand-ins
+
+@MainActor
+private final class StubHost: ReplicateHost {
+    var accounts: [BackupAccount]
+    var credentials: [String: String]
+    var referenceChoice: String?
+    var threads = 4
+    var backupRunning = false
+    var logged: [(category: EventCategory, message: String, problem: Bool)] = []
+
+    init(accounts: [BackupAccount], credentials: [String: String]) {
+        self.accounts = accounts
+        self.credentials = credentials
+    }
+
+    var replicateAccounts: [BackupAccount] { accounts }
+    var replicateCredentialAccounts: Set<String> { Set(credentials.keys) }
+    func replicateCredential(for id: String) -> String? { credentials[id] }
+    var replicateReferenceChoice: String? {
+        get { referenceChoice }
+        set { referenceChoice = newValue }
+    }
+    var replicateThreads: Int { threads }
+    var isBackupRunning: Bool { backupRunning }
+
+    func log(_ category: EventCategory, _ message: String, problem: Bool) {
+        logged.append((category, message, problem))
+    }
+}
+
+/// Plays the bridge: answers each request with the events the contract
+/// describes and writes the files the real bridge would (snapshot and plan),
+/// which the controller reads back.
+@MainActor
+private final class StubBridge: ReplicateBridge {
+    private(set) var requests: [BridgeRequest] = []
+    var terminated = false
+    var holdApply = false
+    var writesPlanFile = true
+    var secondHasWork = true
+    var launchError: String?
+    var applyFatal: (FatalKind, String)?
+    var applyFailures: [(String, String)] = []
+    var applyProgress: [(ReplicatePhase, Int64, Int64, Int64, Int64)] = []
+
+    private let store: ReplicateStore
+    private let accountNames: [String: String]
+    private var held: CheckedContinuation<Void, Never>?
+    private var applied: Set<String> = []
+
+    init(store: ReplicateStore, accountNames: [String: String]) {
+        self.store = store
+        self.accountNames = accountNames
+    }
+
+    func terminate() {
+        terminated = true
+        held?.resume()
+        held = nil
+    }
+
+    func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
+        if let launchError { throw BridgeProcess.LaunchError(errorDescription: launchError) }
+        requests.append(request)
+        switch request.command {
+        case "snapshot":
+            let who = accountNames[request.out ?? ""] ?? "?"
+            // Every item of the second read of the first target carries a charge on one of two copies.
+            let charged = who == "first" && requests.filter({ $0.command == "snapshot" }).count > 3
+            try snapshotFile(who: who, charged: charged).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8)
+            onEvent(.snapshotProgress(pages: 2, items: 5))
+            var report = SnapshotReport()
+            report.items = who == "reference" ? 10 : 6
+            report.albums = 2
+            report.complete = true
+            onEvent(.snapshot(report))
+            return 0
+        case "replicate-plan":
+            let target = request.target ?? ""
+            let isSecond = target == store.snapshotURL(account: GoogleSignIn.normalizedEmail("charlie.target@example.com")).path
+            // Planned again after its apply finished: nothing is left to do.
+            let fresh = applied.contains(target)
+            let summary = fresh ? ReplicatePlanSummary() : planSummary(second: isSecond)
+            if writesPlanFile { try planFile(second: isSecond, fresh: fresh).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8) }
+            onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? ""))
+            return 0
+        case "replicate-apply":
+            for (phase, done, total, down, up) in applyProgress {
+                onEvent(.replicateProgress(phase: phase, done: done, total: total, bytesDown: down, bytesUp: up))
+            }
+            if holdApply {
+                await withCheckedContinuation { held = $0 }
+                onEvent(.stopped)
+                return BridgeProtocol.stoppedStatus
+            }
+            if let applyFatal {
+                onEvent(.fatal(kind: applyFatal.0, message: applyFatal.1))
+                return 6
+            }
+            let isFirst = request.authData == "AUTH-FIRST"
+            for (name, message) in applyFailures where isFirst {
+                onEvent(.replicateItemFailed(dedup: "zz", name: name, message: message, retryable: true))
+            }
+            onEvent(.replicateItem(dedup: "d1", mediaKey: "k1", existing: false))
+            onEvent(.replicateItem(dedup: "d2", mediaKey: "k2", existing: false))
+            var totals = ReplicateTotals()
+            totals.copied = isFirst ? 2 : 1
+            totals.failed = isFirst ? applyFailures.count : 0
+            totals.trashed = request.confirmRemovals == true ? 2 : 0
+            onEvent(.replicateDone(totals))
+            applied.insert(request.target ?? "")
+            return 0
+        default:
+            return 4
+        }
+    }
+
+    private func planSummary(second: Bool) -> ReplicatePlanSummary {
+        var summary = ReplicatePlanSummary()
+        if second && !secondHasWork { return summary }
+        summary.copy = 2
+        summary.copyBytes = 2_048
+        summary.albumsFill = 1
+        summary.albumAdds = 2
+        summary.trash = second ? 0 : 2
+        return summary
+    }
+
+    private func planFile(second: Bool, fresh: Bool) -> String {
+        let removals = second || fresh ? #"{"trash":[],"album":[],"albums_deleted":[],"alarm":false}"#
+            : #"{"trash":[{"dedup":"d7","name":"IMG_2.HEIC"},{"dedup":"d8","name":"IMG_9.HEIC"}],"album":[{"source":"a","target":"b","title":"Trip","dedup":"d7","name":"IMG_2.HEIC"}],"albums_deleted":["Old trip"],"alarm":false}"#
+        return #"{"v":1,"copy":[],"albums":[],"removals":\#(removals),"skipped":{},"summary":{}}"#
+    }
+
+    private func snapshotFile(who: String, charged: Bool) -> String {
+        let q1 = charged ? 4096 : 0
+        return #"{"v":1,"complete":true,"items":{"d1":{"k":"k1","n":"IMG_1.HEIC","s":1,"t":0,"a":0,"f":0,"x":0,"q":\#(q1)},"d2":{"k":"k2","n":"IMG_2.HEIC","s":1,"t":0,"a":0,"f":0,"x":0,"q":0}},"albums":{}}"#
+    }
+}

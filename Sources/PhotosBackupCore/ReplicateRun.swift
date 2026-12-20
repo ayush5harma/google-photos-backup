@@ -167,6 +167,15 @@ public struct ReplicateRunState: Equatable, Sendable {
         phase = .finished
     }
 
+    /// Back to the start (another reference was chosen, so the plan on
+    /// screen no longer describes anything); never while running.
+    public mutating func reset() {
+        guard !isRunning else { return }
+        phase = .idle
+        plannedRemovals = [:]
+        confirmed = [:]
+    }
+
     /// A run that ends early. After it a preview starts again from nothing.
     public mutating func fail(_ failure: Failure) {
         guard isRunning else { return }

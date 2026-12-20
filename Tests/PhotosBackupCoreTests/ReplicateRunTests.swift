@@ -161,6 +161,17 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         do { let ok = state.beginReading(); #expect(ok) }
     }
 
+    @Test func resetForgetsThePlanAndItsConfirmationsButNeverDuringARun() {
+        var state = planned(["b": 2])
+        state.confirmRemovals(target: "b")
+        state.reset()
+        #expect(state.phase == .idle && state.confirmed.isEmpty && state.plannedRemovals.isEmpty)
+        state = planned(["b": 2])
+        state.beginApplying()
+        state.reset()
+        #expect(state.phase == .applying)
+    }
+
     @Test func aFailureOutsideARunChangesNothing() {
         var state = ReplicateRunState()
         state.fail(.stopped)
