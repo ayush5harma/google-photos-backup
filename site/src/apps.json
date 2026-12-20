@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.9.0",
+          "buildVersion": "34",
+          "date": "2026-12-20",
+          "localizedDescription": "No change in behaviour on iPhone and iPad; rebuilt alongside the Mac app's new Replicate section. Tested in the iOS Simulator against a fake Google server, not yet on a device.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.9.0/Photos-Backup-0.9.0-iOS.ipa",
+          "size": 4124830,
+          "sha256": "7cab264edfb11c1b4ed8be92990a3087798bab56efe79ab2b8f60973fe8dbd74",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.8.0",
           "buildVersion": "33",
           "date": "2026-12-02",
