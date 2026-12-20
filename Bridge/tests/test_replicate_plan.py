@@ -17,14 +17,15 @@ import replicate  # noqa: E402
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
 
-def item(key, *, archived=0, favourite=0, trashed=0, name=None, size=10, time=1000):
-    return {"k": f"mk-{key}", "n": name or f"{key}.jpg", "s": size, "t": time, "a": archived, "f": favourite, "x": trashed, "q": 0}
+def item(key, *, archived=0, favourite=0, trashed=0, name=None, size=10, time=1000, locked=0):
+    return {"k": f"mk-{key}", "n": name or f"{key}.jpg", "s": size, "t": time, "a": archived, "f": favourite, "x": trashed, "q": 0, "l": locked}
 
 
-def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, unhashed=0, taken="2026-12-20T00:00:00Z"):
-    return {"v": 1, "taken_at": taken, "complete": complete,
-            "items": {key: value for key, value in items},
-            "albums": albums or {}, "album_only": album_only or {}, "untitled": untitled, "unhashed": unhashed}
+def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, unhashed=0, taken="2026-12-20T00:00:00Z", undecoded=0):
+    items = {key: value for key, value in items}
+    return {"v": 1, "taken_at": taken, "complete": complete and not undecoded, "items": items,
+            "albums": albums or {}, "album_only": album_only or {}, "untitled": untitled, "unhashed": unhashed,
+            "undecoded": undecoded, "locked": sum(1 for value in items.values() if value.get("l"))}
 
 
 def album(title, members, total=None, type_=1):
@@ -334,10 +335,6 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual(result["removals"]["albums_deleted"], ["Old trip"])
         self.assertEqual(result["removals"]["album"], [])
 
-    def test_the_alarm_rises_when_the_source_snapshot_is_incomplete(self):
-        self.assertTrue(plan(snapshot(complete=False), snapshot(), ledger([]))["removals"]["alarm"])
-        self.assertFalse(plan(snapshot(complete=True), snapshot(), ledger([]))["removals"]["alarm"])
-
     def test_the_alarm_threshold_is_fifty_or_five_percent_of_the_ledger_library(self):
         def removals_of(library_size, gone):
             keys = [f"k{i:05d}" for i in range(library_size)]
@@ -467,6 +464,163 @@ class PendingRemovalTests(unittest.TestCase):
         self.assertEqual((summary["trash"], summary["album_removals"]), (1, 1))
         for name in ("copy", "copy_bytes", "albums_create", "albums_fill", "album_adds", "archive", "favourite"):
             self.assertEqual(summary[name], 0, name)
+
+
+class LockedFolderTests(unittest.TestCase):
+    """Locked Folder items are private to the reference account: Replicate
+    never copies them into another account's main library (REPLICATE.md)."""
+
+    def test_a_locked_reference_item_is_never_copied(self):
+        source = snapshot([("a", item("a", locked=1)), ("b", item("b"))])
+        result = plan(source, snapshot())
+        self.assertEqual(copied(result), ["b"])
+        self.assertEqual(result["skipped"]["locked"], 1)
+
+    def test_a_locked_reference_item_is_not_added_to_an_album_even_when_the_target_holds_it(self):
+        source = snapshot([("a", item("a", locked=1)), ("b", item("b"))], albums={"s1": album("Trip", ["a", "b"])})
+        target = snapshot([("a", item("a")), ("b", item("b"))])
+        result = plan(source, target)
+        self.assertEqual(result["albums"][0]["add"], ["b"])
+
+    def test_a_locked_reference_item_gets_no_archive_or_favourite_change(self):
+        source = snapshot([("a", item("a", locked=1, archived=1, favourite=1))])
+        target = snapshot([("a", item("a"))])
+        result = plan(source, target)
+        self.assertEqual((result["archive"], result["favourite"]), ({"set": [], "clear": []}, {"set": [], "clear": []}))
+
+    def test_a_locked_reference_item_clears_nothing_either(self):
+        source = snapshot([("a", item("a", locked=1))])
+        target = snapshot([("a", item("a", archived=1, favourite=1))])
+        result = plan(source, target)
+        self.assertEqual((result["archive"]["clear"], result["favourite"]["clear"]), ([], []))
+
+    def test_a_locked_reference_item_is_never_a_trash_candidate_on_the_target(self):
+        # In the ledger because it was synced before it was locked.
+        target = snapshot([("a", item("a"))])
+        for flags in ({"locked": 1}, {"locked": 1, "trashed": 1}):
+            with self.subTest(flags):
+                result = plan(snapshot([("a", item("a", **flags))]), target, ledger(["a"]))
+                self.assertEqual(result["removals"]["trash"], [])
+
+    def test_a_locked_reference_member_is_never_an_album_removal_candidate(self):
+        source = snapshot([("a", item("a", locked=1)), ("b", item("b"))], albums={"s1": album("Trip", ["b"])})
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", ["a", "b"])})
+        led = ledger("ab", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b"]}})
+        result = plan(source, target, led)
+        # "a" is not in the source album, but it is still the source's: not a removal, not trashed.
+        self.assertEqual(result["removals"]["trash"], [])
+
+    def test_a_locked_target_item_is_never_trashed(self):
+        target = snapshot([("gone", item("gone", locked=1)), ("also", item("also"))])
+        result = plan(snapshot(), target, ledger(["gone", "also"]))
+        self.assertEqual([r["dedup"] for r in result["removals"]["trash"]], ["also"])
+
+    def test_a_locked_target_item_is_never_changed_or_filed(self):
+        source = snapshot([("a", item("a", archived=1, favourite=1))], albums={"s1": album("Trip", ["a"])})
+        target = snapshot([("a", item("a", locked=1))])
+        result = plan(source, target)
+        self.assertEqual((result["archive"]["set"], result["favourite"]["set"]), ([], []))
+        self.assertEqual(result["albums"], [])
+        self.assertEqual(result["copy"], [])
+
+    def test_a_locked_target_album_member_is_never_an_album_removal(self):
+        source = snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": album("Trip", ["a"])})
+        target = snapshot([("a", item("a")), ("b", item("b", locked=1))], albums={"t1": album("Trip", ["a", "b"])})
+        led = ledger("ab", {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b"]}})
+        self.assertEqual(plan(source, target, led)["removals"]["album"], [])
+
+    def test_album_only_entries_are_left_as_they_are(self):
+        # They carry no flag to check (REPLICATE.md): copied like any other.
+        source = snapshot([], albums={"s1": album("Shared", ["z"])}, album_only={"z": {"n": "Z", "s": 3, "t": 9}})
+        self.assertEqual(copied(plan(source, snapshot())), ["z"])
+
+    def test_the_ledger_never_records_a_locked_item(self):
+        source = snapshot([("a", item("a", locked=1)), ("b", item("b"))])
+        target = snapshot([("a", item("a")), ("b", item("b"))])
+        first = plan(source, target)
+        written = ledger_after(first, source, target, {}, None)
+        self.assertEqual(written["library"], ["b"])
+
+    def test_a_locked_item_leaving_the_library_does_not_offer_its_removal_later(self):
+        # Synced while unlocked, locked in the reference, then the user deletes it there.
+        source = snapshot([("a", item("a", locked=1))])
+        target = snapshot([("a", item("a"))])
+        written = ledger_after(plan(source, target, ledger(["a"])), source, target, {}, ledger(["a"]))
+        later = plan(snapshot(), target, written)
+        self.assertEqual(later["removals"]["trash"], [])
+
+
+class HeldTests(unittest.TestCase):
+    """A snapshot that may be partial blocks what a partial read would corrupt."""
+
+    def trip_source(self):
+        return snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": album("Trip", ["a"]), "s2": album("New", ["b"])})
+
+    def test_a_complete_pair_holds_nothing(self):
+        self.assertEqual(plan(snapshot(), snapshot())["held"], {"removals": None, "album_create": None})
+
+    def test_an_incomplete_source_plans_no_removals_at_all(self):
+        source = snapshot([("kept", item("kept"))], complete=False, albums={"s1": album("Trip", ["kept"])})
+        target = snapshot([("kept", item("kept")), ("gone", item("gone"))], albums={"t1": album("Trip", ["kept", "gone"])})
+        led = ledger(["kept", "gone"], {"s1": {"target": "t1", "title": "Trip", "members": ["kept", "gone"]}, "s9": {"target": "t9", "title": "Old", "members": []}})
+        result = plan(source, target, led)
+        self.assertEqual(result["removals"], {"trash": [], "album": [], "albums_deleted": [], "alarm": False})
+        self.assertEqual(result["held"]["removals"], "source_incomplete")
+        self.assertEqual(result["summary"]["trash"] + result["summary"]["album_removals"], 0)
+
+    def test_an_undecoded_source_counts_as_incomplete(self):
+        target = snapshot([("gone", item("gone"))])
+        result = plan(snapshot(undecoded=2), target, ledger(["gone"]))
+        self.assertEqual((result["held"]["removals"], result["removals"]["trash"]), ("source_incomplete", []))
+
+    def test_an_incomplete_source_still_copies_what_it_has(self):
+        self.assertEqual(copied(plan(snapshot([("a", item("a"))], complete=False), snapshot())), ["a"])
+
+    def test_an_incomplete_source_keeps_every_pending_removal_in_the_ledger(self):
+        source = snapshot([("kept", item("kept"))], complete=False)
+        target = snapshot([("kept", item("kept")), ("gone", item("gone"))])
+        led = ledger(["kept", "gone"])
+        first = plan(source, target, led)
+        written = ledger_after(first, source, target, {}, led)
+        self.assertEqual(sorted(written["library"]), ["gone", "kept"])
+        # Next time the source is whole and the removal is offered.
+        whole = snapshot([("kept", item("kept"))])
+        self.assertEqual([r["dedup"] for r in plan(whole, target, written)["removals"]["trash"]], ["gone"])
+
+    def test_an_incomplete_target_creates_no_albums_but_fills_the_ones_it_has(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, complete=False)
+        result = plan(self.trip_source(), target)
+        self.assertEqual(result["held"]["album_create"], "target_incomplete")
+        self.assertEqual([(e["title"], e["target"], e["add"]) for e in result["albums"]], [("Trip", "t1", ["a"])])
+        self.assertEqual(result["summary"]["albums_create"], 0)
+
+    def test_a_target_with_untitled_albums_creates_none(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, untitled=1)
+        result = plan(self.trip_source(), target)
+        self.assertEqual(result["held"]["album_create"], "target_untitled")
+        self.assertEqual([e["title"] for e in result["albums"]], ["Trip"])
+
+    def test_an_undecoded_target_holds_creation_as_incomplete(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], undecoded=1)
+        self.assertEqual(plan(self.trip_source(), target)["held"]["album_create"], "target_incomplete")
+
+    def test_the_ledger_pairing_still_fills_when_creation_is_held(self):
+        led = ledger("a", {"s1": {"target": "t1", "title": "Renamed", "members": []}})
+        target = snapshot([("a", item("a"))], albums={"t1": album("Other", [])}, complete=False)
+        source = snapshot([("a", item("a"))], albums={"s1": album("Trip", ["a"])})
+        self.assertEqual([(e["target"], e["add"]) for e in plan(source, target, led)["albums"]], [("t1", ["a"])])
+
+    def test_the_removals_scope_off_keeps_the_ledgers_pending_removals(self):
+        source = snapshot([("kept", item("kept")), ("moved", item("moved"))], albums={"s1": album("Trip", ["kept"])})
+        target = snapshot([("kept", item("kept")), ("gone", item("gone")), ("moved", item("moved"))], albums={"t1": album("Trip", ["kept", "moved"])})
+        led = ledger(["kept", "gone", "moved"], {"s1": {"target": "t1", "title": "Trip", "members": ["kept", "moved"]}})
+        first = plan(source, target, led, scopes={"removals": False})
+        self.assertEqual(first["summary"]["trash"], 0)
+        written = ledger_after(first, source, target, {"s1": "t1"}, led)
+        self.assertIn("gone", written["library"])
+        self.assertIn("moved", written["albums"]["s1"]["members"])
+        again = plan(source, target, written)
+        self.assertEqual(([r["dedup"] for r in again["removals"]["trash"]], [r["dedup"] for r in again["removals"]["album"]]), (["gone"], ["moved"]))
 
 
 def ledger_after(result, source, after, targets, previous):

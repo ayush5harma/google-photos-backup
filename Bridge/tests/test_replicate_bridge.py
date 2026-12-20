@@ -31,11 +31,12 @@ def dedup(name):
     return replicate.dedup_of_sha1(hashlib.sha1(name.encode()).digest())
 
 
-def row(name, *, canonical=True, collection="", archived=False, favourite=False, trashed=0, size=10, time=1000, quota=0, key=None, dedup_key=None):
+def row(name, *, canonical=True, collection="", archived=False, favourite=False, trashed=0, size=10, time=1000, quota=0, key=None, dedup_key=None,
+        locked=False):
     return SimpleNamespace(media_key=key or (f"mk-{name}" if canonical else f"entry-{collection}-{name}"), file_name=name,
                            dedup_key=dedup_key or dedup(name), is_canonical=canonical, collection_id=collection,
                            size_bytes=size, utc_timestamp=time, is_archived=archived, is_favorite=favourite,
-                           trash_timestamp=trashed, quota_charged_bytes=quota)
+                           trash_timestamp=trashed, quota_charged_bytes=quota, is_locked=locked)
 
 
 def collection(key, album_id, title, total, type_=1):
@@ -131,7 +132,7 @@ class SnapshotTests(Scratch):
         self.assertEqual(client.api.calls, [("state", ""), ("page", "r1"), ("page", "r2")])
         data = self.read("s.json")
         self.assertEqual(sorted(data["items"]), sorted(dedup(n) for n in "abc"))
-        self.assertEqual(data["items"][dedup("b")], {"k": "mk-b", "n": "b", "s": 10, "t": 1000, "a": 1, "f": 1, "x": 0, "q": 5})
+        self.assertEqual(data["items"][dedup("b")], {"k": "mk-b", "n": "b", "s": 10, "t": 1000, "a": 1, "f": 1, "x": 0, "q": 5, "l": 0})
         self.assertEqual(data["items"][dedup("c")]["x"], 1)
         self.assertTrue(data["complete"])
         self.assertRegex(data["taken_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -149,7 +150,7 @@ class SnapshotTests(Scratch):
         pages = [page([row("a"), row("a", canonical=False, collection="album-1"), row("b", canonical=False, collection="album-1")],
                       [collection("ck-1", "album-1", "Trip", 2)])]
         data = self.run_and_read(pages)
-        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1",
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"],
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -187,6 +188,18 @@ class SnapshotTests(Scratch):
         self.assertEqual(list(data["albums"]), ["c2"])
         self.assertEqual(data["untitled"], 2)
         self.assertEqual(of_type(events, "snapshot")[0]["untitled"], 2)
+
+    def test_locked_items_are_flagged_and_counted(self):
+        data, event = self.undecoded_snapshot([page([row("a", locked=True), row("b"), row("c", locked=True, trashed=5)])])
+        self.assertEqual({k: v["l"] for k, v in data["items"].items()}, {dedup("a"): 1, dedup("b"): 0, dedup("c"): 1})
+        self.assertEqual((data["locked"], event["locked"]), (2, 2))
+        self.assertTrue(data["complete"], "locked items are normal, not a read problem")
+
+    def test_each_album_records_its_type_and_the_field_numbers_of_its_entry(self):
+        entry = collection("ck-1", "album-1", "Shared", 1, type_=7)
+        entry["9"], entry["12"] = {"1": 1}, "x"
+        data = self.undecoded_snapshot([page([row("a", canonical=False, collection="album-1")], [entry])])[0]
+        self.assertEqual((data["albums"]["album-1"]["type"], data["albums"]["album-1"]["fields"]), (7, ["1", "2", "4", "9", "12"]))
 
     def undecoded_snapshot(self, raw_pages):
         code, events, _ = self.snapshot(raw_pages)
@@ -335,7 +348,8 @@ class PlanCommandTests(Scratch):
         self.assertEqual(mode(self.path("plan.json")), 0o600)
         event = of_type(events, "plan")[0]
         self.assertEqual((event["summary"], event["alarm"], event["path"]), (plan["summary"], False, self.path("plan.json")))
-        self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed"})
+        self.assertEqual(set(event["skipped"]), {"target_trashed", "untitled_albums", "unhashed", "locked"})
+        self.assertEqual(event["held"], {"removals": None, "album_create": None})
         self.assertEqual(events[-1]["type"], "done")
 
     def test_a_missing_ledger_means_additive_only(self):

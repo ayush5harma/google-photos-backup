@@ -152,7 +152,10 @@ def scan_page(page: Any) -> tuple[list[dict[str, Any]], int]:
         if not ids:
             undecoded += 1
             continue
-        found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind})
+        # Diagnosis only (REPLICATE.md: nothing acts on it): the top-level field
+        # numbers of the entry, to learn later how a shared album differs.
+        fields = sorted(entry, key=lambda name: (int(name.split("-")[0]) if name.split("-")[0].isdigit() else 0, name))
+        found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind, "fields": fields})
     return found, undecoded
 
 
@@ -210,7 +213,7 @@ class SnapshotBuilder:
             self._items[entry.dedup_key] = {
                 "k": media_key, "n": entry.file_name, "s": int(entry.size_bytes or 0), "t": int(entry.utc_timestamp or 0),
                 "a": int(bool(entry.is_archived)), "f": int(bool(entry.is_favorite)), "x": int(bool(entry.trash_timestamp)),
-                "q": int(entry.quota_charged_bytes or 0)}
+                "q": int(entry.quota_charged_bytes or 0), "l": int(bool(getattr(entry, "is_locked", False)))}
             self._filed[media_key] = ("item", entry.dedup_key)
         else:
             group = self._groups.setdefault(entry.collection_id or "", {})
@@ -231,7 +234,7 @@ class SnapshotBuilder:
             # "key" is the id the album calls take (the collection's own, d["1"]);
             # the group id above is whichever of the two ids the entries carry.
             albums[collection_id] = {"title": collection["title"], "total": collection["total"], "type": collection["type"],
-                                     "key": collection["key"], "members": {dedup: entry[0] for dedup, entry in group.items()}}
+                                     "key": collection["key"], "fields": collection["fields"], "members": {dedup: entry[0] for dedup, entry in group.items()}}
             for dedup, entry in group.items():
                 # Members with no canonical item (someone else's photo in a
                 # shared album): the copy needs a name, a size and a time, and
@@ -240,7 +243,7 @@ class SnapshotBuilder:
                     album_only[dedup] = {"n": entry[1], "s": entry[2], "t": entry[3]}
         return {"v": SCHEMA, "taken_at": taken_at or _now(), "complete": bool(complete) and self.undecoded == 0, "items": dict(self._items),
                 "albums": albums, "album_only": album_only, "untitled": untitled, "unhashed": len(self._unhashed),
-                "undecoded": self.undecoded}
+                "undecoded": self.undecoded, "locked": sum(item["l"] for item in self._items.values())}
 
 
 def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -249,7 +252,7 @@ def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
             "entries": sum(len(album["members"]) for album in snapshot["albums"].values()),
             "archived": sum(item["a"] for item in live), "favourites": sum(item["f"] for item in live),
             "trashed": len(snapshot["items"]) - len(live), "untitled": snapshot["untitled"], "unhashed": snapshot["unhashed"],
-            "undecoded": snapshot["undecoded"],
+            "undecoded": snapshot["undecoded"], "locked": snapshot["locked"],
             "complete": snapshot["complete"], "quota_bytes": sum(item["q"] for item in live)}
 
 
@@ -259,13 +262,25 @@ def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[str, Any] | None,
                    scopes: dict[str, bool]) -> dict[str, Any]:
-    """Snapshots, a ledger and the scopes in; the plan out. Changes none of its inputs."""
+    """Snapshots, a ledger and the scopes in; the plan out. Changes none of its inputs.
+
+    Locked Folder items (flag "l") are the reference account's private
+    material: a locked reference item is never copied, filed in an album,
+    flagged or offered for removal (it counts as present, so its target copy is
+    kept), and a locked target item is never changed or trashed either.
+    """
     src_items, tgt_items = source["items"], target["items"]
-    live_source = {key: item for key, item in src_items.items() if not item["x"]}
+    locked_source = {key for key, item in src_items.items() if item.get("l")}
+    locked_target = {key for key, item in tgt_items.items() if item.get("l")}
+    live_source = {key: item for key, item in src_items.items() if not item["x"] and key not in locked_source}
     held = {key for key, item in tgt_items.items() if not item["x"]}
     target_trashed = {key for key, item in tgt_items.items() if item["x"]}
     source_albums = {sid: album for sid, album in source["albums"].items() if album["title"] and album["members"]}
     albums_on = scopes.get("albums", True)
+    # A target whose read was partial may hide albums it already has, and the
+    # planner would create them again on every run.
+    album_hold = ("target_incomplete" if not target.get("complete", False) else "target_untitled" if target.get("untitled", 0) > 0 else None)
+    removals_hold = None if source.get("complete", False) else "source_incomplete"
 
     copy_entries: list[dict[str, Any]] = []
     copying: set[str] = set()
@@ -292,7 +307,8 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
                 copy_entries.append({"dedup": key, "key": entry_key, "name": meta.get("n") or key, "size": meta.get("s", 0),
                                      "time": meta.get("t", 0), "album_only": True})
 
-    album_entries = _plan_albums(source_albums, target["albums"], ledger, held | copying) if albums_on else []
+    album_entries = (_plan_albums(source_albums, target["albums"], ledger, (held | copying) - locked_source - locked_target, album_hold)
+                     if albums_on else [])
 
     archive = {"set": [], "clear": []}
     favourite = {"set": [], "clear": []}
@@ -300,6 +316,8 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
         if not scopes.get(scope, True):
             continue
         for key, item in live_source.items():
+            if key in locked_target:
+                continue
             if key in held:
                 if item[flag] and not tgt_items[key][flag]:
                     out["set"].append(key)
@@ -309,14 +327,16 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
                 out["set"].append(key)
 
     removals = {"trash": [], "album": [], "albums_deleted": [], "alarm": False}
-    if scopes.get("removals", True) and ledger is not None:
-        removals = _plan_removals(source, target, ledger, live_source, held, album_entries, source_albums)
+    if scopes.get("removals", True) and ledger is not None and removals_hold is None:
+        removals = _plan_removals(source, target, ledger, set(live_source) | locked_source, held - locked_target, album_entries, source_albums)
 
     adds = sum(len(entry["add"]) for entry in album_entries)
     return {
         "v": SCHEMA, "source_taken_at": source.get("taken_at"), "target_taken_at": target.get("taken_at"),
         "copy": copy_entries, "albums": album_entries, "archive": archive, "favourite": favourite, "removals": removals,
-        "skipped": {"target_trashed": len(trashed_skips), "untitled_albums": source.get("untitled", 0), "unhashed": source.get("unhashed", 0)},
+        "held": {"removals": removals_hold, "album_create": album_hold},
+        "skipped": {"target_trashed": len(trashed_skips), "untitled_albums": source.get("untitled", 0), "unhashed": source.get("unhashed", 0),
+                    "locked": len(locked_source)},
         "summary": {
             "copy": len(copy_entries), "copy_bytes": sum(entry["size"] for entry in copy_entries),
             "albums_create": sum(1 for e in album_entries if e["target"] is None and e["add"]),
@@ -328,7 +348,7 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
 
 
 def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], ledger: dict[str, Any] | None,
-                 reachable: set[str]) -> list[dict[str, Any]]:
+                 reachable: set[str], no_create: str | None = None) -> list[dict[str, Any]]:
     taken: set[str] = set()
     resolved: dict[str, str | None] = {}
     # Ledger pairings first, so a title match never takes an album the ledger
@@ -360,18 +380,18 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
         album, tid = source_albums[sid], resolved[sid]
         have = target_albums[tid]["members"] if tid else {}
         add = [key for key in album["members"] if key not in have and key in reachable]
-        if tid is None and not add:
+        if tid is None and (not add or no_create):
             continue
         entries.append({"source": sid, "title": album["title"], "target": tid, "add": add,
                         "partial": len(album["members"]) != album["total"]})
     return entries
 
 
-def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[str, Any], live_source: dict[str, Any],
+def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[str, Any], present: set[str],
                    held: set[str], album_entries: list[dict[str, Any]], source_albums: dict[str, Any]) -> dict[str, Any]:
     names = {key: item["n"] for key, item in target["items"].items()}
     library = ledger.get("library", [])
-    trash = [{"dedup": key, "name": names.get(key, "")} for key in library if key not in live_source and key in held]
+    trash = [{"dedup": key, "name": names.get(key, "")} for key in library if key not in present and key in held]
     pairing = {entry["source"]: entry for entry in album_entries if entry["target"]}
     # An item that goes to the trash leaves the target's albums with it; it is
     # not listed a second time as an album removal.
@@ -383,11 +403,12 @@ def _plan_removals(source: dict[str, Any], target: dict[str, Any], ledger: dict[
             continue
         still_there = target["albums"][entry["target"]]["members"]
         for key in recorded.get("members", []):
-            if key not in source_albums[sid]["members"] and key in still_there and key not in trashing:
+            if (key not in source_albums[sid]["members"] and key in still_there and key not in trashing
+                    and not target["items"].get(key, {}).get("l")):
                 album_removals.append({"source": sid, "target": entry["target"], "title": entry["title"], "dedup": key,
                                        "name": names.get(key, "")})
     deleted = [recorded.get("title", "") for sid, recorded in ledger.get("albums", {}).items() if sid not in source["albums"]]
-    alarm = (not source.get("complete", False)) or len(trash) > max(ALARM_FLOOR, ALARM_FRACTION * len(library))
+    alarm = len(trash) > max(ALARM_FLOOR, ALARM_FRACTION * len(library))
     return {"trash": trash, "album": album_removals, "albums_deleted": deleted, "alarm": alarm}
 
 
@@ -406,26 +427,45 @@ def build_ledger(source: dict[str, Any], plan: dict[str, Any], previous: dict[st
     did not reach keeps its pairing from `previous`; one the source no longer
     has is dropped.
 
-    A removal the plan listed and the run did not apply stays pending: a trash
-    candidate still in `held` keeps its place in `library`, and an album-removal
-    candidate keeps its place in that album's `members`, so the next plan offers
-    it again. (Trashing pops the key from `held`; album removals are never
-    applied, as gpmc 0.9.0 has no call for them.)
+    A removal stays pending until it is applied or stops applying: a trash
+    candidate the target still holds keeps its place in `library`, and an
+    album-removal candidate keeps its place in that album's `members`, so the
+    next plan offers it again. That holds whether or not this run planned it
+    (removals scope off, an incomplete source, a trash the reference did not
+    confirm). Trashing pops the key from `held`; album removals are never
+    applied, as gpmc 0.9.0 has no call for them.
     """
-    pending_album: dict[str, list[str]] = {}
-    for removal in plan["removals"]["album"]:
-        pending_album.setdefault(removal["source"], []).append(removal["dedup"])
-    albums: dict[str, Any] = {sid: recorded for sid, recorded in ((previous or {}).get("albums") or {}).items() if sid in source["albums"]}
+    previous = previous or {}
+    albums: dict[str, Any] = {sid: recorded for sid, recorded in (previous.get("albums") or {}).items() if sid in source["albums"]}
+    # What the source still has, a locked item included: a missing key is a
+    # removal candidate, a key still there is not.
+    present = {key for key, item in source["items"].items() if not item["x"] or item.get("l")}
     for entry in plan["albums"]:
         tid = album_targets.get(entry["source"])
         if tid is None:
             continue
         members = source["albums"][entry["source"]]["members"]
-        kept = [key for key in members if key in album_members.get(tid, ())]
-        albums[entry["source"]] = {"target": tid, "title": entry["title"],
-                                   "members": kept + [key for key in pending_album.get(entry["source"], []) if key not in kept]}
-    library = [key for key, item in source["items"].items() if not item["x"] and key in held]
-    library += [removal["dedup"] for removal in plan["removals"]["trash"] if removal["dedup"] in held and removal["dedup"] not in library]
+        in_target = album_members.get(tid, set())
+        kept = [key for key in members if key in in_target]
+        kept_set = set(kept)
+        # An album member the source dropped and the target still has stays
+        # pending, whether or not this run offered it: only an applied removal
+        # (or the target losing it) retires it.
+        pending = [key for key in (previous.get("albums", {}).get(entry["source"]) or {}).get("members", [])
+                   if key not in members and key in in_target and key in held and key not in kept_set]
+        pending += [r["dedup"] for r in plan["removals"]["album"] if r["source"] == entry["source"] and r["dedup"] not in kept_set and r["dedup"] in held]
+        albums[entry["source"]] = {"target": tid, "title": entry["title"], "members": kept + list(dict.fromkeys(pending))}
+    # A key stays in `library` while the source still has it and the target
+    # holds it, and while it is a removal candidate the target still holds
+    # (previous library keys the source dropped, and this run's trash list):
+    # only a trash that happened or the target losing it retires it.
+    # A locked item is never recorded: its absence later must not read as a removal.
+    library = [key for key, item in source["items"].items() if not item["x"] and not item.get("l") and key in held]
+    seen = set(library)
+    for key in [*previous.get("library", []), *(removal["dedup"] for removal in plan["removals"]["trash"])]:
+        if key in held and key not in present and key not in seen:
+            seen.add(key)
+            library.append(key)
     return {"v": SCHEMA, "written_at": written_at or _now(), "library": library, "albums": albums}
 
 
@@ -480,6 +520,7 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
     data.setdefault("untitled", 0)
     data.setdefault("unhashed", 0)
     data.setdefault("undecoded", 0)
+    data.setdefault("locked", 0)
     data.setdefault("complete", False)
     return data
 
@@ -573,7 +614,7 @@ def run_plan(host: Any, request: dict[str, Any], emit: Callable[[dict[str, Any]]
             raise host.RequestError("ledger is not a ledger this bridge wrote")
     plan = plan_replicate(source, target, ledger, scopes)
     write_json_atomic(out, plan)
-    emit(host._event("plan", summary=plan["summary"], skipped=plan["skipped"], alarm=plan["removals"]["alarm"], path=out))
+    emit(host._event("plan", summary=plan["summary"], skipped=plan["skipped"], held=plan["held"], alarm=plan["removals"]["alarm"], path=out))
     emit(host._event("done"))
     return host.EXIT_OK
 
