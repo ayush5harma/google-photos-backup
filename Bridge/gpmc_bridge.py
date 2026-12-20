@@ -1258,6 +1258,71 @@ def _original_url(value: Any) -> str:
     return value
 
 
+class DownloadFailed(ValueError):
+    """A download that did not complete, worded without anything from the
+    provider: a requests error names the signed URL it was fetching. `status`
+    is the HTTP status Google answered, when there was one."""
+
+    def __init__(self, message: str, status: int | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status, self.retryable = status, retryable
+
+
+def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None], check: Callable[[], None],
+                     max_bytes: int | None = None) -> int:
+    """Stream the ORIGINAL bytes of a media key into `sink`; returns the count.
+
+    Shared by verify_original and Replicate's copy, so both keep the same
+    rules: Google download hosts only (the first URL and every redirect), a
+    fresh session with no credentials, at most five redirects, `check()`
+    (stop and deadline) between chunks, and no provider text in any error.
+    """
+    decoded = client.api.get_download_urls(media_key)
+    url = _original_url(decoded["1"]["5"]["2"]["6"])
+    count = 0
+    try:
+        # A fresh session has no account cookies or Authorization defaults.
+        with client.api._new_session() as session:
+            session.verify = True
+            session.trust_env = False
+            session.headers.clear()
+            session.cookies.clear()
+            # Disable provider retry/backoff on streamed reads; the caller can retry.
+            for adapter in getattr(session, "adapters", {}).values():
+                adapter.max_retries = 0
+            for redirect in range(6):
+                check()
+                response = session.get(url, stream=True, allow_redirects=False,
+                                       headers={"Accept-Encoding": "identity"}, timeout=(15, 30))
+                try:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        if redirect == 5:
+                            raise ValueError("too many original download redirects")
+                        url = _original_url(urljoin(url, response.headers.get("Location", "")))
+                        continue
+                    if response.status_code != 200:
+                        status = response.status_code
+                        raise DownloadFailed("original download refused", status, retryable=status in (408, 429) or status >= 500)
+                    for chunk in response.iter_content(1024 * 1024):
+                        check()
+                        count += len(chunk)
+                        if max_bytes is not None and count > max_bytes:
+                            raise ValueError("original download exceeds the expected size")
+                        sink(chunk)
+                    break
+                finally:
+                    response.close()
+    except TimeoutError:
+        raise
+    except Exception as error:
+        # Only this function's own wording passes: requests' InvalidURL is a
+        # ValueError too, and quotes the URL.
+        if type(error) in (ValueError, DownloadFailed):
+            raise
+        raise DownloadFailed("original download failed", retryable=_is_network_error(error)) from None
+    return count
+
+
 def verify_original(client: Any, item: Event, stop: StopSignal | None = None) -> Event:
     """Compare a fresh Google ORIGINAL readback with a stable local source.
 
@@ -1287,39 +1352,8 @@ def verify_original(client: Any, item: Event, stop: StopSignal | None = None) ->
         if item.get("expected_bytes", before.st_size) != before.st_size or item.get("expected_sha256", sha256) != sha256:
             raise ValueError("source changed since preview")
         check()
-        decoded = client.api.get_download_urls(item["media_key"])
-        url = _original_url(decoded["1"]["5"]["2"]["6"])
-        remote_digest, count = hashlib.sha256(), 0
-        # A fresh session has no account cookies or Authorization defaults.
-        with client.api._new_session() as session:
-            session.verify = True
-            session.trust_env = False
-            session.headers.clear()
-            session.cookies.clear()
-            # Disable provider retry/backoff on streamed reads; the caller can retry.
-            for adapter in getattr(session, "adapters", {}).values():
-                adapter.max_retries = 0
-            for redirect in range(6):
-                check()
-                response = session.get(url, stream=True, allow_redirects=False,
-                                       headers={"Accept-Encoding": "identity"}, timeout=(15, 30))
-                try:
-                    if response.status_code in (301, 302, 303, 307, 308):
-                        if redirect == 5:
-                            raise ValueError("too many original download redirects")
-                        url = _original_url(urljoin(url, response.headers.get("Location", "")))
-                        continue
-                    if response.status_code != 200:
-                        raise ValueError("original download refused")
-                    for chunk in response.iter_content(1024 * 1024):
-                        check()
-                        count += len(chunk)
-                        if count > before.st_size:
-                            raise ValueError("original download exceeds source size")
-                        remote_digest.update(chunk)
-                    break
-                finally:
-                    response.close()
+        remote_digest = hashlib.sha256()
+        count = _stream_original(client, item["media_key"], remote_digest.update, check, max_bytes=before.st_size)
         # Windows may defer timestamp updates while another handle is open.
         # Re-read bytes as well as metadata; never accept a same-size mutation.
         source.seek(0)
