@@ -493,6 +493,149 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(applies.count, 3)
         XCTAssertEqual(bridge.confirmFlags, [false, false, true])
     }
+
+    // MARK: - Albums matched by title
+
+    /// An album of the target's own, made outside Replicate: named `name`,
+    /// holding a.jpg and, when `foreign`, a photo of somebody else's (a member
+    /// with no item of the account's own, which is how the bridge tells shared).
+    private func makeTargetAlbum(_ name: String, foreign: Bool) throws -> String {
+        let id = "own-\(name.lowercased())"
+        try editLedger { accounts in
+            var space = accounts["dst@example.com"] as? [String: Any] ?? [:]
+            let items = space["items"] as? [String: [String: Any]] ?? [:]
+            var media = space["media"] as? [String: String] ?? [:]
+            let sha1 = items.first { $0.value["name"] as? String == "a.jpg" }?.key ?? ""
+            var album: [String: Any] = ["name": name, "media_keys": [media[sha1] ?? ""]]
+            if foreign {
+                let blob = Data("somebody else's photo".utf8)
+                var only = space["only"] as? [String: Any] ?? [:]
+                only["entry-foreign"] = ["sha1": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0", "name": "theirs.jpg", "size": blob.count,
+                                         "time": 1_700_000_000_000, "data": blob.base64EncodedString()]
+                space["only"] = only
+                album["only"] = ["entry-foreign"]
+            }
+            var albums = space["albums"] as? [String: Any] ?? [:]
+            albums[id] = album
+            space["albums"] = albums
+            accounts["dst@example.com"] = space
+        }
+        return id
+    }
+
+    private func targetAlbumMembers(_ id: String) throws -> [String] {
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts["dst@example.com"] as? [String: Any])
+        let album = try XCTUnwrap((space["albums"] as? [String: [String: Any]])?[id])
+        return (album["media_keys"] as? [String] ?? []).sorted()
+    }
+
+    private func targetAlbumCount(named name: String) throws -> Int {
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts["dst@example.com"] as? [String: Any])
+        return (space["albums"] as? [String: [String: Any]] ?? [:]).values.filter { $0["name"] as? String == name }.count
+    }
+
+    /// The owner did not confirm: the album of the same title on the target
+    /// gets nothing and is not paired, and the next preview asks again.
+    func testAnAlbumMatchedByTitleIsLeftAloneUntilConfirmedAndAskedAgain() async throws {
+        let own = try makeTargetAlbum("Trip", foreign: false)
+        let before = try targetAlbumMembers(own)
+        controller.preview()
+        await controller.waitUntilIdle()
+        var plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertEqual(plan.albumsTitleMatched.map(\.title), ["Trip"])
+        XCTAssertEqual(plan.titleMatchedIDs, ["aid-\(own)"], "the plan names the album by the id the bridge reads it under")
+        XCTAssertEqual(plan.summary.titleFills, 1)
+        XCTAssertTrue(plan.albumsToCreate.isEmpty)
+
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(bridge.allowTitleFills, [false])
+        XCTAssertEqual(try targetAlbumMembers(own), before, "nothing was added to the album other people may see")
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1, "and no second album was made")
+        XCTAssertEqual(controller.results[target.id]?.totals.titleFillsUnconfirmed, 1)
+        let holds = events("replicate-apply") { event -> ReplicateAlbumHold? in if case let .replicateAlbum(_, _, _, _, _, _, _, held) = event { held } else { nil } }
+        XCTAssertEqual(holds, [.titleUnconfirmed])
+        // The photos themselves were copied: only the album is gated.
+        XCTAssertEqual(Set(try held("dst@example.com").keys), ["a.jpg", "b.jpg", "c.jpg"])
+
+        controller.preview()
+        await controller.waitUntilIdle()
+        plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertEqual(plan.titleMatchedIDs, ["aid-\(own)"], "offered again")
+        XCTAssertFalse(controller.titleFillsConfirmed(for: target.id))
+    }
+
+    /// Confirmed: the album is filled and paired, so the next preview calls
+    /// it paired and asks nothing.
+    func testAConfirmedTitleMatchFillsTheAlbumAndTheNextPreviewSaysPaired() async throws {
+        let own = try makeTargetAlbum("Trip", foreign: false)
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: target.id)
+        XCTAssertTrue(controller.titleFillsConfirmed(for: target.id))
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(bridge.allowTitleFills, [true])
+        XCTAssertEqual(controller.results[target.id]?.totals.titleFillsUnconfirmed, 0)
+        XCTAssertEqual(try targetAlbumMembers(own).count, 3)
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+        XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "b.jpg", "c.jpg"]])
+
+        // A later addition to the reference's album: the pairing from the confirmed run carries it, unasked.
+        try await upload(Self.referenceAuth, ["d.jpg"])
+        try editLedger { accounts in
+            var space = accounts["ref@example.com"] as? [String: Any] ?? [:]
+            let items = space["items"] as? [String: [String: Any]] ?? [:]
+            let media = space["media"] as? [String: String] ?? [:]
+            guard let sha1 = items.first(where: { $0.value["name"] as? String == "d.jpg" })?.key, let key = media[sha1] else { return }
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            for id in Array(albums.keys) {
+                var album = albums[id] ?? [:]
+                guard album["name"] as? String == "Trip" else { continue }
+                album["media_keys"] = (album["media_keys"] as? [String] ?? []) + [key]
+                albums[id] = album
+            }
+            space["albums"] = albums
+            accounts["ref@example.com"] = space
+        }
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertEqual(plan.albumsPaired.map(\.title), ["Trip"])
+        XCTAssertTrue(plan.albumsTitleMatched.isEmpty)
+        XCTAssertTrue(plan.titleMatchedIDs.isEmpty)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(bridge.allowTitleFills, [true, false], "a paired album needs no allowance")
+        XCTAssertEqual(try targetAlbumMembers(own).count, 4)
+    }
+
+    /// A target album that holds somebody else's photo is shared: it is never
+    /// filled, whatever the owner confirmed, and a private album is made.
+    func testATargetAlbumWithAForeignMemberIsLeftAloneAndAPrivateAlbumIsCreated() async throws {
+        let own = try makeTargetAlbum("Trip", foreign: true)
+        let before = try targetAlbumMembers(own)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.reads[target.id]?.sharedAlbums, 1)
+        let plan = try XCTUnwrap(controller.plans[target.id])
+        XCTAssertTrue(plan.titleMatchedIDs.isEmpty, "nothing to confirm: the album is not a candidate")
+        XCTAssertEqual(plan.albumsToCreate.map(\.title), ["Trip"])
+        XCTAssertEqual(plan.albumsToCreate.map(\.adds), [3])
+
+        controller.confirmTitleFills(for: target.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        XCTAssertEqual(try targetAlbumMembers(own), before, "the shared album is untouched")
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 2, "a new private album of the same title")
+        XCTAssertEqual(controller.results[target.id]?.totals.albumsCreated, 1)
+        XCTAssertEqual(controller.results[target.id]?.left, ReplicatePlanSummary())
+    }
 }
 
 /// The production bridge, with a record of every request and its events.
@@ -502,6 +645,7 @@ final class RecordingBridge: ReplicateBridge {
     private(set) var log: [(String, [BridgeEvent])] = []
     private(set) var confirmFlags: [Bool] = []
     private(set) var threadCounts: [Int] = []
+    private(set) var allowTitleFills: [Bool] = []
 
     init(_ inner: ProcessReplicateBridge) { self.inner = inner }
 
@@ -510,6 +654,7 @@ final class RecordingBridge: ReplicateBridge {
         if request.command == "replicate-apply" {
             confirmFlags.append(request.confirmRemovals ?? false)
             threadCounts.append(request.threads ?? 0)
+            allowTitleFills.append(request.allowTitleFills ?? false)
         }
         let code = try await inner.run(request) { event in
             seen.append(event)
