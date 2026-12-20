@@ -44,7 +44,10 @@ lists album removals but cannot apply them; trashing is supported.
 3. **Additive unless confirmed.** Removals are planned only against a ledger
    of the last completed run (so "the target has something extra" is never a
    removal), shown in full, and applied only when the request says
-   `confirm_removals: true`. A removal is a move to the trash.
+   `confirm_removals: true`. A removal is a move to the trash. A removal
+   that was not confirmed stays in the ledger and is shown again on every
+   run until it is confirmed or no longer applies (the reference has the
+   item again, or the target no longer has it).
 4. **A full read every time.** A snapshot is a complete initial sync, not a
    delta: the 2026-11-30 cache held 572 album ids for 203 live albums, so a
    delta cache keeps entries of albums that no longer exist.
@@ -77,9 +80,10 @@ until no resume token is left. Writes `out` atomically with mode 0600:
 {"v": 1, "taken_at": "2026-12-20T01:02:03Z", "complete": true,
  "items": {"<dedup_key>": {"k": "<media key>", "n": "IMG_1.HEIC", "s": 123, "t": 1700000000000,
                           "a": 0, "f": 0, "x": 0, "q": 0}},
- "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1,
+ "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1, "key": "<collection id>",
                            "members": {"<dedup_key>": "<album entry media key>"}}},
- "untitled": 0}
+ "album_only": {"<dedup_key>": {"n": "IMG_9.JPG", "s": 456, "t": 1700000000000}},
+ "untitled": 0, "unhashed": 0}
 ```
 
 - `items` holds canonical items only, keyed by `dedup_key`. `a` archived, `f`
@@ -91,7 +95,12 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   collection is looked up by both of its ids (`d["1"]` and
   `d["4"]["2"]["3"]`), because which of the two the items carry is not
   measured yet. A group whose collection has no title is not written and is
-  counted in `untitled`.
+  counted in `untitled`. `albums` is keyed by the id the entries carry;
+  `key` is the collection's own id (`d["1"]`), the one `create_album`
+  returns and `add_media_to_album` takes, so the two may differ.
+- `album_only` gives the name, size and time of every album member that has
+  no canonical item in this account: a copy needs them and `members` does
+  not carry them.
 - Events: `snapshot_progress {pages, items}` at most twice a second, then
   `snapshot {items, albums, entries, archived, favourites, trashed, untitled,
   unhashed, complete, quota_bytes}` and `done`.
@@ -141,18 +150,23 @@ target, and X the target's trashed items:
   largest first, so two source albums with one title take two target albums.
   `add` is every member the target album lacks that is, or after `copy` will
   be, in the target's library. `partial` is true when the number of members
-  read differs from the collection's `total`.
+  read differs from the collection's `total`. A source album with no target
+  and nothing that can be added is left out, so that planning again after a
+  run reaches an empty plan; an album already mapped stays in with an empty
+  `add`, so the ledger keeps the pairing.
 - **archive**, **favourite**: for every key in both S and T whose flag
   differs, and for every key in `copy` whose source flag is set.
 - **removals** (`removals`, and only when a ledger exists): `trash` is every
   key the ledger says was in the source that is no longer in S and is in T.
   `album` is every member the ledger recorded for a mapped album that the
   source album (still existing, not `partial`) no longer has and the target
-  album still has. `albums_deleted` names ledger albums the source no longer
+  album still has, unless that member is already in `trash`: trashing takes
+  it out of the album, and it is listed once. `albums_deleted` names ledger albums the source no longer
   has; nothing is done about them. `alarm` is true when the source snapshot
   is not `complete`, or `trash` is more than the larger of 50 and 5 percent
   of the ledger's library.
-- A scope that is false leaves its part of the plan empty.
+- A scope that is false leaves its part of the plan empty. `scopes` left out
+  means every scope.
 
 Events: `plan {summary, skipped, alarm, path}` and `done`.
 
@@ -164,6 +178,9 @@ Events: `plan {summary, skipped, alarm, path}` and `done`.
  "ledger": "/abs/ledger.json", "work_dir": "/abs/tmp", "threads": 8,
  "confirm_removals": false, "max_temp_bytes": 2147483648, "timeout": 60}
 ```
+
+`threads` defaults to 4 and `max_temp_bytes` to 2 GiB. A request whose two
+credentials are the same account is refused (`fatal`, kind `request`).
 
 In this order:
 
@@ -177,12 +194,16 @@ In this order:
    exceed `max_temp_bytes` (a single larger file still goes, alone).
 2. **Albums.** Create (`create_album`) or fill (`add_media_to_album`, 500
    keys a call, the existing retry and refusal handling). The ledger is
-   rewritten after every album.
+   rewritten after every album. An album Google refuses for a reason other
+   than the rate limit, the network or the sign-in is reported
+   (`replicate_album_failed`) and the next album goes on.
 3. **Archive and favourites.** `set_archived` in batches of 500,
    `set_favorite` one key at a time on the thread pool.
 4. **Removals.** Only with `confirm_removals: true`:
-   `move_remote_media_to_trash` in batches of 500. Album removals are counted
-   as `unsupported`.
+   `move_remote_media_to_trash` in batches of 500. Album removals cannot be
+   applied; on a confirmed run they are counted in
+   `album_removals_unsupported`. Without confirmation every planned removal
+   is counted, once per item, in `removals_unconfirmed`.
 5. **Ledger.** Written (0600, atomic) with what is now true:
 
 ```json
@@ -190,8 +211,12 @@ In this order:
  "albums": {"<source album id>": {"target": "<album id>", "title": "Trip", "members": ["<dedup>"]}}}
 ```
 
-   `library` is every key of S that the target now holds; `members` is every
-   member of the source album the target album now holds.
+   `library` is every key of S that the target now holds, plus every planned
+   trash key the target still holds; `members` is every member of the source
+   album the target album now holds, plus every album-removal candidate.
+   Keeping the two is what makes an unconfirmed removal come back. If a
+   trash call fails, the ledger is written before the error is raised: the
+   batches that went through are applied, the rest stay pending.
 
 Events:
 
@@ -202,12 +227,23 @@ Events:
   `existing`, as Google confirms each copy.
 - `replicate_item_failed {dedup, name, message, retryable}`.
 - `replicate_album {source, target, title, created, added}` after each album.
-- `replicate_done {copied, existing, failed, albums_created, albums_filled, album_adds,
+- `replicate_album_failed {source, title, message, retryable}`.
+- `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed, album_adds,
   archived, unarchived, favourited, unfavourited, trashed, removals_unconfirmed,
   album_removals_unsupported}` and `done`.
 
 An HTTP 429 anywhere ends the request with `fatal {kind: "rate_limit"}`, as an
 upload does; the ledger written so far stands and the next run continues.
+
+Failure messages for copied items are worded by the bridge ("Google refused
+the upload (HTTP 413)") and never carry Google's own text, which can hold a
+signed URL.
+
+The code is `Bridge/replicate.py`, loaded only when one of these commands
+runs. It never imports `gpmc_bridge`: the bridge passes itself in, because a
+second import of the script would be a second module with its own stop
+signal. A runtime that carries only `gpmc_bridge.py` still serves every other
+command.
 
 ## The app
 
@@ -225,6 +261,12 @@ upload does; the ledger written so far stands and the next run continues.
   target again and plans once more: what is left, and the storage charged for
   the copied items, are the result shown.
 - Replicate and a backup never run at the same time.
+- `threads` is the number chosen in Settings; on Automatic it is the width a
+  backup ramps up to, so both directions are used in full from the start.
+- A rate limit follows the backup's rule: wait the back-off, read and plan
+  that target again, and continue with half the threads, at most three times
+  per target. The owner's confirmation of removals carries over only if the
+  new list is within the list they confirmed.
 - Files live under `Application Support/<bundle id>/Replicate/`: snapshots and
   plans for the length of a run, one ledger per reference and target pair.
 

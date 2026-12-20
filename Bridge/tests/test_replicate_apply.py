@@ -458,7 +458,8 @@ class FlagAndRemovalTests(ApplyCase):
         self.assertEqual(self.calls("trash"), [])
         self.assertEqual(self.dst.items[gone]["x"], 0)
         done = of_type(events, "replicate_done")[0]
-        self.assertEqual((done["trashed"], done["removals_unconfirmed"]), (0, 1 + 1))
+        # Trashing covers the album entry too, so "gone" is counted once.
+        self.assertEqual((done["trashed"], done["removals_unconfirmed"]), (0, 1))
 
     def test_with_confirmation_the_target_item_is_trashed_and_the_ledger_forgets_it(self):
         kept, gone = self.removal_case()
@@ -469,8 +470,61 @@ class FlagAndRemovalTests(ApplyCase):
         self.assertEqual([c["keys"] for c in self.calls("trash")], [[gone]])
         self.assertEqual(self.dst.items[gone]["x"], 1)
         done = of_type(events, "replicate_done")[0]
-        self.assertEqual((done["trashed"], done["album_removals_unsupported"]), (1, 1))
+        self.assertEqual((done["trashed"], done["album_removals_unsupported"]), (1, 0))
         self.assertEqual(self.ledger()["library"], [kept])
+
+    def album_removal_case(self):
+        kept = self.src.add_item("kept.jpg")
+        moved = self.src.add_item("moved.jpg")
+        self.src.add_album("Trip", [kept, moved])
+        self.apply(self.prepare())
+        album = self.src.albums[next(iter(self.src.albums))]
+        album["members"].pop(moved)
+        album["total"] = 1
+        return kept, moved
+
+    def test_an_album_removal_is_counted_unsupported_and_stays_pending_run_after_run(self):
+        kept, moved = self.album_removal_case()
+        for confirm in (False, True, False, True):
+            request = self.prepare(confirm_removals=confirm)
+            self.assertEqual([(r["dedup"], r["target"] is not None) for r in self.plan["removals"]["album"]], [(moved, True)])
+            self.assertEqual(self.plan["summary"]["album_removals"], 1)
+            code, events = self.apply(request)
+            done = of_type(events, "replicate_done")[0]
+            self.assertEqual((code, done["trashed"]), (0, 0))
+            self.assertEqual((done["removals_unconfirmed"], done["album_removals_unsupported"]), (1, 0) if not confirm else (0, 1))
+            self.assertEqual(self.calls("trash"), [])
+            self.assertIn(moved, self.ledger()["albums"][next(iter(self.src.albums))]["members"])
+
+    def test_an_unconfirmed_removal_is_offered_again_and_a_confirmed_one_is_not(self):
+        kept, gone = self.removal_case()
+        for _ in range(3):
+            request = self.prepare(confirm_removals=False)
+            self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+            code, events = self.apply(request)
+            self.assertEqual(of_type(events, "replicate_done")[0]["removals_unconfirmed"], 1)
+            self.assertIn(gone, self.ledger()["library"])
+        request = self.prepare(confirm_removals=True)
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+        self.apply(request)
+        self.assertNotIn(gone, self.ledger()["library"])
+        self.prepare()
+        self.assertEqual(self.plan["removals"]["trash"], [])
+
+    def test_a_failed_trash_call_leaves_the_removal_pending(self):
+        kept, gone = self.removal_case()
+        request = self.prepare(confirm_removals=True)
+
+        def refuse(dedup_keys):
+            raise HTTPError(400)
+
+        self.target.api.move_remote_media_to_trash = refuse
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_INTERNAL, "fatal"))
+        self.assertIn(gone, self.ledger()["library"])
+        self.assertEqual(self.dst.items[gone]["x"], 0)
+        self.prepare()
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
 
     def test_trashing_is_batched_by_500(self):
         for n in range(1001):

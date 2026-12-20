@@ -274,6 +274,11 @@ class ReplicateEndToEndTests(unittest.TestCase):
         done = self.of_type(events, "replicate_done")[0]
         self.assertEqual((done["trashed"], done["removals_unconfirmed"] > 0), (0, True))
         self.assertTrue(all(i["trash"] == 0 for i in self.space("dst@example.com")["items"].values()))
+        # Still pending: read both again and the next plan offers the same removal.
+        self.read_both()
+        again, _ = self.plan()
+        self.assertEqual(again["removals"]["trash"], plan["removals"]["trash"])
+        self.assertEqual(again["removals"]["album"], plan["removals"]["album"])
 
     def test_confirmed_removal_moves_the_item_to_the_trash(self):
         self.seed()
