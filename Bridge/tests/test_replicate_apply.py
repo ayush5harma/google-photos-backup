@@ -330,7 +330,7 @@ class AlbumTests(ApplyCase):
         self.src.add_album("Big", keys)
         album_id = self.dst.add_album("Big", [])
         self.dst.albums[album_id]["key"] = "the-api-key"
-        code, events = self.apply(self.prepare(threads=8))
+        code, events = self.apply(self.prepare(threads=8, allow_title_fills=True))
         self.assertEqual(code, 0)
         adds = self.calls("add_media_to_album")
         self.assertEqual([len(call["keys"]) for call in adds], [500, 500, 203])
@@ -346,7 +346,7 @@ class AlbumTests(ApplyCase):
         self.dst.data[a] = self.src.data[a]
         self.src.add_album("Trip", [a])
         album_id = self.dst.add_album("Trip", [a])
-        self.apply(self.prepare())
+        self.apply(self.prepare(allow_title_fills=True))
         self.assertEqual(self.ledger()["albums"][next(iter(self.src.albums))], {"target": album_id, "title": "Trip", "members": [a]})
         self.assertEqual(self.target.calls, [])
 
@@ -494,7 +494,7 @@ class AlbumCreateTests(ApplyCase):
     def test_a_fill_still_waits_out_a_passing_5xx(self):
         album_id = self.dst.add_album("Trip", [])
         self.target.add_errors = [HTTPError(503)]
-        request = self.prepare()
+        request = self.prepare(allow_title_fills=True)
         code, events = self.apply(request)
         self.assertEqual(code, gpmc_bridge.EXIT_OK)
         self.assertEqual(len(self.calls("add_media_to_album")), 1)
@@ -515,6 +515,159 @@ class AlbumCreateTests(ApplyCase):
         code, events = self.apply(self.prepare(), stop=stop)
         self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
         self.assertEqual(self.target.creates, 1)
+
+
+class AdoptionGuardTests(ApplyCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(gpmc_bridge, "_sleep", lambda seconds: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def two_trips(self):
+        a, b, c = (self.src.add_item(f"{n}.jpg") for n in "abc")
+        self.src.add_album("Trip", [a, b])  # larger: planned first
+        self.src.add_album("Trip", [c])
+
+    def test_a_deferred_create_never_adopts_an_album_this_run_made_earlier(self):
+        self.two_trips()
+        self.target.on_album = lambda n, title: (_ for _ in ()).throw(HTTPError(503)) if n == 2 else None
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0, events[-1])
+        albums = sorted((a["title"], len(a["members"])) for a in self.dst.albums.values())
+        self.assertEqual(albums, [("Trip", 1), ("Trip", 2)], "two albums, not merged into one")
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_created"], done["albums_adopted"]), (2, 0))
+        self.assertEqual(len({v["target"] for v in self.ledger()["albums"].values()}), 2)
+
+    def test_a_later_adoption_does_not_take_an_album_adopted_for_an_earlier_one(self):
+        self.two_trips()
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503), once=False)
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0, events[-1])
+        # Both creates made an album and answered 503; each deferred entry adopts a different one.
+        self.assertEqual(sorted(len(a["members"]) for a in self.dst.albums.values()), [1, 2])
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_adopted"], 2)
+
+    def unsound_walk(self, make_pages):
+        self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [next(iter(self.src.items))])
+        self.target.error_after_create["Trip"] = LateError(HTTPError(503))
+        make_pages(self.target.api)
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0, events[-1])
+        self.assertEqual(self.target.creates, 1, "nothing is created after a walk that may have missed the album")
+        (failed,) = of_type(events, "replicate_album_failed")
+        self.assertTrue(failed["retryable"])
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_adopted"], 0)
+
+    def test_a_walk_with_an_undecoded_entry_creates_nothing(self):
+        def pages(api):
+            def state(token=""):
+                return {"1": {"1": "", "3": [{"1": "k", "2-1": {"5": "x"}}]}}
+            api.get_library_state = state
+
+        self.unsound_walk(pages)
+
+    def test_a_walk_that_ends_on_a_repeated_token_creates_nothing(self):
+        def pages(api):
+            api.get_library_state = lambda token="": {"1": {"1": "r1", "3": []}}
+            api.get_library_page_init = lambda token="": {"1": {"1": "r1", "3": []}}
+
+        self.unsound_walk(pages)
+
+
+class FlagFailureTests(ApplyCase):
+    def setUp(self):
+        super().setUp()
+        self.keys = [self.src.add_item(f"i{n}.jpg", archived=1, favourite=1) for n in range(40)]
+        for key in self.keys:
+            self.dst.items[key] = dict(self.src.items[key], k=f"d-{key}", a=0, f=0)
+            self.dst.data[key] = self.src.data[key]
+
+    def test_one_bad_archive_key_fails_alone_and_its_neighbours_go_through(self):
+        bad = self.keys[17]
+        self.target.bad_flag_keys = {bad}
+        code, events = self.apply(self.prepare(threads=1))
+        self.assertEqual(code, 0, events[-1])
+        self.assertEqual({k: self.dst.items[k]["a"] for k in self.keys if k != bad}, {k: 1 for k in self.keys if k != bad})
+        self.assertEqual(self.dst.items[bad]["a"], 0)
+        done = of_type(events, "replicate_done")[0]
+        # The same key is refused for the favourite as well.
+        self.assertEqual((done["archived"], done["flags_failed"], done["favourited"]), (39, 2, 39))
+        failed = of_type(events, "replicate_flag_failed")
+        self.assertEqual({(f["dedup"], f["name"]) for f in failed}, {(bad, "i17.jpg")})
+        self.assertTrue(all(f["retryable"] is False and "hidden" not in json.dumps(f) for f in failed))
+        self.assertEqual(events[-1]["type"], "done")
+
+    def test_the_ledger_is_still_written_after_a_failed_flag(self):
+        self.target.bad_flag_keys = {self.keys[0]}
+        self.apply(self.prepare())
+        self.assertTrue(os.path.exists(self.path("ledger.json")))
+
+    def test_a_rate_limited_flag_still_ends_the_request(self):
+        self.target.flag_error = HTTPError(429)
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "rate_limit"))
+
+    def test_a_refused_sign_in_on_a_flag_still_ends_the_request(self):
+        self.target.flag_error = HTTPError(403)
+        code, events = self.apply(self.prepare())
+        # run() files an error raised after sign-in under "internal"; what matters is that it ended the request.
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_INTERNAL, "fatal"))
+        self.assertEqual(of_type(events, "replicate_flag_failed"), [])
+
+
+class TrashGuardTests(ApplyCase):
+    def case(self):
+        kept = self.src.add_item("kept.jpg")
+        gone = self.src.add_item("gone.jpg")
+        self.src.add_album("Trip", [kept, gone])
+        self.apply(self.prepare())
+        del self.src.items[gone]
+        return kept, gone
+
+    def edit(self, name, change):
+        data = json.loads(Path(self.path(name)).read_text())
+        change(data)
+        Path(self.path(name)).write_text(json.dumps(data))
+
+    def test_a_locked_target_item_is_never_trashed_whatever_the_plan_file_says(self):
+        kept, gone = self.case()
+        request = self.prepare(confirm_removals=True)
+        self.edit("target.json", lambda d: d["items"][gone].__setitem__("l", 1))
+        self.assertEqual([r["dedup"] for r in self.plan["removals"]["trash"]], [gone])
+        code, events = self.apply(request)
+        self.assertEqual((code, self.calls("trash"), self.dst.items[gone]["x"]), (0, [], 0))
+        self.assertEqual([c for c, _ in self.source.calls if c == "find"], [])
+
+    def test_a_key_the_source_still_has_live_is_never_trashed_whatever_the_plan_file_says(self):
+        kept, gone = self.case()
+        request = self.prepare(confirm_removals=True)
+        self.edit("plan.json", lambda d: d["removals"]["trash"].append({"dedup": kept, "name": "kept.jpg"}))
+        self.apply(request)
+        self.assertEqual([c["keys"] for c in self.calls("trash")], [[gone]])
+        self.assertEqual(self.dst.items[kept]["x"], 0)
+
+    def test_a_target_read_that_was_incomplete_leaves_the_pending_keys_in_the_ledger(self):
+        kept, gone = self.case()
+        request = self.prepare(confirm_removals=False)
+        # The key was unread, so the target snapshot (and so the apply) does not list it.
+        self.edit("target.json", lambda d: (d["items"].pop(gone), d.__setitem__("complete", False)))
+        self.edit("plan.json", lambda d: d["removals"]["trash"].clear())
+        self.apply(request)
+        self.assertIn(gone, self.ledger()["library"])
+
+
+class SameAccountTests(ApplyCase):
+    def test_the_same_address_in_another_case_is_the_same_account(self):
+        request = self.prepare()
+        shouting = self.dst.auth.replace("dst@example.com", "DST@Example.com").replace("Token=secret-", "Token=other-")
+        other = {**request, "source_auth_data": shouting}
+        code, events = self.apply(other)
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
+        self.assertIn("same account", events[-1]["message"])
+        self.assertEqual(self.factory_calls, [])
 
 
 class BindingTests(ApplyCase):
@@ -693,6 +846,79 @@ class TrashConfirmationTests(ApplyCase):
         del self.src.items[gone]
         self.apply(self.prepare(confirm_removals=False))
         self.assertEqual([c for c, _ in self.source.calls if c == "find"], [])
+
+
+class TitleFillTests(ApplyCase):
+    """An album paired with the target's by title alone is the owner's call."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [self.a])
+        self.dst.items[self.a] = dict(self.src.items[self.a], k="dst-a")
+        self.dst.data[self.a] = self.src.data[self.a]
+        self.old = self.dst.add_album("Trip", [])
+        self.dst.albums[self.old]["members"] = {}
+
+    def test_without_allow_title_fills_a_title_matched_album_gets_nothing_and_no_pairing(self):
+        request = self.prepare()
+        self.assertEqual([(e["matched"], e["add"] != []) for e in self.plan["albums"]], [("title", True)])
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("add_media_to_album"), [])
+        self.assertEqual(self.dst.albums[self.old]["members"], {})
+        self.assertEqual(self.ledger()["albums"], {}, "no pairing is written")
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["title_fills_unconfirmed"], done["albums_filled"], done["album_adds"]), (1, 0, 0))
+        (album,) = of_type(events, "replicate_album")
+        self.assertEqual((album["matched"], album["held"], album["added"]), ("title", "title_unconfirmed", 0))
+
+    def test_the_next_plan_still_says_title_so_the_owner_is_asked_again(self):
+        self.apply(self.prepare())
+        self.prepare()
+        self.assertEqual([e["matched"] for e in self.plan["albums"]], ["title"])
+        self.assertEqual(self.plan["summary"]["title_fills"], 1)
+
+    def test_with_allow_title_fills_it_is_filled_and_paired(self):
+        code, events = self.apply(self.prepare(allow_title_fills=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.dst.albums[self.old]["members"]), 1)
+        self.assertEqual(next(iter(self.ledger()["albums"].values()))["target"], self.old)
+        (album,) = of_type(events, "replicate_album")
+        self.assertEqual((album["matched"], album["added"]), ("title", 1))
+        self.assertEqual(of_type(events, "replicate_done")[0]["title_fills_unconfirmed"], 0)
+        # And now it is a ledger match, with or without the allowance.
+        self.prepare()
+        self.assertEqual([e["matched"] for e in self.plan["albums"]], ["ledger"])
+
+    def test_a_ledger_matched_album_is_filled_without_the_allowance(self):
+        self.apply(self.prepare(allow_title_fills=True))
+        b = self.src.add_item("b.jpg")
+        self.src.albums[next(iter(self.src.albums))]["members"][b] = "entry-b"
+        self.src.albums[next(iter(self.src.albums))]["total"] = 2
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.dst.albums[self.old]["members"]), 2)
+
+    def test_a_new_album_is_created_without_the_allowance(self):
+        del self.dst.albums[self.old]
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, len(self.dst.albums)), (0, 1))
+        self.assertEqual(of_type(events, "replicate_album")[0]["matched"], "new")
+
+    def test_a_shared_target_album_is_never_filled_even_when_allowed(self):
+        self.dst.albums[self.old]["members"] = {"somebody-elses": "entry-x"}
+        self.dst.only["somebody-elses"] = {"n": "theirs.jpg", "s": 1, "t": 1}
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["matched"], entry["target"]), ("new", None), "not a title candidate: a private album is created")
+        self.apply(request)
+        self.assertEqual(sorted(len(a["members"]) for a in self.dst.albums.values()), [1, 1])
+        self.assertEqual(self.dst.albums[self.old]["members"], {"somebody-elses": "entry-x"})
+
+    def test_the_allowance_must_be_a_boolean(self):
+        code, events = self.apply({**self.prepare(), "allow_title_fills": "yes"})
+        self.assertEqual((code, events[-1]["kind"]), (gpmc_bridge.EXIT_REQUEST, "request"))
 
 
 class FlagAndRemovalTests(ApplyCase):

@@ -66,7 +66,8 @@ class Account:
     def snapshot(self, complete=True):
         return {"v": 1, "taken_at": "2026-12-20T00:00:00Z", "complete": complete,
                 "account": replicate.account_id(self.email), "items": {k: dict(v) for k, v in self.items.items()},
-                "albums": {a: {**v, "members": dict(v["members"])} for a, v in self.albums.items()},
+                "albums": {a: {**v, "members": dict(v["members"]), "others": sum(1 for d in v["members"] if d not in self.items)}
+                           for a, v in self.albums.items()},
                 "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0, "undecoded": 0,
                 "locked": sum(1 for v in self.items.values() if v.get("l"))}
 
@@ -241,12 +242,16 @@ class _TargetApi:
         self._tick("set_archived", keys=list(dedup_keys), value=is_archived)
         if self.client.flag_error:
             raise self.client.flag_error
+        if self.client.bad_flag_keys & set(dedup_keys):
+            raise HTTPError(400)
         for key in dedup_keys:
             self.client.account.items[key]["a"] = int(is_archived)
         return {}
 
     def set_favorite(self, dedup_key, is_favorite):
         self._tick("set_favorite", key=dedup_key, value=is_favorite)
+        if dedup_key in self.client.bad_flag_keys:
+            raise HTTPError(400)
         self.client.account.items[dedup_key]["f"] = int(is_favorite)
         return {}
 
@@ -276,6 +281,7 @@ class TargetClient:
         self.library_error = None
         self.album_gone = False
         self.flag_error = None
+        self.bad_flag_keys = set()  # keys a flag call refuses with a 400 (alone or inside a batch)
         self.creates = 0
         self.mtimes = {}
         self.lock = threading.Lock()

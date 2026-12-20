@@ -160,6 +160,8 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual((summary["items"], summary["albums"], summary["archived"], summary["favourites"], summary["complete"]),
                          (5, 3, 1, 1, True))
         self.assertGreater(data["albums"][next(iter(data["albums"]))]["total"], 0)
+        self.assertEqual({a["title"]: a["others"] for a in data["albums"].values() if a["title"] == "Trip"}, {"Trip": 1})
+        self.assertEqual((sum(a["others"] for a in data["albums"].values()), summary["shared_albums"]), (1, 1))
         self.assertEqual(stat.S_IMODE(os.stat(self.path("source.json")).st_mode), 0o600)
 
     def test_a_locked_reference_item_is_flagged_and_never_copied(self):

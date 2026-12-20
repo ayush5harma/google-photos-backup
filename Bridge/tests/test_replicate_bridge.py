@@ -150,7 +150,7 @@ class SnapshotTests(Scratch):
         pages = [page([row("a"), row("a", canonical=False, collection="album-1"), row("b", canonical=False, collection="album-1")],
                       [collection("ck-1", "album-1", "Trip", 2)])]
         data = self.run_and_read(pages)
-        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"],
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1,
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -213,6 +213,16 @@ class SnapshotTests(Scratch):
         self.snapshot([page([row("a")])], auth_data="androidId=abc&Token=t")
         self.assertEqual(self.read("s.json")["account"], "")
 
+    def test_an_album_counts_the_members_that_are_other_peoples_photos(self):
+        pages = [page([row("a"), row("a", canonical=False, collection="c1"), row("b", canonical=False, collection="c1"),
+                       row("c", canonical=False, collection="c1"), row("d", canonical=False, collection="c2")],
+                      [collection("k1", "c1", "Shared", 3), collection("k2", "c2", "Mine", 1)])]
+        pages[0]["_items"].append(row("d"))
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Shared": 2, "Mine": 0})
+        self.assertEqual(of_type(events, "snapshot")[0]["shared_albums"], 1)
+
     def undecoded_snapshot(self, raw_pages):
         code, events, _ = self.snapshot(raw_pages)
         self.assertEqual(code, 0)
@@ -250,6 +260,24 @@ class SnapshotTests(Scratch):
         data, _ = self.undecoded_snapshot([raw])
         # the first, second and fourth have an alternate key on a field read, the fifth is not an entry
         self.assertEqual((data["undecoded"], data["complete"]), (4, False))
+
+    def test_every_field_the_snapshot_reads_is_guarded_against_alternate_types_and_wrong_types(self):
+        shapes = {
+            "locked as varint": {"39-1": 1}, "locked inner": {"39": {"1-1": "x"}}, "locked a dict": {"39": {"1": {"2": 1}}},
+            "props alternate": {"5-1": {"1": 27}}, "props inner": {"5": [{"1-1": 27}]}, "trash": {"16-1": 5}, "trash inner": {"16": {"3-1": "x"}},
+            "archived": {"29-1": 1}, "favourite": {"31": {"1-1": 1}}, "quota": {"35": {"2-1": "x"}}, "quota bytes": {"35": {"2": b"x"}},
+            "time as bytes": {"7": b"x"}, "size alternate": {"10-1": b"x"}}
+        for name, extra in shapes.items():
+            with self.subTest(name):
+                raw = page([row("a")])
+                raw["1"]["2"] = [{"1": "mk-a", "2": {"4": "a", **extra}}]
+                data, _ = self.undecoded_snapshot([raw])
+                self.assertEqual((data["undecoded"], data["complete"]), (1, False))
+        raw = page([row("a")])
+        raw["1"]["2"] = [{"1": "mk-a", "2": {"4": "a", "5": [{"1": 27}, {"1": 3}], "7": 5, "10": 6, "16": {"3": 0}, "29": {"1": 1}, "31": {"1": 0},
+                                              "35": {"2": 9}, "39": {"1": 0}}}, {"2": {"4": "no key"}}]
+        data, _ = self.undecoded_snapshot([raw])
+        self.assertEqual(data["undecoded"], 1, "only the item without a key")
 
     def test_unhashed_items_are_normal_and_do_not_block_completeness(self):
         data, _ = self.undecoded_snapshot([page([row("a"), row("b", dedup_key="mk-b")])])
