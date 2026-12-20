@@ -304,7 +304,7 @@ struct ReplicateView: View {
                 }
                 if plan.alarm {
                     Banner(symbol: "exclamationmark.octagon.fill",
-                           text: "The reference account may not have been read completely, or a large share of this account would be moved to the trash. Check the lists before confirming anything.",
+                           text: "A large share of this account would be moved to the trash. Check the list before confirming anything.",
                            color: .red, title: "Look closely at this one")
                 }
                 if let read = replicate.reads[account.id] { readFacts(read, isReference: false) }
@@ -732,7 +732,7 @@ struct RemovalWarningSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             if plan?.alarm == true {
                 Banner(symbol: "exclamationmark.octagon.fill",
-                       text: "The reference account may not have been read completely, or this is a large share of the account. Make sure these are items you meant to delete.",
+                       text: "This is a large share of the account. Make sure these are items you meant to delete.",
                        color: .red, title: "Look closely")
             }
             List {
