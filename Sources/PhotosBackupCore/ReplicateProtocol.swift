@@ -54,10 +54,9 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
     public var locked = 0
     /// Rows the bridge could not read; any above zero makes `complete` false.
     public var undecoded = 0
-    /// More than 1 percent of the rows could not be read: most likely Google
-    /// changed something this build does not know, so nothing is changed on
-    /// the strength of this read and the build needs an update.
-    public var decodeSuspect = false
+    /// Rows Google sent that could not be read: treated like locked ones,
+    /// left alone on both sides.
+    public var unreadable = 0
     /// Albums that hold other people's photos: they are shared, and are
     /// replicated as private albums, never filled by title on a target.
     public var sharedAlbums = 0
@@ -75,7 +74,7 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
         case items, albums, entries, archived, favourites, trashed, untitled, unhashed, locked, undecoded, complete
         case quotaBytes = "quota_bytes"
         case sharedAlbums = "shared_albums"
-        case decodeSuspect = "decode_suspect"
+        case unreadable
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,7 +90,7 @@ public struct SnapshotReport: Codable, Equatable, Sendable {
         locked = c.count(.locked)
         undecoded = c.count(.undecoded)
         sharedAlbums = c.count(.sharedAlbums)
-        decodeSuspect = c.flag(.decodeSuspect)
+        unreadable = c.count(.unreadable)
         complete = c.flag(.complete)
         quotaBytes = c.bytes(.quotaBytes)
     }

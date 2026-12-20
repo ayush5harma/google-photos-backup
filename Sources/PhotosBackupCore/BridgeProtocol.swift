@@ -293,7 +293,9 @@ public enum BridgeEvent: Equatable, Sendable {
     case replicateAlbumFailed(source: String, title: String?, message: String, retryable: Bool?)
     /// An archive or favourite change Google refused; the run goes on, and the
     /// page counts them. The name is the owner's own text: never in the timeline.
-    case replicateFlagFailed(dedup: String, name: String?, message: String, retryable: Bool?)
+    /// `count` is how many flag changes the line stands for: a whole refused batch is one
+    /// line with no dedup and a count above 1.
+    case replicateFlagFailed(dedup: String?, name: String?, count: Int, message: String, retryable: Bool?)
     case replicateDone(ReplicateTotals)
     case unknown(type: String)
 
@@ -375,8 +377,8 @@ public enum BridgeEvent: Equatable, Sendable {
             return .replicateAlbumFailed(source: source, title: string("title"), message: string("message") ?? "adding to the album failed",
                                          retryable: object["retryable"] as? Bool)
         case "replicate_flag_failed":
-            guard let dedup = string("dedup") else { break }
-            return .replicateFlagFailed(dedup: dedup, name: string("name"), message: string("message") ?? "changing the flag failed",
+            return .replicateFlagFailed(dedup: string("dedup"), name: string("name"),
+                                        count: max(1, (object["count"] as? Int) ?? 1), message: string("message") ?? "changing the flag failed",
                                         retryable: object["retryable"] as? Bool)
         case "replicate_done":
             return .replicateDone(ReplicateTotals(object))

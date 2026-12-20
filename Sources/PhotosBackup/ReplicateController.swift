@@ -507,8 +507,8 @@ final class ReplicateController {
                         if created { attempt.albumsCreated += 1 } else if added > 0 { attempt.albumsFilled += 1 }
                         attempt.albumAdds += added
                         if adopted { attempt.albumsAdopted += 1 }
-                    case .replicateFlagFailed:
-                        attempt.flagsFailed += 1
+                    case let .replicateFlagFailed(_, _, count, _, _):
+                        attempt.flagsFailed += count
                     case let .replicateItemFailed(_, name, message, _):
                         attempt.failed += 1
                         if result.failures.count < Self.failureListLimit {

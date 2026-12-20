@@ -196,20 +196,17 @@ final class ReplicateViewTests: XCTestCase {
     func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
         XCTAssertEqual(ReplicateView.unreadableLine(5), "5 could not be read and are left alone")
         XCTAssertEqual(ReplicateView.unreadableLine(1), "1 could not be read and is left alone")
-        for part in ["Most of this account could not be read", "Nothing will be changed", "needs an update"] {
-            XCTAssertTrue(ReplicateView.decodeSuspect.contains(part), part)
-        }
-        // A suspect read draws its banner: more ink than the same page without it.
+        // An unreadable count in a read draws its line: more ink than the same page without it.
         let accounts = [reference, target]
         var read = SnapshotReport()
         read.items = 100; read.complete = true
         let plain = controller(accounts)
         plain.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read, target.id: read])
-        read.decodeSuspect = true
-        let suspect = controller(accounts)
-        suspect.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read, target.id: read])
+        read.unreadable = 6
+        let some = controller(accounts)
+        some.applyFixture(stage: .planned, plans: [target.id: plan(trash: 0)], reads: [reference.id: read, target.id: read])
         let page = CGSize(width: 760, height: 1_400)
-        XCTAssertGreaterThan(ink(ReplicateView(replicate: suspect), size: page), ink(ReplicateView(replicate: plain), size: page))
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: some), size: page), ink(ReplicateView(replicate: plain), size: page))
     }
 
     func testTheSharedAlbumWordsSayWhat() {

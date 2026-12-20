@@ -574,7 +574,8 @@ final class ReplicateControllerTests: XCTestCase {
         bridge.applyFatalTimes = 1
         bridge.eventsBeforeFatal = [.replicateAlbum(source: "s", target: "t", title: "Trip", created: true, added: 3),
                                     .replicateAlbum(source: "s2", target: "t2", title: "Pets", created: false, added: 2, adopted: true),
-                                    .replicateFlagFailed(dedup: "f", name: "x.heic", message: "refused", retryable: false),
+                                    .replicateFlagFailed(dedup: "f", name: "x.heic", count: 1, message: "refused", retryable: false),
+                                    .replicateFlagFailed(dedup: nil, name: "", count: 4, message: "batch refused", retryable: true),
                                     .replicateItemFailed(dedup: "g", name: "y.heic", message: "bad", retryable: false),
                                     .replicateAlbumFailed(source: "s3", title: "Odd", message: "400", retryable: false)]
         controller.preview()
@@ -586,7 +587,7 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(totals.albumsFilled, 1)
         XCTAssertEqual(totals.albumsAdopted, 1)
         XCTAssertEqual(totals.albumAdds, 5)
-        XCTAssertEqual(totals.flagsFailed, 1)
+        XCTAssertEqual(totals.flagsFailed, 5, "one single refusal plus a whole refused batch of four, counted by count and not by line")
         XCTAssertEqual(totals.failed, 1)
         XCTAssertEqual(totals.albumsFailed, 1)
         XCTAssertEqual(totals.copied, 3, "one copied before the limit, two in the last try")
@@ -1263,7 +1264,7 @@ final class StubBridge: ReplicateBridge {
             totals.failed = isFirst ? applyFailures.count : 0
             totals.trashed = request.confirmRemovals == true ? 2 : 0
             if isFirst {
-                for (name, message) in flagFailures { onEvent(.replicateFlagFailed(dedup: "ff", name: name, message: message, retryable: false)) }
+                for (name, message) in flagFailures { onEvent(.replicateFlagFailed(dedup: "ff", name: name, count: 1, message: message, retryable: false)) }
                 totals.flagsFailed = flagFailures.count
                 totals.titleFillsUnconfirmed = request.allowTitleFills == true ? 0 : titleAlbums.count
             }

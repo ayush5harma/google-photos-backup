@@ -192,16 +192,19 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
         guard case let .replicateDone(older) = try event(#"{"type":"replicate_done","v":1,"copied":1}"#) else { Issue.record("not done"); return }
         #expect(older.titleFillsUnconfirmed == 0 && older.flagsFailed == 0)
         #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1","name":"a.jpg","message":"refused","retryable":false}"#)
-            == .replicateFlagFailed(dedup: "d1", name: "a.jpg", message: "refused", retryable: false))
+            == .replicateFlagFailed(dedup: "d1", name: "a.jpg", count: 1, message: "refused", retryable: false))
+        // A whole refused batch is one line: no dedup, a count.
+        #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":null,"name":"","count":7,"message":"refused","retryable":true}"#)
+            == .replicateFlagFailed(dedup: nil, name: "", count: 7, message: "refused", retryable: true))
         #expect(try event(#"{"type":"replicate_flag_failed","v":1,"dedup":"d1"}"#)
-            == .replicateFlagFailed(dedup: "d1", name: nil, message: "changing the flag failed", retryable: nil))
+            == .replicateFlagFailed(dedup: "d1", name: nil, count: 1, message: "changing the flag failed", retryable: nil))
     }
 
-    @Test func unreadableRowsAndASuspectDecodeAreOptionalAndDecode() throws {
-        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true,"decode_suspect":true}"#) else { Issue.record("not a snapshot"); return }
-        #expect(report.decodeSuspect)
+    @Test func unreadableRowsDecodeAndAreOptional() throws {
+        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true,"unreadable":4}"#) else { Issue.record("not a snapshot"); return }
+        #expect(report.unreadable == 4)
         guard case let .snapshot(older) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true}"#) else { Issue.record("not a snapshot"); return }
-        #expect(!older.decodeSuspect)
+        #expect(older.unreadable == 0)
         guard case let .plan(_, skipped, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{},"skipped":{"locked":2,"unreadable":5},"alarm":false,"path":"/p"}"#)
         else { Issue.record("not a plan"); return }
         #expect(skipped.unreadable == 5 && skipped.locked == 2)

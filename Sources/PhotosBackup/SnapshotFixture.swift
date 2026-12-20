@@ -359,7 +359,7 @@ enum SnapshotFixture {
             report.items = items; report.albums = albums; report.complete = scene != .incomplete || id != GoogleSignIn.normalizedEmail(accountEmail)
             // What the owner checks first on a real account.
             if id == GoogleSignIn.normalizedEmail(accountEmail) {
-                report.untitled = 3; report.unhashed = 14; report.locked = 12; report.sharedAlbums = 3
+                report.untitled = 3; report.unhashed = 14; report.locked = 12; report.unreadable = 9; report.sharedAlbums = 3
                 if scene == .incomplete { report.undecoded = 2 }
             }
             if id == work && scene == .incomplete { report.complete = false }
