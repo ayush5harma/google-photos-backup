@@ -116,15 +116,25 @@ struct ReplicateView: View {
                 if let reference = eligibility.reference, let read = replicate.reads[reference.id] {
                     referenceRead(read)
                 }
-                if !eligibility.targets.isEmpty {
+                if !eligibility.eligible.isEmpty {
                     Divider()
                     Text("Brought in line with the reference").font(.subheadline.weight(.semibold))
-                    ForEach(eligibility.targets) { target in
+                    ForEach(eligibility.eligible) { target in
                         HStack {
-                            Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
-                            Text(target.title)
+                            Toggle(isOn: Binding(get: { replicate.isTargetOn(target.id) }, set: { replicate.setTarget(target.id, on: $0) })) {
+                                HStack {
+                                    Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                                    Text(target.title)
+                                }
+                            }
+                            .toggleStyle(.switch)
+                            .help("Replicate to this account")
+                            .accessibilityLabel("Replicate to \(target.title)")
+                            .disabled(replicate.isRunning)
                             Spacer()
-                            if let read = replicate.reads[target.id] {
+                            if !replicate.isTargetOn(target.id) {
+                                Text("Replicate to this account is off").font(.callout).foregroundStyle(.secondary)
+                            } else if let read = replicate.reads[target.id] {
                                 Text("\(read.items.formatted()) photos, \(read.albums.formatted()) albums")
                                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                             }
@@ -613,6 +623,9 @@ struct ReplicateView: View {
         }
     }
 
+    static let albumsRule = "An album of the same title that already exists on another account gets photos only when you confirm it for that account, and an album that holds other people's photos is never filled: a private album is made instead."
+    static let neverTogether = "Replicate does not start while a backup, an iCloud import or a Messages scan is running, and they do not start while it runs. Stop ends the run cleanly, and Preview then continues where it left off."
+
     private var safetyPanel: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
@@ -620,8 +633,8 @@ struct ReplicateView: View {
                 Text("Photos are matched by their content, never by name. Every copy is uploaded the way a backup's original-quality upload is, so it is not meant to be charged to storage; after a run each target is read again and any charge is shown.")
                 Text("Replicate only adds, unless you confirm a list of removals for an account. A removal moves an item to that account's trash, and only for items the reference account has dropped since the last Replicate. Taking an item out of an album, and restoring from a trash, are not available yet.")
                     .foregroundStyle(.secondary)
-                Text("Replicate and a backup never run at the same time. Stop ends the run cleanly, and Preview then continues where it left off.")
-                    .foregroundStyle(.secondary)
+                Text(Self.albumsRule).foregroundStyle(.secondary)
+                Text(Self.neverTogether).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         }

@@ -57,6 +57,9 @@ struct BackupSettings: Codable, Equatable {
     /// The account Replicate brings the others in line with (an account id);
     /// nil until chosen, then the first account. Older settings lack the key.
     var replicateReference: String?
+    /// Accounts whose "Replicate to this account" switch is off, by id: on by
+    /// default, kept per account whichever account is the reference.
+    var replicateTargetsOff: [String] = []
 
     init() {}
 
@@ -66,7 +69,7 @@ struct BackupSettings: Codable, Equatable {
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case reuploadEdits
         case messagesArchive, archiveFolder, archiveAutomatically, archiveAttachments, archiveContactNames, archiveSnapshotsToKeep
-        case replicateReference
+        case replicateReference, replicateTargetsOff
     }
 
     init(from decoder: Decoder) throws {
@@ -103,6 +106,7 @@ struct BackupSettings: Codable, Equatable {
         archiveContactNames = try value(.archiveContactNames, archiveContactNames)
         archiveSnapshotsToKeep = Self.snapshotRange.clamp(try value(.archiveSnapshotsToKeep, archiveSnapshotsToKeep))
         replicateReference = try values.decodeIfPresent(String.self, forKey: .replicateReference)
+        replicateTargetsOff = try values.decodeIfPresent([String].self, forKey: .replicateTargetsOff) ?? []
     }
 
     /// The most uploads a run may have going at once; with Automatic off, also

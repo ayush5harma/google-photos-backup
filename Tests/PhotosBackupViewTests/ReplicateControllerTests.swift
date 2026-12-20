@@ -173,6 +173,76 @@ final class ReplicateControllerTests: XCTestCase {
 
     // MARK: - Targets
 
+    func testASwitchedOffTargetIsNeverReadPlannedOrApplied() async throws {
+        controller.setTarget(second.id, on: false)
+        XCTAssertFalse(controller.isTargetOn(second.id))
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(commands(), ["snapshot", "snapshot", "replicate-plan"])
+        XCTAssertNil(controller.plans[second.id])
+        XCTAssertFalse(try bridge.requests.map(json).contains { $0["auth_data"] as? String == "AUTH-SECOND" })
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-FIRST"])
+    }
+
+    func testSwitchingATargetOffAfterThePreviewKeepsItOutOfTheRun() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.setTarget(first.id, on: false)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-SECOND"])
+    }
+
+    func testWithEveryTargetOffNothingStartsAndTheReasonIsGiven() async {
+        controller.setTarget(first.id, on: false)
+        controller.setTarget(second.id, on: false)
+        XCTAssertFalse(controller.canPreview)
+        controller.preview()
+        XCTAssertTrue(bridge.requests.isEmpty)
+        XCTAssertEqual(controller.notice, ReplicateEligibility.Blocked.allSwitchedOff.text)
+        controller.setTarget(first.id, on: true)
+        XCTAssertTrue(controller.canPreview)
+    }
+
+    func testAPlanOnlyForASwitchedOffTargetCannotBeReplicated() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.setTarget(first.id, on: false)
+        controller.setTarget(second.id, on: false)
+        XCTAssertFalse(controller.canReplicate)
+    }
+
+    func testAnAccountLeftOutOfBackupsIsNeverReadOrFilled() async throws {
+        host.backupChoice = .chosen
+        var ticked = first
+        ticked.chosen = true
+        var left = second
+        left.chosen = false
+        host.accounts = [reference, ticked, left]
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(commands(), ["snapshot", "snapshot", "replicate-plan"])
+        XCTAssertEqual(controller.eligibility.excluded.map(\.reason), [.leftOutOfBackups])
+        XCTAssertFalse(try bridge.requests.map(json).contains { $0["auth_data"] as? String == "AUTH-SECOND" })
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-FIRST"])
+    }
+
+    func testTheSwitchesCannotBeChangedWhileARunIsGoing() async throws {
+        bridge.holdApply = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await waitForApply()
+        controller.setTarget(first.id, on: false)
+        XCTAssertTrue(controller.isTargetOn(first.id))
+        controller.stop()
+        await controller.waitUntilIdle()
+    }
+
     func testOnlyAccountsPastTheirStorageCheckAreRead() async throws {
         host.accounts = [reference, first, Self.account("delta.waiting@example.com", checked: false)]
         host.credentials["delta.waiting@example.com"] = "AUTH-DELTA"
@@ -879,6 +949,13 @@ final class StubHost: ReplicateHost {
         set { referenceChoice = newValue }
     }
     var replicateThreads: Int { threads }
+    var backupChoice: AccountsChoice = .all
+    var targetsOff: Set<String> = []
+    var replicateBackupChoice: AccountsChoice { backupChoice }
+    var replicateTargetsOff: Set<String> {
+        get { targetsOff }
+        set { targetsOff = newValue }
+    }
     var replicateBusyWith: String? { busyWith ?? (backupRunning ? "A backup" : nil) }
 
     func log(_ category: EventCategory, _ message: String, problem: Bool) {

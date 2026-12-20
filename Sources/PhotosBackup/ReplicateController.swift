@@ -14,6 +14,10 @@ protocol ReplicateHost: AnyObject {
     var replicateCredentialAccounts: Set<String> { get }
     func replicateCredential(for id: String) -> String?
     var replicateReferenceChoice: String? { get set }
+    /// "Back up to": under chosen accounts, an unticked one is not a target.
+    var replicateBackupChoice: AccountsChoice { get }
+    /// Accounts whose "Replicate to this account" switch is off.
+    var replicateTargetsOff: Set<String> { get set }
     /// Downloads and uploads at once in `replicate-apply`.
     var replicateThreads: Int { get }
     /// What holds the accounts at the moment, as a noun phrase ("A backup", "An
@@ -216,8 +220,18 @@ final class ReplicateController {
 
     var eligibility: ReplicateEligibility.Result {
         ReplicateEligibility.evaluate(accounts: host.replicateAccounts, credentials: host.replicateCredentialAccounts,
-                                      chosen: host.replicateReferenceChoice)
+                                      chosen: host.replicateReferenceChoice, backupChoice: host.replicateBackupChoice,
+                                      switchedOff: host.replicateTargetsOff)
     }
+
+    /// The "Replicate to this account" switch. Not while running: a run holds
+    /// the targets it began with.
+    func setTarget(_ id: String, on: Bool) {
+        guard !isRunning else { return }
+        if on { host.replicateTargetsOff.remove(id) } else { host.replicateTargetsOff.insert(id) }
+    }
+
+    func isTargetOn(_ id: String) -> Bool { !host.replicateTargetsOff.contains(id) }
 
     var accounts: [BackupAccount] { host.replicateAccounts }
 
@@ -232,7 +246,7 @@ final class ReplicateController {
     var canConfirm: Bool { state.phase == .planned }
 
     var canReplicate: Bool {
-        state.canApply && host.replicateBusyWith == nil && plans.values.contains { $0.hasWork }
+        state.canApply && host.replicateBusyWith == nil && eligibility.targets.contains { plans[$0.id]?.hasWork == true }
     }
 
     func title(of id: String) -> String {
@@ -756,6 +770,13 @@ extension AppModel: ReplicateHost {
     var replicateReferenceChoice: String? {
         get { settings.replicateReference }
         set { settings.replicateReference = newValue }
+    }
+
+    var replicateBackupChoice: AccountsChoice { accountsChoice }
+
+    var replicateTargetsOff: Set<String> {
+        get { Set(settings.replicateTargetsOff) }
+        set { settings.replicateTargetsOff = newValue.sorted() }
     }
 
     /// The owner wants the whole uplink and downlink: Automatic sends the

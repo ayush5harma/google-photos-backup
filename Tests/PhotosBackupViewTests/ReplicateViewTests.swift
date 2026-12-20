@@ -170,6 +170,13 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertEqual(plan.titleMatchedIDs, ["t3", "t4"])
     }
 
+    func testThePageSaysWhatNeverRunsTogetherAndWhatNeedsConfirming() {
+        for what in ["a backup", "an iCloud import", "a Messages scan"] { XCTAssertTrue(ReplicateView.neverTogether.contains(what), what) }
+        XCTAssertTrue(ReplicateView.neverTogether.contains("they do not start while it runs"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("only when you confirm"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("never filled"))
+    }
+
     func testTheSharedAlbumWordsSayWhat() {
         XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they hold other people's photos, so they are shared.")
         XCTAssertTrue(ReplicateView.heldSharedLine(1).contains("1 album is left alone"))

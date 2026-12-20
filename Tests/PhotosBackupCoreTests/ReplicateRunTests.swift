@@ -58,6 +58,38 @@ private func account(_ email: String, checked: Bool = true) -> BackupAccount {
         #expect(!ReplicateEligibility.Reason.storageNotChecked.text.isEmpty)
     }
 
+    @Test func anAccountLeftOutOfBackupsIsNotATargetWhileBackupsGoToChosenAccounts() {
+        var left = account("left@example.com")
+        left.chosen = false
+        var ticked = account("ticked@example.com")
+        ticked.chosen = true
+        let result = ReplicateEligibility.evaluate(accounts: [a, ticked, left], credentials: [a.id, ticked.id, left.id], chosen: a.id,
+                                                   backupChoice: .chosen)
+        #expect(result.targets == [ticked])
+        #expect(result.excluded == [.init(account: left, reason: .leftOutOfBackups)])
+        #expect(ReplicateEligibility.Reason.leftOutOfBackups.text.contains("left out of backups"))
+        // With "All accounts" every account is in, ticked or not.
+        let all = ReplicateEligibility.evaluate(accounts: [a, ticked, left], credentials: [a.id, ticked.id, left.id], chosen: a.id, backupChoice: .all)
+        #expect(all.targets == [ticked, left])
+    }
+
+    @Test func everyEligibleTargetHasASwitchOnByDefaultAndOnlySwitchedOnOnesAreTouched() {
+        let result = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: a.id, switchedOff: [b.id])
+        #expect(result.eligible == [b, c], "the switch is shown for both")
+        #expect(result.targets == [c])
+        #expect(result.blocked == nil)
+        // A switch belongs to an account, not to the reference: the same account is a target again once another is chosen.
+        let swapped = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: c.id, switchedOff: [b.id])
+        #expect(swapped.targets == [a])
+    }
+
+    @Test func withEveryTargetSwitchedOffThePreviewIsBlockedWithAReason() {
+        let result = ReplicateEligibility.evaluate(accounts: [a, b, c], credentials: [a.id, b.id, c.id], chosen: a.id, switchedOff: [b.id, c.id])
+        #expect(result.targets.isEmpty)
+        #expect(result.blocked == .allSwitchedOff)
+        #expect(ReplicateEligibility.Blocked.allSwitchedOff.text.contains("Replicate to this account"))
+    }
+
     @Test func aReferenceWithoutASignInBlocksThePreview() {
         let result = ReplicateEligibility.evaluate(accounts: [a, b], credentials: [b.id], chosen: a.id)
         #expect(result.blocked == .referenceSignedOut)
