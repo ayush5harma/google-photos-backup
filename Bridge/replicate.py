@@ -456,10 +456,12 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     album_hold = "target_incomplete" if not target.get("complete", False) else None
     # An album without a title may be the target's copy of a reference album,
     # and creating that one again would make a second album of the same photos.
-    # Only an untitled album that holds some of an album's photos is a reason to
-    # hold that album (2026-12-20: one untitled album blocked two unrelated
-    # ones). Readable members only: what the snapshot could not read cannot
-    # make an album look like a copy.
+    # Only an untitled album that could be that copy is a reason to hold an
+    # album: one with at least half of its own photos in the album (2026-12-20:
+    # one untitled album blocked two unrelated ones; 2026-12-21: an untitled
+    # album of 71 photos shared 1 to 9 of them with six albums of 213 to 3,257
+    # and is no copy of any). Readable members only: what the snapshot could
+    # not read cannot make an album look like a copy.
     untitled_members = [set(album.get("members") or {}) for album in (target.get("untitled_albums") or {}).values()]
     # A snapshot written by 0.9.0 counts untitled albums without listing them,
     # so there is nothing to compare: that keeps 0.9.0's hold on every creation.
@@ -566,9 +568,20 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
         members = source_albums[sid]["members"]
         candidates = [tid for tid, album in target_albums.items()
                       if tid not in taken and tid not in shared and album["title"] == source_albums[sid]["title"]]
-        if candidates:
-            best = min(candidates, key=lambda tid: (-len(members.keys() & target_albums[tid]["members"].keys()),
-                                                    -len(target_albums[tid]["members"]), tid))
+        # A same-title album that is off limits because it looks shared, and
+        # that already holds at least half of this album's photos, is this
+        # album's place on the target: it is paired and held (nothing added,
+        # nothing created). Making a private album beside it would duplicate
+        # it. Measured 2026-12-21 on a real account: six private albums read
+        # with 1 to 10 members that match no library item, and the plan made a
+        # second album of up to 3,257 photos for each.
+        twins = [tid for tid, album in target_albums.items()
+                 if tid not in taken and tid in shared and album["title"] == source_albums[sid]["title"]
+                 and members and 2 * len(members.keys() & album["members"].keys()) >= len(members)]
+        pool = candidates or twins
+        if pool:
+            best = min(pool, key=lambda tid: (-len(members.keys() & target_albums[tid]["members"].keys()),
+                                              -len(target_albums[tid]["members"]), tid))
             resolved[sid] = best
             matched[sid] = "title"
             taken.add(best)
@@ -585,7 +598,7 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
             continue
         entry = {"source": sid, "title": album["title"], "target": tid, "add": add,
                  "partial": len(album["members"]) != album["total"] or album.get("unreadable", 0) > 0, "matched": matched[sid], "held": None}
-        if tid is None and any(album["members"].keys() & members for members in untitled_members):
+        if tid is None and any(members and 2 * len(album["members"].keys() & members) >= len(members) for members in untitled_members):
             entry.update(held="target_untitled", add=[], would_add=len(add))
         elif tid in shared:
             entry.update(held="target_shared", add=[], would_add=len(add))
@@ -898,9 +911,8 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     entries(plan, "albums", {"source": str, "title": str, "add": list})
     paired = (ledger or {}).get("albums") or {}
     target_albums = (target or {}).get("albums") or {}
-    untitled_members: set[str] = set()
-    for untitled in ((target or {}).get("untitled_albums") or {}).values():
-        untitled_members.update((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
+    untitled_sets = [set((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
+                     for untitled in ((target or {}).get("untitled_albums") or {}).values()]
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
             raise error("plan `albums` is malformed")
@@ -925,10 +937,14 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             if (held not in ("target_shared", "target_untitled") or album["add"]
                     or (held == "target_untitled") != (album_target is None)):
                 raise error("plan `albums` has a held album that is not held")
-        elif album_target is None and untitled_members.intersection(key for key in album["add"] if isinstance(key, str)):
+        elif album_target is None and any(
+                members and 2 * len(members.intersection(key for key in album["add"] if isinstance(key, str))) >= len(members)
+                for members in untitled_sets):
             # The hold is derived again here, from the read the plan was made
             # from: a plan file whose hold was taken off would otherwise make
-            # the second album the hold exists to prevent.
+            # the second album the hold exists to prevent. A new album's `add`
+            # is every member the target can hold, which is what the planner
+            # compared the untitled albums with.
             raise error("plan `albums` creates an album that an untitled album on this account holds back")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
@@ -1048,8 +1064,13 @@ class _Applier:
         # A pairing the owner has not confirmed (matched by title alone) is
         # neither filled nor written to the ledger, so it is "title" again next run.
         self.unconfirmed = {entry["source"] for entry in self.plan["albums"] if self._title_only(entry)}
+        # Nor is a title match that is held (it looks shared): the owner's
+        # confirmation covers the albums that get photos, and a pairing written
+        # here would be filled later without one, should the album stop
+        # looking shared.
         self.album_targets = {entry["source"]: entry["target"] for entry in self.plan["albums"]
-                              if entry["target"] is not None and entry["source"] not in self.unconfirmed}
+                              if entry["target"] is not None and entry["source"] not in self.unconfirmed
+                              and not (entry.get("held") and entry.get("matched") != "ledger")}
         self.abort = threading.Event()
         self.rate_limited = False
         self.live_files: set[str] = set()

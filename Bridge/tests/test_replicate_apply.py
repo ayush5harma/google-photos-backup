@@ -981,6 +981,24 @@ class TitleFillTests(ApplyCase):
         self.prepare()
         self.assertEqual([e["matched"] for e in self.plan["albums"]], ["ledger"])
 
+    def test_a_same_title_album_that_looks_shared_is_left_alone_and_not_paired_even_when_title_fills_are_confirmed(self):
+        self.b = self.src.add_item("b.jpg")
+        self.dst.items[self.b] = dict(self.src.items[self.b], k="dst-b")
+        self.dst.data[self.b] = self.src.data[self.b]
+        trip = next(k for k, v in self.src.albums.items() if v["title"] == "Trip")
+        self.src.albums[trip]["members"][self.b] = "entry-b"
+        self.src.albums[trip]["total"] = 2
+        self.dst.albums[self.old].update(members={self.a: "entry-old-a"}, others=1, total=2)
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), (self.old, "title", "target_shared", [], 1))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("add_media_to_album") + self.calls("create_album"), [])
+        self.assertEqual(self.ledger()["albums"], {}, "a held title match is not a confirmed pairing")
+        (album,) = of_type(events, "replicate_album")
+        self.assertEqual((album["held"], album["added"], album["created"]), ("target_shared", 0, False))
+
     def test_a_ledger_matched_album_is_filled_without_the_allowance(self):
         self.apply(self.prepare(allow_title_fills=True))
         b = self.src.add_item("b.jpg")

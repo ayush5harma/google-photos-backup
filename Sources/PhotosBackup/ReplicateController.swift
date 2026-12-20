@@ -90,7 +90,8 @@ struct ReplicateTargetPlan: Equatable {
     /// Every album the planner held back, whatever the reason.
     var albumsHeld: [ReplicatePlanAlbum] { albums.filter { $0.held != nil } }
     /// Albums left alone because they hold other people's photos, so they are shared.
-    var albumsHeldShared: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetShared } }
+    /// One that already holds everything has nothing withheld from it, so it is not listed.
+    var albumsHeldShared: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetShared && $0.wouldAdd > 0 } }
     /// Reference albums not created because an album without a title on the target may be the same one.
     var albumsHeldUntitled: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetUntitled } }
     /// Held for a reason a newer bridge sent: still held, and said so, never read as free to create or fill.

@@ -233,14 +233,22 @@ the same for the target, and X the target's trashed items:
   run reaches an empty plan; an album already mapped stays in with an empty
   `add`, so the ledger keeps the pairing. `matched` says how the target was
   found: `ledger`, `title` or `new`. A target album with `others` above zero
-  is never a title candidate (the source album gets a new private album);
+  is never filled. One of the same title that already holds at least half of
+  the source album's members is paired by title and held (`"target_shared"`,
+  no creation, and no ledger pairing): on 2026-12-21 a real account read six
+  private albums with 1 to 10 members that match no library item, and
+  without this each got a second album of up to 3,257 photos planned. Any
+  other same-title album with `others` above zero is another album, and the
+  source album gets a new private one;
   one the ledger maps keeps its pairing but gets nothing added: `held` is
   `"target_shared"`, `add` is empty and `would_add` says how many were held
   back. A reference album that would be created is held the same way, with
   `held` `"target_untitled"` and no target, when an album without a title on
-  the target shares at least one readable member with it: that album may be
-  the same one, and creating a second would duplicate it. An untitled album
-  with no member in common, or an empty one, holds nothing. The summary
+  the target has at least half of its own readable members in it: that album
+  may be the same one, and creating a second would duplicate it. An untitled
+  album that shares fewer, or an empty one, holds nothing (measured
+  2026-12-21: an untitled album of 71 shared 1 to 9 photos with six albums
+  of 213 to 3,257 and is a copy of none). The summary
   counts these in `albums_held_untitled`, and `albums_create` counts only
   albums that will be created. Matching by the album's `type` is deliberately not done: what its
   values mean is not measured, and a shared reference album must still pair

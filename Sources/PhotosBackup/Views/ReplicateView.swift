@@ -435,7 +435,7 @@ struct ReplicateView: View {
     }
 
     static func heldSharedLine(_ count: Int) -> String {
-        "\(count.formatted()) album\(count == 1 ? " is" : "s are") left alone on this account because \(count == 1 ? "it holds" : "they hold") other people's photos, so \(count == 1 ? "it is" : "they are") shared."
+        "\(count.formatted()) album\(count == 1 ? " is" : "s are") left alone on this account because \(count == 1 ? "it holds" : "they hold") photos that are not in this account's library, as a shared album does. Nothing is added to \(count == 1 ? "it" : "them")."
     }
 
     /// Said once above the list of albums not created for this reason; the titles below it are the albums to look for.
@@ -682,7 +682,7 @@ struct ReplicateView: View {
         }
     }
 
-    static let albumsRule = "An album of the same title that already exists on another account gets photos only when you confirm it for that account. An album that holds other people's photos is never filled: for a title match a private album is made instead, and an album paired earlier is left alone and nothing is created."
+    static let albumsRule = "An album of the same title that already exists on another account gets photos only when you confirm it for that account. An album that holds other people's photos is never filled: an album paired earlier, or one of the same title that already holds at least half of the same photos, is left alone and nothing is created; for any other title match a private album is made instead."
     static let neverTogether = "Replicate does not start while a backup, an iCloud import or a Messages scan is running, and they do not start while it runs. Stop ends the run cleanly, and Preview then continues where it left off."
 
     private var safetyPanel: some View {

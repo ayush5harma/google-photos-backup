@@ -273,7 +273,7 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertTrue(ReplicateView.albumsRule.contains("never filled"))
         // Both outcomes of a shared album, not only the one that applies to title matches.
         XCTAssertTrue(ReplicateView.albumsRule.contains("a private album is made instead"))
-        XCTAssertTrue(ReplicateView.albumsRule.contains("paired earlier is left alone and nothing is created"))
+        XCTAssertTrue(ReplicateView.albumsRule.contains("an album paired earlier, or one of the same title that already holds at least half of the same photos, is left alone and nothing is created"))
     }
 
     func testTheWordsDoNotImplyAnAlbumAReplicateFilledCanNotBecomeShared() {
@@ -301,7 +301,7 @@ final class ReplicateViewTests: XCTestCase {
     }
 
     func testTheSharedAlbumWordsSayWhat() {
-        XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they hold other people's photos, so they are shared.")
+        XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they hold photos that are not in this account's library, as a shared album does. Nothing is added to them.")
         XCTAssertTrue(ReplicateView.heldSharedLine(1).contains("1 album is left alone"))
         XCTAssertEqual(ReplicateView.sharedAlbumsLine(3), "3 shared albums; they are replicated as private albums")
         XCTAssertTrue(ReplicateView.titleFillsUnconfirmed.contains("nothing is added to them in this run"))

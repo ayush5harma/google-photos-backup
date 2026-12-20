@@ -690,6 +690,16 @@ class UntitledTargetAlbumTests(unittest.TestCase):
         self.assertEqual((result["held"]["album_create"], result["albums"]), ("target_incomplete", []))
         self.assertEqual(result["summary"]["albums_held_untitled"], 0)
 
+    def test_an_untitled_album_that_shares_only_a_few_of_its_photos_holds_nothing(self):
+        # 2026-12-21, a real account: an untitled album of 71 shared 1 to 9 photos with six albums.
+        result = plan(self.source(), self.target({"u1": ["a", "x", "y"], "u2": ["c", "d", "p", "q", "r"]}))
+        self.assertEqual([(e["title"], e["held"]) for e in result["albums"]], [("A", None), ("B", None)])
+        self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_held_untitled"]), (2, 0))
+
+    def test_an_untitled_album_with_half_its_photos_in_an_album_holds_it(self):
+        result = plan(self.source(), self.target({"u1": ["a", "x"]}))
+        self.assertEqual({e["title"]: e["held"] for e in result["albums"]}, {"A": "target_untitled", "B": None})
+
     def test_an_older_snapshot_that_counts_untitled_albums_without_listing_them_keeps_the_old_hold(self):
         # 0.9.0 wrote `untitled` only: nothing to compare with, so every creation is held as it was then.
         target = self.target(None, untitled=2)
@@ -723,12 +733,37 @@ class SharedAlbumTests(unittest.TestCase):
         return snapshot([("a", item("a")), ("b", item("b"))], albums={"s1": album("Trip", ["a", "b"])})
 
     def test_a_target_album_with_a_foreign_member_is_never_a_title_candidate(self):
-        target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=1)})
+        # Another album that only shares the title: the source album gets a private one.
+        target = snapshot([("a", item("a")), ("z", item("z"))], albums={"t1": album("Trip", ["z"], others=1)})
         result = plan(self.source(), target)
         (entry,) = result["albums"]
         self.assertEqual((entry["target"], entry["matched"], entry["held"]), (None, "new", None))
         self.assertEqual(entry["add"], ["a", "b"])
         self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_held_shared"], result["summary"]["title_fills"]), (1, 0, 0))
+
+    def test_a_same_title_album_that_looks_shared_and_holds_half_the_photos_is_held_not_duplicated(self):
+        # 2026-12-21, a real account: private albums read with a few members that match
+        # no library item, and each got a second album of the same photos planned.
+        target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=1)})
+        result = plan(self.source(), target)
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), ("t1", "title", "target_shared", [], 1))
+        self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_fill"], result["summary"]["albums_held_shared"],
+                          result["summary"]["title_fills"], result["summary"]["album_adds"]), (0, 0, 1, 0, 0))
+
+    def test_a_same_title_shared_album_that_already_holds_everything_adds_no_work(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", ["a", "b"], others=3)})
+        result = plan(self.source(), target)
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["held"], entry["would_add"]), ("t1", "target_shared", 0))
+        self.assertEqual(result["summary"]["albums_held_shared"], 0)
+        self.assertTrue(replicate.is_empty(result))
+
+    def test_a_same_title_shared_album_with_under_half_the_photos_is_another_album(self):
+        source = snapshot([(k, item(k)) for k in "abc"], albums={"s1": album("Trip", ["a", "b", "c"])})
+        target = snapshot([(k, item(k)) for k in "abc"], albums={"t1": album("Trip", ["a"], others=1)})
+        (entry,) = plan(source, target)["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), (None, "new", None, ["a", "b", "c"]))
 
     def test_a_private_album_of_the_same_title_is_still_matched_when_a_shared_one_also_exists(self):
         target = snapshot([("a", item("a"))], albums={"t1": album("Trip", ["a"], others=2), "t2": album("Trip", ["a"])})
