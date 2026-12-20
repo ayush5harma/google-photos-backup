@@ -70,10 +70,15 @@ lists album removals but cannot apply them; trashing is supported.
 6. **Resumable.** The ledger is rewritten after every album the run creates,
    so a stopped run never creates the same album twice.
 7. **Read strictly, and hold back when the read is not whole.** The library
-   pages are decoded with the fields Replicate reads pinned to their types
-   (`LIBRARY_PAGE_TYPE` in `gpmc_bridge.py`). Whatever still does not have
-   the pinned type is counted as `undecoded`, and a snapshot with any is not
-   `complete`. No removal is planned or applied from a reference snapshot
+   pages are decoded with every length-delimited field Replicate reads
+   pinned to its type (`LIBRARY_PAGE_TYPE` in `gpmc_bridge.py`): strings,
+   the hash bytes, and the containers of the flags as messages. Scalars are
+   left to the decoder, because a scalar's wire type is not a guess; pinning
+   one as a varint made a fixed64 read as 0. Whatever still does not have
+   the pinned type, on a row, the page or the root, is counted as
+   `undecoded`, and a snapshot with any is not `complete`. A row that
+   tripped is never filed with default values: it is filed as unreadable
+   (`u`) and left alone like a locked item, on both sides. No removal is planned or applied from a reference snapshot
    that is not complete, and no album is created on a target whose snapshot
    is not complete or has albums without a title.
 8. **The Locked Folder is left alone.** A locked item is never copied, never
@@ -113,16 +118,16 @@ until no resume token is left. Writes `out` atomically with mode 0600:
 ```json
 {"v": 1, "taken_at": "2026-12-20T01:02:03Z", "complete": true, "account": "0123456789abcdef",
  "items": {"<dedup_key>": {"k": "<media key>", "n": "IMG_1.HEIC", "s": 123, "t": 1700000000000,
-                          "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}},
+                          "a": 0, "f": 0, "x": 0, "q": 0, "l": 0, "u": 0}},
  "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1, "key": "<collection id>",
                            "fields": ["1", "2", "4"], "others": 0,
                            "members": {"<dedup_key>": "<album entry media key>"}}},
  "album_only": {"<dedup_key>": {"n": "IMG_9.JPG", "s": 456, "t": 1700000000000}},
- "untitled": 0, "unhashed": 0, "undecoded": 0, "locked": 0}
+ "untitled": 0, "unhashed": 0, "undecoded": 0, "unreadable": 0, "locked": 0}
 ```
 
 - `account` is the first 16 hex digits of the SHA-256 of the signed-in
-  address, lower-cased; it ties a snapshot, a plan and a ledger to their
+  address, lower-cased, with Gmail's dots and `+tag` dropped; it ties a snapshot, a plan and a ledger to their
   accounts without writing an address anywhere.
 - `items` holds canonical items only, keyed by `dedup_key`. `a` archived, `f`
   favourite, `x` trashed, `l` in the Locked Folder, `q` quota charged bytes,
@@ -140,8 +145,15 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   `type` its type. Nothing acts on either yet: they are kept so that a
   shared album can be told from a private one once that is measured.
 - `others` is the number of an album's members that have no canonical item
-  in this account: other people's photos. It is a floor, not a test: a
-  shared album that so far holds only the owner's photos has 0.
+  in this account: other people's photos. An entry whose hash pairs with an
+  unhashed canonical item of the same name, size and time is the account's
+  own and is not counted (measured on the old cache: 7 such entries in 5
+  private albums, which would otherwise have read as shared). It is a
+  floor, not a test: an album joined from someone else showed 139 foreign
+  entries of 144, but the owner's own shared albums showed 0 or 1.
+- `u` marks an item whose row could not be read; `unreadable` counts them,
+  and an album carries its own `unreadable` count when an entry of its was
+  dropped for that reason (the album then reads as partial).
 - `undecoded` counts items and collections that did not have the pinned
   types, and keys of blackboxprotobuf's alternate-type form (`5-1`) where
   the snapshot reads. Any makes `complete` false.
@@ -150,7 +162,7 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   not carry them.
 - Events: `snapshot_progress {pages, items}` at most twice a second, then
   `snapshot {items, albums, entries, archived, favourites, trashed, untitled,
-  unhashed, undecoded, locked, shared_albums, complete, quota_bytes}` and `done`.
+  unhashed, undecoded, unreadable, locked, shared_albums, complete, quota_bytes}` and `done`.
 
 ### `replicate-plan`
 
@@ -177,7 +189,7 @@ Writes `out` (0600):
               "album": [{"source": "<album id>", "target": "<album id>", "title": "Trip",
                          "dedup": "...", "name": "IMG_3.HEIC"}],
               "albums_deleted": ["Old trip"], "alarm": false},
- "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0, "locked": 0},
+ "skipped": {"target_trashed": 0, "untitled_albums": 0, "unhashed": 0, "locked": 0, "unreadable": 0},
  "summary": {"copy": 1, "copy_bytes": 123, "albums_create": 0, "albums_fill": 1, "album_adds": 1,
              "title_fills": 1, "title_fill_adds": 1, "albums_held_shared": 0,
              "archive": 1, "favourite": 0, "trash": 1, "album_removals": 1}}
@@ -271,7 +283,11 @@ In this order:
    one. A create that fails that way is put aside; when the other albums
    are done the target is read once more, an album with that title that the
    target snapshot did not have is adopted (`albums_adopted`), and only what
-   is still missing is created once more. An album Google refuses for a reason other
+   is still missing is created once more. An album is adopted only if no
+   entry of this run owns it, its total is at most the number of keys the
+   failed create sent, and it holds no photo of another account; if that
+   read of the target was not sound, nothing is created and the album is
+   reported failed and retryable. An album Google refuses for a reason other
    than the rate limit, the network or the sign-in is reported
    (`replicate_album_failed`) and the next album goes on.
    Without `allow_title_fills: true` an album with `matched: "title"` gets
@@ -282,7 +298,9 @@ In this order:
    `set_favorite` one key at a time on the thread pool. A change Google
    refuses for a reason other than a rate limit, the sign-in or the network
    is reported (`replicate_flag_failed`, `flags_failed`) and the run goes on;
-   a refused archive batch is halved down to single keys first.
+   a refused archive batch is halved down to single keys, unless Google
+   refuses every key, in which case the batch fails as one event with a
+   count.
 4. **Removals.** Only with `confirm_removals: true`, and never from a source
    snapshot that is not complete. Each candidate is first looked up in the
    reference by content hash (`find_remote_media_by_hash`): one the
@@ -319,7 +337,7 @@ Events:
 - `replicate_item_failed {dedup, name, message, retryable}`.
 - `replicate_album {source, target, title, created, added, matched, held, adopted?}` after each
   album; `held` is null, `target_shared` or `title_unconfirmed`.
-- `replicate_flag_failed {dedup, name, message, retryable}`.
+- `replicate_flag_failed {dedup, name, message, retryable, count}`; `dedup` is null for a whole batch.
 - `replicate_album_failed {source, title, message, retryable}`.
 - `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed,
   albums_adopted, album_adds, title_fills_unconfirmed, archived, unarchived, favourited,
