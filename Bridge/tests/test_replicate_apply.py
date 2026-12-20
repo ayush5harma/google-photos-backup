@@ -1,6 +1,5 @@
 """`replicate-apply` through run() and serve(), against in-memory accounts."""
 
-import hashlib
 import json
 import logging
 import os

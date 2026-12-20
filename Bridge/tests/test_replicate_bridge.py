@@ -8,7 +8,6 @@ in RealParserTests, skipped unless GPMC_SITE_PACKAGES names a real install.
 """
 
 import hashlib
-import io
 import json
 import os
 import stat
