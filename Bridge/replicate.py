@@ -847,6 +847,14 @@ class _RateLimited(Exception):
         self.response = SimpleNamespace(status_code=429)
 
 
+class _NoOriginal(Exception):
+    """The answer held no download address that passes the host checks."""
+
+
+class _NotOriginal(Exception):
+    """Addresses were served but none gave bytes whose SHA-1 is the dedup key."""
+
+
 class _Aborted(BaseException):
     """Another worker ended the copy (a 429), so this one gives up quietly.
     A BaseException like StopRequested: the download helper rewords every
@@ -941,6 +949,10 @@ def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
 def _describe(host: Any, error: BaseException) -> tuple[str, bool, bool]:
     """(message, retryable, rate limited) of a failed copy step, worded here:
     the provider's own text can carry a signed download URL."""
+    if isinstance(error, _NoOriginal):
+        return "Google gave no original download for this item", False, False
+    if isinstance(error, _NotOriginal):
+        return "Google's download for this item is not the original file", False, False
     status = host._http_status(error) or getattr(error, "status", None)
     if status == 429:
         return "Google answered HTTP 429", True, True
@@ -1062,6 +1074,73 @@ class _Applier:
 
     # -- 1. copy ------------------------------------------------------------
 
+    def _download(self, entry: dict[str, Any], out: Any, limit: int) -> None:
+        """Leave in `out` bytes whose SHA-1 is the item's dedup key, or raise.
+
+        The documented address first, then the others the same answer holds
+        (see `_original_candidates`): the hash is the only proof which one is
+        the original. A candidate that is refused, too large, short or the
+        wrong bytes is dropped and the next one tried, each from the start of
+        the file. A 429, a stop and the deadline end the item at once.
+        """
+        host, log = self.host, logging.getLogger(__name__)
+        dedup, expected = entry["dedup"], entry["size"]
+        decoded = self.source_client.api.get_download_urls(entry["key"])
+        candidates = host._original_candidates(decoded)
+        if not candidates:
+            under_five, under_one = host._answer_shape(decoded)
+            log.info("no download address for %s; keys under 1.5: %s; keys under 1: %s", dedup, " ".join(under_five) or "none",
+                     " ".join(under_one) or "none")
+            raise _NoOriginal
+        outcomes: list[str] = []
+        refused: BaseException | None = None
+        transient: BaseException | None = None
+        wrong = False
+        for field, url in candidates:
+            suffix = host._host_suffix(url)
+            out.seek(0)
+            out.truncate()
+            digest = hashlib.sha1()
+
+            def sink(chunk: bytes) -> None:
+                out.write(chunk)
+                digest.update(chunk)
+                with self.lock:
+                    self.bytes_down += len(chunk)
+
+            try:
+                count = host._stream_url(self.source_client, url, sink, self.check, max_bytes=limit)
+            except host.DownloadFailed as error:
+                if error.status == 429:
+                    raise
+                outcomes.append(f"{field} ({suffix}) {'HTTP %d' % error.status if error.status else 'network error'}")
+                refused = refused or error
+                transient = transient or (error if error.retryable else None)
+                continue
+            except ValueError as error:
+                if type(error) is not ValueError:
+                    raise
+                too_big = "exceeds" in str(error)
+                outcomes.append(f"{field} ({suffix}) {'larger than expected' if too_big else 'refused'}")
+                wrong = wrong or too_big
+                refused = refused or error
+                continue
+            if dedup_of_sha1(digest.digest()) == dedup:
+                if field != "1.5.2.6":
+                    log.info("original for %s came from field %s (%s)", dedup, field, suffix)
+                return
+            wrong = True
+            outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if 0 < expected and count < expected else "hash differs"))
+        log.info("no original for %s: %s", dedup, "; ".join(outcomes))
+        # A candidate that failed in transit may have been the right one: that
+        # stays retryable. Only when addresses answered with other bytes is the
+        # item not an original Google will give.
+        if transient is not None:
+            raise transient
+        if wrong or refused is None:
+            raise _NotOriginal
+        raise refused
+
     def copy(self) -> None:
         host = self.host
         entries = self.plan["copy"]
@@ -1092,6 +1171,10 @@ class _Applier:
             if status:
                 self.emit(host._event("replicate_item", dedup=entry["dedup"], media_key=media_key, status=status))
             else:
+                # Every failed copy leaves this one line. The hash mismatch and
+                # the upload refusal reached finish() without it, so the real
+                # run's seventh failure (a hash mismatch) had no line at all.
+                logging.getLogger(__name__).info("copy of %s failed: %s", entry["dedup"], message)
                 self.emit(host._event("replicate_item_failed", dedup=entry["dedup"], name=entry["name"], message=message, retryable=retryable))
             self.progress("copy", finished[0], total)
 
@@ -1101,7 +1184,6 @@ class _Applier:
                 self.rate_limited = True
                 self.abort.set()
                 return
-            logging.getLogger(__name__).info("copy of %s failed: %s", entry["dedup"], message)
             finish(entry, None, message=message, retryable=retryable)
 
         def reserve_space(amount: int) -> bool:
@@ -1175,20 +1257,10 @@ class _Applier:
             handed_over = False
             try:
                 self.check()
-                digest = hashlib.sha1()
                 handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                 with os.fdopen(handle, "wb") as out:
-                    def sink(chunk: bytes) -> None:
-                        out.write(chunk)
-                        digest.update(chunk)
-                        with self.lock:
-                            self.bytes_down += len(chunk)
-
                     limit = size + max(size // SIZE_SLACK_FRACTION, SIZE_SLACK_MIN) if size > 0 else self.ctx.max_temp
-                    host._stream_original(self.source_client, entry["key"], sink, self.check, max_bytes=limit)
-                if dedup_of_sha1(digest.digest()) != entry["dedup"]:
-                    finish(entry, None, message="the downloaded bytes do not match the content hash", retryable=True)
-                    return
+                    self._download(entry, out, limit)
                 if entry["time"] > 0:
                     os.utime(path, (entry["time"] / 1000, entry["time"] / 1000))
                 self.check()
