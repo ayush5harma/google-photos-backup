@@ -13,6 +13,17 @@ import Testing
         (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue ?? -1
     }
 
+    @Test func removingAnAccountDeletesItsLedgersAsReferenceAndAsTargetAndNoOthers() throws {
+        let (store, support) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: support) }
+        try store.prepare()
+        let pairs = [("a", "b"), ("b", "a"), ("a", "c"), ("c", "a"), ("b", "c")]
+        for (reference, target) in pairs { try Data("{}".utf8).write(to: store.ledgerURL(reference: reference, target: target)) }
+        store.removeLedgers(of: "a", among: ["a", "b", "c"])
+        let alive = pairs.filter { FileManager.default.fileExists(atPath: store.ledgerURL(reference: $0.0, target: $0.1).path) }
+        #expect(alive.map { "\($0.0)\($0.1)" } == ["bc"], "only the pair that does not involve the account stays")
+    }
+
     @Test func livesInAFolderNamedReplicateUnderSupport() throws {
         let (store, support) = try makeStore()
         defer { try? FileManager.default.removeItem(at: support) }

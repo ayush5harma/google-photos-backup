@@ -291,6 +291,33 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "b.jpg", "c.jpg"]])
     }
 
+    /// What the files a run leaves behind hold: the ledger is the one that stays,
+    /// so no address of an account (not even in a hash input) is in it, and every
+    /// file is private to the owner.
+    func testTheLedgerThatStaysHoldsNoAddressAndIsPrivate() async throws {
+        try await firstRun()
+        let ledger = store.ledgerURL(reference: reference.id, target: target.id)
+        let raw = try String(contentsOf: ledger, encoding: .utf8)
+        // The fake gpmc makes album ids out of the account's address ("fake-album-ref@example.com-1");
+        // Google's are opaque. The bridge records an id as it is given one, so those ids are set aside
+        // and everything else must be free of an address: the two sides are hashed ids.
+        let text = raw.replacingOccurrences(of: #"(aid-)?fake-album-[^"]*"#, with: "ALBUM-ID", options: .regularExpression)
+        XCTAssertFalse(text.contains("example.com"), "an address is in the ledger")
+        XCTAssertFalse(text.contains("ref@"), "an address is in the ledger")
+        XCTAssertFalse(text.contains("dst@"), "an address is in the ledger")
+        XCTAssertFalse(raw.contains("fake-ref") || raw.contains("fake-dst"), "a credential is in the ledger")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        XCTAssertEqual((json["source_account"] as? String)?.count, 16)
+        XCTAssertEqual((json["target_account"] as? String)?.count, 16)
+        let attributes = try FileManager.default.attributesOfItem(atPath: ledger.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: store.directory.path)[.posixPermissions] as? Int, 0o700)
+        // The file's name is a hash of the pair, never an address.
+        XCTAssertFalse(ledger.lastPathComponent.contains("@"))
+        // Titles are in it, by design: it is what tells "the reference dropped this" from "the target has extra".
+        XCTAssertTrue(text.contains("Trip"))
+    }
+
     /// One Stop through the real child: SIGTERM ends the copy at a file boundary,
     /// the bridge says `stopped`, and the controller sends nothing after it (no
     /// verification read, no second target).

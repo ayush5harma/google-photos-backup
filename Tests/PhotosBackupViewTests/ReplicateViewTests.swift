@@ -106,11 +106,27 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertFalse(noTarget.canPreview)
     }
 
-    func testTheHeldBackMessagesSayWhy() {
+    /// The wording follows what the bridge sends: each wire reason, decoded as the app
+    /// decodes a plan event, gives its own sentence, and a reason this app does not know
+    /// still says that the step was held.
+    func testTheHeldBackMessagesFollowTheWireReasonTheBridgeSends() throws {
+        func held(_ json: String) throws -> ReplicatePlanHeld {
+            let line = #"{"type":"plan","v":1,"summary":{},"skipped":{},"alarm":false,"path":"/p","held":"# + json + "}"
+            guard case let .plan(_, _, _, _, held) = try BridgeEvent.decode(Data(line.utf8)) else { throw XCTSkip("not a plan") }
+            return held
+        }
+        let incomplete = try XCTUnwrap(held(#"{"album_create":"target_incomplete"}"#).albumCreate)
+        let untitled = try XCTUnwrap(held(#"{"album_create":"target_untitled"}"#).albumCreate)
+        let newer = try XCTUnwrap(held(#"{"album_create":"something newer"}"#).albumCreate)
+        let texts = [incomplete, untitled, newer].map(ReplicateView.albumCreateHeld)
+        XCTAssertEqual(Set(texts).count, 3, "three different reasons, three different sentences")
+        XCTAssertTrue(texts[0].contains("could not all be read"))
+        XCTAssertTrue(texts[1].contains("without a title"))
+        for text in texts { XCTAssertTrue(text.hasPrefix("No albums will be created on this account in this run"), text) }
+        XCTAssertEqual(try held(#"{"removals":"source_incomplete"}"#).removals, .sourceIncomplete)
+        XCTAssertNotNil(try held(#"{"removals":"something newer"}"#).removals, "still held, still said")
         XCTAssertTrue(ReplicateView.removalsHeld.contains("nothing to confirm"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetIncomplete).contains("could not all be read"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetUntitled).contains("without a title"))
-        XCTAssertTrue(ReplicateView.albumCreateHeld(.other).hasPrefix("No albums will be created on this account in this run"))
+        XCTAssertNil(try held("null").removals)
     }
 
     func testAPlanWithAlbumTitlesDrawsMoreThanThePlanWithout() {
@@ -125,7 +141,7 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertGreaterThan(ink(ReplicateView(replicate: listed), size: page), ink(ReplicateView(replicate: without), size: page))
     }
 
-    func testTheConfirmingActionStatesTheNumberAndTheAccount() {
+    func testTheConfirmingActionIsOneStringWithTheNumberAndTheAccountForAnyCount() {
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 12, account: "jane@example.com"), "Move 12 items to the trash on jane@example.com")
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1, account: "jane@example.com"), "Move 1 item to the trash on jane@example.com")
         XCTAssertEqual(RemovalWarningSheet.confirmTitle(count: 1_204, account: "x"), "Move 1,204 items to the trash on x")

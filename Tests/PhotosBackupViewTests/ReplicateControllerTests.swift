@@ -126,6 +126,40 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertFalse(store.hasRunFiles, "snapshots and plans are removed when the run ends")
     }
 
+    /// The number on the sheet's button is the number the confirmation stores and
+    /// the run is allowed to trash, and the account named is the one that is sent.
+    func testTheRemovalButtonStatesTheNumberThatIsConfirmedAndTheAccountThatIsSent() async throws {
+        bridge.firstTrash = [("d1", "a.heic"), ("d2", "b.heic"), ("d3", "c.heic")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        let button = RemovalWarningSheet.confirmTitle(count: plan.removalCount, account: first.title)
+        XCTAssertEqual(button, "Move 3 items to the trash on \(first.email ?? "")")
+        controller.confirmRemovals(for: first.id)
+        XCTAssertEqual(controller.state.confirmed[first.id], plan.removalCount, "what is stored is what the button said")
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let apply = try XCTUnwrap(bridge.requests.first { $0.command == "replicate-apply" })
+        XCTAssertEqual(apply.confirmRemovals, true)
+        XCTAssertEqual(apply.authData, "AUTH-FIRST", "the account named on the button is the one written to")
+    }
+
+    func testTheAlbumButtonStatesTheNumberThatIsConfirmedAndTheAccountThatIsSent() async throws {
+        bridge.titleAlbums = [("t5", "Holidays"), ("t6", "Pets"), ("t7", "School")]
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(TitleFillSheet.confirmTitle(count: plan.titleMatchedIDs.count, account: first.title),
+                       "Add to these 3 albums on \(first.email ?? "")")
+        controller.confirmTitleFills(for: first.id)
+        XCTAssertEqual(controller.state.confirmedTitleFills[first.id]?.count, plan.albumsTitleMatched.count)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let apply = try XCTUnwrap(bridge.requests.first { $0.command == "replicate-apply" })
+        XCTAssertEqual(apply.allowTitleFills, true)
+        XCTAssertEqual(apply.authData, "AUTH-FIRST")
+    }
+
     func testAnUnconfirmedTargetNeverGetsConfirmedRemovals() async throws {
         controller.preview()
         await controller.waitUntilIdle()
@@ -229,6 +263,28 @@ final class ReplicateControllerTests: XCTestCase {
         controller.replicate()
         await controller.waitUntilIdle()
         XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-FIRST"])
+    }
+
+    func testForgettingAnAccountDeletesItsLedgersOnly() async throws {
+        try store.prepare()
+        let keep = store.ledgerURL(reference: first.id, target: second.id)
+        let drop = [store.ledgerURL(reference: reference.id, target: first.id), store.ledgerURL(reference: first.id, target: reference.id)]
+        for url in drop + [keep] { try Data("{}".utf8).write(to: url) }
+        controller.forget(account: reference.id)
+        XCTAssertTrue(drop.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path))
+    }
+
+    func testLeftoverRunFilesAreDiscardedWhenNothingIsRunning() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertTrue(store.hasRunFiles)
+        // A plan on screen is kept; after a quit-and-relaunch there is none, and the files go.
+        controller.discardLeftovers()
+        XCTAssertTrue(store.hasRunFiles, "the plan on screen needs them")
+        let relaunched = ReplicateController(host: host, store: store, bridge: bridge)
+        relaunched.discardLeftovers()
+        XCTAssertFalse(store.hasRunFiles)
     }
 
     func testTheSwitchesCannotBeChangedWhileARunIsGoing() async throws {

@@ -682,6 +682,12 @@ final class ReplicateController {
         bridge.terminate()
     }
 
+    /// An account was removed: its ledgers (kept for the next run of a pair) go
+    /// with it, since the pairing they record no longer exists.
+    func forget(account id: String) {
+        store.removeLedgers(of: id, among: host.replicateAccounts.map(\.id))
+    }
+
     /// Files a run left behind (a quit or crash between Preview and
     /// Replicate): removed when nothing is running. A plan on screen is kept,
     /// unless the app is quitting, which ends it.

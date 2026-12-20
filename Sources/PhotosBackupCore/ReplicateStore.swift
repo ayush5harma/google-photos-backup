@@ -36,6 +36,18 @@ public struct ReplicateStore: Sendable {
         return directory.appendingPathComponent("ledger-\(name).json")
     }
 
+    /// An account was removed: the ledgers it shared with each other account,
+    /// as reference and as target. A ledger is named by a hash of the pair, so
+    /// the pairs are enumerated rather than found by name.
+    public func removeLedgers(of account: String, among others: [String]) {
+        let files = FileManager.default
+        for other in others where other != account {
+            for url in [ledgerURL(reference: account, target: other), ledgerURL(reference: other, target: account)] {
+                try? files.removeItem(at: url)
+            }
+        }
+    }
+
     /// Creates the folder and the work folder, both 0700.
     public func prepare() throws {
         let files = FileManager.default

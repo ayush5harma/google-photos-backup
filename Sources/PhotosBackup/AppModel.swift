@@ -698,6 +698,9 @@ final class AppModel {
         if Snapshots.isRequested { return }
         #endif
         log(.app, "Launched")
+        // Snapshots and plans hold file names and album titles: a quit or a crash
+        // between a preview and a run must not leave them until the page is opened.
+        replicate.discardLeftovers()
         conditions.onChange = { [weak self] in self?.conditionsChanged() }
         conditions.start(settings: settings)
         if library.isAuthorized { await connectLibrary() }
@@ -1209,6 +1212,8 @@ final class AppModel {
             return
         }
         syncActiveRecord()
+        // Its Replicate ledgers go with it, read from the accounts as they are now.
+        replicate.forget(account: id)
         accountLibrary.remove(id)
         saveIndex()
         refreshCredentials()
