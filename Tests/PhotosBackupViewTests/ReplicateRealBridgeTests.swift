@@ -96,7 +96,8 @@ final class ReplicateRealBridgeTests: XCTestCase {
         let items = try XCTUnwrap(space["items"] as? [String: [String: Any]])
         var result: [String: (Bool, Bool, Bool)] = [:]
         for item in items.values {
-            func flag(_ key: String) -> Bool { (item[key] as? NSNumber)?.intValue == 1 }
+            // The fake keeps a time, not 1, for a trashed item.
+            func flag(_ key: String) -> Bool { ((item[key] as? NSNumber)?.doubleValue ?? 0) != 0 }
             result[item["name"] as? String ?? "?"] = (flag("archived"), flag("favourite"), flag("trash"))
         }
         return result
@@ -188,6 +189,56 @@ final class ReplicateRealBridgeTests: XCTestCase {
         }
     }
 
+    /// Google's 429 on a download, as the real bridge reports it (exit 6 and a
+    /// fatal of kind rate_limit), then the hold, the read, the plan and a try
+    /// with fewer threads once Google answers again.
+    func testARateLimitedDownloadIsHeldAndRetriedWithHalfTheThreads() async throws {
+        let clock = ReplicateControllerTests.FakeClock()
+        controller = ReplicateController(host: host, store: store, bridge: bridge, now: { clock.date }, sleep: { await clock.sleep($0) })
+        host.threads = 4
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+
+        try fake.given(["per_account": true, "page_size": 3, "download_error": "429"])
+        // Google lets the downloads through again while the app waits.
+        clock.onSleep = { [fake] in try? fake?.given(["per_account": true, "page_size": 3]) }
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+
+        XCTAssertEqual(bridge.log.map(\.0), ["snapshot", "snapshot", "replicate-plan",
+                                             "replicate-apply", "snapshot", "replicate-plan", "replicate-apply", "snapshot", "replicate-plan"])
+        XCTAssertEqual(bridge.threadCounts, [4, 2])
+        let fatals = events("replicate-apply") { event -> FatalKind? in if case let .fatal(kind, _) = event { kind } else { nil } }
+        XCTAssertEqual(fatals, [.rateLimit])
+        XCTAssertEqual(clock.slept.reduce(0, +), 60, accuracy: 0.001)
+        // The retry finished the job: the target holds everything, and the read-back plan is empty.
+        XCTAssertEqual(controller.results[target.id]?.left, ReplicatePlanSummary())
+        XCTAssertEqual(controller.results[target.id]?.totals.copied, 2)
+        XCTAssertEqual(Set(try held("dst@example.com").keys), ["a.jpg", "b.jpg", "c.jpg"])
+        XCTAssertEqual(try albums("dst@example.com"), ["Trip": ["a.jpg", "b.jpg", "c.jpg"]])
+    }
+
+    /// An album Google refuses is reported and counted, the run goes on, and
+    /// the read-back plan says the album still needs filling.
+    func testAnAlbumGoogleRefusesIsCountedAndTheRunGoesOn() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        try fake.given(["per_account": true, "page_size": 3, "album_error": "400 Client Error: Bad Request for url: https://photos.example/albums"])
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .finished, controller.notice ?? "")
+        let result = try XCTUnwrap(controller.results[target.id])
+        XCTAssertEqual(result.totals.albumsFailed, 1)
+        XCTAssertEqual(result.totals.copied, 2, "the photos were copied anyway")
+        XCTAssertEqual(result.failedAlbums.map(\.title), ["Trip"])
+        XCTAssertEqual(result.left?.albumsCreate, 1, "the album is still to do")
+        XCTAssertEqual(try held("dst@example.com").keys.sorted(), ["a.jpg", "b.jpg", "c.jpg"])
+        XCTAssertEqual(try held("dst@example.com")["b.jpg"]?.archived, true, "archive and favourites still ran")
+        XCTAssertFalse(host.logged.contains { $0.message.contains("Trip") })
+    }
+
     func testAnUnconfirmedRemovalLeavesTheItemAndAConfirmedOneTrashesIt() async throws {
         controller.preview()
         await controller.waitUntilIdle()
@@ -240,12 +291,16 @@ final class RecordingBridge: ReplicateBridge {
     private let inner: ProcessReplicateBridge
     private(set) var log: [(String, [BridgeEvent])] = []
     private(set) var confirmFlags: [Bool] = []
+    private(set) var threadCounts: [Int] = []
 
     init(_ inner: ProcessReplicateBridge) { self.inner = inner }
 
     func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
         var seen: [BridgeEvent] = []
-        if request.command == "replicate-apply" { confirmFlags.append(request.confirmRemovals ?? false) }
+        if request.command == "replicate-apply" {
+            confirmFlags.append(request.confirmRemovals ?? false)
+            threadCounts.append(request.threads ?? 0)
+        }
         let code = try await inner.run(request) { event in
             seen.append(event)
             onEvent(event)
