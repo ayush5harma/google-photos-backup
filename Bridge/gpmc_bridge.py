@@ -1379,6 +1379,7 @@ def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Cal
     most five redirects, `check()` (stop and deadline) between chunks, and no
     provider text in any error.
     """
+    url = _original_url(url)
     count = 0
     try:
         # A fresh session has no account cookies or Authorization defaults.
@@ -1464,7 +1465,8 @@ def _original_candidates(decoded: Any) -> list[tuple[str, str]]:
                 walk(node[key], path + (str(key),))
         elif isinstance(node, list):
             for index, value in enumerate(node):
-                walk(value, path + (str(index),))
+                # Written as the skeleton writes it, so the two log lines line up.
+                walk(value, path + (f"[{index}]",))
 
     walk(decoded, ())
 

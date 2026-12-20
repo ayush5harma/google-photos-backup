@@ -1468,6 +1468,18 @@ class OriginalAddressTests(ApplyCase):
         self.assertNotIn("secret value", text)
         self.assertEqual(self.target.upload_calls, [])
 
+    def test_a_short_read_from_the_documented_address_can_be_tried_again(self):
+        # A connection cut mid-file ends as a short read: a transfer failure, not another file.
+        dedup, key = self.given()
+        size = len(self.src.data[dedup])
+        self.answer(key, **{"2.6": "cut"})
+        self.source.served["cut"] = self.src.data[dedup][:size - 1]
+        events, lines = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["message"], failed["retryable"]), ("the download ended before the whole file arrived", True))
+        self.assertIn(f"no original for {dedup}: 1.5.2.6 (googleusercontent.com) {size - 1} of {size} bytes", "\n".join(lines))
+        self.assertEqual(self.target.upload_calls, [])
+
     def test_an_answer_with_nothing_under_1_5_logs_none(self):
         dedup, key = self.given()
         self.source.answers[key] = {"2": "x"}
@@ -1627,6 +1639,18 @@ class HeldAlbumTests(ApplyCase):
             self.assertEqual(self.factory_calls, [])
         self.assertEqual(held["add"], [])
         self.assertEqual(self.dst.albums, {})
+
+    def test_a_plan_whose_hold_was_taken_off_is_refused_from_the_target_read(self):
+        # The hold is derived again at apply from the snapshot the plan was made from.
+        request = self.prepare()
+        plan = self.with_untitled()
+        next(e for e in plan["albums"] if e["held"]).update(held=None, add=[self.a])
+        plan["albums"][0].pop("would_add", None)
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
 
     def test_a_shared_hold_with_photos_to_add_is_refused_the_same_way(self):
         request = self.prepare()

@@ -608,7 +608,7 @@ class HeldTests(unittest.TestCase):
         self.assertEqual(result["summary"]["albums_create"], 0)
 
     def test_an_untitled_target_album_no_longer_holds_every_creation(self):
-        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, untitled=1)
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, untitled_albums={"u1": []})
         result = plan(self.trip_source(), target)
         self.assertEqual(result["held"]["album_create"], None)
         self.assertEqual([e["title"] for e in result["albums"]], ["Trip", "New"])
@@ -690,11 +690,18 @@ class UntitledTargetAlbumTests(unittest.TestCase):
         self.assertEqual((result["held"]["album_create"], result["albums"]), ("target_incomplete", []))
         self.assertEqual(result["summary"]["albums_held_untitled"], 0)
 
-    def test_an_older_snapshot_without_the_key_plans_and_holds_nothing_for_it(self):
+    def test_an_older_snapshot_that_counts_untitled_albums_without_listing_them_keeps_the_old_hold(self):
+        # 0.9.0 wrote `untitled` only: nothing to compare with, so every creation is held as it was then.
         target = self.target(None, untitled=2)
         self.assertNotIn("untitled_albums", target)
         result = plan(self.source(), target)
-        self.assertEqual((result["held"]["album_create"], result["summary"]["albums_create"], result["summary"]["albums_held_untitled"]), (None, 2, 0))
+        self.assertEqual((result["held"]["album_create"], result["summary"]["albums_create"], result["summary"]["albums_held_untitled"]), ("target_untitled", 0, 0))
+
+    def test_an_older_snapshot_with_no_untitled_album_holds_nothing(self):
+        target = self.target(None)
+        self.assertNotIn("untitled_albums", target)
+        result = plan(self.source(), target)
+        self.assertEqual((result["held"]["album_create"], result["summary"]["albums_create"]), (None, 2))
 
     def test_a_held_album_is_not_something_a_run_can_do(self):
         source = snapshot([("a", item("a"))], albums={"sA": album("A", ["a"])})

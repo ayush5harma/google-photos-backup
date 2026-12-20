@@ -461,6 +461,10 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     # ones). Readable members only: what the snapshot could not read cannot
     # make an album look like a copy.
     untitled_members = [set(album.get("members") or {}) for album in (target.get("untitled_albums") or {}).values()]
+    # A snapshot written by 0.9.0 counts untitled albums without listing them,
+    # so there is nothing to compare: that keeps 0.9.0's hold on every creation.
+    if album_hold is None and target.get("untitled", 0) > 0 and not isinstance(target.get("untitled_albums"), dict):
+        album_hold = "target_untitled"
     removals_hold = None if source.get("complete", False) else "source_incomplete"
 
     copy_entries: list[dict[str, Any]] = []
@@ -729,8 +733,8 @@ def _check_snapshot(data: Any, label: str, error: type[Exception]) -> dict[str, 
         raise error(f"{label} is not a snapshot this bridge wrote")
     data.setdefault("album_only", {})
     data.setdefault("untitled", 0)
-    if not isinstance(data.get("untitled_albums"), dict):
-        data["untitled_albums"] = {}
+    if "untitled_albums" in data and not isinstance(data["untitled_albums"], dict):
+        raise error(f"{label} is not a snapshot this bridge wrote")
     data.setdefault("unhashed", 0)
     data.setdefault("undecoded", 0)
     data.setdefault("locked", 0)
@@ -894,6 +898,9 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     entries(plan, "albums", {"source": str, "title": str, "add": list})
     paired = (ledger or {}).get("albums") or {}
     target_albums = (target or {}).get("albums") or {}
+    untitled_members: set[str] = set()
+    for untitled in ((target or {}).get("untitled_albums") or {}).values():
+        untitled_members.update((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
             raise error("plan `albums` is malformed")
@@ -918,6 +925,11 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             if (held not in ("target_shared", "target_untitled") or album["add"]
                     or (held == "target_untitled") != (album_target is None)):
                 raise error("plan `albums` has a held album that is not held")
+        elif album_target is None and untitled_members.intersection(key for key in album["add"] if isinstance(key, str)):
+            # The hold is derived again here, from the read the plan was made
+            # from: a plan file whose hold was taken off would otherwise make
+            # the second album the hold exists to prevent.
+            raise error("plan `albums` creates an album that an untitled album on this account holds back")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
             keys = (plan.get(name) or {}).get(side)
@@ -1154,8 +1166,16 @@ class _Applier:
                 if field != "1.5.2.6":
                     log.info("original for %s came from field %s (%s)", dedup, field, suffix)
                 return
-            wrong = True
-            outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if 0 < expected and count < expected else "hash differs"))
+            short = 0 < expected and count < expected
+            outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if short else "hash differs"))
+            if short and field == "1.5.2.6":
+                # The bundled urllib3 does not enforce Content-Length, so a
+                # connection cut mid-file ends as a short read. From the
+                # documented address that is a transfer to try again; from an
+                # undocumented one a shorter file may simply be another file.
+                transient = transient or host.DownloadFailed("the download ended before the whole file arrived", retryable=True)
+            else:
+                wrong = True
         log.info("no original for %s: %s; answer: %s", dedup, "; ".join(outcomes), " ".join(host._answer_shape(decoded)) or "empty")
         # A candidate that failed in transit may have been the right one: that
         # stays retryable. Only when addresses answered with other bytes is the

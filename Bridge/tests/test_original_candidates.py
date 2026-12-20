@@ -55,7 +55,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_addresses_inside_lists_are_found(self):
         decoded = {"1": {"5": {"3": [{"5": url("a")}, {"5": url("b")}]}}}
-        self.assertEqual(self.fields(decoded), ["1.5.3.0.5", "1.5.3.1.5"])
+        self.assertEqual(self.fields(decoded), ["1.5.3.[0].5", "1.5.3.[1].5"])
 
     def test_an_answer_of_the_wrong_shape_has_no_candidates(self):
         for decoded in (None, {}, {"1": None}, {"1": {"5": "x"}}, {"1": {"5": []}}, [], "x"):
