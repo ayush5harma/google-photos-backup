@@ -39,12 +39,12 @@ class Account:
     def auth(self):
         return f"androidId=abc&Email={self.email}&lang=en_US&Token=secret-{self.email}"
 
-    def add_item(self, name, content=None, *, time_ms=1_700_000_000_000, archived=0, favourite=0, trashed=0, size=None):
+    def add_item(self, name, content=None, *, time_ms=1_700_000_000_000, archived=0, favourite=0, trashed=0, size=None, locked=0):
         content = content if content is not None else f"content of {name}".encode() * (size or 1)
         dedup = replicate.dedup_of_sha1(hashlib.sha1(content).digest())
         self.counter += 1
         self.items[dedup] = {"k": f"{self.email}-mk-{self.counter}", "n": name, "s": len(content), "t": time_ms, "a": archived,
-                             "f": favourite, "x": trashed, "q": 0}
+                             "f": favourite, "x": trashed, "q": 0, "l": locked}
         self.data[dedup] = content
         return dedup
 
@@ -65,9 +65,10 @@ class Account:
 
     def snapshot(self, complete=True):
         return {"v": 1, "taken_at": "2026-12-20T00:00:00Z", "complete": complete,
-                "items": {k: dict(v) for k, v in self.items.items()},
+                "account": replicate.account_id(self.email), "items": {k: dict(v) for k, v in self.items.items()},
                 "albums": {a: {**v, "members": dict(v["members"])} for a, v in self.albums.items()},
-                "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0}
+                "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0, "undecoded": 0,
+                "locked": sum(1 for v in self.items.values() if v.get("l"))}
 
     def blob_by_key(self, media_key):
         for dedup, item in self.items.items():
@@ -128,6 +129,18 @@ class _SourceApi:
     def _new_session(self):
         return _Session(self)
 
+    def find_remote_media_by_hash(self, sha1_hash):
+        """The media key when the reference account still holds the content (trashed or not:
+        gpmc reads no trash state from the reply), else None."""
+        self.client.calls.append(("find", sha1_hash))
+        if self.client.find_error:
+            raise self.client.find_error
+        dedup = replicate.dedup_of_sha1(sha1_hash)
+        item = self.client.account.items.get(dedup)
+        if dedup in self.client.found_elsewhere:
+            return "elsewhere-key"
+        return item["k"] if item else None
+
 
 class SourceClient:
     """The reference account: serves originals."""
@@ -141,6 +154,8 @@ class SourceClient:
         self.corrupt = set()   # media keys served with flipped bytes
         self.on_download = None
         self.on_chunk = None
+        self.find_error = None
+        self.found_elsewhere = set()  # dedup keys the reference answers for although its snapshot lacks them
 
     def serve(self, key):
         if self.on_download:
@@ -181,9 +196,31 @@ class _TargetApi:
         account.albums[album_id] = {"title": album_name, "key": album_id, "type": 1, "members": {}, "total": 0}
         self._add(album_id, media_keys)
         self._tick("create_album", title=album_name, keys=list(media_keys))
+        late = self.client.error_after_create.get(album_name)
+        if late:
+            # Google made the album and then answered with an error.
+            self.client.error_after_create[album_name] = None if late.once else late
+            raise late.error
         return album_id
 
+    def get_library_state(self, sync_token=""):
+        self._tick("get_library_state")
+        return self._collections_page()
+
+    def get_library_page_init(self, resume_token=""):
+        self._tick("get_library_page_init")
+        return {"1": {"1": "", "3": []}}
+
+    def _collections_page(self):
+        if self.client.library_error:
+            raise self.client.library_error
+        entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"]}, "4": {"2": {"3": group}}}
+                   for group, album in self.client.account.albums.items()]
+        return {"1": {"1": "", "3": entries}}
+
     def add_media_to_album(self, album_media_key, media_keys):
+        if self.client.add_errors:
+            raise self.client.add_errors.pop(0)
         if self.client.album_gone:
             raise HTTPError(404)
         self._tick("add_media_to_album", album=album_media_key, keys=list(media_keys))
@@ -234,6 +271,9 @@ class TargetClient:
         self.on_upload = None
         self.on_album = None
         self.album_errors = {}
+        self.add_errors = []          # raised by the next add_media_to_album calls, in order
+        self.error_after_create = {}  # album title -> LateError
+        self.library_error = None
         self.album_gone = False
         self.flag_error = None
         self.creates = 0
@@ -274,6 +314,13 @@ class TargetClient:
         self.account.counter += 1
         return {"k": f"{self.account.email}-mk-{self.account.counter}", "n": name, "s": len(data), "t": int(path.stat().st_mtime * 1000),
                 "a": 0, "f": 0, "x": 0, "q": 0}
+
+
+class LateError:
+    """An error answered after the work was done; `once` clears it after the first time."""
+
+    def __init__(self, error, once=True):
+        self.error, self.once = error, once
 
 
 def wait_for(event, seconds=5):

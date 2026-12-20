@@ -257,23 +257,56 @@ KEY_RESPONSE_TYPES: dict[str, dict[str, Any]] = {
         "1": {"type": "string"}}}}}},
     "create_album": {"1": {"type": "message", "message_typedef": {"1": {"type": "string"}}}},
 }
+
+
+def _message(**fields: Any) -> dict[str, Any]:
+    return {"type": "message", "message_typedef": fields}
+
+
+# The library pages Replicate reads. gpmc 0.9.0 decodes them with
+# LIB_STATE_RESPONSE_FIX, which pins only the file name (1.2.2.4); the rest is
+# guessed from the first entry of each repeated group. A key whose bytes parse
+# as protobuf comes back as a dict (gpmc then stringifies it into "{'8': ...}"),
+# and the entries after it shift to alternate-type keys such as "5-1".
+# Measured on random pages 2026-12-20: 108 of 20,000 lost the first item's
+# hash, and a title of one or two characters ("Hi", "P1", "xo", "hihi") first
+# on a page became a dict. This is LIB_STATE_RESPONSE_FIX plus every key, id,
+# title and hash the snapshot reads, by field path from the page root:
+#   1.1 resume token; 1.2.1 media key; 1.2.2.1.1 collection id; 1.2.2.4 file
+#   name; 1.2.2.13.1 content hash (bytes: gpmc's fallback reads it); 1.2.2.21.1
+#   dedup key; 1.3.1 collection key; 1.3.2.5 title; 1.3.2.7 total; 1.3.2.8 type;
+#   1.3.4.2.3 album id.
+LIBRARY_PAGE_TYPE: dict[str, Any] = {"1": _message(**{
+    "1": {"type": "string"},
+    "2": _message(**{"1": {"type": "string"}, "2": _message(**{
+        "1": _message(**{"1": {"type": "string"}}), "4": {"type": "string"},
+        "13": _message(**{"1": {"type": "bytes"}}), "21": _message(**{"1": {"type": "string"}})})}),
+    "3": _message(**{"1": {"type": "string"}, "2": _message(**{"5": {"type": "string"}, "7": {"type": "int"}, "8": {"type": "int"}}),
+                     "4": _message(**{"2": _message(**{"3": {"type": "string"}})})})})}
+LIBRARY_PAGE_CALLS = ("get_library_state", "get_library_page_init")
 _decode_hint = threading.local()
 
 
 def pin_media_key_types(api_module: Any) -> None:
-    """Make 0.9.0's three key-returning calls decode with upstream's schemas.
+    """Make 0.9.0's three key-returning calls decode with upstream's schemas,
+    and its two library-page calls with LIBRARY_PAGE_TYPE.
 
     Each of them decodes exactly one reply, through the decode_message name
     gpmc.api imported; the schema travels in a thread-local, so parallel
-    uploads keep their own. A gpmc that passes a schema itself is unaffected.
+    uploads keep their own. A gpmc that passes a schema itself is unaffected,
+    except that the library calls' own page schema is widened (see above).
     """
     if getattr(api_module, "_photos_backup_key_types", False):
         return
     original = api_module.decode_message
+    page_fix = getattr(getattr(api_module, "message_types", None), "LIB_STATE_RESPONSE_FIX", None)
 
     def decode_message(buf: Any, message_type: Any = None, *args: Any, **kwargs: Any) -> Any:
-        if message_type is None:
-            message_type = getattr(_decode_hint, "typedef", None)
+        hint = getattr(_decode_hint, "typedef", None)
+        # The library calls pass gpmc's own page schema; theirs is replaced by
+        # the superset in LIBRARY_PAGE_TYPE, and only inside such a call.
+        if message_type is None or (page_fix is not None and message_type is page_fix and hint is LIBRARY_PAGE_TYPE):
+            message_type = hint if hint is not None else message_type
         return original(buf, message_type, *args, **kwargs)
 
     def pinned(method: Callable[..., Any], typedef: dict[str, Any]) -> Callable[..., Any]:
@@ -290,6 +323,8 @@ def pin_media_key_types(api_module: Any) -> None:
     api_module.decode_message = decode_message
     for name, typedef in KEY_RESPONSE_TYPES.items():
         setattr(api_module.Api, name, pinned(getattr(api_module.Api, name), typedef))
+    for name in LIBRARY_PAGE_CALLS:
+        setattr(api_module.Api, name, pinned(getattr(api_module.Api, name), LIBRARY_PAGE_TYPE))
     api_module._photos_backup_key_types = True
 
 
@@ -865,9 +900,10 @@ class ClientCache:
 
     def also(self, auth_data: str, timeout: int) -> Any:
         """A second client, kept beside the first, for a request that reads one
-        account while it writes another (Replicate's copy). Asking for the
-        first account through __call__ must not close this one, or each
-        request would sign in twice."""
+        account while it writes another (Replicate's copy). Changing the first
+        account (a request for another target) replaces only the first client:
+        the reference keeps its own, or each such request would sign it in
+        again."""
         key = (auth_data, timeout)
         if self._other_key != key:
             self._close_other()
@@ -878,16 +914,19 @@ class ClientCache:
     def __call__(self, auth_data: str, timeout: int) -> Any:
         key = (auth_data, timeout)
         if self._key != key:
-            self.close()
+            self._close_primary()
             self._client = self._factory(auth_data, timeout)
             self._key = key
         return self._client
 
     def close(self) -> None:
+        self._close_primary()
+        self._close_other()
+
+    def _close_primary(self) -> None:
         if self._client is not None:
             _close_sessions(self._client)
         self._key, self._client = None, None
-        self._close_other()
 
     def _close_other(self) -> None:
         if self._other is not None:
@@ -962,7 +1001,7 @@ class AlbumIncomplete(Exception):
 
 
 def _add_to_album(client: Any, media_keys: list[str], album: Event,
-                  stop: StopSignal | None = None) -> tuple[str | None, list[str], list[str]]:
+                  stop: StopSignal | None = None, retry_create: bool = True) -> tuple[str | None, list[str], list[str]]:
     """Add the keys to the album, creating it first when it has no id yet.
 
     Returns the album's id (None when no key was left to create it with), the
@@ -970,6 +1009,9 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
     `split_missing` (the Mac app) looks for those; any other keeps the
     behaviour the Windows and Android apps read the album event by, where
     `album` means every key went in.
+
+    `retry_create=False` (Replicate) lets a create fail on its first 5xx: Google
+    may have made the album before it answered, and a retry would make a second.
     """
     call = _album_caller(stop)
     if not album.get("split_missing"):
@@ -985,11 +1027,15 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
         # add_to_album splits past 20,000 items into "<name> 1", "<name> 2"...;
         # the first is the one the app remembers and appends to next time.
         return client.add_to_album(media_keys, album["name"], False)[0], list(media_keys), []
-    return _add_splitting_missing(client, media_keys, album, stop, call)
+    return _add_splitting_missing(client, media_keys, album, stop, call, call if retry_create else _once)
+
+
+def _once(method: Callable[..., Any], **kwargs: Any) -> Any:
+    return method(**kwargs)
 
 
 def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, stop: StopSignal | None,
-                           call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
+                           call: Callable[..., Any], create_call: Callable[..., Any]) -> tuple[str | None, list[str], list[str]]:
     # Google refuses a whole create_album or add_media_to_album call with a
     # 404 when any key in it no longer resolves. Measured 2026-10-27, a day
     # after a 25,954-item run: 1 of 72 sampled keys, and 3 of the 4 waiting
@@ -1059,7 +1105,8 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
         try:
             # Retried like an append: a 5xx after Google made the album risks
             # a second one either way, now or when the app tries next.
-            album_id = call(client.api.create_album, album_name=album["name"], media_keys=keys)
+            # Replicate passes retry_create=False and reconciles by title.
+            album_id = create_call(client.api.create_album, album_name=album["name"], media_keys=keys)
         except Exception as error:
             if not refused(error):
                 raise
