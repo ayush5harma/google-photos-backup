@@ -233,22 +233,27 @@ the same for the target, and X the target's trashed items:
   run reaches an empty plan; an album already mapped stays in with an empty
   `add`, so the ledger keeps the pairing. `matched` says how the target was
   found: `ledger`, `title` or `new`. A target album with `others` above zero
-  is never filled. One of the same title that already holds at least half of
-  the source album's members is paired by title and held (`"target_shared"`,
-  no creation, and no ledger pairing): on 2026-12-21 a real account read six
-  private albums with 1 to 10 members that match no library item, and
-  without this each got a second album of up to 3,257 photos planned. Any
-  other same-title album with `others` above zero is another album, and the
-  source album gets a new private one;
+  is never a title candidate (the source album gets a new private album).
+  Known defect, measured 2026-12-21 on a read of a real account: six private
+  albums read with `others` of 1 to 10 (members that match no library item;
+  why is not established), so each would get a second album of the same
+  title, up to 3,257 photos. Leaving such an album alone instead was tried
+  and withdrawn: once the run has copied the album's other members into the
+  library the album reads as private, and a later run would offer it as an
+  ordinary title match, shared or not. It needs a record of albums that ever
+  read as shared before it can be done safely;
   one the ledger maps keeps its pairing but gets nothing added: `held` is
   `"target_shared"`, `add` is empty and `would_add` says how many were held
   back. A reference album that would be created is held the same way, with
   `held` `"target_untitled"` and no target, when an album without a title on
   the target has at least half of its own readable members in it: that album
   may be the same one, and creating a second would duplicate it. An untitled
-  album that shares fewer, or an empty one, holds nothing (measured
-  2026-12-21: an untitled album of 71 shared 1 to 9 photos with six albums
-  of 213 to 3,257 and is a copy of none). The summary
+  album that shares fewer, or an empty one, holds nothing (2026-12-21, a
+  read of a real account: an untitled album of 71 shared 1 to 9 photos with
+  six albums of 213 to 3,257 and is a copy of none). Apply derives both
+  holds again from the snapshots it is given: a plan that creates an album
+  an untitled one holds back, or adds to an album with `others` above zero,
+  is refused. The summary
   counts these in `albums_held_untitled`, and `albums_create` counts only
   albums that will be created. Matching by the album's `type` is deliberately not done: what its
   values mean is not measured, and a shared reference album must still pair
@@ -297,6 +302,8 @@ In this order:
    answer are tried in turn: `1.5.2.6`, those under `1.5.3`, any other
    under `1.5`, any elsewhere, and `1.5.2.5` (the edited photo) last. The
    hash is the only proof; bytes that do not match are never uploaded. A
+   transfer that ends before the length Google declared is a failure to try
+   again, not another file. A
    copy taken from another field logs `original for <dedup> came from field
    <path> (<host suffix>)`; one that finds nothing logs each address's field
    path and outcome and the answer's skeleton (field paths and kinds, never

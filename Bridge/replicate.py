@@ -458,10 +458,11 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     # and creating that one again would make a second album of the same photos.
     # Only an untitled album that could be that copy is a reason to hold an
     # album: one with at least half of its own photos in the album (2026-12-20:
-    # one untitled album blocked two unrelated ones; 2026-12-21: an untitled
-    # album of 71 photos shared 1 to 9 of them with six albums of 213 to 3,257
-    # and is no copy of any). Readable members only: what the snapshot could
-    # not read cannot make an album look like a copy.
+    # one untitled album blocked two unrelated ones; 2026-12-21, a read of
+    # another real account: an untitled album of 71 photos shared 1 to 9 of
+    # them with six albums of 213 to 3,257 and is a copy of none). Readable
+    # members only: what the snapshot could not read cannot make an album look
+    # like a copy.
     untitled_members = [set(album.get("members") or {}) for album in (target.get("untitled_albums") or {}).values()]
     # A snapshot written by 0.9.0 counts untitled albums without listing them,
     # so there is nothing to compare: that keeps 0.9.0's hold on every creation.
@@ -541,6 +542,13 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     }
 
 
+def _could_be_copy(members: Any, untitled: Any) -> bool:
+    """Whether some untitled album has at least half of its own readable
+    members among `members`: the test for "this may be that album's copy"."""
+    keys = set(members)
+    return any(group and 2 * len(keys & group) >= len(group) for group in untitled)
+
+
 def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], ledger: dict[str, Any] | None,
                  reachable: set[str], no_create: str | None = None, untitled_members: list[set[str]] = ()) -> list[dict[str, Any]]:
     taken: set[str] = set()
@@ -568,20 +576,9 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
         members = source_albums[sid]["members"]
         candidates = [tid for tid, album in target_albums.items()
                       if tid not in taken and tid not in shared and album["title"] == source_albums[sid]["title"]]
-        # A same-title album that is off limits because it looks shared, and
-        # that already holds at least half of this album's photos, is this
-        # album's place on the target: it is paired and held (nothing added,
-        # nothing created). Making a private album beside it would duplicate
-        # it. Measured 2026-12-21 on a real account: six private albums read
-        # with 1 to 10 members that match no library item, and the plan made a
-        # second album of up to 3,257 photos for each.
-        twins = [tid for tid, album in target_albums.items()
-                 if tid not in taken and tid in shared and album["title"] == source_albums[sid]["title"]
-                 and members and 2 * len(members.keys() & album["members"].keys()) >= len(members)]
-        pool = candidates or twins
-        if pool:
-            best = min(pool, key=lambda tid: (-len(members.keys() & target_albums[tid]["members"].keys()),
-                                              -len(target_albums[tid]["members"]), tid))
+        if candidates:
+            best = min(candidates, key=lambda tid: (-len(members.keys() & target_albums[tid]["members"].keys()),
+                                                    -len(target_albums[tid]["members"]), tid))
             resolved[sid] = best
             matched[sid] = "title"
             taken.add(best)
@@ -598,7 +595,7 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
             continue
         entry = {"source": sid, "title": album["title"], "target": tid, "add": add,
                  "partial": len(album["members"]) != album["total"] or album.get("unreadable", 0) > 0, "matched": matched[sid], "held": None}
-        if tid is None and any(members and 2 * len(album["members"].keys() & members) >= len(members) for members in untitled_members):
+        if tid is None and _could_be_copy(album["members"], untitled_members):
             entry.update(held="target_untitled", add=[], would_add=len(add))
         elif tid in shared:
             entry.update(held="target_shared", add=[], would_add=len(add))
@@ -898,7 +895,7 @@ class _Aborted(BaseException):
 
 
 def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None = None,
-                target: dict[str, Any] | None = None) -> dict[str, Any]:
+                target: dict[str, Any] | None = None, source: dict[str, Any] | None = None) -> dict[str, Any]:
     def entries(container: Any, name: str, fields: dict[str, type]) -> None:
         listing = container.get(name) if isinstance(container, dict) else None
         if not isinstance(listing, list) or not all(
@@ -913,6 +910,11 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     target_albums = (target or {}).get("albums") or {}
     untitled_sets = [set((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
                      for untitled in ((target or {}).get("untitled_albums") or {}).values()]
+    # A snapshot of 0.9.0 counts untitled albums without listing them; the
+    # planner then holds every creation, and so does this.
+    unlisted_untitled = (target is not None and target.get("untitled", 0) > 0
+                         and not isinstance(target.get("untitled_albums"), dict))
+    source_albums = (source or {}).get("albums") or {}
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
             raise error("plan `albums` is malformed")
@@ -937,14 +939,17 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             if (held not in ("target_shared", "target_untitled") or album["add"]
                     or (held == "target_untitled") != (album_target is None)):
                 raise error("plan `albums` has a held album that is not held")
-        elif album_target is None and any(
-                members and 2 * len(members.intersection(key for key in album["add"] if isinstance(key, str))) >= len(members)
-                for members in untitled_sets):
-            # The hold is derived again here, from the read the plan was made
-            # from: a plan file whose hold was taken off would otherwise make
-            # the second album the hold exists to prevent. A new album's `add`
-            # is every member the target can hold, which is what the planner
-            # compared the untitled albums with.
+        elif album["add"] and album_target is not None and (target_albums.get(album_target) or {}).get("others", 0) > 0:
+            # The holds are derived again here, from the reads the plan was
+            # made from: a plan file whose hold was taken off would otherwise
+            # put photos in an album that holds other people's.
+            raise error("plan `albums` adds to an album that holds other people's photos")
+        elif album["add"] and album_target is None and (unlisted_untitled or _could_be_copy(
+                (source_albums.get(album["source"]) or {}).get("members") or [key for key in album["add"] if isinstance(key, str)],
+                untitled_sets)):
+            # The same for a creation: compared with the source album's members
+            # as the planner did (the plan's own list only when no source read
+            # was given), or the second album the hold exists to prevent is made.
             raise error("plan `albums` creates an album that an untitled album on this account holds back")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
@@ -985,7 +990,7 @@ def validate_apply(host: Any, request: dict[str, Any]) -> SimpleNamespace:
         ledger = read_json(paths["ledger"], "ledger", host.RequestError)
         if not isinstance(ledger, dict) or ledger.get("v") != SCHEMA:
             raise host.RequestError("ledger is not a ledger this bridge wrote")
-    plan = _check_plan(plan_file, host.RequestError, ledger, target)
+    plan = _check_plan(plan_file, host.RequestError, ledger, target, source)
     # The plan, the snapshots, the ledger and the sign-ins must all describe
     # the same pair of accounts, and the plan the snapshots it was made from.
     for side, snapshot, auth in (("source", source, source_auth), ("target", target, target_auth)):
@@ -1064,13 +1069,8 @@ class _Applier:
         # A pairing the owner has not confirmed (matched by title alone) is
         # neither filled nor written to the ledger, so it is "title" again next run.
         self.unconfirmed = {entry["source"] for entry in self.plan["albums"] if self._title_only(entry)}
-        # Nor is a title match that is held (it looks shared): the owner's
-        # confirmation covers the albums that get photos, and a pairing written
-        # here would be filled later without one, should the album stop
-        # looking shared.
         self.album_targets = {entry["source"]: entry["target"] for entry in self.plan["albums"]
-                              if entry["target"] is not None and entry["source"] not in self.unconfirmed
-                              and not (entry.get("held") and entry.get("matched") != "ledger")}
+                              if entry["target"] is not None and entry["source"] not in self.unconfirmed}
         self.abort = threading.Event()
         self.rate_limited = False
         self.live_files: set[str] = set()
@@ -1167,7 +1167,7 @@ class _Applier:
                     self.bytes_down += len(chunk)
 
             try:
-                count = host._stream_url(self.source_client, url, sink, self.check, max_bytes=limit)
+                count = host._stream_url(self.source_client, url, sink, self.check, max_bytes=limit, whole=True)
             except host.DownloadFailed as error:
                 if error.status == 429:
                     raise
@@ -1187,16 +1187,8 @@ class _Applier:
                 if field != "1.5.2.6":
                     log.info("original for %s came from field %s (%s)", dedup, field, suffix)
                 return
-            short = 0 < expected and count < expected
-            outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if short else "hash differs"))
-            if short and field == "1.5.2.6":
-                # The bundled urllib3 does not enforce Content-Length, so a
-                # connection cut mid-file ends as a short read. From the
-                # documented address that is a transfer to try again; from an
-                # undocumented one a shorter file may simply be another file.
-                transient = transient or host.DownloadFailed("the download ended before the whole file arrived", retryable=True)
-            else:
-                wrong = True
+            wrong = True
+            outcomes.append(f"{field} ({suffix}) " + (f"{count} of {expected} bytes" if 0 < expected and count < expected else "hash differs"))
         log.info("no original for %s: %s; answer: %s", dedup, "; ".join(outcomes), " ".join(host._answer_shape(decoded)) or "empty")
         # A candidate that failed in transit may have been the right one: that
         # stays retryable. Only when addresses answered with other bytes is the

@@ -1371,7 +1371,7 @@ def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None],
 
 
 def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Callable[[], None],
-                max_bytes: int | None = None) -> int:
+                max_bytes: int | None = None, whole: bool = False) -> int:
     """Stream one download address into `sink`; returns the count.
 
     The rules every original download keeps: Google download hosts only (the
@@ -1410,6 +1410,13 @@ def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Cal
                         if max_bytes is not None and count > max_bytes:
                             raise ValueError("original download exceeds the expected size")
                         sink(chunk)
+                    # The bundled urllib3 does not enforce Content-Length, so a
+                    # connection cut mid-file ends as a short read. With `whole`
+                    # that is a transfer to try again, told apart from a file
+                    # that is simply another file by the length Google declared.
+                    declared = str(response.headers.get("Content-Length", ""))
+                    if whole and declared.isdigit() and count < int(declared):
+                        raise DownloadFailed("the download ended before the whole file arrived", retryable=True)
                     break
                 finally:
                     response.close()
