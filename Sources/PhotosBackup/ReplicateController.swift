@@ -551,7 +551,7 @@ final class ReplicateController {
                     lapsed = true
                     host.log(.replicate, "Replicate to \(party.mask): the new plan lists removals the owner did not confirm, so this account goes on without removals", problem: false)
                 }
-                if allowTitleFills, !state.titleFillsStillCovered(for: party.id, by: fresh.plan.titleMatchedIDs) {
+                if allowTitleFills, !state.titleFillsStillCovered(for: party.id, by: fresh.plan.titleMatchedIDs, listed: !fresh.plan.albumsUnlisted) {
                     allowTitleFills = false
                     titleLapsed = true
                     host.log(.replicate, "Replicate to \(party.mask): the new plan matches albums by title that the owner did not confirm, so this account goes on without filling them", problem: false)

@@ -910,6 +910,38 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, false)
     }
 
+    /// The re-plan after a 429 writes a plan the app cannot decode: the album list is empty
+    /// there, which a set comparison alone reads as "nothing new". Nothing the owner did not
+    /// see may be filled or removed, so both confirmations lapse.
+    private func assertUnreadableReplanLapsesEveryConfirmation(_ corrupt: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        controller = controller(clock: FakeClock())
+        bridge.titleAlbums = [("t5", "Holidays")]
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        bridge.afterFatal = { [bridge] in bridge?.planFileOverride = corrupt }
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmTitleFills(for: first.id)
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        await controller.waitUntilIdle()
+        // The first target's try, its retry, then the second target (which confirmed nothing).
+        let applies = try bridge.requests.filter { $0.command == "replicate-apply" }.map(json)
+        XCTAssertEqual(applies.map { $0["allow_title_fills"] as? Bool }, [true, false, false], file: file, line: line)
+        XCTAssertEqual(applies.map { $0["confirm_removals"] as? Bool }, [true, false, false], file: file, line: line)
+        XCTAssertEqual(controller.results[first.id]?.titleFillsLapsed, true, file: file, line: line)
+        XCTAssertEqual(controller.results[first.id]?.confirmationLapsed, true, file: file, line: line)
+    }
+
+    func testARateLimitRetryDropsTheTitleFillsWhenTheNewPlanFileCannotBeDecoded() async throws {
+        try await assertUnreadableReplanLapsesEveryConfirmation("this is not json")
+    }
+
+    func testARateLimitRetryDropsTheTitleFillsWhenOneAlbumEntryEmptiesTheList() async throws {
+        // One entry that is not an object makes the decoder drop the whole list; the plan event still counts the title match.
+        try await assertUnreadableReplanLapsesEveryConfirmation(#"{"v":1,"copy":[],"albums":[5],"removals":{"trash":[],"album":[],"albums_deleted":[],"alarm":false},"skipped":{},"summary":{}}"#)
+    }
+
     func testARateLimitRetryDropsTheConfirmationWhenAnAlbumWasNotOnTheSheet() async throws {
         controller = controller(clock: FakeClock())
         bridge.titleAlbums = [("t5", "Holidays")]
@@ -1143,6 +1175,10 @@ final class StubBridge: ReplicateBridge {
     var terminated = false
     var holdApply = false
     var writesPlanFile = true
+    /// Written instead of the plan file the stub would build, for the first target only.
+    var planFileOverride: String?
+    /// Called with every request before it is answered.
+    var onRequest: (@MainActor (BridgeRequest) -> Void)?
     var secondHasWork = true
     var launchError: String?
     var applyFatal: (FatalKind, String)?
@@ -1197,6 +1233,7 @@ final class StubBridge: ReplicateBridge {
     func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
         if let launchError { throw BridgeProcess.LaunchError(errorDescription: launchError) }
         requests.append(request)
+        onRequest?(request)
         switch request.command {
         case "snapshot":
             if snapshotRateLimits > 0, requests.contains(where: { $0.command == "replicate-apply" }) {
@@ -1224,7 +1261,10 @@ final class StubBridge: ReplicateBridge {
             // Planned again after its apply finished: nothing is left to do.
             let fresh = applied.contains(target)
             let summary = fresh ? ReplicatePlanSummary() : planSummary(second: isSecond)
-            if writesPlanFile { try planFile(second: isSecond, fresh: fresh).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8) }
+            if writesPlanFile {
+                let text = !isSecond && !fresh ? planFileOverride ?? planFile(second: isSecond, fresh: fresh) : planFile(second: isSecond, fresh: fresh)
+                try text.write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8)
+            }
             onEvent(.plan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: false, path: request.out ?? "", held: planHeld))
             return 0
         case "replicate-apply":

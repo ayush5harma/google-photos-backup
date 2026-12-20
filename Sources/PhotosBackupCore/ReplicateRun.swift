@@ -198,8 +198,10 @@ public struct ReplicateRunState: Equatable, Sendable {
 
     /// After a re-plan (a rate-limit hold): the confirmation holds only if
     /// every album the new plan would fill by title was on the sheet.
-    public func titleFillsStillCovered(for target: String, by ids: Set<String>) -> Bool {
-        ids.isSubset(of: confirmedTitleFills[target] ?? [])
+    /// `listed` is false when the new plan's album list could not be read: an empty
+    /// set then means "unknown", never "nothing new", so nothing stays confirmed.
+    public func titleFillsStillCovered(for target: String, by ids: Set<String>, listed: Bool = true) -> Bool {
+        listed && ids.isSubset(of: confirmedTitleFills[target] ?? [])
     }
 
     @discardableResult
