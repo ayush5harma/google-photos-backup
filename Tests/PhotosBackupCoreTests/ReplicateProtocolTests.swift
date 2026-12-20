@@ -197,6 +197,19 @@ private func object(_ request: BridgeRequest) throws -> [String: Any] {
             == .replicateFlagFailed(dedup: "d1", name: nil, message: "changing the flag failed", retryable: nil))
     }
 
+    @Test func unreadableRowsAndASuspectDecodeAreOptionalAndDecode() throws {
+        guard case let .snapshot(report) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true,"decode_suspect":true}"#) else { Issue.record("not a snapshot"); return }
+        #expect(report.decodeSuspect)
+        guard case let .snapshot(older) = try event(#"{"type":"snapshot","v":1,"items":9,"complete":true}"#) else { Issue.record("not a snapshot"); return }
+        #expect(!older.decodeSuspect)
+        guard case let .plan(_, skipped, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{},"skipped":{"locked":2,"unreadable":5},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(skipped.unreadable == 5 && skipped.locked == 2)
+        guard case let .plan(_, none, _, _, _) = try event(#"{"type":"plan","v":1,"summary":{},"skipped":{},"alarm":false,"path":"/p"}"#)
+        else { Issue.record("not a plan"); return }
+        #expect(none.unreadable == 0)
+    }
+
     @Test func rejectsReplicateLinesWithoutTheirIdentity() {
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"plan","v":1}"#) }
         #expect(throws: BridgeEvent.DecodingError.self) { try event(#"{"type":"replicate_item","v":1,"dedup":"abc"}"#) }

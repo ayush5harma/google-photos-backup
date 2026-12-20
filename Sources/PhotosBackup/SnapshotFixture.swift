@@ -251,6 +251,8 @@ enum SnapshotFixture {
         case choice
         /// "All accounts", with an added account at its storage check.
         case storageCheck
+        /// The overview with the work account taking part in backups, as Replicate needs a second target.
+        case replicate
         /// All four, the work account left out and the other three backing
         /// up at once (#66), each at its own count (#70).
         case running
@@ -287,6 +289,7 @@ enum SnapshotFixture {
                                                      record: record(workEmail, missing: total * 9 / 10))
         let others: [AppModel.FixtureAccount] = switch scene {
         case .overview, .running: [fresh, leftOut]
+        case .replicate: [fresh, .init(email: workEmail, status: .connected(email: workEmail), record: record(workEmail, missing: total * 9 / 10))]
         case .choice: [leftOut]
         case .storageCheck: [fresh]
         }
@@ -347,7 +350,7 @@ enum SnapshotFixture {
             model.replicate.applyFixture(stage: .idle)
             return
         }
-        applyAccounts(to: model, .overview)
+        applyAccounts(to: model, .replicate)
         let family = GoogleSignIn.normalizedEmail(familyEmail)
         let work = GoogleSignIn.normalizedEmail(workEmail)
         var reads: [String: SnapshotReport] = [:]
@@ -374,7 +377,7 @@ enum SnapshotFixture {
         familySummary.albumAdds = 311; familySummary.archive = 18; familySummary.favourite = 4; familySummary.trash = 12; familySummary.albumRemovals = 3
         familySummary.titleFills = 2; familySummary.titleFillAdds = 20; familySummary.albumsHeldShared = 1
         var familySkipped = ReplicatePlanSkipped()
-        familySkipped.targetTrashed = 7
+        familySkipped.targetTrashed = 7; familySkipped.unreadable = 4
         let familyPlan = ReplicateTargetPlan(
             summary: familySummary, skipped: familySkipped, alarm: false,
             removals: ReplicateRemovals(trash: names(12, from: 4_102),

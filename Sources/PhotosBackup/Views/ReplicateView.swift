@@ -161,6 +161,7 @@ struct ReplicateView: View {
     private func referenceRead(_ read: SnapshotReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Read of the reference: \(read.items.formatted()) photos, \(read.albums.formatted()) albums").font(.callout)
+            if read.decodeSuspect { decodeSuspectBanner }
             if !read.complete {
                 Banner(symbol: "exclamationmark.octagon.fill",
                        text: "The reference account was not read completely, so photos it did not return look as if they had been deleted, and may be listed for removal. Preview again before replicating, and check any removal list closely.",
@@ -173,13 +174,24 @@ struct ReplicateView: View {
         }
     }
 
+    static func unreadableLine(_ count: Int) -> String {
+        "\(count.formatted()) could not be read and \(count == 1 ? "is" : "are") left alone"
+    }
+
     static func sharedAlbumsLine(_ count: Int) -> String {
         "\(count.formatted()) shared album\(count == 1 ? "" : "s"); \(count == 1 ? "it is" : "they are") replicated as private albums"
+    }
+
+    static let decodeSuspect = "Most of this account could not be read. Nothing will be changed on the strength of this read. Google has probably changed something this build does not know, so Photos Backup needs an update."
+
+    private var decodeSuspectBanner: some View {
+        Banner(symbol: "exclamationmark.octagon.fill", text: Self.decodeSuspect, color: .red, title: "Could not read this account")
     }
 
     /// Counts the read could not use, stated plainly; nothing when there are none.
     @ViewBuilder
     private func readFacts(_ read: SnapshotReport, isReference: Bool) -> some View {
+        if !isReference && read.decodeSuspect { decodeSuspectBanner }
         if read.untitled > 0 || read.unhashed > 0 || read.locked > 0 || read.undecoded > 0 || (!isReference && !read.complete) {
             VStack(alignment: .leading, spacing: 2) {
                 if !isReference && !read.complete { Text("This account was not read completely.") }
@@ -314,7 +326,7 @@ struct ReplicateView: View {
                 }
                 albumNotes(account, plan)
                 removalsRow(account, plan)
-                if plan.skipped.targetTrashed > 0 || plan.skipped.untitledAlbums > 0 || plan.skipped.unhashed > 0 {
+                if plan.skipped.targetTrashed > 0 || plan.skipped.untitledAlbums > 0 || plan.skipped.unhashed > 0 || plan.skipped.unreadable > 0 {
                     Divider()
                     VStack(alignment: .leading, spacing: 2) {
                         if plan.skipped.targetTrashed > 0 {
@@ -322,6 +334,7 @@ struct ReplicateView: View {
                         }
                         if plan.skipped.untitledAlbums > 0 { Text("\(plan.skipped.untitledAlbums.formatted()) albums without a title, skipped") }
                         if plan.skipped.unhashed > 0 { Text("\(plan.skipped.unhashed.formatted()) items Replicate cannot match by content, skipped") }
+                        if plan.skipped.unreadable > 0 { Text(Self.unreadableLine(plan.skipped.unreadable)) }
                     }
                     .font(.callout).foregroundStyle(.secondary)
                 }
