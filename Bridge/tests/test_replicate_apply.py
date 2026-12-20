@@ -954,6 +954,35 @@ class ServeTests(ApplyCase):
         self.assertEqual(len(of_type(events, "replicate_done")), 2)
         self.assertEqual(len(self.dst.items), 1)
 
+    def test_switching_targets_does_not_sign_the_reference_in_again(self):
+        import io
+
+        self.src.add_item("a.jpg")
+        first = self.prepare()
+        other = Account("dst2@example.com")
+        other_client = TargetClient(other)
+        second = dict(first, auth_data=other.auth, plan=self.path("plan2.json"), target=self.path("target2.json"), ledger=self.path("ledger2.json"))
+        target2 = other.snapshot()
+        Path(second["target"]).write_text(json.dumps(target2))
+        plan2 = replicate.plan_replicate(self.src.snapshot(), target2, None, ALL)
+        Path(second["plan"]).write_text(json.dumps(plan2))
+        built, closed = [], []
+
+        def factory(auth_data, timeout):
+            built.append(auth_data)
+            return {self.src.auth: self.source, self.dst.auth: self.target, other.auth: other_client}[auth_data]
+
+        events = []
+        text = "".join(json.dumps(r) + "\n" for r in (first, second, first))
+        with mock.patch.object(gpmc_bridge, "_db_update_parser", lambda: None), \
+                mock.patch.object(gpmc_bridge, "_close_sessions", lambda client: closed.append(client)):
+            code = gpmc_bridge.serve(io.StringIO(text), events.append, gpmc_bridge.StopSignal(), client_factory=factory)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["code"] for e in of_type(events, "served")], [0, 0, 0])
+        self.assertEqual(built.count(self.src.auth), 1, "the reference signed in once for three requests")
+        self.assertEqual(built, [self.dst.auth, self.src.auth, other.auth, self.dst.auth])
+        self.assertNotIn(self.source, closed[:-1], "the reference was kept while the target changed")
+
 
 if __name__ == "__main__":
     unittest.main()

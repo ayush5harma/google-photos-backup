@@ -900,9 +900,10 @@ class ClientCache:
 
     def also(self, auth_data: str, timeout: int) -> Any:
         """A second client, kept beside the first, for a request that reads one
-        account while it writes another (Replicate's copy). Asking for the
-        first account through __call__ must not close this one, or each
-        request would sign in twice."""
+        account while it writes another (Replicate's copy). Changing the first
+        account (a request for another target) replaces only the first client:
+        the reference keeps its own, or each such request would sign it in
+        again."""
         key = (auth_data, timeout)
         if self._other_key != key:
             self._close_other()
@@ -913,16 +914,19 @@ class ClientCache:
     def __call__(self, auth_data: str, timeout: int) -> Any:
         key = (auth_data, timeout)
         if self._key != key:
-            self.close()
+            self._close_primary()
             self._client = self._factory(auth_data, timeout)
             self._key = key
         return self._client
 
     def close(self) -> None:
+        self._close_primary()
+        self._close_other()
+
+    def _close_primary(self) -> None:
         if self._client is not None:
             _close_sessions(self._client)
         self._key, self._client = None, None
-        self._close_other()
 
     def _close_other(self) -> None:
         if self._other is not None:
