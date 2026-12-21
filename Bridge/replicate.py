@@ -910,10 +910,11 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     target_albums = (target or {}).get("albums") or {}
     untitled_sets = [set((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
                      for untitled in ((target or {}).get("untitled_albums") or {}).values()]
-    # A snapshot of 0.9.0 counts untitled albums without listing them; the
-    # planner then holds every creation, and so does this.
-    unlisted_untitled = (target is not None and target.get("untitled", 0) > 0
-                         and not isinstance(target.get("untitled_albums"), dict))
+    # The two target reads the planner holds every creation for, and so does
+    # this: one that is not complete, and one of 0.9.0, which counts untitled
+    # albums without listing them.
+    no_creation = target is not None and (not target.get("complete", False) or (
+        target.get("untitled", 0) > 0 and not isinstance(target.get("untitled_albums"), dict)))
     source_albums = (source or {}).get("albums") or {}
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
@@ -925,6 +926,12 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
         # create_album returned, which the snapshot calls the album's "key"),
         # and a "new" entry that already names a target.
         matched, album_target = album.get("matched"), album.get("target")
+        # The planner names a target only by the id the target read files it
+        # under. Any other name (the album's second id, which Google accepts
+        # too, or an album made since) has no `others` to read here, and would
+        # pass the check below as an album of the account's own photos.
+        if target is not None and album_target is not None and album_target not in target_albums:
+            raise error("plan `albums` names an album the read of this account does not list")
         if matched == "ledger":
             recorded = (paired.get(album["source"]) or {}).get("target") if isinstance(paired.get(album["source"]), dict) else None
             if album_target is None or recorded is None or recorded not in (album_target, (target_albums.get(album_target) or {}).get("key")):
@@ -944,13 +951,17 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             # made from: a plan file whose hold was taken off would otherwise
             # put photos in an album that holds other people's.
             raise error("plan `albums` adds to an album that holds other people's photos")
-        elif album["add"] and album_target is None and (unlisted_untitled or _could_be_copy(
-                (source_albums.get(album["source"]) or {}).get("members") or [key for key in album["add"] if isinstance(key, str)],
-                untitled_sets)):
+        elif album["add"] and album_target is None:
             # The same for a creation: compared with the source album's members
-            # as the planner did (the plan's own list only when no source read
-            # was given), or the second album the hold exists to prevent is made.
-            raise error("plan `albums` creates an album that an untitled album on this account holds back")
+            # as the planner did, or the second album the hold exists to
+            # prevent is made. The plan's own list is a subset of those, so it
+            # stands in only when no source read was given; with one, an album
+            # that read does not list is not an album the planner planned.
+            members = (source_albums.get(album["source"]) or {}).get("members")
+            if source is not None and not members:
+                raise error("plan `albums` creates an album the read of the reference account does not list")
+            if no_creation or _could_be_copy(members or [key for key in album["add"] if isinstance(key, str)], untitled_sets):
+                raise error("plan `albums` creates an album that the read of this account holds back")
     for name in ("archive", "favourite"):
         for side in ("set", "clear"):
             keys = (plan.get(name) or {}).get(side)

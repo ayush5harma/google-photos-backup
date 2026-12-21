@@ -185,9 +185,12 @@ class SourceClient:
             if isinstance(served, int):
                 return _Response(served, b"")
             if isinstance(served, tuple):
-                # (bytes sent, length declared): a transfer cut before its end
+                # (bytes sent, length declared[, content encoding]): a transfer cut
+                # before its end, or one whose declared length counts encoded bytes
                 response = _Response(200, served[0], self.on_chunk)
                 response.headers["Content-Length"] = str(served[1])
+                if len(served) > 2:
+                    response.headers["Content-Encoding"] = served[2]
                 return response
             return _Response(200, served, self.on_chunk)
         data = self.account.blob_by_key(key)

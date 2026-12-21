@@ -253,7 +253,11 @@ the same for the target, and X the target's trashed items:
   six albums of 213 to 3,257 and is a copy of none). Apply derives both
   holds again from the snapshots it is given: a plan that creates an album
   an untitled one holds back, or adds to an album with `others` above zero,
-  is refused. The summary
+  is refused. So is a plan that names a target album by anything but the id
+  the target snapshot files it under (an album has a second id that Google
+  accepts, and under that one its `others` could not be read), one that
+  creates an album the source snapshot does not list, and one that creates
+  any album from a target snapshot that is not complete. The summary
   counts these in `albums_held_untitled`, and `albums_create` counts only
   albums that will be created. Matching by the album's `type` is deliberately not done: what its
   values mean is not measured, and a shared reference album must still pair
@@ -303,7 +307,8 @@ In this order:
    under `1.5`, any elsewhere, and `1.5.2.5` (the edited photo) last. The
    hash is the only proof; bytes that do not match are never uploaded. A
    transfer that ends before the length Google declared is a failure to try
-   again, not another file. A
+   again, not another file (an answer that comes encoded declares the bytes
+   on the wire, so there the hash alone decides). A
    copy taken from another field logs `original for <dedup> came from field
    <path> (<host suffix>)`; one that finds nothing logs each address's field
    path and outcome and the answer's skeleton (field paths and kinds, never

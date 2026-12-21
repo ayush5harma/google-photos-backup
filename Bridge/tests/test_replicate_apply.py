@@ -995,6 +995,33 @@ class TitleFillTests(ApplyCase):
         self.assertEqual(self.factory_calls, [])
         self.assertEqual(self.dst.albums[self.old]["members"], {})
 
+    def test_an_album_with_other_peoples_photos_named_by_its_other_id_is_refused(self):
+        # A snapshot files an album under its group id and also records a second id, its
+        # "key", which Google accepts as well. Named by that one, the album's `others`
+        # must not read as 0.
+        request = self.prepare(allow_title_fills=True)
+        target = json.loads(Path(request["target"]).read_text())
+        target["albums"][self.old].update(others=1, key="other-id")
+        Path(request["target"]).write_text(json.dumps(target))
+        (entry,) = self.plan["albums"]
+        entry["target"] = "other-id"
+        Path(request["plan"]).write_text(json.dumps(self.plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+        self.assertEqual(self.dst.albums[self.old]["members"], {})
+
+    def test_a_plan_naming_an_album_the_target_read_does_not_list_is_refused(self):
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        entry["target"] = "made-after-the-read"
+        Path(request["plan"]).write_text(json.dumps(self.plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+
     def test_a_ledger_matched_album_is_filled_without_the_allowance(self):
         self.apply(self.prepare(allow_title_fills=True))
         b = self.src.add_item("b.jpg")
@@ -1494,6 +1521,17 @@ class OriginalAddressTests(ApplyCase):
         self.assertIn(f"no original for {dedup}: 1.5.2.6 (googleusercontent.com) network error", "\n".join(lines))
         self.assertEqual(self.target.upload_calls, [])
 
+    def test_a_declared_length_of_encoded_bytes_does_not_make_a_whole_file_look_cut(self):
+        # Asked for identity, a server may still encode; the declared length then counts
+        # bytes on the wire, not the file's, and says nothing about a cut. The hash decides.
+        dedup, key = self.given()
+        size = len(self.src.data[dedup])
+        self.answer(key, **{"2.6": "encoded"})
+        self.source.served["encoded"] = (self.src.data[dedup], size + 20, "gzip")
+        events, lines = self.run_copy()
+        self.assertEqual(of_type(events, "replicate_item_failed"), [])
+        self.assertEqual(len(self.target.upload_calls), 1)
+
     def test_a_complete_file_smaller_than_the_recorded_size_is_another_file(self):
         # The size in the read is Google's metadata; a whole answer that is shorter is not a cut transfer.
         dedup, key = self.given()
@@ -1683,6 +1721,46 @@ class HeldAlbumTests(ApplyCase):
         next(e for e in plan["albums"] if e["held"]).update(held=None, add=[self.a])
         plan["albums"][0].pop("would_add", None)
         Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_the_hold_is_derived_from_the_reference_album_not_from_the_plans_own_list(self):
+        # The untitled album is all of a.jpg; the reference album is a.jpg and c.jpg. A plan
+        # file that creates the album from c.jpg alone shares nothing with the untitled
+        # album by its own list, and is still the album the hold exists for.
+        c = self.src.add_item("c.jpg")
+        held = next(sid for sid, album in self.src.albums.items() if album["title"] == "Held")
+        self.src.albums[held]["members"][c] = "entry-c"
+        self.src.albums[held]["total"] = 2
+        request = self.prepare()
+        plan = self.with_untitled()
+        entry = next(e for e in plan["albums"] if e["held"])
+        entry.update(held=None, add=[c])
+        entry.pop("would_add", None)
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_creation_for_an_album_the_reference_read_does_not_list_is_refused(self):
+        request = self.prepare()
+        plan = json.loads(Path(request["plan"]).read_text())
+        next(e for e in plan["albums"] if e["target"] is None)["source"] = "not-in-the-reference-read"
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_creation_against_a_target_read_that_is_not_complete_is_refused(self):
+        # The planner holds every creation then; a plan file that creates one is not the planner's.
+        request = self.prepare()
+        target = json.loads(Path(request["target"]).read_text())
+        target["complete"] = False
+        Path(request["target"]).write_text(json.dumps(target))
         self.factory_calls.clear()
         code, events = self.apply(request)
         self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))

@@ -1414,8 +1414,12 @@ def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Cal
                     # connection cut mid-file ends as a short read. With `whole`
                     # that is a transfer to try again, told apart from a file
                     # that is simply another file by the length Google declared.
+                    # Identity is asked for; an answer encoded all the same declares
+                    # the bytes on the wire, which the count here (decoded bytes)
+                    # cannot be held against, so the hash alone judges that one.
                     declared = str(response.headers.get("Content-Length", ""))
-                    if whole and declared.isdigit() and count < int(declared):
+                    encoded = str(response.headers.get("Content-Encoding", "")).strip().lower() not in ("", "identity")
+                    if whole and not encoded and declared.isdigit() and count < int(declared):
                         raise DownloadFailed("the download ended before the whole file arrived", retryable=True)
                     break
                 finally:
