@@ -242,8 +242,10 @@ the other accounts.
   proposed at all.
 - Photos in the Locked Folder are left alone on every account.
 - A shared album arrives on the other accounts as a private album.
-- Nothing is added to an album other people can see. An album on a target
-  that is shared, or that holds other people's photos, is left alone.
+- Nothing is added to an album that Google's record marks as shared, or
+  that holds other people's photos: it is left alone. That mark was measured
+  on seven shared albums of one account, so the titles you confirm are still
+  the last check.
   An existing album that only has the same title as one on the reference
   gets photos added after you confirm that account's list of titles, once;
   an album you have shared from that account shares whatever is added to it,

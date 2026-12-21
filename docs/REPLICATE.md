@@ -87,10 +87,11 @@ lists album removals but cannot apply them; trashing is supported.
 9. **A trash is confirmed twice.** By the owner, and by the reference: just
    before an item is trashed on a target the reference is asked for it by
    content hash, and an item it still holds is not trashed.
-10. **Nothing is added to an album other people can see.** A target album
-    whose record does not say it is private is never added to, whoever's
-    photos it holds (how that is read is under `sharing` below). An existing
-    private album paired only by
+10. **Nothing is added to an album whose record does not say it is
+    private.** That is the test for "other people can see it", read from the
+    album's record (under `sharing` below, with what it was measured on and
+    what it was not). Such an album is never added to, whoever's photos it
+    holds. An existing private album paired only by
     its title is added to only with `allow_title_fills: true`, which the app
     sends after the owner has seen the titles and confirmed for that
     account; an album Replicate made itself, or one confirmed once, is paired
@@ -153,9 +154,15 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   accounts: 2 on the seven albums the owner of one account had shared (known
   from the web) and 1 on its other 197; 1 on all 834 albums of the other two
   accounts. **An album is private only when `sharing` is exactly 1.** Any
-  other value, and null, reads as shared. What other values exist (a link,
-  a partner, an album joined from someone else) is not measured, which is
-  why only the one known private value passes.
+  other value, and null, reads as shared. Not measured: which kinds of
+  sharing those seven cover (a link only, invited people), what the field
+  reads after sharing is turned off, whether it follows anything else about
+  an album, and what an album joined from someone else carries. So the
+  claim is "the record says private", on seven of seven and 1,031 of 1,031,
+  and not "nobody else can see it"; the owner's confirmation of the titles
+  stays the last check. To do before relying on it further: share a test
+  album on a target by link and then with a person, turn sharing off, and
+  read the field after each step.
 - `others` is the number of an album's members that have no canonical item
   in this account: other people's photos. An entry whose hash pairs with an
   unhashed canonical item of the same name, size and time is the account's
@@ -170,12 +177,20 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   members, every one a photo the reference holds in its own library; why
   that account has the entry without the item is not established). It also
   moves with a run's own copies. It is still used in two places. A snapshot
-  with no `sharing` key (0.9.1 or earlier) is judged by it as before. And a
-  private album in which half or more of the members are such entries is
-  held all the same: no album joined from another person has been read with
-  a record of its own (in those reads they had none, so no title, and were
+  with no `sharing` key (0.9.1 or earlier) is judged by it as before; an
+  album with `shape` and no `sharing` is not such a snapshot and reads as
+  shared. And a private album in which a tenth or more of the members are
+  such entries is held all the same (the private albums measured had at
+  most 0.66%): no album joined from another person has been read with a
+  record of its own (in those reads they had none, so no title, and were
   never candidates), and should one come with a private state this is what
-  is left to stop it. That is a floor, not a proof.
+  is left to stop it. That is a floor, not a proof, and for that one
+  unobserved case it is weaker than 0.9.1 was: a run copies the reference's
+  photos into the library, so if the reference also holds the joined
+  album's photos the album falls under the tenth once more than nine tenths
+  of them are copied, where 0.9.1 held it until the last one. An empty album
+  is in no snapshot (the read leaves it out), so where apply takes over an
+  album after a failed create it asks the record's `sharing` directly.
 - `shape` is the layout of the album's record: every path with the kind of
   value there, a number below 1,000 as it is, a larger one as `number`, text
   and bytes as a length. Nothing acts on it. It is how `sharing` was found
@@ -261,7 +276,7 @@ the same for the target, and X the target's trashed items:
   run reaches an empty plan; an album already mapped stays in with an empty
   `add`, so the ledger keeps the pairing. `matched` says how the target was
   found: `ledger`, `title` or `new`. A target album that is shared by the
-  test above (`sharing` not exactly 1, or half or more of its members with
+  test above (`sharing` not exactly 1, or a tenth or more of its members with
   no library item) is never a title candidate: the source album gets a new
   private album. Two rules that tried to settle this from `others` alone
   were written and withdrawn, one in 0.9.1 (pair the album and hold it) and
@@ -448,9 +463,10 @@ command.
   by title per target before a run. Existing albums are split into those
   paired by an earlier Replicate and those matched by title. The second
   group gets photos only after the owner confirms it for that account, from
-  a sheet that lists the titles. An album the target account has shared is
+  a sheet that lists the titles. An album whose record says it is shared is
   not in either group: it is listed as left alone, and so is a paired album
-  that has been shared since.
+  whose record has come to say so since. The sheet tells the owner not to
+  confirm if they know one of the listed albums is shared.
 - **Targets.** An account left out of backups is not a target, and every
   target has its own switch, so Replicate can be tried on one account.
 - **Held back.** The page says when no removals are proposed because the

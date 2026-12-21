@@ -583,6 +583,40 @@ class AdoptionGuardTests(ApplyCase):
         (album,) = self.dst.albums.values()
         self.assertEqual(list(album["members"]), [next(iter(self.dst.only))], "left exactly as it was")
 
+    def test_an_empty_album_of_that_title_that_is_shared_is_never_adopted(self):
+        # An album shared to collect other people's photos, still empty: it holds nobody's
+        # photo and is no larger than what the create sent, so only its record tells.
+        def make():
+            self.dst.albums[self.dst.add_album("Trip", [])]["sharing"] = 2
+
+        self.foreign_or_large_album_appears(make)
+        (album,) = self.dst.albums.values()
+        self.assertEqual(album["members"], {}, "left exactly as it was")
+
+    def test_an_empty_shared_album_the_read_left_out_is_never_adopted(self):
+        # The read of an account leaves out an album with no entries, so one that was there
+        # before the run is as unknown to it as one made meanwhile.
+        self.src.add_item("a.jpg")
+        self.src.add_album("Trip", [next(iter(self.src.items))])
+        old = self.dst.add_album("Trip", [])
+        self.dst.albums[old]["sharing"] = 2
+        request = self.prepare()
+        target = json.loads(Path(request["target"]).read_text())
+        del target["albums"][old]
+        Path(request["target"]).write_text(json.dumps(target))
+        self.target.on_album = lambda number, title: (_ for _ in ()).throw(HTTPError(503))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0, events[-1])
+        done = of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_adopted"], done["albums_failed"], done["album_adds"]), (0, 1, 0))
+        self.assertEqual(self.dst.albums[old]["members"], {})
+
+    def test_an_album_whose_record_has_no_sharing_state_is_never_adopted(self):
+        def make():
+            self.dst.albums[self.dst.add_album("Trip", [])]["sharing"] = None
+
+        self.foreign_or_large_album_appears(make)
+
     def test_an_album_of_that_title_larger_than_what_the_create_sent_is_never_adopted(self):
         def make():
             members = [self.dst.add_item(f"mine{n}.jpg") for n in range(3)]
@@ -1643,16 +1677,17 @@ class SharingStateTests(ApplyCase):
 
     def setUp(self):
         super().setUp()
-        self.keys = [self.src.add_item(f"{name}.jpg") for name in "abcde"]
+        self.keys = [self.src.add_item(f"{number}.jpg") for number in range(13)]
         self.src.add_album("Trip", self.keys)
-        a, b, c, self.d, self.e = self.keys
-        for index, key in enumerate((a, b, c)):
+        *own, self.d, self.e = self.keys
+        for index, key in enumerate(own):
             self.dst.items[key] = dict(self.src.items[key], k=f"dst-{index}")
             self.dst.data[key] = self.src.data[key]
-        self.old = self.dst.add_album("Trip", [a, b, c])
-        # d.jpg is in the album and not in the library, as read on a real account.
+        self.old = self.dst.add_album("Trip", own)
+        # One photo of twelve is in the album and not in the library, as read on a real
+        # account (there at most 0.66% of an album).
         self.dst.albums[self.old]["members"][self.d] = "entry-d"
-        self.dst.albums[self.old].update(total=4, others=1, sharing=1)
+        self.dst.albums[self.old].update(total=12, others=1, sharing=1)
 
     def test_a_private_album_is_filled_after_the_title_confirmation_and_no_second_album_is_made(self):
         request = self.prepare(allow_title_fills=True)
@@ -1683,6 +1718,44 @@ class SharingStateTests(ApplyCase):
                 code, events = self.apply(request)
                 self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
                 self.assertEqual(self.factory_calls, [])
+
+    def test_a_record_without_the_sharing_field_is_never_filled_from_the_pages_to_the_apply(self):
+        # End to end through the real read: the page's record has no field 2.14.
+        self.dst.albums[self.old]["sharing"] = "absent"
+        self.dst.albums[self.old]["members"].pop(self.d)
+        self.dst.albums[self.old].update(total=11, others=0)
+        code, events = self.apply({"command": "snapshot", "auth_data": self.dst.auth, "out": self.path("read.json")})
+        self.assertEqual(code, 0, events[-1])
+        target = json.loads(Path(self.path("read.json")).read_text())
+        (album_id,) = target["albums"]
+        self.assertIsNone(target["albums"][album_id]["sharing"])
+        result = replicate.plan_replicate(self.src.snapshot(), target, None, ALL)
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
+        # And a plan that names it anyway is refused by the apply.
+        request = self.prepare(allow_title_fills=True)
+        Path(request["target"]).write_text(json.dumps(target))
+        plan = json.loads(Path(request["plan"]).read_text())
+        plan["albums"][0].update(target=album_id, matched="title", add=[self.d, self.e])
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+
+    def test_a_read_of_this_version_whose_album_lost_its_sharing_state_is_refused(self):
+        # `shape` is written only by a read that also writes `sharing`: an album with one
+        # and not the other is not an old read, and is not judged like one.
+        request = self.prepare(allow_title_fills=True)
+        target = json.loads(Path(request["target"]).read_text())
+        del target["albums"][self.old]["sharing"]
+        target["albums"][self.old].update(others=0, shape=["2.14.1=1"])
+        target["albums"][self.old]["members"].pop(self.d)
+        Path(request["target"]).write_text(json.dumps(target))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
 
     def test_a_target_read_without_the_sharing_state_falls_back_to_the_count(self):
         request = self.prepare(allow_title_fills=True)

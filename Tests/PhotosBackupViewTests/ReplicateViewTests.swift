@@ -279,9 +279,11 @@ final class ReplicateViewTests: XCTestCase {
     func testTheWordsDoNotImplyAnAlbumAReplicateFilledCanNotBecomeShared() {
         XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("keeps adding"))
         // A paired album shared later is held from the next preview on; what went in before is shared.
-        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("stops adding to it at the next preview"))
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("stops adding to it at the next preview that reads it as shared"))
         XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("What was added before you shared it is shared"))
-        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("an album you have shared from this account is never filled"))
+        // The record is what is read; the owner's own knowledge is still asked for.
+        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("an album it marks as shared is never filled"))
+        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("If you know one of these is shared, do not confirm"))
         XCTAssertFalse(ReplicateView.titleSheetIntro.contains("cannot tell"))
     }
 

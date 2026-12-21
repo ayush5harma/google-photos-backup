@@ -257,22 +257,32 @@ def is_shared(album: Any) -> bool:
     run's own copies, which is why two rules built on it were withdrawn.
 
     It is kept for two things. A read of 0.9.1 or earlier has no sharing
-    state, and is judged by the count as it was. And an album joined from
-    another person has not been read with a record of its own (those reads had
-    none for them, so they had no title and were never candidates): should one
-    come with a private state, an album that is half or more such members is
-    still held. That second test is a floor, not a proof.
+    state, and is judged by the count as it was (an album that has `shape`,
+    which only a read that also writes the state has, and no state is not such
+    a read and is shared). And an album joined from another person has not
+    been read with a record of its own (those reads had none for them, so they
+    had no title and were never candidates): should one come with a private
+    state, an album with a tenth or more such members is still held. The
+    private albums measured had at most 0.66%. That second test is a floor,
+    not a proof: a run copies the reference's photos into the library, so a
+    joined album whose photos the reference also holds would fall under the
+    tenth once more than nine tenths of them had been copied.
     """
     if not isinstance(album, dict):
         return True
     others = album.get("others", 0)
     if "sharing" not in album:
-        return not (type(others) is int and others <= 0)
-    if type(album["sharing"]) is not int or album["sharing"] != PRIVATE_ALBUM:
+        return "shape" in album or not (type(others) is int and others <= 0)
+    if not private_record(album):
         return True
     if type(others) is not int or others < 0:
         return True
-    return others > 0 and 2 * others >= len(album.get("members") or {})
+    return others > 0 and 10 * others >= len(album.get("members") or {})
+
+
+def private_record(record: Any) -> bool:
+    """Whether an album's record says nobody else can see it: `sharing` is the plain number 1."""
+    return isinstance(record, dict) and type(record.get("sharing")) is int and record["sharing"] == PRIVATE_ALBUM
 
 
 class PageScan(NamedTuple):
@@ -1586,7 +1596,12 @@ class _Applier:
             # What a failed create can have left behind is an album of this
             # title holding at most the keys it sent and none of anyone else's
             # photos; anything else is somebody's album and is never filled.
-            match = [c for c in same_title if c["total"] <= len(keys) and not any(i in built and (built[i].get("others", 0) > 0 or is_shared(built[i])) for i in c["ids"])]
+            # The record's own sharing state is asked as well: the read
+            # leaves out an album with no entries, so an empty album shared to
+            # collect other people's photos is in neither `snapshot_ids` nor
+            # `built`, and only its record tells it from one this run made.
+            match = [c for c in same_title if c["total"] <= len(keys) and private_record(c)
+                     and not any(i in built and (built[i].get("others", 0) > 0 or is_shared(built[i])) for i in c["ids"])]
             # Several fit (two source albums of one title): the one holding exactly what was sent is the one.
             match = [c for c in match if c["total"] == len(keys)] if len([c for c in match if c["total"] == len(keys)]) == 1 else match
             if same_title and len(match) != 1:
