@@ -18,11 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gpmc_bridge  # noqa: E402
 import replicate  # noqa: E402
-from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, parse_world, wait_for  # noqa: E402
+from replicate_world import Account, HTTPError, LateError, SourceClient, TargetClient, download_url, parse_world, wait_for  # noqa: E402
 
 # Windows has no owner-only mode bits (os.chmod only toggles read-only there), so a
 # writable file always reads back as 0o666; measured on the windows-2025 runner.
 PRIVATE_MODE = 0o666 if os.name == "nt" else 0o600
+
+NO_ADDRESS = "Google gave no original download for this item"
+NOT_ORIGINAL = "Google's download for this item is not the original file"
 
 ALL = {"photos": True, "albums": True, "archive": True, "favourites": True, "removals": True}
 
@@ -196,8 +199,8 @@ class CopyTests(ApplyCase):
         code, events = self.apply(self.prepare())
         self.assertEqual(code, gpmc_bridge.EXIT_OK)
         (failed,) = of_type(events, "replicate_item_failed")
-        self.assertEqual((failed["dedup"], failed["name"], failed["retryable"]), (bad, "bad.jpg", True))
-        self.assertIn("content hash", failed["message"])
+        self.assertEqual((failed["dedup"], failed["name"], failed["retryable"]), (bad, "bad.jpg", False))
+        self.assertEqual(failed["message"], NOT_ORIGINAL)
         self.assertEqual(set(self.dst.items), {good})
         done = of_type(events, "replicate_done")[0]
         self.assertEqual((done["copied"], done["failed"]), (1, 1))
@@ -978,6 +981,47 @@ class TitleFillTests(ApplyCase):
         self.prepare()
         self.assertEqual([e["matched"] for e in self.plan["albums"]], ["ledger"])
 
+    def test_a_plan_pointed_at_an_album_with_other_peoples_photos_is_refused_even_with_title_fills_confirmed(self):
+        # The planner never fills such an album; a plan file that does is not the planner's.
+        request = self.prepare(allow_title_fills=True)
+        target = json.loads(Path(request["target"]).read_text())
+        target["albums"][self.old]["others"] = 1
+        Path(request["target"]).write_text(json.dumps(target))
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["target"], entry["held"], entry["add"] != []), (self.old, None, True))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+        self.assertEqual(self.dst.albums[self.old]["members"], {})
+
+    def test_an_album_with_other_peoples_photos_named_by_its_other_id_is_refused(self):
+        # A snapshot files an album under its group id and also records a second id, its
+        # "key", which Google accepts as well. Named by that one, the album's `others`
+        # must not read as 0.
+        request = self.prepare(allow_title_fills=True)
+        target = json.loads(Path(request["target"]).read_text())
+        target["albums"][self.old].update(others=1, key="other-id")
+        Path(request["target"]).write_text(json.dumps(target))
+        (entry,) = self.plan["albums"]
+        entry["target"] = "other-id"
+        Path(request["plan"]).write_text(json.dumps(self.plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+        self.assertEqual(self.dst.albums[self.old]["members"], {})
+
+    def test_a_plan_naming_an_album_the_target_read_does_not_list_is_refused(self):
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        entry["target"] = "made-after-the-read"
+        Path(request["plan"]).write_text(json.dumps(self.plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+
     def test_a_ledger_matched_album_is_filled_without_the_allowance(self):
         self.apply(self.prepare(allow_title_fills=True))
         b = self.src.add_item("b.jpg")
@@ -1369,6 +1413,380 @@ class QualityGuardTests(ApplyCase):
             self.assertNotIn(name, source, "no server-side copy exists in the code")
 
 
+class OriginalAddressTests(ApplyCase):
+    """The original of an item may sit at another address of the get_download_urls
+    answer than gpmc documents; the SHA-1 of the bytes is the proof."""
+
+    def given(self, name="clip.mp4", **kwargs):
+        dedup = self.src.add_item(name, **kwargs)
+        return dedup, self.src.items[dedup]["k"]
+
+    def answer(self, key, **fields):
+        """The answer for `key`: {"2.5": token, "3.5": token, ...} as field -> download address."""
+        root = {}
+        for field, token in fields.items():
+            node = root
+            *path, last = field.split(".")
+            for part in path:
+                node = node.setdefault(part, {})
+            node[last] = download_url(token)
+        self.source.answers[key] = {"1": {"5": root}}
+
+    def run_copy(self, **extra):
+        with self.assertLogs("replicate", level="INFO") as logs:
+            logging.getLogger("replicate").info("keep assertLogs happy")
+            code, events = self.apply(self.prepare(**extra))
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        return events, logs.output
+
+    def assert_no_address_leaks(self, events, lines):
+        text = json.dumps(events) + "\n".join(lines)
+        for leak in ("signed", "https://", "secret"):
+            self.assertNotIn(leak, text)
+
+    def test_a_video_with_its_original_under_field_3_is_copied_and_the_path_is_logged(self):
+        dedup, key = self.given()
+        self.answer(key, **{"3.5": "video"})
+        self.source.served["video"] = self.src.data[dedup]
+        events, lines = self.run_copy()
+        self.assertEqual(of_type(events, "replicate_done")[0]["copied"], 1)
+        self.assertEqual(self.dst.data[dedup], self.src.data[dedup])
+        self.assertIn(f"original for {dedup} came from field 1.5.3.5 (googleusercontent.com)", "\n".join(lines))
+        self.assert_no_address_leaks(events, lines)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_documented_address_is_not_logged_when_it_serves_the_original(self):
+        dedup, key = self.given("a.jpg")
+        _, lines = self.run_copy()
+        self.assertFalse([line for line in lines if "came from field" in line])
+
+    def test_an_edited_photo_whose_hash_is_the_dedup_key_is_found_at_2_5_after_a_2_6_mismatch(self):
+        # The real run's seventh failure: 1.5.2.6 existed and was not the file the key hashes.
+        dedup, key = self.given("edited.jpg")
+        self.answer(key, **{"2.6": "other", "2.5": "edited"})
+        self.source.served["other"] = b"the untouched original, another hash"
+        self.source.served["edited"] = self.src.data[dedup]
+        events, lines = self.run_copy()
+        self.assertEqual(of_type(events, "replicate_item_failed"), [])
+        self.assertEqual(self.dst.data[dedup], self.src.data[dedup])
+        self.assertIn(f"original for {dedup} came from field 1.5.2.5 (googleusercontent.com)", "\n".join(lines))
+        self.assertEqual([c for c in self.source.calls if c[0] == "download"], [("download", "other"), ("download", "edited")])
+        self.assert_no_address_leaks(events, lines)
+
+    def test_candidates_are_tried_in_order_and_a_refused_one_is_dropped(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.5": "edited", "3.6": "first", "3.5": "second", "9": "other"})
+        self.source.served.update({"first": 404, "second": b"nope", "other": self.src.data[dedup], "edited": b"edited bytes"})
+        events, lines = self.run_copy()
+        self.assertEqual([c[1] for c in self.source.calls if c[0] == "download"], ["first", "second", "other"])
+        self.assertIn("came from field 1.5.9", "\n".join(lines))
+        self.assertEqual(of_type(events, "replicate_done")[0]["copied"], 1)
+
+    def test_wrong_bytes_are_never_uploaded_and_the_failure_says_it_is_not_the_original(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.5": "edited", "3.5": "other"})
+        self.source.served.update({"edited": b"E" * 30, "other": b"short"})
+        events, lines = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["dedup"], failed["message"], failed["retryable"]), (dedup, NOT_ORIGINAL, False))
+        self.assertEqual(self.target.upload_calls, [])
+        self.assertEqual(self.dst.items, {})
+        text = "\n".join(lines)
+        size = len(self.src.data[dedup])
+        self.assertIn(f"no original for {dedup}: 1.5.3.5 (googleusercontent.com) 5 of {size} bytes; 1.5.2.5 (googleusercontent.com) hash differs", text)
+        self.assert_no_address_leaks(events, lines)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_item_with_no_address_keeps_the_old_wording_and_logs_the_keys_only(self):
+        dedup, key = self.given()
+        self.source.answers[key] = {"1": {"5": {"1": "not an address", "9": {"1": "x"}}, "7": "secret value"}}
+        events, lines = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["message"], failed["retryable"]), (NO_ADDRESS, False))
+        text = "\n".join(lines)
+        self.assertIn(f"no download address for {dedup}; answer: 1.5.1=text(14) 1.5.9.1=text(1) 1.7=text(12)", text)
+        self.assertNotIn("not an address", text)
+        self.assertNotIn("secret value", text)
+        self.assertEqual(self.target.upload_calls, [])
+
+    def test_a_transfer_cut_before_its_declared_length_can_be_tried_again(self):
+        # Google declared the whole file and the connection ended early: a transfer failure, not another file.
+        dedup, key = self.given()
+        size = len(self.src.data[dedup])
+        self.answer(key, **{"2.6": "cut"})
+        self.source.served["cut"] = (self.src.data[dedup][:size - 1], size)
+        events, lines = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["message"], failed["retryable"]), ("the download ended before the whole file arrived", True))
+        self.assertIn(f"no original for {dedup}: 1.5.2.6 (googleusercontent.com) network error", "\n".join(lines))
+        self.assertEqual(self.target.upload_calls, [])
+
+    def test_a_declared_length_of_encoded_bytes_does_not_make_a_whole_file_look_cut(self):
+        # Asked for identity, a server may still encode; the declared length then counts
+        # bytes on the wire, not the file's, and says nothing about a cut. The hash decides.
+        dedup, key = self.given()
+        size = len(self.src.data[dedup])
+        self.answer(key, **{"2.6": "encoded"})
+        self.source.served["encoded"] = (self.src.data[dedup], size + 20, "gzip")
+        events, lines = self.run_copy()
+        self.assertEqual(of_type(events, "replicate_item_failed"), [])
+        self.assertEqual(len(self.target.upload_calls), 1)
+
+    def test_a_complete_file_smaller_than_the_recorded_size_is_another_file(self):
+        # The size in the read is Google's metadata; a whole answer that is shorter is not a cut transfer.
+        dedup, key = self.given()
+        size = len(self.src.data[dedup])
+        self.answer(key, **{"2.6": "small"})
+        self.source.served["small"] = (self.src.data[dedup][:size - 1], size - 1)
+        events, lines = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["message"], failed["retryable"]), (NOT_ORIGINAL, False))
+        self.assertIn(f"1.5.2.6 (googleusercontent.com) {size - 1} of {size} bytes", "\n".join(lines))
+
+    def test_an_answer_with_nothing_under_1_5_logs_none(self):
+        dedup, key = self.given()
+        self.source.answers[key] = {"2": "x"}
+        _, lines = self.run_copy()
+        self.assertIn(f"no download address for {dedup}; answer: 2=text(1)", "\n".join(lines))
+
+    def test_an_address_off_the_google_hosts_is_not_a_candidate(self):
+        dedup, key = self.given()
+        self.source.answers[key] = {"1": {"5": {"3": {"5": "https://evil.test/x", "6": "http://lh3.googleusercontent.com/x"}}}}
+        events, _ = self.run_copy()
+        self.assertEqual([e["message"] for e in of_type(events, "replicate_item_failed")], [NO_ADDRESS])
+        self.assertEqual([c for c in self.source.calls if c[0] == "download"], [])
+
+    def test_at_most_four_candidates_are_tried(self):
+        dedup, key = self.given()
+        self.answer(key, **{f"3.{n}": f"t{n}" for n in range(1, 8)})
+        for n in range(1, 8):
+            self.source.served[f"t{n}"] = b"wrong"
+        events, lines = self.run_copy()
+        self.assertEqual([c[1] for c in self.source.calls if c[0] == "download"], ["t6", "t5", "t1", "t2"])
+        self.assertEqual(len(re.findall(r"1\.5\.3\.\d \(", "\n".join(lines))), 4)
+        self.assertEqual([e["message"] for e in of_type(events, "replicate_item_failed")], [NOT_ORIGINAL])
+
+    def test_a_candidate_larger_than_the_item_is_abandoned_early(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.6": "huge", "2.5": "good"})
+        self.source.served.update({"huge": b"x" * (6 * 1024 * 1024), "good": self.src.data[dedup]})
+        chunks = []
+        self.source.on_chunk = lambda: chunks.append(1)
+        with mock.patch.object(replicate, "SIZE_SLACK_MIN", 16):
+            events, lines = self.run_copy()
+        self.assertEqual(of_type(events, "replicate_done")[0]["copied"], 1)
+        self.assertEqual(len(chunks), 2, "one chunk of the huge candidate, then the good one")
+        self.assertIn("came from field 1.5.2.5", "\n".join(lines))
+
+    def test_a_candidate_that_is_too_large_is_named_when_nothing_matches(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.6": "huge"})
+        self.source.served["huge"] = b"x" * (6 * 1024 * 1024)
+        with mock.patch.object(replicate, "SIZE_SLACK_MIN", 16):
+            events, lines = self.run_copy()
+        self.assertEqual([e["message"] for e in of_type(events, "replicate_item_failed")], [NOT_ORIGINAL])
+        self.assertIn("1.5.2.6 (googleusercontent.com) larger than expected", "\n".join(lines))
+
+    def test_a_stop_in_the_middle_of_a_candidate_ends_the_request_and_uploads_nothing(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.6": "first", "3.5": "second"})
+        self.source.served.update({"first": b"wrong", "second": self.src.data[dedup]})
+        stop = gpmc_bridge.StopSignal()
+        self.source.on_chunk = lambda: setattr(stop, "requested", True)
+        with self.assertLogs("replicate", level="INFO"):
+            logging.getLogger("replicate").info("keep assertLogs happy")
+            code, events = self.apply(self.prepare(), stop=stop)
+        self.assertEqual((code, events[-1]["type"]), (gpmc_bridge.EXIT_STOPPED, "stopped"))
+        self.assertEqual(self.target.upload_calls, [])
+        self.assertEqual([c[1] for c in self.source.calls if c[0] == "download"], ["first"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_429_on_a_later_candidate_still_ends_the_request_as_a_rate_limit(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.6": "first", "3.5": "second"})
+        self.source.served.update({"first": b"wrong", "second": 429})
+        code, events = self.apply(self.prepare())
+        self.assertEqual((code, events[-1]["type"], events[-1]["kind"]), (gpmc_bridge.EXIT_RATE_LIMIT, "fatal", "rate_limit"))
+        self.assertEqual(of_type(events, "replicate_item_failed"), [])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_transient_failure_on_the_only_address_stays_retryable(self):
+        dedup, key = self.given()
+        self.answer(key, **{"2.6": "first", "3.5": "second"})
+        self.source.served.update({"first": 503, "second": b"wrong"})
+        events, _ = self.run_copy()
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertTrue(failed["retryable"])
+        self.assertNotEqual(failed["message"], NOT_ORIGINAL)
+
+    def test_every_failed_copy_leaves_exactly_one_line_with_its_key_and_message(self):
+        bad_hash = self.src.add_item("badhash.jpg")
+        self.source.corrupt.add(self.src.items[bad_hash]["k"])
+        refused = self.src.add_item("refused.jpg")
+        self.target.failing["refused.jpg"] = "413 Client Error: Request Entity Too Large for url: https://photos.example/u?token=hidden"
+        missing = self.src.add_item("missing.jpg")
+        self.source.statuses[self.src.items[missing]["k"]] = 404
+        dedup, key = self.given()
+        self.source.answers[key] = {"1": {"5": {}}}
+        events, lines = self.run_copy()
+        failed = of_type(events, "replicate_item_failed")
+        self.assertEqual(len(failed), 4)
+        for event in failed:
+            wanted = f"copy of {event['dedup']} failed: {event['message']}"
+            self.assertEqual(len([line for line in lines if line.endswith(wanted)]), 1, wanted)
+        self.assertEqual(len([line for line in lines if " failed: " in line]), 4)
+        self.assertNotIn("hidden", "\n".join(lines))
+
+
+class HeldAlbumTests(ApplyCase):
+    """A held entry is never created or filled, and a plan file that says otherwise is refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.src.add_item("a.jpg")
+        self.b = self.src.add_item("b.jpg")
+        self.src.add_album("Held", [self.a])
+        self.src.add_album("Made", [self.b])
+        # The target already holds a.jpg inside an album it has no title for.
+        self.dst.items[self.a] = {"k": "dst-a", "n": "a.jpg", "s": 1, "t": 1, "a": 0, "f": 0, "x": 0, "q": 0, "l": 0}
+        self.dst.data[self.a] = self.src.data[self.a]
+
+    def request(self, **extra):
+        request = self.prepare(**extra)
+        snapshot = json.loads(Path(request["target"]).read_text())
+        return request, snapshot
+
+    def with_untitled(self):
+        target = self.dst.snapshot()
+        target["untitled"] = 1
+        target["untitled_albums"] = {"u1": {"total": 1, "members": {self.a: "entry-u1"}}}
+        Path(self.path("target.json")).write_text(json.dumps(target))
+        source = json.loads(Path(self.path("source.json")).read_text())
+        plan = replicate.plan_replicate(source, target, None, ALL)
+        Path(self.path("plan.json")).write_text(json.dumps(plan))
+        return plan
+
+    def test_the_held_album_is_neither_created_nor_filled_and_the_other_is_created(self):
+        request = self.prepare()
+        plan = self.with_untitled()
+        self.assertEqual(plan["summary"]["albums_held_untitled"], 1)
+        code, events = self.apply(request)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Made"])
+        reported = {e["title"]: (e["created"], e.get("held")) for e in of_type(events, "replicate_album")}
+        self.assertEqual(reported, {"Held": (False, "target_untitled"), "Made": (True, None)})
+        self.assertEqual(of_type(events, "replicate_done")[0]["albums_created"], 1)
+        self.assertEqual(sorted(self.ledger()["albums"]), [next(k for k, v in self.src.albums.items() if v["title"] == "Made")])
+
+    def test_planning_again_after_the_run_has_only_the_held_album_left_and_is_empty(self):
+        request = self.prepare()
+        self.with_untitled()
+        self.apply(request)
+        target = self.dst.snapshot()  # read again after the run
+        target["untitled_albums"] = {"u1": {"total": 1, "members": {self.a: "entry-u1"}}}
+        plan = replicate.plan_replicate(self.src.snapshot(), target, self.ledger(), ALL)
+        self.assertEqual([(e["title"], e["held"]) for e in plan["albums"] if e["held"]], [("Held", "target_untitled")])
+        self.assertTrue(replicate.is_empty(plan))
+
+    def test_a_tampered_held_entry_with_photos_to_add_is_refused_before_any_sign_in(self):
+        request = self.prepare()
+        plan = self.with_untitled()
+        held = next(e for e in plan["albums"] if e["held"])
+        for change in ({"add": [self.a]}, {"target": "t1"}, {"held": "something-else"}, {"held": "target_shared"}):
+            tampered = json.loads(json.dumps(plan))
+            next(e for e in tampered["albums"] if e["held"]).update(change)
+            Path(request["plan"]).write_text(json.dumps(tampered))
+            self.factory_calls.clear()
+            code, events = self.apply(request)
+            self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"), change)
+            self.assertEqual(self.factory_calls, [])
+        self.assertEqual(held["add"], [])
+        self.assertEqual(self.dst.albums, {})
+
+    def test_an_older_target_read_that_only_counts_untitled_albums_refuses_any_creation(self):
+        request = self.prepare()
+        target = json.loads(Path(request["target"]).read_text())
+        target["untitled"] = 1
+        target.pop("untitled_albums", None)
+        Path(request["target"]).write_text(json.dumps(target))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_plan_whose_hold_was_taken_off_is_refused_from_the_target_read(self):
+        # The hold is derived again at apply from the snapshot the plan was made from.
+        request = self.prepare()
+        plan = self.with_untitled()
+        next(e for e in plan["albums"] if e["held"]).update(held=None, add=[self.a])
+        plan["albums"][0].pop("would_add", None)
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_the_hold_is_derived_from_the_reference_album_not_from_the_plans_own_list(self):
+        # The untitled album is all of a.jpg; the reference album is a.jpg and c.jpg. A plan
+        # file that creates the album from c.jpg alone shares nothing with the untitled
+        # album by its own list, and is still the album the hold exists for.
+        c = self.src.add_item("c.jpg")
+        held = next(sid for sid, album in self.src.albums.items() if album["title"] == "Held")
+        self.src.albums[held]["members"][c] = "entry-c"
+        self.src.albums[held]["total"] = 2
+        request = self.prepare()
+        plan = self.with_untitled()
+        entry = next(e for e in plan["albums"] if e["held"])
+        entry.update(held=None, add=[c])
+        entry.pop("would_add", None)
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_creation_for_an_album_the_reference_read_does_not_list_is_refused(self):
+        request = self.prepare()
+        plan = json.loads(Path(request["plan"]).read_text())
+        next(e for e in plan["albums"] if e["target"] is None)["source"] = "not-in-the-reference-read"
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_creation_against_a_target_read_that_is_not_complete_is_refused(self):
+        # The planner holds every creation then; a plan file that creates one is not the planner's.
+        request = self.prepare()
+        target = json.loads(Path(request["target"]).read_text())
+        target["complete"] = False
+        Path(request["target"]).write_text(json.dumps(target))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual((self.factory_calls, self.dst.albums), ([], {}))
+
+    def test_a_shared_hold_with_photos_to_add_is_refused_the_same_way(self):
+        request = self.prepare()
+        plan = json.loads(Path(request["plan"]).read_text())
+        plan["albums"][0].update(held="target_shared", add=[self.a], target="t1")
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.assertEqual(self.apply(request)[0], gpmc_bridge.EXIT_REQUEST)
+
+    def test_a_held_entry_that_slips_past_validation_is_still_never_created(self):
+        # Defence in depth: with validation out of the way, apply still adds nothing to a held entry.
+        request = self.prepare()
+        plan = self.with_untitled()
+        for entry in plan["albums"]:
+            if entry["held"]:
+                entry["add"] = [self.a]
+        Path(request["plan"]).write_text(json.dumps(plan))
+        with mock.patch.object(replicate, "_check_plan", lambda plan, *args, **kwargs: plan):
+            code, events = self.apply(request)
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual([a["title"] for a in self.dst.albums.values()], ["Made"])
+
+
 class CopyBoundTests(ApplyCase):
     def test_a_file_slightly_larger_than_its_reported_size_is_still_copied(self):
         a = self.src.add_item("a.jpg", size=40)
@@ -1386,7 +1804,7 @@ class CopyBoundTests(ApplyCase):
         self.assertEqual(code, 0)
         self.assertNotIn(a, self.dst.items)
         (failed,) = of_type(events, "replicate_item_failed")
-        self.assertIn("exceeds", failed["message"])
+        self.assertEqual(failed["message"], NOT_ORIGINAL)
 
     def test_the_fetches_are_submitted_through_a_window_of_twice_the_threads(self):
         for n in range(30):

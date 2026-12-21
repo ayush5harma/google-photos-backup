@@ -57,6 +57,15 @@ Scenario keys (all optional):
                                  that status from page N on
   "download_error": "429" | "403" | "corrupt" | "reset"   a download answers
                                  429 or 403, serves flipped bytes, or drops
+  "download_layout": {"<file name>": "video" | "remix" | "wrong_only" | "none"}
+                                 where that item's original is in the
+                                 get_download_urls answer. "video": no 1.5.2.6,
+                                 the original at 1.5.3.5. "remix": 1.5.2.6 serves
+                                 other bytes and the right ones are at 1.5.2.5.
+                                 "wrong_only": the only address serves other
+                                 bytes. "none": no address at all. Which of
+                                 these a real video or edited photo has is not
+                                 measured; these are shapes to test against.
 
 Replicate (docs/REPLICATE.md) reads and changes what an account holds, so each
 account's space also keeps, beside "media" and "albums":
@@ -329,12 +338,12 @@ class Session:
             raise ConnectionError(f"('Connection aborted.', ConnectionResetError(54, 'reset')) for url: {url}")
         if failure in ("429", "403"):
             return _DownloadResponse(int(failure), b"")
-        media_key = url[len(DOWNLOAD_URL):].split("=")[0]
+        media_key, _, variant = url[len(DOWNLOAD_URL):].partition("=")
         with _ledger(scenario) as data:
             blob = _blob_of(data, media_key)
         if blob is None:
             return _DownloadResponse(404, b"")
-        if failure == "corrupt":
+        if failure == "corrupt" or variant == "dx":
             blob = bytes(byte ^ 1 for byte in blob)
         return _DownloadResponse(200, blob)
 
@@ -384,6 +393,23 @@ class _DownloadResponse:
 
 def _spaces(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [data, *data.get("accounts", {}).values()]
+
+
+def _download_layout(media_key: str, account: str) -> str | None:
+    """The scenario's "download_layout" for the file name behind a media key."""
+    layouts = _scenario().get("download_layout")
+    if not layouts:
+        return None
+    scenario = _scenario()
+    with _ledger(scenario) as data:
+        for space in _spaces(data):
+            for sha1, key in space.get("media", {}).items():
+                if key == media_key and sha1 in space.get("items", {}):
+                    return layouts.get(space["items"][sha1]["name"])
+            entry = space.get("only", {}).get(media_key)
+            if entry:
+                return layouts.get(entry["name"])
+    return None
 
 
 def _blob_of(data: dict[str, Any], media_key: str) -> bytes | None:
@@ -482,7 +508,17 @@ class Api:
             session.call()
         if media_key in _scenario().get("dead_media_keys", []):
             raise _error("404", "https://photosdata-pa.googleapis.com/$rpc/PhotosPrepareDownload")
-        return {"1": {"5": {"2": {"6": f"{DOWNLOAD_URL}{media_key}=d"}}}}
+        layout = _download_layout(media_key, self.account)
+        right, wrong = f"{DOWNLOAD_URL}{media_key}=d", f"{DOWNLOAD_URL}{media_key}=dx"
+        if layout == "video":
+            return {"1": {"5": {"2": {"1": "not an address"}, "3": {"5": right}}}}
+        if layout == "remix":
+            return {"1": {"5": {"2": {"6": wrong, "5": right}}}}
+        if layout == "wrong_only":
+            return {"1": {"5": {"2": {"5": wrong}}}}
+        if layout == "none":
+            return {"1": {"5": {"1": "not an address"}}}
+        return {"1": {"5": {"2": {"6": right}}}}
 
     def get_library_state(self, sync_token: str = "") -> dict:
         with self._new_session() as session:

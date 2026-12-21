@@ -250,6 +250,38 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual(again["summary"], {k: 0 for k in again["summary"]}, again)
         self.assertEqual(sorted(e["add"] for e in again["albums"]), [[], [], []])
 
+    def test_an_untitled_target_album_holds_only_the_reference_album_it_shares_a_photo_with(self):
+        self.seed()
+        self.upload(DST, ["a.jpg"], album="Mystery")
+
+        def untitle(data):
+            for album in data["accounts"]["dst@example.com"]["albums"].values():
+                album["name"] = ""
+
+        self.edit_google(untitle)
+        events = self.snapshot(DST, "target.json")
+        self.assertEqual(self.of_type(events, "snapshot")[0]["untitled"], 1)
+        self.snapshot(REF, "source.json")
+        plan, plan_events = self.plan()
+        held = self.of_type(plan_events, "plan")[0]["held"]
+        self.assertEqual(held["album_create"], None)
+        self.assertEqual(sorted((e["title"], e["held"]) for e in plan["albums"]), [("Dup", None), ("Dup", None), ("Trip", "target_untitled")])
+        self.assertEqual((plan["summary"]["albums_create"], plan["summary"]["albums_held_untitled"]), (2, 1))
+        self.assertEqual(self.of_type(plan_events, "plan")[0]["summary"]["albums_held_untitled"], 1)
+
+        code, events, err = self.send(self.apply_request())
+        self.assertEqual(code, 0, err)
+        done = self.of_type(events, "replicate_done")[0]
+        self.assertEqual((done["albums_created"], done["failed"]), (2, 0))
+        names = sorted(a["name"] for a in self.space("dst@example.com")["albums"].values())
+        self.assertEqual(names, ["", "Dup", "Dup"], "Trip was held; nothing was added to the untitled album")
+        # The photos of the held album still came across as library items.
+        self.assertIn("b.jpg", {i["name"] for i in self.space("dst@example.com")["items"].values()})
+
+        self.snapshot(DST, "target.json")
+        again, _ = self.plan()
+        self.assertEqual({k: v for k, v in again["summary"].items() if v}, {"albums_held_untitled": 1})
+
     def test_the_same_run_through_one_serve_session(self):
         self.seed()
         code, events, err = self.serve(
@@ -350,6 +382,30 @@ class ReplicateEndToEndTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.of_type(events, "replicate_item_failed")), 5)
         self.assertEqual(len(self.space("dst@example.com")["items"]), 1)
+        self.assertEqual(os.listdir(self.path("work")), [])
+
+    def test_originals_at_other_addresses_are_copied_and_the_unprovable_ones_fail_by_wording(self):
+        self.seed()
+        self.read_both()
+        self.plan()
+        self.given(download_layout={"b.jpg": "video", "c.jpg": "remix", "d.jpg": "wrong_only", "e.jpg": "none"})
+        code, events, err = self.send(self.apply_request())
+        self.assertEqual(code, 0, err)
+        failed = {e["name"]: (e["message"], e["retryable"]) for e in self.of_type(events, "replicate_item_failed")}
+        self.assertEqual(failed, {"d.jpg": ("Google's download for this item is not the original file", False),
+                                  "e.jpg": ("Google gave no original download for this item", False)})
+        self.assertEqual({i["name"] for i in self.space("dst@example.com")["items"].values()}, {"a.jpg", "b.jpg", "c.jpg", "theirs.jpg"})
+        ref = self.space("ref@example.com")["items"]
+        dst = self.space("dst@example.com")["items"]
+        for sha1, item in ref.items():
+            if item["name"] in ("b.jpg", "c.jpg"):
+                self.assertEqual(dst[sha1]["data"], item["data"], item["name"])
+        self.assertIn("came from field 1.5.3.5 (googleusercontent.com)", err)
+        self.assertIn("came from field 1.5.2.5 (googleusercontent.com)", err)
+        self.assertIn("; answer: 1.5.1=text(14)", err)
+        self.assertNotIn("https://", err)
+        self.assertEqual(err.count(" failed: "), 2)
+        self.assertNotIn("lh3.googleusercontent.com/fake", err + json.dumps(events))
         self.assertEqual(os.listdir(self.path("work")), [])
 
     def test_the_download_never_carries_the_accounts_credentials(self):

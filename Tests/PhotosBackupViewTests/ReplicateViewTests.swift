@@ -129,6 +129,86 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertNil(try held("null").removals)
     }
 
+    // MARK: - Albums held because an untitled album may be the same one
+
+    private func planHoldingAlbums(_ held: [ReplicatePlanAlbum.Held]) -> ReplicateTargetPlan {
+        var plan = plan(trash: 0)
+        plan.albums = [ReplicatePlanAlbum(title: "Trip", creates: true, adds: 3)]
+            + held.enumerated().map { ReplicatePlanAlbum(title: "Held \($0.offset)", creates: true, adds: 0, matched: .new, held: $0.element, wouldAdd: 7) }
+        return plan
+    }
+
+    func testEachKindOfHeldAlbumIsListedUnderItsOwnReasonAndNoneIsCreated() {
+        let plan = planHoldingAlbums([.targetUntitled, .targetShared, .other, .targetUntitled])
+        XCTAssertEqual(plan.albumsHeldUntitled.map(\.title), ["Held 0", "Held 3"])
+        XCTAssertEqual(plan.albumsHeldShared.map(\.title), ["Held 1"])
+        XCTAssertEqual(plan.albumsHeldUnknown.map(\.title), ["Held 2"], "a hold this app does not know is still a hold")
+        XCTAssertEqual(plan.albumsHeld.count, 4)
+        XCTAssertEqual(plan.albumsToCreate.map(\.title), ["Trip"], "only an album that will really be created is counted to create")
+        XCTAssertTrue(plan.albumsToFill.isEmpty)
+    }
+
+    func testTheUntitledHoldExplainsItselfAndTheUnknownOneSaysItIsUnknown() {
+        XCTAssertEqual(ReplicateView.heldUntitledNote,
+                       "Not created: an album without a title on this account already holds some of these photos, so it may be the same album. Give that album a title in Google Photos, or remove it, and preview again.")
+        XCTAssertTrue(ReplicateView.heldUnknownLine(2).contains("2 albums are held back"))
+        XCTAssertTrue(ReplicateView.heldUnknownLine(1).contains("1 album is held back"))
+        XCTAssertTrue(ReplicateView.heldUnknownLine(1).contains("nothing is created or added"))
+    }
+
+    func testThePlanWideLineAppearsOnlyForThePlanWideHoldNotForAnAlbumHeldOnItsOwn() {
+        // The per-album hold sets no plan-wide one, so the page has no "No albums will be created" line for it.
+        let plan = planHoldingAlbums([.targetUntitled])
+        XCTAssertNil(plan.held.albumCreate)
+        XCTAssertTrue(ReplicateView.albumCreateHeld(.targetUntitled).hasPrefix("No albums will be created on this account in this run"),
+                      "an older bridge's plan-wide hold still says so")
+    }
+
+    func testAlbumsHeldThisWayAreWorkDeliberatelyNotDoneButAreSaidInTheFinishedReading() {
+        var left = ReplicatePlanSummary()
+        left.albumsHeldUntitled = 2; left.albumsHeldShared = 1
+        XCTAssertTrue(left.isEmpty, "never 'Some work left', as for the shared albums")
+        let reading = ReplicateView.leftReading(left)
+        XCTAssertTrue(reading.hasPrefix("Checked again: nothing is left to do."))
+        XCTAssertTrue(reading.contains("2 albums were not created on purpose"))
+        XCTAssertTrue(reading.contains("preview again"))
+        // Beside real work left, both are said.
+        left.copy = 4
+        let both = ReplicateView.leftReading(left)
+        XCTAssertTrue(both.contains("left to do, 4 photos to copy"))
+        // One of a thing reads as one (the first real run showed "1 albums to create or fill").
+        var single = ReplicatePlanSummary()
+        single.copy = 1; single.albumsFill = 1; single.archive = 1; single.trash = 1; single.albumRemovals = 1
+        XCTAssertEqual(ReplicateView.leftReading(single),
+                       "Checked again: left to do, 1 photo to copy, 1 album to create or fill, 1 archive or favourite change, 1 removal, 1 album removal to do by hand. Preview again to continue.")
+        XCTAssertTrue(both.contains("2 albums were not created on purpose"))
+        // Nothing held, nothing added to the sentence.
+        XCTAssertEqual(ReplicateView.leftReading(ReplicatePlanSummary()), "Checked again: nothing is left to do.")
+        var one = ReplicatePlanSummary()
+        one.albumsHeldUntitled = 1
+        XCTAssertTrue(ReplicateView.leftReading(one).contains("1 album was not created on purpose"))
+    }
+
+    func testAnAlbumHeldForAnUntitledOneDrawsItsListAndNote() {
+        let accounts = [reference, target]
+        let without = controller(accounts)
+        without.applyFixture(stage: .planned, plans: [target.id: planHoldingAlbums([])])
+        let held = controller(accounts)
+        held.applyFixture(stage: .planned, plans: [target.id: planHoldingAlbums([.targetUntitled])])
+        let page = CGSize(width: 760, height: 1_200)
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: held), size: page), ink(ReplicateView(replicate: without), size: page))
+    }
+
+    func testTheSnapshotFixtureHoldsOneAlbumAsUntitledAndRenders() {
+        let plan = SnapshotFixture.familyReplicatePlan()
+        XCTAssertEqual(plan.albumsHeldUntitled.map(\.title), ["Summer in Jibhi"])
+        XCTAssertEqual(plan.summary.albumsHeldUntitled, 1)
+        XCTAssertEqual(plan.albumsToCreate.count, plan.summary.albumsCreate, "the fixture's count of albums to create leaves the held one out")
+        let controller = controller([reference, target])
+        controller.applyFixture(stage: .planned, plans: [target.id: plan])
+        XCTAssertGreaterThan(ink(ReplicateView(replicate: controller), size: CGSize(width: 820, height: 1_700)), 0.02)
+    }
+
     func testAPlanWithAlbumTitlesDrawsMoreThanThePlanWithout() {
         let accounts = [reference, target]
         var withTitles = plan(trash: 0)

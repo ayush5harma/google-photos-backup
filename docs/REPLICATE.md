@@ -137,8 +137,11 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   with title, total and type from the collection list (sync field 3). The
   collection is looked up by both of its ids (`d["1"]` and
   `d["4"]["2"]["3"]`), because which of the two the items carry is not
-  measured yet. A group whose collection has no title is not written and is
-  counted in `untitled`. `albums` is keyed by the id the entries carry;
+  measured yet. A group whose collection has no title is not written to
+  `albums`: it is counted in `untitled` and kept under `untitled_albums`
+  (`{"<album id>": {"total": N, "members": {...}}}`, absent in a snapshot of
+  0.9.0 and read as empty), which the planner uses to hold back an album it
+  might duplicate. `albums` is keyed by the id the entries carry;
   `key` is the collection's own id (`d["1"]`), the one `create_album`
   returns and `add_media_to_album` takes, so the two may differ.
 - `fields` lists the field numbers of the album's collection entry, and
@@ -200,9 +203,11 @@ the same for the target, and X the target's trashed items:
 
 - **held**: `removals` is `"source_incomplete"` when the source snapshot is
   not complete, and then no removal is planned. `album_create` is
-  `"target_incomplete"` or `"target_untitled"` when the target snapshot is
-  not complete or has albums without a title, and then no album is planned
-  for creation (an existing album can still be filled). A locked item on
+  `"target_incomplete"` when the target snapshot is not complete, and then
+  no album is planned for creation (an existing album can still be filled).
+  An album without a title on the target no longer holds every creation
+  (0.9.0 did, and one such album stopped two unrelated albums on the first
+  real run): the hold is per album, below. A locked item on
   either side is in no part of the plan; the reference's are counted in
   `skipped.locked`, and for removals a locked reference item counts as
   still there.
@@ -228,10 +233,33 @@ the same for the target, and X the target's trashed items:
   run reaches an empty plan; an album already mapped stays in with an empty
   `add`, so the ledger keeps the pairing. `matched` says how the target was
   found: `ledger`, `title` or `new`. A target album with `others` above zero
-  is never a title candidate (the source album gets a new private album);
+  is never a title candidate (the source album gets a new private album).
+  Known defect, measured 2026-12-21 on a read of a real account: six private
+  albums read with `others` of 1 to 10 (members that match no library item;
+  why is not established), so each would get a second album of the same
+  title, up to 3,257 photos. Leaving such an album alone instead was tried
+  and withdrawn: once the run has copied the album's other members into the
+  library the album reads as private, and a later run would offer it as an
+  ordinary title match, shared or not. It needs a record of albums that ever
+  read as shared before it can be done safely;
   one the ledger maps keeps its pairing but gets nothing added: `held` is
   `"target_shared"`, `add` is empty and `would_add` says how many were held
-  back. Matching by the album's `type` is deliberately not done: what its
+  back. A reference album that would be created is held the same way, with
+  `held` `"target_untitled"` and no target, when an album without a title on
+  the target has at least half of its own readable members in it: that album
+  may be the same one, and creating a second would duplicate it. An untitled
+  album that shares fewer, or an empty one, holds nothing (2026-12-21, a
+  read of a real account: an untitled album of 71 shared 1 to 9 photos with
+  six albums of 213 to 3,257 and is a copy of none). Apply derives both
+  holds again from the snapshots it is given: a plan that creates an album
+  an untitled one holds back, or adds to an album with `others` above zero,
+  is refused. So is a plan that names a target album by anything but the id
+  the target snapshot files it under (an album has a second id that Google
+  accepts, and under that one its `others` could not be read), one that
+  creates an album the source snapshot does not list, and one that creates
+  any album from a target snapshot that is not complete. The summary
+  counts these in `albums_held_untitled`, and `albums_create` counts only
+  albums that will be created. Matching by the album's `type` is deliberately not done: what its
   values mean is not measured, and a shared reference album must still pair
   with its private mirror on a target.
 - **archive**, **favourite**: for every key in both S and T whose flag
@@ -268,11 +296,27 @@ applied to the account it was made for, from the read it was made from.
 
 In this order:
 
-1. **Copy.** Each item is downloaded from the source account (the original
-   URL of `get_download_urls(key)`, the same checks as `verify-original`:
+1. **Copy.** Each item is downloaded from the source account (an address
+   from `get_download_urls(key)`, the same checks as `verify-original`:
    Google hosts only, no credentials on the download), written under
-   `work_dir`, its SHA-1 compared with `dedup` (a mismatch fails the item),
-   its modification time set to `time`, uploaded to the target with
+   `work_dir`, and accepted only when its SHA-1 is `dedup`. gpmc documents
+   one address for the original, `1.5.2.6`. The first real run (2026-12-20)
+   found six videos whose answer has no such field and an edited photo whose
+   `1.5.2.6` is not the file its key hashes, so up to four addresses of the
+   answer are tried in turn: `1.5.2.6`, those under `1.5.3`, any other
+   under `1.5`, any elsewhere, and `1.5.2.5` (the edited photo) last. The
+   hash is the only proof; bytes that do not match are never uploaded. A
+   transfer that ends before the length Google declared is a failure to try
+   again, not another file (an answer that comes encoded declares the bytes
+   on the wire, so there the hash alone decides). A
+   copy taken from another field logs `original for <dedup> came from field
+   <path> (<host suffix>)`; one that finds nothing logs each address's field
+   path and outcome and the answer's skeleton (field paths and kinds, never
+   a value). Measured on 2026-12-21 with real accounts: six videos (.mp4
+   and .mov, up to 131 MB) had their original at `1.5.3.5` and all six were
+   copied; a copy Google Photos itself made of a photo (a "remix") had
+   `1.5.2.6` and `1.5.2.5`, neither served the bytes its key hashes, and it
+   is not copied. Other layouts are not measured. The file then has its modification time set to `time`, uploaded to the target with
    `upload_flags("original")`, and deleted. `threads` downloads and `threads`
    uploads run at once; downloads pause while the files waiting on disk
    exceed `max_temp_bytes` (a single larger file still goes, alone).
@@ -341,7 +385,7 @@ Events:
   `existing`, as Google confirms each copy.
 - `replicate_item_failed {dedup, name, message, retryable}`.
 - `replicate_album {source, target, title, created, added, matched, held, adopted?}` after each
-  album; `held` is null, `target_shared` or `title_unconfirmed`.
+  album; `held` is null, `target_shared`, `target_untitled` or `title_unconfirmed`.
 - `replicate_flag_failed {dedup, name, message, retryable, count}`; `dedup` is null for a whole batch.
 - `replicate_album_failed {source, title, message, retryable}`.
 - `replicate_done {copied, existing, failed, albums_created, albums_filled, albums_failed,

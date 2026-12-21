@@ -24,11 +24,18 @@ def item(key, *, archived=0, favourite=0, trashed=0, name=None, size=10, time=10
     return row
 
 
-def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, unhashed=0, taken="2026-12-20T00:00:00Z", undecoded=0):
+def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, unhashed=0, taken="2026-12-20T00:00:00Z", undecoded=0,
+             untitled_albums=None):
     items = {key: value for key, value in items}
-    return {"v": 1, "taken_at": taken, "complete": complete and not undecoded, "items": items,
+    data = {"v": 1, "taken_at": taken, "complete": complete and not undecoded, "items": items,
             "albums": albums or {}, "album_only": album_only or {}, "untitled": untitled, "unhashed": unhashed,
             "undecoded": undecoded, "locked": sum(1 for value in items.values() if value.get("l"))}
+    if untitled_albums is not None:
+        # {"<album id>": [member dedup keys]}, with `untitled` counting them unless given
+        data["untitled_albums"] = {aid: {"total": len(members), "members": {key: f"entry-{aid}-{key}" for key in members}}
+                                   for aid, members in untitled_albums.items()}
+        data["untitled"] = untitled or len(untitled_albums)
+    return data
 
 
 def album(title, members, total=None, type_=1, others=0):
@@ -364,7 +371,7 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
         result = plan(snapshot(taken="2026-12-20T01:00:00Z"), snapshot(taken="2026-12-20T02:00:00Z"))
         self.assertEqual((result["v"], result["source_taken_at"], result["target_taken_at"]), (1, "2026-12-20T01:00:00Z", "2026-12-20T02:00:00Z"))
         self.assertEqual(set(result["summary"]), {"copy", "copy_bytes", "albums_create", "albums_fill", "title_fills", "title_fill_adds", "albums_held_shared",
-                                                      "album_adds", "archive", "favourite", "trash", "album_removals"})
+                                                      "albums_held_untitled", "album_adds", "archive", "favourite", "trash", "album_removals"})
         self.assertTrue(replicate.is_empty(result))
 
     def test_the_planner_changes_none_of_its_inputs(self):
@@ -600,11 +607,11 @@ class HeldTests(unittest.TestCase):
         self.assertEqual([(e["title"], e["target"], e["add"]) for e in result["albums"]], [("Trip", "t1", ["a"])])
         self.assertEqual(result["summary"]["albums_create"], 0)
 
-    def test_a_target_with_untitled_albums_creates_none(self):
-        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, untitled=1)
+    def test_an_untitled_target_album_no_longer_holds_every_creation(self):
+        target = snapshot([("a", item("a")), ("b", item("b"))], albums={"t1": album("Trip", [])}, untitled_albums={"u1": []})
         result = plan(self.trip_source(), target)
-        self.assertEqual(result["held"]["album_create"], "target_untitled")
-        self.assertEqual([e["title"] for e in result["albums"]], ["Trip"])
+        self.assertEqual(result["held"]["album_create"], None)
+        self.assertEqual([e["title"] for e in result["albums"]], ["Trip", "New"])
 
     def test_an_undecoded_target_holds_creation_as_incomplete(self):
         target = snapshot([("a", item("a")), ("b", item("b"))], undecoded=1)
@@ -627,6 +634,96 @@ class HeldTests(unittest.TestCase):
         self.assertIn("moved", written["albums"]["s1"]["members"])
         again = plan(source, target, written)
         self.assertEqual(([r["dedup"] for r in again["removals"]["trash"]], [r["dedup"] for r in again["removals"]["album"]]), (["gone"], ["moved"]))
+
+
+class UntitledTargetAlbumTests(unittest.TestCase):
+    """An untitled album on the target holds back only the reference albums it may be a copy of."""
+
+    def source(self):
+        return snapshot([("a", item("a")), ("b", item("b")), ("c", item("c")), ("d", item("d"))],
+                        albums={"sA": album("A", ["a", "b"]), "sB": album("B", ["c", "d"])})
+
+    def target(self, groups, **extra):
+        items = [(key, item(key)) for key in "abcd"]
+        return snapshot(items, untitled_albums=groups, **extra)
+
+    def test_an_album_sharing_a_member_with_an_untitled_one_is_held_and_an_unrelated_one_is_created(self):
+        result = plan(self.source(), self.target({"u1": ["b", "z"]}))
+        self.assertEqual(result["held"]["album_create"], None)
+        by_title = {e["title"]: e for e in result["albums"]}
+        self.assertEqual(by_title["A"], {"source": "sA", "title": "A", "target": None, "add": [], "partial": False, "matched": "new",
+                                         "held": "target_untitled", "would_add": 2})
+        self.assertEqual((by_title["B"]["target"], by_title["B"]["add"], by_title["B"]["held"]), (None, ["c", "d"], None))
+        self.assertNotIn("would_add", by_title["B"])
+        summary = result["summary"]
+        self.assertEqual((summary["albums_create"], summary["albums_held_untitled"], summary["albums_held_shared"], summary["album_adds"]), (1, 1, 0, 2))
+
+    def test_an_empty_untitled_album_holds_nothing(self):
+        result = plan(self.source(), self.target({"u1": []}))
+        self.assertEqual([(e["title"], e["held"]) for e in result["albums"]], [("A", None), ("B", None)])
+        self.assertEqual(result["summary"]["albums_held_untitled"], 0)
+
+    def test_an_untitled_album_with_none_of_the_photos_holds_nothing(self):
+        result = plan(self.source(), self.target({"u1": ["x", "y"]}))
+        self.assertEqual(result["summary"]["albums_create"], 2)
+        self.assertEqual(result["summary"]["albums_held_untitled"], 0)
+
+    def test_every_untitled_album_is_considered(self):
+        result = plan(self.source(), self.target({"u1": ["x"], "u2": ["d"]}))
+        self.assertEqual({e["title"]: e["held"] for e in result["albums"]}, {"A": None, "B": "target_untitled"})
+
+    def test_an_album_paired_by_the_ledger_or_by_title_is_filled_whatever_is_untitled(self):
+        led = ledger("ab", {"sA": {"target": "t1", "title": "A", "members": []}})
+        target = self.target({"u1": ["a", "c"]}, albums={"t1": album("A", []), "t2": album("B", [])})
+        result = plan(self.source(), target, led)
+        self.assertEqual({e["title"]: (e["target"], e["held"], len(e["add"])) for e in result["albums"]}, {"A": ("t1", None, 2), "B": ("t2", None, 2)})
+
+    def test_the_comparison_uses_the_untitled_albums_readable_members(self):
+        # The snapshot lists only entries that decoded; a member Google did not
+        # let it read cannot make an album look like a copy.
+        target = self.target({"u1": ["x"]})
+        target["untitled_albums"]["u1"]["total"] = 5
+        self.assertEqual(plan(self.source(), target)["summary"]["albums_held_untitled"], 0)
+
+    def test_an_incomplete_target_still_holds_every_creation(self):
+        result = plan(self.source(), self.target({"u1": ["b"]}, complete=False))
+        self.assertEqual((result["held"]["album_create"], result["albums"]), ("target_incomplete", []))
+        self.assertEqual(result["summary"]["albums_held_untitled"], 0)
+
+    def test_an_untitled_album_that_shares_only_a_few_of_its_photos_holds_nothing(self):
+        # 2026-12-21, a real account: an untitled album of 71 shared 1 to 9 photos with six albums.
+        result = plan(self.source(), self.target({"u1": ["a", "x", "y"], "u2": ["c", "d", "p", "q", "r"]}))
+        self.assertEqual([(e["title"], e["held"]) for e in result["albums"]], [("A", None), ("B", None)])
+        self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_held_untitled"]), (2, 0))
+
+    def test_an_untitled_album_with_half_its_photos_in_an_album_holds_it(self):
+        result = plan(self.source(), self.target({"u1": ["a", "x"]}))
+        self.assertEqual({e["title"]: e["held"] for e in result["albums"]}, {"A": "target_untitled", "B": None})
+
+    def test_an_older_snapshot_that_counts_untitled_albums_without_listing_them_keeps_the_old_hold(self):
+        # 0.9.0 wrote `untitled` only: nothing to compare with, so every creation is held as it was then.
+        target = self.target(None, untitled=2)
+        self.assertNotIn("untitled_albums", target)
+        result = plan(self.source(), target)
+        self.assertEqual((result["held"]["album_create"], result["summary"]["albums_create"], result["summary"]["albums_held_untitled"]), ("target_untitled", 0, 0))
+
+    def test_an_older_snapshot_with_no_untitled_album_holds_nothing(self):
+        target = self.target(None)
+        self.assertNotIn("untitled_albums", target)
+        result = plan(self.source(), target)
+        self.assertEqual((result["held"]["album_create"], result["summary"]["albums_create"]), (None, 2))
+
+    def test_a_held_album_is_not_something_a_run_can_do(self):
+        source = snapshot([("a", item("a"))], albums={"sA": album("A", ["a"])})
+        result = plan(source, snapshot([("a", item("a"))], untitled_albums={"u1": ["a"]}))
+        self.assertEqual(result["summary"]["albums_held_untitled"], 1)
+        self.assertTrue(replicate.is_empty(result))
+
+    def test_the_ledger_records_no_pairing_for_a_held_album(self):
+        source = snapshot([("a", item("a"))], albums={"sA": album("A", ["a"])})
+        target = snapshot([("a", item("a"))], untitled_albums={"u1": ["a"]})
+        result = plan(source, target)
+        self.assertEqual(ledger_after(result, source, target, {}, None)["albums"], {})
 
 
 class SharedAlbumTests(unittest.TestCase):

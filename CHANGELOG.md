@@ -2,6 +2,16 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.9.1 (2026-12-21)
+
+- Replicate: videos are now copied. On the first run against real accounts 0.9.0 failed six videos with "Google gave no original download for this item": gpmc documents one download address and a video's original is at another. The copy now tries the other addresses in Google's answer and accepts only a file whose content hash is the item's, so a wrong file is never uploaded. Measured on real accounts: all six videos (up to 131 MB) were copied, with nothing charged to storage.
+- Replicate: a copy that Google Photos itself made of a photo (a "remix") is still not copied, because Google serves no file that matches its content hash. It is listed under the files that failed, with "Google's download for this item is not the original file".
+- Replicate: an album without a title on an account no longer stops every album from being created there. Only an album that the untitled one could be a copy of (at least half of the untitled album's photos are in it) is held back, and it is listed with the reason.
+- Replicate, known defect: an album on another account that reads as shared (it has entries that match no photo in that account's library) is never filled, and the reference album of the same title gets a second, private album there. A read of one real account showed six private albums read this way. Look at "Albums to create" in the preview before running Replicate on an account, and leave the account off if it lists albums that already exist there.
+- Replicate: every failed copy leaves a line in the bridge log; a failed download also logs the layout of Google's answer, without any address.
+- Replicate: when a run starts, the plan is checked again against the reads it was made from. A plan that would add to an album holding other people's photos, or create an album the reads say to hold back, is refused.
+- Windows and iOS: no change in behaviour; they are rebuilt at this version. Android: still 0.6.4; there is no new APK.
+
 ## 0.9.0 (2026-12-20)
 
 - Mac: **Replicate**, a new section. Pick one Google account as the reference and the app brings every other signed-in account in line with it: the same photos, the same albums with the same contents, the same archive and favourites. It copies what was done in Google Photos itself, which a backup from this Mac's library does not (#85).

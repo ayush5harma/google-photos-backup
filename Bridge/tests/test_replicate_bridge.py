@@ -192,6 +192,12 @@ class SnapshotTests(Scratch):
         self.assertEqual(list(data["albums"]), ["c2"])
         self.assertEqual(data["untitled"], 2)
         self.assertEqual(of_type(events, "snapshot")[0]["untitled"], 2)
+        # The untitled albums themselves are kept apart from `albums`, with their members.
+        self.assertEqual(sorted(data["untitled_albums"]), ["c1", "c3"])
+        self.assertEqual({k: list(v["members"]) for k, v in data["untitled_albums"].items()}, {"c1": [dedup("a")], "c3": [dedup("c")]})
+        self.assertEqual(data["untitled_albums"]["c1"]["total"], 1, "the collection's own total")
+        self.assertEqual(data["untitled_albums"]["c3"]["total"], 1, "no collection at all: the entries read")
+        self.assertTrue(all(isinstance(entry, str) and entry for v in data["untitled_albums"].values() for entry in v["members"].values()))
 
     def test_locked_items_are_flagged_and_counted(self):
         data, event = self.undecoded_snapshot([page([row("a", locked=True), row("b"), row("c", locked=True, trashed=5)])])

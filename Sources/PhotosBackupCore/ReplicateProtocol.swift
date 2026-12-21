@@ -113,6 +113,11 @@ public struct ReplicatePlanSummary: Codable, Equatable, Sendable {
     public var titleFillAdds = 0
     /// Target albums left alone because they hold other people's photos.
     public var albumsHeldShared = 0
+    /// Reference albums not created because an album without a title on the
+    /// target already holds some of the same photos and may be the same album.
+    /// Like the shared ones they are work deliberately not done, so they are
+    /// not part of `isEmpty`. Absent from a bridge that predates the per-album hold.
+    public var albumsHeldUntitled = 0
 
     public init() {}
 
@@ -136,6 +141,7 @@ public struct ReplicatePlanSummary: Codable, Equatable, Sendable {
         case titleFills = "title_fills"
         case titleFillAdds = "title_fill_adds"
         case albumsHeldShared = "albums_held_shared"
+        case albumsHeldUntitled = "albums_held_untitled"
     }
 
     public init(from decoder: Decoder) throws {
@@ -143,6 +149,7 @@ public struct ReplicatePlanSummary: Codable, Equatable, Sendable {
         titleFills = c.count(.titleFills)
         titleFillAdds = c.count(.titleFillAdds)
         albumsHeldShared = c.count(.albumsHeldShared)
+        albumsHeldUntitled = c.count(.albumsHeldUntitled)
         copy = c.count(.copy)
         copyBytes = c.bytes(.copyBytes)
         albumsCreate = c.count(.albumsCreate)
@@ -202,6 +209,7 @@ public struct ReplicatePlanHeld: Decodable, Equatable, Sendable {
         /// Some of the target's own albums could not be read.
         case targetIncomplete
         /// The target has albums without a title, so an existing one of the same name cannot be ruled out.
+        /// Only a bridge that predates the per-album hold sends this; a newer one holds the one album instead.
         case targetUntitled
         case other
     }
@@ -384,11 +392,14 @@ public enum ReplicateAlbumHold: Equatable, Sendable {
     case targetShared
     /// Matched by title and not confirmed for this run: `added` is 0.
     case titleUnconfirmed
+    /// Not created: an album without a title on the target already holds some of its photos.
+    case targetUntitled
     case other
 
     init(wire: String) {
         switch wire {
         case "target_shared": self = .targetShared
+        case "target_untitled": self = .targetUntitled
         case "title_unconfirmed": self = .titleUnconfirmed
         default: self = .other
         }
@@ -416,7 +427,27 @@ public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
     public enum Held: Equatable, Sendable {
         /// The target album holds other people's photos, so it is shared.
         case targetShared
+        /// Not created: an album without a title on the target already holds
+        /// some of the same photos, so it could be the same album.
+        case targetUntitled
+        /// A reason this app does not know. Still held: never read as "not held".
         case other
+
+        init(wire: String) {
+            switch wire {
+            case "target_shared": self = .targetShared
+            case "target_untitled": self = .targetUntitled
+            default: self = .other
+            }
+        }
+
+        var wire: String {
+            switch self {
+            case .targetShared: "target_shared"
+            case .targetUntitled: "target_untitled"
+            case .other: "other"
+            }
+        }
     }
 
     public var title: String
@@ -456,7 +487,7 @@ public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
         adds = ((try? c.decodeIfPresent([Skipped].self, forKey: .add)) ?? nil)?.count ?? 0
         wouldAdd = c.count(.wouldAdd)
         let reason = (try? c.decodeIfPresent(String.self, forKey: .held)) ?? nil
-        held = reason.map { $0 == "target_shared" ? .targetShared : .other }
+        held = reason.map(Held.init(wire:))
         let wire = (try? c.decodeIfPresent(String.self, forKey: .matched)) ?? nil
         creates = wire.map { ReplicateAlbumMatch(wire: $0) == .new } ?? (target == nil)
         // The bridge treats an entry that does not say how it was found as matched
@@ -469,7 +500,7 @@ public struct ReplicatePlanAlbum: Codable, Equatable, Sendable {
         try c.encode(title, forKey: .title)
         try c.encode(creates ? nil : (target ?? "existing") as String?, forKey: .target)
         try c.encode(matched.rawValue, forKey: .matched)
-        try c.encode(held.map { $0 == .targetShared ? "target_shared" : "other" } as String?, forKey: .held)
+        try c.encode(held?.wire, forKey: .held)
         try c.encode(Array(repeating: "", count: adds), forKey: .add)
         if wouldAdd > 0 { try c.encode(wouldAdd, forKey: .wouldAdd) }
     }

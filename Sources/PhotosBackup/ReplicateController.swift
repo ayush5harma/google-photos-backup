@@ -87,8 +87,14 @@ struct ReplicateTargetPlan: Equatable {
     /// Existing albums matched by title alone: nothing is added to them
     /// unless the owner confirms this list for this account and this run.
     var albumsTitleMatched: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched == .title } }
-    /// Albums left alone because they hold other people's photos, so they are shared.
+    /// Every album the planner held back, whatever the reason.
     var albumsHeld: [ReplicatePlanAlbum] { albums.filter { $0.held != nil } }
+    /// Albums left alone because they hold other people's photos, so they are shared.
+    var albumsHeldShared: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetShared } }
+    /// Reference albums not created because an album without a title on the target may be the same one.
+    var albumsHeldUntitled: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetUntitled } }
+    /// Held for a reason a newer bridge sent: still held, and said so, never read as free to create or fill.
+    var albumsHeldUnknown: [ReplicatePlanAlbum] { albums.filter { $0.held == .other } }
     var albumsToFill: [ReplicatePlanAlbum] { albumsPaired + albumsTitleMatched }
     /// What a confirmation covers: ids, never titles, since two albums may share one.
     var titleMatchedIDs: Set<String> { Set(albumsTitleMatched.compactMap(\.target)) }
@@ -402,13 +408,23 @@ final class ReplicateController {
             host.log(.replicate, "Replicate planned \(party.mask): \(plan.summary.copy) to copy, \(plan.summary.trash) removal\(plan.summary.trash == 1 ? "" : "s")"
                 + (plan.alarm ? ", alarm raised" : "")
                 + (plan.held.removals != nil ? ", removals held back" : "") + (plan.held.albumCreate != nil ? ", album creation held back" : "")
-                + (plan.albumsHeld.isEmpty ? "" : ", \(plan.albumsHeld.count) shared album\(plan.albumsHeld.count == 1 ? "" : "s") left alone")
+                + Self.heldAlbumsNote(shared: plan.albumsHeldShared.count, untitled: plan.albumsHeldUntitled.count, unknown: plan.albumsHeldUnknown.count)
                 + (plan.titleMatchedIDs.isEmpty ? "" : ", \(plan.titleMatchedIDs.count) matched by title awaiting confirmation"),
                      problem: false)
         }
         reading = nil
         state.planned(removals: plans.mapValues(\.removalCount), titleFills: plans.mapValues(\.titleMatchedIDs))
         host.log(.replicate, "Replicate preview finished", problem: false)
+    }
+
+    /// Counts only: the titles are the owner's own text and stay on the page.
+    static func heldAlbumsNote(shared: Int, untitled: Int, unknown: Int) -> String {
+        func albums(_ count: Int) -> String { "\(count) album\(count == 1 ? "" : "s")" }
+        var parts: [String] = []
+        if shared > 0 { parts.append("\(shared) shared album\(shared == 1 ? "" : "s") left alone") }
+        if untitled > 0 { parts.append("\(albums(untitled)) not created because an untitled album may be the same one") }
+        if unknown > 0 { parts.append("\(albums(unknown)) held for a reason this version does not know") }
+        return parts.isEmpty ? "" : ", " + parts.joined(separator: ", ")
     }
 
     // MARK: - Replicate

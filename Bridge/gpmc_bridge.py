@@ -1361,13 +1361,25 @@ def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None],
                      max_bytes: int | None = None) -> int:
     """Stream the ORIGINAL bytes of a media key into `sink`; returns the count.
 
-    Shared by verify_original and Replicate's copy, so both keep the same
-    rules: Google download hosts only (the first URL and every redirect), a
-    fresh session with no credentials, at most five redirects, `check()`
-    (stop and deadline) between chunks, and no provider text in any error.
+    The documented address only (gpmc's `1.5.2.6`), which is all verify_original
+    needs. Replicate's copy walks more addresses through `_original_candidates`
+    and `_stream_url`; both go through the same download rules.
     """
     decoded = client.api.get_download_urls(media_key)
     url = _original_url(decoded["1"]["5"]["2"]["6"])
+    return _stream_url(client, url, sink, check, max_bytes)
+
+
+def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Callable[[], None],
+                max_bytes: int | None = None, whole: bool = False) -> int:
+    """Stream one download address into `sink`; returns the count.
+
+    The rules every original download keeps: Google download hosts only (the
+    first URL and every redirect), a fresh session with no credentials, at
+    most five redirects, `check()` (stop and deadline) between chunks, and no
+    provider text in any error.
+    """
+    url = _original_url(url)
     count = 0
     try:
         # A fresh session has no account cookies or Authorization defaults.
@@ -1398,6 +1410,17 @@ def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None],
                         if max_bytes is not None and count > max_bytes:
                             raise ValueError("original download exceeds the expected size")
                         sink(chunk)
+                    # The bundled urllib3 does not enforce Content-Length, so a
+                    # connection cut mid-file ends as a short read. With `whole`
+                    # that is a transfer to try again, told apart from a file
+                    # that is simply another file by the length Google declared.
+                    # Identity is asked for; an answer encoded all the same declares
+                    # the bytes on the wire, which the count here (decoded bytes)
+                    # cannot be held against, so the hash alone judges that one.
+                    declared = str(response.headers.get("Content-Length", ""))
+                    encoded = str(response.headers.get("Content-Encoding", "")).strip().lower() not in ("", "identity")
+                    if whole and not encoded and declared.isdigit() and count < int(declared):
+                        raise DownloadFailed("the download ended before the whole file arrived", retryable=True)
                     break
                 finally:
                     response.close()
@@ -1410,6 +1433,127 @@ def _stream_original(client: Any, media_key: str, sink: Callable[[bytes], None],
             raise
         raise DownloadFailed("original download failed", retryable=_is_network_error(error)) from None
     return count
+
+
+MAX_ORIGINAL_CANDIDATES = 4
+
+
+def _field_order(key: Any) -> tuple[int, str]:
+    text = str(key)
+    return (int(text), text) if text.isdigit() else (1 << 62, text)
+
+
+def _original_candidates(decoded: Any) -> list[tuple[str, str]]:
+    """(field path, URL) of every download address in a `get_download_urls`
+    answer that passes `_original_url`, best guess first, at most
+    MAX_ORIGINAL_CANDIDATES.
+
+    gpmc documents only `1.5.2.5` (the edited photo) and `1.5.2.6` (the
+    original). A real run (2026-12-20) found videos with no `1.5.2.6`, and a
+    photo whose `1.5.2.6` was not the file its dedup key hashes, so the rest of
+    `1.5` is searched too. Measured on 2026-12-21 with real accounts: six
+    videos (.mp4 and .mov) had their original at `1.5.3.5`, and nothing at
+    `1.5.2`; a copy Google Photos itself made of a photo ("remix") had both
+    `1.5.2.6` and `1.5.2.5` and neither served the bytes its key hashes. The
+    rest is not measured, so the caller proves a candidate by hashing its bytes. Order: `1.5.2.6`, then `1.5.3`
+    (keys 6, 5, the rest), then any other address under `1.5`, then one
+    anywhere else in the answer, and `1.5.2.5` last. Values are never logged; the paths are what a log may carry.
+    """
+    found: list[tuple[tuple[Any, ...], str]] = []
+
+    def walk(node: Any, path: tuple[str, ...]) -> None:
+        if len(path) > 10:
+            return
+        if isinstance(node, bytes) and node.startswith(b"https://"):
+            # A text field the decoder left as bytes is still an address.
+            with contextlib.suppress(UnicodeDecodeError):
+                node = node.decode("ascii")
+        if isinstance(node, str):
+            try:
+                _original_url(node)
+            except ValueError:
+                return
+            found.append((path, node))
+        elif isinstance(node, dict):
+            for key in sorted(node, key=_field_order):
+                walk(node[key], path + (str(key),))
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                # Written as the skeleton writes it, so the two log lines line up.
+                walk(value, path + (f"[{index}]",))
+
+    walk(decoded, ())
+
+    def rank(path: tuple[str, ...]) -> tuple[int, int, tuple[tuple[int, str], ...]]:
+        order = tuple(_field_order(part) for part in path)
+        if path[:4] == ("1", "5", "2", "6"):
+            return (0, 0, order)
+        if path[:4] == ("1", "5", "2", "5"):
+            return (4, 0, order)
+        if path[:3] == ("1", "5", "3"):
+            return (1, {"6": 0, "5": 1}.get(path[3] if len(path) > 3 else "", 2), order)
+        # Outside `1.5` nothing is documented at all; the hash check makes
+        # trying such an address safe, and it comes after everything in `1.5`.
+        return (2 if path[:2] == ("1", "5") else 3, 0, order)
+
+    candidates, seen = [], set()
+    for path, url in sorted(found, key=lambda pair: rank(pair[0])):
+        if url not in seen:
+            seen.add(url)
+            candidates.append((".".join(path), url))
+    if len(candidates) > MAX_ORIGINAL_CANDIDATES and candidates[-1][0] == "1.5.2.5":
+        # The edited photo is the last resort and the one a "remix" copy may
+        # hash to (2026-12-20); it keeps its place when others crowd it out.
+        return candidates[:MAX_ORIGINAL_CANDIDATES - 1] + candidates[-1:]
+    return candidates[:MAX_ORIGINAL_CANDIDATES]
+
+
+def _host_suffix(url: str) -> str:
+    """The registered suffix of an address that passed `_original_url`: all a
+    log may say about where a download came from."""
+    host = (urlsplit(url).hostname or "").lower()
+    return next((suffix for suffix in ("googleusercontent.com", "googlevideo.com") if host == suffix or host.endswith("." + suffix)), "other")
+
+
+def _answer_shape(decoded: Any, limit: int = 80) -> list[str]:
+    """The skeleton of a `get_download_urls` answer for a log line: each
+    leaf's field path and kind, never a value. A kind is `url(<host suffix>)`
+    for an address `_original_url` accepts, `text(<length>)`, `bytes(<length>)`
+    or `number`. It is how a real answer's layout gets measured without
+    anyone reading an account's download addresses (2026-12-20: no public
+    source documents where a video's original sits).
+    """
+    lines: list[str] = []
+
+    def walk(node: Any, path: tuple[str, ...]) -> None:
+        if len(lines) >= limit or len(path) > 10:
+            return
+        if isinstance(node, dict):
+            for key in sorted(node, key=_field_order):
+                walk(node[key], path + (str(key)[:16],))
+            return
+        if isinstance(node, list):
+            for index, value in enumerate(node[:4]):
+                walk(value, path + (f"[{index}]",))
+            return
+        if isinstance(node, bytes) and node.startswith(b"https://"):
+            with contextlib.suppress(UnicodeDecodeError):
+                node = node.decode("ascii")
+        if isinstance(node, str):
+            try:
+                kind = f"url({_host_suffix(_original_url(node))})"
+            except ValueError:
+                kind = f"text({len(node)})"
+        elif isinstance(node, bytes):
+            kind = f"bytes({len(node)})"
+        elif isinstance(node, (int, float)):
+            kind = "number"
+        else:
+            kind = type(node).__name__
+        lines.append(".".join(path) + "=" + kind)
+
+    walk(decoded, ())
+    return lines
 
 
 def verify_original(client: Any, item: Event, stop: StopSignal | None = None) -> Event:
