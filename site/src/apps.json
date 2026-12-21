@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.9.1",
+          "buildVersion": "35",
+          "date": "2026-12-21",
+          "localizedDescription": "No change in the iOS app; rebuilt at this version. The Mac app's Replicate copies videos and holds album creation per album.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.9.1/Photos-Backup-0.9.1-iOS.ipa",
+          "size": 4125721,
+          "sha256": "638260a8c37f62322c888a14bd56fd226041b554a205903fc1aa43ac3cc90693",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.9.0",
           "buildVersion": "34",
           "date": "2026-12-20",
