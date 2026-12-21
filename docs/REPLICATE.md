@@ -162,7 +162,18 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   and not "nobody else can see it"; the owner's confirmation of the titles
   stays the last check. To do before relying on it further: share a test
   album on a target by link and then with a person, turn sharing off, and
-  read the field after each step.
+  read the field after each step. Also not measured: what the record of an
+  album carries in the moments after it is created (three albums a run had
+  made read 1 about half an hour later).
+  A state that is read and is not 1 and a state that could not be read
+  (null, or an album with `shape` and no `sharing`) are both "shared" for
+  filling, and differ in one thing. Beside a shared album the reference
+  album of that title gets a new private album. Beside an unread one that
+  would be a second album of the same photos, and one for every matching
+  title if the field ever moved, so a target with any unread album gets no
+  album created at all: `held.album_create` is `target_incomplete`, as for
+  a read that was cut short, and the page says its albums could not all be
+  read.
 - `others` is the number of an album's members that have no canonical item
   in this account: other people's photos. An entry whose hash pairs with an
   unhashed canonical item of the same name, size and time is the account's
@@ -181,7 +192,9 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   album with `shape` and no `sharing` is not such a snapshot and reads as
   shared. And a private album in which a tenth or more of the members are
   such entries is held all the same (the private albums measured had at
-  most 0.66%): no album joined from another person has been read with a
+  most 0.66%, and the smallest of them 213 photos; an album of fewer than
+  ten photos with one such entry is therefore still taken for shared and
+  gets a second album, which is not measured either way): no album joined from another person has been read with a
   record of its own (in those reads they had none, so no title, and were
   never candidates), and should one come with a private state this is what
   is left to stop it. That is a floor, not a proof, and for that one

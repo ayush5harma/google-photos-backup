@@ -280,6 +280,24 @@ def is_shared(album: Any) -> bool:
     return others > 0 and 10 * others >= len(album.get("members") or {})
 
 
+def sharing_unread(album: Any) -> bool:
+    """Whether a target album's sharing state could not be read, as against
+    read and found shared: the state is there and is no plain number, or the
+    album has `shape` and no state at all.
+
+    Such an album is shared for every purpose above, and it also stops every
+    creation on its account. A shared album only loses its place as a title
+    candidate, and the reference album of that title gets a private album
+    beside it; done for an album that is only unread, that is a second album
+    of the same photos, and if the field ever moved it would be one for every
+    album of a matching title (measured on one day, 2026-12-21, on three
+    accounts; the decoder may also file it under another key).
+    """
+    if not isinstance(album, dict):
+        return True
+    return type(album["sharing"]) is not int if "sharing" in album else "shape" in album
+
+
 def private_record(record: Any) -> bool:
     """Whether an album's record says nobody else can see it: `sharing` is the plain number 1."""
     return isinstance(record, dict) and type(record.get("sharing")) is int and record["sharing"] == PRIVATE_ALBUM
@@ -555,7 +573,11 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     albums_on = scopes.get("albums", True)
     # A target whose read was partial may hide albums it already has, and the
     # planner would create them again on every run.
-    album_hold = "target_incomplete" if not target.get("complete", False) else None
+    # So may one with an album whose sharing state could not be read: that
+    # album is not filled, and whether it is the reference album's counterpart
+    # is not known (see sharing_unread).
+    unread = any(sharing_unread(album) for album in target["albums"].values())
+    album_hold = "target_incomplete" if not target.get("complete", False) or unread else None
     # An album without a title may be the target's copy of a reference album,
     # and creating that one again would make a second album of the same photos.
     # Only an untitled album that could be that copy is a reason to hold an
@@ -1011,11 +1033,13 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     target_albums = (target or {}).get("albums") or {}
     untitled_sets = [set((untitled.get("members") or {}) if isinstance(untitled, dict) else ())
                      for untitled in ((target or {}).get("untitled_albums") or {}).values()]
-    # The two target reads the planner holds every creation for, and so does
-    # this: one that is not complete, and one of 0.9.0, which counts untitled
-    # albums without listing them.
+    # The target reads the planner holds every creation for, and so does
+    # this: one that is not complete, one of 0.9.0, which counts untitled
+    # albums without listing them, and one with an album whose sharing state
+    # could not be read.
     no_creation = target is not None and (not target.get("complete", False) or (
-        target.get("untitled", 0) > 0 and not isinstance(target.get("untitled_albums"), dict)))
+        target.get("untitled", 0) > 0 and not isinstance(target.get("untitled_albums"), dict))
+        or any(sharing_unread(album) for album in (target.get("albums") or {}).values()))
     source_albums = (source or {}).get("albums") or {}
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):

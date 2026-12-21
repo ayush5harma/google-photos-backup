@@ -1730,9 +1730,21 @@ class SharingStateTests(ApplyCase):
         (album_id,) = target["albums"]
         self.assertIsNone(target["albums"][album_id]["sharing"])
         result = replicate.plan_replicate(self.src.snapshot(), target, None, ALL)
-        (entry,) = result["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-        # And a plan that names it anyway is refused by the apply.
+        self.assertEqual((result["albums"], result["held"]["album_create"]), ([], "target_incomplete"))
+        # A plan made from a read in which the album was private, applied against this
+        # read: one that creates beside the unread album is refused,
+        self.dst.albums[self.old]["sharing"] = 1
+        request = self.prepare(allow_title_fills=True)
+        Path(request["target"]).write_text(json.dumps(target))
+        plan = json.loads(Path(request["plan"]).read_text())
+        plan["albums"][0].update(target=None, matched="new")
+        Path(request["plan"]).write_text(json.dumps(plan))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertIn("holds back", events[-1]["message"])
+        self.assertEqual(self.factory_calls, [])
+        # and so is one that names it.
         request = self.prepare(allow_title_fills=True)
         Path(request["target"]).write_text(json.dumps(target))
         plan = json.loads(Path(request["plan"]).read_text())

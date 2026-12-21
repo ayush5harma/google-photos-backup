@@ -796,16 +796,47 @@ class SharedAlbumTests(unittest.TestCase):
         (entry,) = plan(self.wide_source(), self.wide_target(other=0, sharing=2), led)["albums"]
         self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), ("t1", "ledger", "target_shared", [], 5))
 
-    def test_a_sharing_state_that_is_not_the_private_one_reads_as_shared(self):
-        for state in (None, 0, 2, 3, True, "1", 1.0, [1]):
+    def test_a_sharing_state_that_is_a_number_other_than_the_private_one_reads_as_shared(self):
+        for state in (0, 2, 3):
             with self.subTest(state=state):
-                (entry,) = plan(self.wide_source(), self.wide_target(other=0, sharing=state))["albums"]
-                self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
+                result = plan(self.wide_source(), self.wide_target(other=0, sharing=state))
+                (entry,) = result["albums"]
+                self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), (None, "new", None))
 
-    def test_an_album_of_this_version_without_its_sharing_state_reads_as_shared(self):
-        target = self.wide_target(other=0, shape=["2.14.1=1"])
-        (entry,) = plan(self.wide_source(), target)["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
+    def unread(self, **album_fields):
+        """A target with a private album `Other` and an album `Trip` whose sharing state
+        could not be read; the reference has both titles and a third."""
+        source = self.wide_source()
+        source["albums"]["s2"] = album("Other", self.KEYS[:3])
+        source["albums"]["s3"] = album("Third", self.KEYS[3:6])
+        target = self.wide_target(other=0, **album_fields)
+        target["albums"]["t2"] = album("Other", self.KEYS[:2], sharing=1)
+        return plan(source, target)
+
+    def test_a_sharing_state_that_could_not_be_read_holds_every_creation_and_says_so(self):
+        # An album whose state is unknown is not filled, and no second album is made beside
+        # it either: were the field to move or be dropped, every album of a matching title
+        # would otherwise get a duplicate (the harm of #89) with nothing on screen to say why.
+        for state in (None, True, "1", 1.0, [1]):
+            with self.subTest(state=state):
+                result = self.unread(sharing=state)
+                self.assertEqual(result["held"]["album_create"], "target_incomplete")
+                self.assertEqual([(e["title"], e["target"], e["matched"], e["add"]) for e in result["albums"]],
+                                 [("Other", "t2", "title", self.KEYS[2:3])], "the private album is still filled; nothing is created")
+                self.assertEqual(result["summary"]["albums_create"], 0)
+
+    def test_an_album_of_this_version_without_its_sharing_state_holds_every_creation(self):
+        result = self.unread(shape=["2.14.1=1"])
+        self.assertEqual(result["held"]["album_create"], "target_incomplete")
+        self.assertEqual([e["title"] for e in result["albums"]], ["Other"])
+
+    def test_an_unread_sharing_state_on_the_reference_holds_nothing(self):
+        # A reference album arrives as a private album whatever it is there.
+        source = self.wide_source()
+        source["albums"]["s1"]["sharing"] = None
+        result = plan(source, self.wide_target(other=0, sharing=1))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), ("t1", "title", None))
 
     def test_an_album_of_an_earlier_read_is_judged_by_its_count(self):
         (entry,) = plan(self.wide_source(), self.wide_target(other=0))["albums"]
