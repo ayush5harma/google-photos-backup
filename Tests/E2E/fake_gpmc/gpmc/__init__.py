@@ -746,7 +746,12 @@ def _library_rows(space: dict[str, Any], scenario: dict[str, Any]) -> tuple[list
             entry = space["only"][key]
             members += 1
             rows.append(row(key, entry["name"], entry["size"], entry["time"], entry["sha1"], carried, False))
-        collections.append({"1": album_id, "2": {"5": album["name"], "7": members, "8": 1}, "4": {"2": {"3": album_ref}}})
+        # 2.14.1 is the record's sharing state: 1 on a private album and 2 on a shared one,
+        # as on the real reads of 2026-12-21. Here an album that holds somebody else's
+        # photo is the shared one.
+        sharing = 2 if album.get("only") else 1
+        collections.append({"1": album_id, "2": {"5": album["name"], "7": members, "8": 1, "14": {"1": sharing}},
+                            "4": {"2": {"3": album_ref}}})
     return rows, collections
 
 

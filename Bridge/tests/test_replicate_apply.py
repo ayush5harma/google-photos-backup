@@ -1638,6 +1638,63 @@ class OriginalAddressTests(ApplyCase):
         self.assertNotIn("hidden", "\n".join(lines))
 
 
+class SharingStateTests(ApplyCase):
+    """Apply judges a target album by the sharing state in the read it is given."""
+
+    def setUp(self):
+        super().setUp()
+        self.keys = [self.src.add_item(f"{name}.jpg") for name in "abcde"]
+        self.src.add_album("Trip", self.keys)
+        a, b, c, self.d, self.e = self.keys
+        for index, key in enumerate((a, b, c)):
+            self.dst.items[key] = dict(self.src.items[key], k=f"dst-{index}")
+            self.dst.data[key] = self.src.data[key]
+        self.old = self.dst.add_album("Trip", [a, b, c])
+        # d.jpg is in the album and not in the library, as read on a real account.
+        self.dst.albums[self.old]["members"][self.d] = "entry-d"
+        self.dst.albums[self.old].update(total=4, others=1, sharing=1)
+
+    def test_a_private_album_is_filled_after_the_title_confirmation_and_no_second_album_is_made(self):
+        request = self.prepare(allow_title_fills=True)
+        (entry,) = self.plan["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), (self.old, "title", None, [self.e]))
+        code, events = self.apply(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(list(self.dst.albums), [self.old])
+        self.assertEqual(set(self.dst.albums[self.old]["members"]), set(self.keys))
+        self.assertEqual(self.calls("create_album"), [])
+
+    def test_without_the_confirmation_nothing_is_added(self):
+        code, events = self.apply(self.prepare())
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls("add_media_to_album"), [])
+        self.assertEqual(list(self.dst.albums), [self.old])
+
+    def test_a_target_read_that_says_the_album_is_shared_refuses_the_fill(self):
+        # The plan was made from a read in which the album was private; the read apply is
+        # given says it is shared, and the read wins.
+        for state in (2, None):
+            with self.subTest(state=state):
+                request = self.prepare(allow_title_fills=True)
+                target = json.loads(Path(request["target"]).read_text())
+                target["albums"][self.old]["sharing"] = state
+                Path(request["target"]).write_text(json.dumps(target))
+                self.factory_calls.clear()
+                code, events = self.apply(request)
+                self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+                self.assertEqual(self.factory_calls, [])
+
+    def test_a_target_read_without_the_sharing_state_falls_back_to_the_count(self):
+        request = self.prepare(allow_title_fills=True)
+        target = json.loads(Path(request["target"]).read_text())
+        del target["albums"][self.old]["sharing"]
+        Path(request["target"]).write_text(json.dumps(target))
+        self.factory_calls.clear()
+        code, events = self.apply(request)
+        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
+        self.assertEqual(self.factory_calls, [])
+
+
 class HeldAlbumTests(ApplyCase):
     """A held entry is never created or filled, and a plan file that says otherwise is refused."""
 

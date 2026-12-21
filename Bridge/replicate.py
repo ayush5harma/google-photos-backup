@@ -234,6 +234,47 @@ def record_shape(value: Any, limit: int = 160) -> list[str]:
     return out
 
 
+# The value of field 2.14.1 of an album's record on an album nobody else can see.
+PRIVATE_ALBUM = 1
+
+
+def is_shared(album: Any) -> bool:
+    """Whether a target album may be one other people can see. Nothing is ever
+    added to such an album, and it is never matched by title.
+
+    Measured 2026-12-21 on reads of three real accounts: field 2.14.1 of the
+    album's record is 2 on the seven albums the owner of one account had shared
+    (known from the web) and 1 on its other 197, and 1 on all 834 albums of the
+    other two accounts. So an album is private only when that field is exactly
+    1; any other value, and a record without it, reads as shared.
+
+    The count of members with no item in the account's library (`others`) was
+    the test before, and it is wrong both ways. It is zero on an album the
+    owner has shared, so such an album was filled after a title confirmation.
+    And it is above zero on private albums: six of 213 to 3,267 photos on one of
+    those accounts held 1 to 10 such members, every one a photo the reference
+    holds in its own library, and each got a second album. It also moves with a
+    run's own copies, which is why two rules built on it were withdrawn.
+
+    It is kept for two things. A read of 0.9.1 or earlier has no sharing
+    state, and is judged by the count as it was. And an album joined from
+    another person has not been read with a record of its own (those reads had
+    none for them, so they had no title and were never candidates): should one
+    come with a private state, an album that is half or more such members is
+    still held. That second test is a floor, not a proof.
+    """
+    if not isinstance(album, dict):
+        return True
+    others = album.get("others", 0)
+    if "sharing" not in album:
+        return not (type(others) is int and others <= 0)
+    if type(album["sharing"]) is not int or album["sharing"] != PRIVATE_ALBUM:
+        return True
+    if type(others) is not int or others < 0:
+        return True
+    return others > 0 and 2 * others >= len(album.get("members") or {})
+
+
 class PageScan(NamedTuple):
     collections: list[dict[str, Any]]
     # Rows (items, collections, deletions) and page levels that could not be read.
@@ -305,8 +346,12 @@ def scan_page(page: Any) -> PageScan:
         # Diagnosis only (REPLICATE.md: nothing acts on it): the top-level field
         # numbers of the entry, to learn later how a shared album differs.
         fields = sorted(entry, key=lambda name: (int(name.split("-")[0]) if name.split("-")[0].isdigit() else 0, name))
+        # The record's own sharing state (see is_shared). Anything but a plain
+        # number, or a record where it sits under an alternate-type key, is
+        # kept as None, which reads as shared.
+        sharing = _nested(entry, "2", "14", "1")
         found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind, "fields": fields,
-                      "shape": record_shape(entry)})
+                      "sharing": sharing if type(sharing) is int else None, "shape": record_shape(entry)})
     return PageScan(found, undecoded, unreadable, dedups)
 
 
@@ -433,6 +478,7 @@ class SnapshotBuilder:
             # the group id above is whichever of the two ids the entries carry.
             albums[collection_id] = {"title": collection["title"], "total": collection["total"], "type": collection["type"],
                                      "key": collection["key"], "fields": collection["fields"], "shape": collection.get("shape", []),
+                                     "sharing": collection.get("sharing"),
                                      # Entries that are not this account's own photos: the album is shared (a joined
                                      # album shows about 139 of 144 on a real account; an album the owner shared out
                                      # shows 0 or 1, so the title confirmation stays the real gate).
@@ -470,7 +516,7 @@ def snapshot_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
             "archived": sum(item["a"] for item in live), "favourites": sum(item["f"] for item in live),
             "trashed": len(snapshot["items"]) - len(live), "untitled": snapshot["untitled"], "unhashed": snapshot["unhashed"],
             "undecoded": snapshot["undecoded"], "locked": snapshot["locked"], "unreadable": snapshot["unreadable"],
-            "shared_albums": sum(1 for album in snapshot["albums"].values() if album.get("others", 0) > 0),
+            "shared_albums": sum(1 for album in snapshot["albums"].values() if is_shared(album)),
             "complete": snapshot["complete"], "quota_bytes": sum(item["q"] for item in live)}
 
 
@@ -600,10 +646,9 @@ def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], l
     taken: set[str] = set()
     resolved: dict[str, str | None] = {}
     matched: dict[str, str] = {}
-    # A target album with a member that is not the target's own photo is
-    # certainly shared; nothing is ever added to one, and it is never a title
-    # candidate (a source album of that title gets a private album instead).
-    shared = {tid for tid, album in target_albums.items() if album.get("others", 0) > 0}
+    # Nothing is ever added to an album other people may see, and it is never a
+    # title candidate (a source album of that title gets a private album instead).
+    shared = {tid for tid, album in target_albums.items() if is_shared(album)}
     # Ledger pairings first, so a title match never takes an album the ledger
     # already gave to another source album.
     # The ledger may hold a target by the id create_album returned, which a later
@@ -992,7 +1037,7 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             if (held not in ("target_shared", "target_untitled") or album["add"]
                     or (held == "target_untitled") != (album_target is None)):
                 raise error("plan `albums` has a held album that is not held")
-        elif album["add"] and album_target is not None and (target_albums.get(album_target) or {}).get("others", 0) > 0:
+        elif album["add"] and album_target is not None and is_shared(target_albums.get(album_target) or {}):
             # The holds are derived again here, from the reads the plan was
             # made from: a plan file whose hold was taken off would otherwise
             # put photos in an album that holds other people's.
@@ -1541,7 +1586,7 @@ class _Applier:
             # What a failed create can have left behind is an album of this
             # title holding at most the keys it sent and none of anyone else's
             # photos; anything else is somebody's album and is never filled.
-            match = [c for c in same_title if c["total"] <= len(keys) and not any((built.get(i) or {}).get("others", 0) > 0 for i in c["ids"])]
+            match = [c for c in same_title if c["total"] <= len(keys) and not any(i in built and (built[i].get("others", 0) > 0 or is_shared(built[i])) for i in c["ids"])]
             # Several fit (two source albums of one title): the one holding exactly what was sent is the one.
             match = [c for c in match if c["total"] == len(keys)] if len([c for c in match if c["total"] == len(keys)]) == 1 else match
             if same_title and len(match) != 1:

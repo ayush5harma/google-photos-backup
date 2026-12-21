@@ -246,7 +246,8 @@ class _TargetApi:
         if self.client.library_error:
             raise self.client.library_error
         account = self.client.account
-        entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"]}, "4": {"2": {"3": group}}}
+        entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"], "14": {"1": album.get("sharing", 1)}},
+                    "4": {"2": {"3": group}}}
                    for group, album in account.albums.items()]
         return {"1": {"1": "", "3": entries}, "_items": self._rows()}
 
