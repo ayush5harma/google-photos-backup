@@ -155,6 +155,7 @@ class SnapshotTests(Scratch):
                       [collection("ck-1", "album-1", "Trip", 2)])]
         data = self.run_and_read(pages)
         self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1,
+                                                      "unmatched": [dedup("b")],
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -245,6 +246,8 @@ class SnapshotTests(Scratch):
         data = self.read("s.json")
         # q has no canonical item: someone else's; r differs in size from its unhashed canonical row, so it is not paired
         self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Mine": 1, "Other": 1})
+        # The members counted are named, so a plan can ask whether the reference holds them.
+        self.assertEqual({a["title"]: a["unmatched"] for a in data["albums"].values()}, {"Mine": [dedup("q")], "Other": [dedup("r")]})
         self.assertIn(dedup("p"), data["album_only"], "still copyable")
         self.assertEqual(data["unhashed"], 2)
 
