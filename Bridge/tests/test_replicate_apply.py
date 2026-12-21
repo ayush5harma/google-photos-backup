@@ -1638,63 +1638,6 @@ class OriginalAddressTests(ApplyCase):
         self.assertNotIn("hidden", "\n".join(lines))
 
 
-class OwnUnmatchedAlbumTests(ApplyCase):
-    """A target album whose only unmatched entries are photos the reference holds as its own
-    is the account's own album: paired by title, filled once the owner confirms."""
-
-    def setUp(self):
-        super().setUp()
-        self.keys = [self.src.add_item(f"{name}.jpg") for name in "abcde"]
-        self.src.add_album("Trip", self.keys)
-        a, b, c, self.d, self.e = self.keys
-        for index, key in enumerate((a, b, c)):
-            self.dst.items[key] = dict(self.src.items[key], k=f"dst-{index}")
-            self.dst.data[key] = self.src.data[key]
-        self.old = self.dst.add_album("Trip", [a, b, c])
-        # d.jpg is in the album and not in the library, as read on a real account.
-        self.dst.albums[self.old]["members"][self.d] = "entry-d"
-        self.dst.albums[self.old].update(total=4, others=1, unmatched=[self.d])
-
-    def test_the_album_is_filled_after_the_title_confirmation_and_no_second_album_is_made(self):
-        request = self.prepare(allow_title_fills=True)
-        (entry,) = self.plan["albums"]
-        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), (self.old, "title", None, [self.e]))
-        code, events = self.apply(request)
-        self.assertEqual(code, 0)
-        self.assertEqual(list(self.dst.albums), [self.old])
-        self.assertEqual(set(self.dst.albums[self.old]["members"]), set(self.keys))
-        self.assertEqual(self.calls("create_album"), [])
-
-    def test_without_the_confirmation_nothing_is_added(self):
-        code, events = self.apply(self.prepare())
-        self.assertEqual(code, 0)
-        self.assertEqual(self.calls("add_media_to_album"), [])
-        self.assertEqual(list(self.dst.albums), [self.old])
-
-    def test_a_target_read_that_names_a_photo_the_reference_does_not_hold_refuses_the_fill(self):
-        # The plan was made from a read in which the album looked like the account's own;
-        # the read apply is given says otherwise, and the read wins.
-        request = self.prepare(allow_title_fills=True)
-        target = json.loads(Path(request["target"]).read_text())
-        target["albums"][self.old]["members"]["somebody-elses"] = "entry-x"
-        target["albums"][self.old].update(others=2, unmatched=[self.d, "somebody-elses"])
-        Path(request["target"]).write_text(json.dumps(target))
-        self.factory_calls.clear()
-        code, events = self.apply(request)
-        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
-        self.assertEqual(self.factory_calls, [])
-
-    def test_a_target_read_that_only_counts_the_unmatched_members_refuses_the_fill(self):
-        request = self.prepare(allow_title_fills=True)
-        target = json.loads(Path(request["target"]).read_text())
-        del target["albums"][self.old]["unmatched"]
-        Path(request["target"]).write_text(json.dumps(target))
-        self.factory_calls.clear()
-        code, events = self.apply(request)
-        self.assertEqual((code, events[-1]["type"], events[-1].get("kind")), (gpmc_bridge.EXIT_REQUEST, "fatal", "request"))
-        self.assertEqual(self.factory_calls, [])
-
-
 class HeldAlbumTests(ApplyCase):
     """A held entry is never created or filled, and a plan file that says otherwise is refused."""
 

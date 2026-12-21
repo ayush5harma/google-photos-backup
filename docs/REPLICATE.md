@@ -121,6 +121,7 @@ until no resume token is left. Writes `out` atomically with mode 0600:
                           "a": 0, "f": 0, "x": 0, "q": 0, "l": 0, "u": 0}},
  "albums": {"<album id>": {"title": "Trip", "total": 12, "type": 1, "key": "<collection id>",
                            "fields": ["1", "2", "4"], "others": 0, "unmatched": [],
+                           "shape": ["1=text(22)", "2.5=text(4)", "2.7=12", "2.8=1"],
                            "members": {"<dedup_key>": "<album entry media key>"}}},
  "album_only": {"<dedup_key>": {"n": "IMG_9.JPG", "s": 456, "t": 1700000000000}},
  "untitled": 0, "unhashed": 0, "undecoded": 0, "unreadable": 0, "locked": 0}
@@ -154,9 +155,13 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   private albums, which would otherwise have read as shared). It is a
   floor, not a test: an album joined from someone else showed 139 foreign
   entries of 144, but the owner's own shared albums showed 0 or 1.
-  `unmatched` lists the dedup keys counted, so the planner can ask whether
-  the reference holds them (below); a snapshot of 0.9.1 or earlier has the
-  count alone.
+  `unmatched` lists the dedup keys counted. Nothing acts on the list yet.
+- `shape` is the layout of the album's record: every path with the kind of
+  value there, a number below 1,000 as it is, a larger one as `number`, text
+  and bytes as a length. Nothing acts on it; it is there to find the field
+  that says an album is shared, which the top-level field numbers do not
+  show (2026-12-21: the same five for 7 albums the owner had shared and 197
+  private ones). An untitled album carries it too.
 - `u` marks an item whose row could not be read; `unreadable` counts them,
   and an album carries its own `unreadable` count when an entry of its was
   dropped for that reason (the album then reads as partial).
@@ -235,31 +240,26 @@ the same for the target, and X the target's trashed items:
   and nothing that can be added is left out, so that planning again after a
   run reaches an empty plan; an album already mapped stays in with an empty
   `add`, so the ledger keeps the pairing. `matched` says how the target was
-  found: `ledger`, `title` or `new`. A target album that may hold another
-  person's photos is never a title candidate (the source album gets a new
-  private album). `others` above zero does not settle that by itself:
-  measured 2026-12-21 on a read of a real account, six private albums of 213
-  to 3,267 photos each had 1 to 10 members with no library item, every one
-  of them a photo the reference holds in its own library (why that account
-  has the album entry without the item is not established), and the plan
-  made a second album of each. The albums that account had joined from
-  other people read 69 of 71 to 405 of 405 unmatched, none of them in the
-  reference's library. So a target album counts as holding other people's
-  photos unless every key in its `unmatched` is an item of the source
-  snapshot (not in `album_only`, not marked `u`) and the unmatched members
-  are fewer than half of the album's members. The half is there for a
-  joined album whose photos the reference has saved to its library: it
-  still reads almost wholly unmatched. A snapshot with the count and no
-  list, or a list that disagrees with the count, is read as before. An
-  album that passes is an ordinary title candidate: its fill still waits for
-  the owner's title confirmation, and its unmatched members are copied into
-  the library like any photo the target lacks. Run on the saved reads of
-  that account, the plan creates 3 albums where it created 9, and pairs the
-  six by title with 0 to 31 photos to add. Pairing such an album and holding
-  it instead was tried and withdrawn in 0.9.1: the run's own copies would
-  make it read as private later, shared or not. An album that does hold
-  other people's photos and that the ledger maps keeps its pairing but gets
-  nothing added: `held` is
+  found: `ledger`, `title` or `new`. A target album with `others` above zero
+  is never a title candidate (the source album gets a new private album).
+  Known defect, measured 2026-12-21 on a read of a real account: six private
+  albums read with `others` of 1 to 10 (members that match no library item;
+  why is not established), so each would get a second album of the same
+  title, up to 3,257 photos. Leaving such an album alone instead was tried
+  and withdrawn: once the run has copied the album's other members into the
+  library the album reads as private, and a later run would offer it as an
+  ordinary title match, shared or not. It needs a record of albums that ever
+  read as shared before it can be done safely. Measured since from the same
+  reads: every one of those unmatched members is a photo the reference holds
+  in its own library, while the albums that account had joined from other
+  people read 69 of 71 to 405 of 405 unmatched with none in the reference's
+  library. A rule built on that (the album is the account's own when the
+  reference holds every unmatched member and they are fewer than half) was
+  written and withdrawn before release: a run stopped part of the way copies
+  some of a joined album's photos into the library, and the album then passes.
+  `others` moves with the run's own copies, so it cannot carry this; the
+  album's record has to (`shape` above);
+  one the ledger maps keeps its pairing but gets nothing added: `held` is
   `"target_shared"`, `add` is empty and `would_add` says how many were held
   back. A reference album that would be created is held the same way, with
   `held` `"target_untitled"` and no target, when an album without a title on
@@ -269,8 +269,8 @@ the same for the target, and X the target's trashed items:
   read of a real account: an untitled album of 71 shared 1 to 9 photos with
   six albums of 213 to 3,257 and is a copy of none). Apply derives both
   holds again from the snapshots it is given: a plan that creates an album
-  an untitled one holds back, or adds to an album that may hold other
-  people's photos by the test above, is refused. So is a plan that names a target album by anything but the id
+  an untitled one holds back, or adds to an album with `others` above zero,
+  is refused. So is a plan that names a target album by anything but the id
   the target snapshot files it under (an album has a second id that Google
   accepts, and under that one its `others` could not be read), one that
   creates an album the source snapshot does not list, and one that creates

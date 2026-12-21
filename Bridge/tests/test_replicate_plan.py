@@ -38,14 +38,9 @@ def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, 
     return data
 
 
-def album(title, members, total=None, type_=1, others=0, unmatched=None):
-    """`others` alone is the shape of a read by 0.9.1 or earlier, which counted the members
-    that match nothing in the account's library; `unmatched` names them, as reads do now."""
-    data = {"title": title, "total": len(members) if total is None else total, "type": type_, "others": others,
+def album(title, members, total=None, type_=1, others=0):
+    return {"title": title, "total": len(members) if total is None else total, "type": type_, "others": others,
             "members": {key: f"entry-{title}-{key}" for key in members}}
-    if unmatched is not None:
-        data.update(others=len(unmatched), unmatched=list(unmatched))
-    return data
 
 
 def ledger(library=(), albums=None):
@@ -766,68 +761,6 @@ class SharedAlbumTests(unittest.TestCase):
         result = plan(self.source(), target, led)
         self.assertEqual(copied(result), ["a", "b"])
         self.assertEqual(result["albums"][0]["would_add"], 2)
-
-    # An album entry that matches nothing in the target's library is not proof of another
-    # person's photo: on a real account (2026-12-21) six private albums of 213 to 3,267
-    # photos each held 1 to 10 entries with no library item, every one of them a photo the
-    # reference holds in its own library. Albums really joined from other people had 69 of
-    # 71 to 405 of 405 such entries, none of them in the reference's library.
-
-    def own_source(self):
-        keys = ["a", "b", "c", "d", "e"]
-        return snapshot([(key, item(key)) for key in keys], albums={"s1": album("Trip", keys)})
-
-    def own_target(self, unmatched, members=("a", "b", "c", "d"), **extra):
-        return snapshot([(key, item(key)) for key in ("a", "b", "c")], albums={"t1": album("Trip", list(members), unmatched=unmatched, **extra)})
-
-    def test_an_album_whose_unmatched_members_are_the_references_own_photos_is_matched_by_title(self):
-        result = plan(self.own_source(), self.own_target(["d"]))
-        (entry,) = result["albums"]
-        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), ("t1", "title", None, ["e"]))
-        self.assertEqual((result["summary"]["albums_create"], result["summary"]["title_fills"], result["summary"]["albums_held_shared"]), (0, 1, 0))
-        # The entry with no library item is copied into the library like any photo the target lacks.
-        self.assertEqual(copied(result), ["d", "e"])
-
-    def test_one_unmatched_member_the_reference_does_not_hold_keeps_the_album_shared(self):
-        result = plan(self.own_source(), self.own_target(["d", "z"], members=("a", "b", "c", "d", "z")))
-        (entry,) = result["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-
-    def test_a_photo_the_reference_only_sees_in_a_shared_album_is_not_its_own(self):
-        source = self.own_source()
-        del source["items"]["d"]
-        source["album_only"]["d"] = {"n": "d.jpg", "s": 10, "t": 1000}
-        (entry,) = plan(source, self.own_target(["d"]))["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-
-    def test_a_reference_item_that_could_not_be_read_is_not_proof(self):
-        source = self.own_source()
-        source["items"]["d"] = item("d", unreadable=1)
-        (entry,) = plan(source, self.own_target(["d"]))["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-
-    def test_an_album_that_is_half_unmatched_stays_shared_whoever_holds_the_photos(self):
-        # A joined album reads almost wholly unmatched; a reference that saved those photos
-        # to its library must not turn it into the account's own.
-        for members in (("a", "d"), ("d",), ("a", "b", "d", "e")):
-            unmatched = [key for key in members if key in ("d", "e")]
-            with self.subTest(members=members):
-                (entry,) = plan(self.own_source(), self.own_target(unmatched, members=members))["albums"]
-                self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-
-    def test_a_count_that_disagrees_with_the_list_is_read_as_shared(self):
-        target = self.own_target(["d"])
-        target["albums"]["t1"]["others"] = 2
-        (entry,) = plan(self.own_source(), target)["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-        target["albums"]["t1"].update(others=1, unmatched="d")
-        (entry,) = plan(self.own_source(), target)["albums"]
-        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
-
-    def test_a_ledger_paired_album_with_only_the_references_own_photos_unmatched_is_filled(self):
-        led = ledger(["a", "b", "c"], {"s1": {"target": "t1", "title": "Trip", "members": ["a", "b", "c", "d"]}})
-        (entry,) = plan(self.own_source(), self.own_target(["d"]), led)["albums"]
-        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), ("t1", "ledger", None, ["e"]))
 
     def test_every_entry_says_how_it_was_matched(self):
         source = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))],

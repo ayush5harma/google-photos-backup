@@ -63,9 +63,9 @@ class Account:
             self.only_data[dedup] = content
             entries[dedup] = f"only-{album_id}-{dedup[:6]}"
         # Stated, not derived: the number a snapshot of this album must report.
-        unmatched = [replicate.dedup_of_sha1(hashlib.sha1(f"shared {name}".encode()).digest()) for name in only if name not in paired]
-        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries, "others": len(unmatched),
-                                 "unmatched": unmatched, "total": len(entries) if total is None else total}
+        others = sum(1 for name in only if name not in paired)
+        self.albums[album_id] = {"title": title, "key": album_id, "type": 1, "members": entries, "others": others,
+                                 "total": len(entries) if total is None else total}
         return album_id
 
     def snapshot(self, complete=True):

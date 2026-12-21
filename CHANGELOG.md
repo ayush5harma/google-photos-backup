@@ -2,10 +2,6 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
-## Unreleased
-
-- Replicate: an album on another account is no longer taken for a shared one because a few of its entries have no photo in that account's library. When every such entry is a photo the reference account holds in its own library, and they are fewer than half of the album, the album is the account's own: it is paired by title and filled after you confirm the title matches, where 0.9.1 made a second album beside it. On the saved read of the real account where this was found, six albums of 213 to 3,267 photos are now paired and three albums are created, not nine. An album that is mostly other people's photos, or holds one the reference does not have, is still never filled. Not yet run against the account itself.
-
 ## 0.9.1 (2026-12-21)
 
 - Replicate: videos are now copied. On the first run against real accounts 0.9.0 failed six videos with "Google gave no original download for this item": gpmc documents one download address and a video's original is at another. The copy now tries the other addresses in Google's answer and accepts only a file whose content hash is the item's, so a wrong file is never uploaded. Measured on real accounts: all six videos (up to 131 MB) were copied, with nothing charged to storage.

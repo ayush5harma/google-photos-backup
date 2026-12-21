@@ -156,6 +156,7 @@ class SnapshotTests(Scratch):
         data = self.run_and_read(pages)
         self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1,
                                                       "unmatched": [dedup("b")],
+                                                      "shape": ["1=text(4)", "2.5=text(4)", "2.7=2", "2.8=1", "4.2.3=text(7)"],
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -224,6 +225,18 @@ class SnapshotTests(Scratch):
         self.snapshot([page([row("a")])], auth_data="androidId=abc&Token=t")
         self.assertEqual(self.read("s.json")["account"], "")
 
+    def test_an_album_record_keeps_its_layout_and_none_of_its_text(self):
+        record = collection("ck-1", "album-1", "A private title", 2)
+        record["2"].update({"11": 1, "12": 1_700_000_000_000, "14": {"1": "someone@example.com", "2": b"\x01\x02"}})
+        record["19"] = [{"1": "a name"}, {"1": "another"}, {"1": "x"}, {"1": "y"}]
+        pages = [page([row("a"), row("a", canonical=False, collection="album-1")], [record])]
+        shape = self.run_and_read(pages)["albums"]["album-1"]["shape"]
+        self.assertEqual(shape, ["1=text(4)", "19=list(4)", "19[0].1=text(6)", "19[1].1=text(7)", "19[2].1=text(1)",
+                                 "2.11=1", "2.12=number", "2.14.1=text(19)", "2.14.2=bytes(2)", "2.5=text(15)", "2.7=2", "2.8=1",
+                                 "4.2.3=text(7)"])
+        self.assertNotIn("private", json.dumps(shape))
+        self.assertNotIn("example", json.dumps(shape))
+
     def test_an_album_counts_the_members_that_are_other_peoples_photos(self):
         pages = [page([row("a"), row("a", canonical=False, collection="c1"), row("b", canonical=False, collection="c1"),
                        row("c", canonical=False, collection="c1"), row("d", canonical=False, collection="c2")],
@@ -246,7 +259,7 @@ class SnapshotTests(Scratch):
         data = self.read("s.json")
         # q has no canonical item: someone else's; r differs in size from its unhashed canonical row, so it is not paired
         self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Mine": 1, "Other": 1})
-        # The members counted are named, so a plan can ask whether the reference holds them.
+        # The members counted are named, so that which photos they are can be looked into.
         self.assertEqual({a["title"]: a["unmatched"] for a in data["albums"].values()}, {"Mine": [dedup("q")], "Other": [dedup("r")]})
         self.assertIn(dedup("p"), data["album_only"], "still copyable")
         self.assertEqual(data["unhashed"], 2)

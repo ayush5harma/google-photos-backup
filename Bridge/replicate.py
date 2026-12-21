@@ -195,6 +195,45 @@ def _deletion_unreadable(entry: Any) -> bool:
     return kind == 1 and (_alternates(first, ("2",)) or _alternates(first.get("2"), ("1",)) or not _is_key(_utf8(_nested(first, "2", "1"))))
 
 
+def record_shape(value: Any, limit: int = 160) -> list[str]:
+    """Diagnosis only: the layout of an album record, never its text.
+
+    Whether an album is shared is somewhere in its record, and which field says
+    so is not measured (the top-level field numbers are the same for an album
+    the owner shared and one that is private: 2026-12-21, 7 against 197 on a
+    real account). This is what a snapshot keeps to find it: every path with
+    the kind of value there. A number below 1,000 is kept as it is, since a flag
+    or an enum is what is looked for; a larger one may be a time or an account
+    id and is kept as "number". Text and bytes are kept as a length, so no
+    title, name or address is in it.
+    """
+    out: list[str] = []
+
+    def walk(node: Any, path: str, depth: int) -> None:
+        if len(out) >= limit:
+            return
+        if isinstance(node, dict) and depth < 8:
+            for name in sorted(node, key=str):
+                walk(node[name], f"{path}.{name}" if path else str(name), depth + 1)
+        elif isinstance(node, list) and depth < 8:
+            out.append(f"{path}=list({len(node)})")
+            for index, child in enumerate(node[:3]):
+                walk(child, f"{path}[{index}]", depth + 1)
+        elif isinstance(node, bool):
+            out.append(f"{path}={int(node)}")
+        elif isinstance(node, int):
+            out.append(f"{path}={node}" if 0 <= node < 1000 else f"{path}=number")
+        elif isinstance(node, (bytes, bytearray)):
+            out.append(f"{path}=bytes({len(node)})")
+        elif isinstance(node, str):
+            out.append(f"{path}=text({len(node)})")
+        else:
+            out.append(f"{path}={type(node).__name__}")
+
+    walk(value, "", 0)
+    return out
+
+
 class PageScan(NamedTuple):
     collections: list[dict[str, Any]]
     # Rows (items, collections, deletions) and page levels that could not be read.
@@ -266,7 +305,8 @@ def scan_page(page: Any) -> PageScan:
         # Diagnosis only (REPLICATE.md: nothing acts on it): the top-level field
         # numbers of the entry, to learn later how a shared album differs.
         fields = sorted(entry, key=lambda name: (int(name.split("-")[0]) if name.split("-")[0].isdigit() else 0, name))
-        found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind, "fields": fields})
+        found.append({"ids": ids, "key": key or ids[0], "title": title, "total": total, "type": kind, "fields": fields,
+                      "shape": record_shape(entry)})
     return PageScan(found, undecoded, unreadable, dedups)
 
 
@@ -384,18 +424,21 @@ class SnapshotBuilder:
                 # album may be a copy of; they stay out of `albums`.
                 untitled_albums[collection_id] = {"total": collection["total"] if collection else len(group),
                                                   "members": {dedup: entry[0] for dedup, entry in group.items()}}
+                if collection:
+                    untitled_albums[collection_id]["shape"] = collection.get("shape", [])
                 continue
             unmatched = [dedup for dedup, entry in group.items()
                          if dedup not in self._items and (entry[1], entry[2], entry[3]) not in own_unhashed]
             # "key" is the id the album calls take (the collection's own, d["1"]);
             # the group id above is whichever of the two ids the entries carry.
             albums[collection_id] = {"title": collection["title"], "total": collection["total"], "type": collection["type"],
-                                     "key": collection["key"], "fields": collection["fields"],
+                                     "key": collection["key"], "fields": collection["fields"], "shape": collection.get("shape", []),
                                      # Entries that are not this account's own photos: the album is shared (a joined
                                      # album shows about 139 of 144 on a real account; an album the owner shared out
                                      # shows 0 or 1, so the title confirmation stays the real gate).
-                                     # They are named as well as counted: a member with no library item here is
-                                     # not proof of another person's photo, and the planner asks the reference.
+                                     # Named as well as counted (diagnosis only, like "shape"): on a real account
+                                     # six private albums of 213 to 3,267 photos read with 1 to 10 of these, every
+                                     # one a photo the reference holds in its own library (2026-12-21).
                                      "others": len(unmatched), "unmatched": unmatched,
                                      "members": {dedup: entry[0] for dedup, entry in group.items()}}
             if self._unreadable_in.get(collection_id):
@@ -499,7 +542,7 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
                                      "time": meta.get("t", 0), "album_only": True})
 
     album_entries = (_plan_albums(source_albums, target["albums"], ledger, (held | copying) - locked_source - locked_target, album_hold,
-                                  untitled_members, _own_keys(source))
+                                  untitled_members)
                      if albums_on else [])
 
     archive = {"set": [], "clear": []}
@@ -545,38 +588,6 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
     }
 
 
-def _own_keys(source: dict[str, Any] | None) -> set[str]:
-    """The photos the reference holds in its own library, as far as its read says."""
-    return {key for key, row in ((source or {}).get("items") or {}).items() if isinstance(row, dict) and not row.get("u")}
-
-
-def _other_peoples(album: Any, own: set[str]) -> int:
-    """How many of a target album's members may be another person's photos.
-
-    A snapshot counts the members that match nothing in the account's own
-    library (`others`). That alone is not proof: a read of a real account
-    (2026-12-21) had six private albums of 213 to 3,267 photos with 1 to 10 such
-    members each, every one a photo the reference holds in its library, and the
-    plan made a second album of each. The albums that account had really joined
-    read 69 of 71 to 405 of 405 unmatched, none in the reference's library.
-
-    So an unmatched member is the owner's own photo when the reference's library
-    holds it, and only while the unmatched ones are less than half of the album:
-    an album that is mostly unmatched is a joined one whatever the reference has
-    saved from it. Anything else reads as before, including a read of 0.9.1 or
-    earlier, which counts these members without naming them.
-    """
-    if not isinstance(album, dict):
-        return 0
-    others = album.get("others", 0)
-    unmatched = album.get("unmatched")
-    if not isinstance(others, int) or others <= 0:
-        return 0
-    if not isinstance(unmatched, list) or len(unmatched) != others or 2 * len(unmatched) >= len(album.get("members") or {}):
-        return others
-    return sum(1 for key in unmatched if key not in own)
-
-
 def _could_be_copy(members: Any, untitled: Any) -> bool:
     """Whether some untitled album has at least half of its own readable
     members among `members`: the test for "this may be that album's copy"."""
@@ -585,15 +596,14 @@ def _could_be_copy(members: Any, untitled: Any) -> bool:
 
 
 def _plan_albums(source_albums: dict[str, Any], target_albums: dict[str, Any], ledger: dict[str, Any] | None,
-                 reachable: set[str], no_create: str | None = None, untitled_members: list[set[str]] = (),
-                 own: set[str] = frozenset()) -> list[dict[str, Any]]:
+                 reachable: set[str], no_create: str | None = None, untitled_members: list[set[str]] = ()) -> list[dict[str, Any]]:
     taken: set[str] = set()
     resolved: dict[str, str | None] = {}
     matched: dict[str, str] = {}
-    # A target album with a member that may be another person's photo is
-    # treated as shared; nothing is ever added to one, and it is never a title
+    # A target album with a member that is not the target's own photo is
+    # certainly shared; nothing is ever added to one, and it is never a title
     # candidate (a source album of that title gets a private album instead).
-    shared = {tid for tid, album in target_albums.items() if _other_peoples(album, own) > 0}
+    shared = {tid for tid, album in target_albums.items() if album.get("others", 0) > 0}
     # Ledger pairings first, so a title match never takes an album the ledger
     # already gave to another source album.
     # The ledger may hold a target by the id create_album returned, which a later
@@ -952,7 +962,6 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
     no_creation = target is not None and (not target.get("complete", False) or (
         target.get("untitled", 0) > 0 and not isinstance(target.get("untitled_albums"), dict)))
     source_albums = (source or {}).get("albums") or {}
-    own = _own_keys(source)
     for album in plan["albums"]:
         if album.get("target") is not None and not isinstance(album["target"], str):
             raise error("plan `albums` is malformed")
@@ -983,7 +992,7 @@ def _check_plan(plan: Any, error: type[Exception], ledger: dict[str, Any] | None
             if (held not in ("target_shared", "target_untitled") or album["add"]
                     or (held == "target_untitled") != (album_target is None)):
                 raise error("plan `albums` has a held album that is not held")
-        elif album["add"] and album_target is not None and _other_peoples(target_albums.get(album_target), own) > 0:
+        elif album["add"] and album_target is not None and (target_albums.get(album_target) or {}).get("others", 0) > 0:
             # The holds are derived again here, from the reads the plan was
             # made from: a plan file whose hold was taken off would otherwise
             # put photos in an album that holds other people's.
