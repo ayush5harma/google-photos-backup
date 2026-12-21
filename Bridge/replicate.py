@@ -247,8 +247,10 @@ def is_shared(album: Any) -> bool:
     Measured 2026-12-21 on reads of three real accounts: field 2.14.1 of the
     album's record is 2 on the seven albums the owner of one account had shared
     (known from the web) and 1 on its other 197, and 1 on all 834 albums of the
-    other two accounts. So an album is private only when that field is exactly
-    1; any other value, and a record without it, reads as shared.
+    other two accounts. On three test albums the same day it read 2 after
+    sharing by a link, 2 after an invitation with no link, and 1 again after
+    each was made private. So an album is private only when that field is
+    exactly 1; any other value, and a record without it, reads as shared.
 
     The count of members with no item in the account's library (`others`) was
     the test before, and it is wrong both ways. It is zero on an album the

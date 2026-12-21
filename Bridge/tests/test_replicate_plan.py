@@ -803,7 +803,7 @@ class SharedAlbumTests(unittest.TestCase):
         self.assertEqual(result["summary"]["albums_unread"], 0)
 
     def test_a_state_no_album_has_ever_shown_is_unread_and_not_shared(self):
-        # 1 and 2 are the whole of what has been read (2026-12-21: 1,238 albums on three
+        # 1 and 2 are the whole of what has been read (2026-12-21: 1,038 albums on three
         # accounts, and a test album taken through link sharing, an invitation and back
         # to private). Another number means the field has changed its meaning or the
         # decoder filed something else there: the album is not filled, and no second

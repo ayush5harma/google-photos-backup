@@ -153,27 +153,34 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   has no plain number there. Measured 2026-12-21 on reads of three real
   accounts: 2 on the seven albums the owner of one account had shared (known
   from the web) and 1 on its other 197; 1 on all 834 albums of the other two
-  accounts. **An album is private only when `sharing` is exactly 1.** Any
-  other value, and null, reads as shared. Not measured: which kinds of
-  sharing those seven cover (a link only, invited people), what the field
-  reads after sharing is turned off, whether it follows anything else about
-  an album, and what an album joined from someone else carries. So the
-  claim is "the record says private", on seven of seven and 1,031 of 1,031,
-  and not "nobody else can see it"; the owner's confirmation of the titles
-  stays the last check. To do before relying on it further: share a test
-  album on a target by link and then with a person, turn sharing off, and
-  read the field after each step. Also not measured: what the record of an
-  album carries in the moments after it is created (three albums a run had
-  made read 1 about half an hour later).
-  A state that is read and is not 1 and a state that could not be read
-  (null, or an album with `shape` and no `sharing`) are both "shared" for
-  filling, and differ in one thing. Beside a shared album the reference
-  album of that title gets a new private album. Beside an unread one that
-  would be a second album of the same photos, and one for every matching
-  title if the field ever moved, so a target with any unread album gets no
-  album created at all: `held.album_create` is `target_incomplete`, as for
-  a read that was cut short, and the page says its albums could not all be
-  read.
+  accounts. A test the same day on the reference account, with three albums
+  of one photo each made on the web: the one left alone read 1 some forty
+  minutes after it was made; the one shared by a link read 2; the one
+  shared by inviting a person, with no link, read 2; and both shared ones
+  read 1 again, with the same layout as the one left alone, at the next
+  read after "Make private" (turning the link off, or removing the only
+  person, is that same step on the web). So the field follows sharing by
+  link and by invitation in both directions, and no value other than 1 and
+  2 has been read on 1,041 albums. **An album is private only when
+  `sharing` is exactly 1.** Not measured: an album joined from someone else
+  (none has come with a record of its own), partner sharing, an album
+  shared from a phone, how long after a change the read shows it (the reads
+  here came 9 to 40 minutes later), and what the record carries in the
+  moments after an album is created. The claim stays "the record says
+  private" and the owner's confirmation of the titles stays the last
+  check; nothing re-reads an album between the preview and the run, so an
+  album shared in that window is still filled.
+  A state of 2 and a state that is not a reading (null, a number other
+  than 1 and 2, or an album with `shape` and no `sharing`) are both
+  "shared" for filling, and differ in one thing. Beside a shared album the
+  reference album of that title gets a new private album. Beside an unread
+  one that would be a second album of the same photos, and one for every
+  matching title if the field ever moved or changed its numbers, so a
+  target with any unread album gets no album created at all:
+  `held.album_create` is `target_incomplete`, as for a read that was cut
+  short, and the page says its albums could not all be read. The page does
+  not name the album; `summary.albums_unread` in the plan file counts them,
+  and a paired album in that state is listed with the shared ones.
 - `others` is the number of an album's members that have no canonical item
   in this account: other people's photos. An entry whose hash pairs with an
   unhashed canonical item of the same name, size and time is the account's
