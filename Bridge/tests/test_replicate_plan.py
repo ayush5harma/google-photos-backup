@@ -373,7 +373,7 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
         result = plan(snapshot(taken="2026-12-20T01:00:00Z"), snapshot(taken="2026-12-20T02:00:00Z"))
         self.assertEqual((result["v"], result["source_taken_at"], result["target_taken_at"]), (1, "2026-12-20T01:00:00Z", "2026-12-20T02:00:00Z"))
         self.assertEqual(set(result["summary"]), {"copy", "copy_bytes", "albums_create", "albums_fill", "title_fills", "title_fill_adds", "albums_held_shared",
-                                                      "albums_held_untitled", "album_adds", "archive", "favourite", "trash", "album_removals"})
+                                                      "albums_held_untitled", "albums_unread", "album_adds", "archive", "favourite", "trash", "album_removals"})
         self.assertTrue(replicate.is_empty(result))
 
     def test_the_planner_changes_none_of_its_inputs(self):
@@ -796,12 +796,30 @@ class SharedAlbumTests(unittest.TestCase):
         (entry,) = plan(self.wide_source(), self.wide_target(other=0, sharing=2), led)["albums"]
         self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), ("t1", "ledger", "target_shared", [], 5))
 
-    def test_a_sharing_state_that_is_a_number_other_than_the_private_one_reads_as_shared(self):
-        for state in (0, 2, 3):
+    def test_the_one_state_seen_on_shared_albums_reads_as_shared_and_holds_nothing_else(self):
+        result = plan(self.wide_source(), self.wide_target(other=0, sharing=2))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), (None, "new", None))
+        self.assertEqual(result["summary"]["albums_unread"], 0)
+
+    def test_a_state_no_album_has_ever_shown_is_unread_and_not_shared(self):
+        # 1 and 2 are the whole of what has been read (2026-12-21: 1,238 albums on three
+        # accounts, and a test album taken through link sharing, an invitation and back
+        # to private). Another number means the field has changed its meaning or the
+        # decoder filed something else there: the album is not filled, and no second
+        # album is made beside it or beside any other.
+        for state in (0, 3, 7, -1):
             with self.subTest(state=state):
-                result = plan(self.wide_source(), self.wide_target(other=0, sharing=state))
-                (entry,) = result["albums"]
-                self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), (None, "new", None))
+                result = self.unread(sharing=state)
+                self.assertEqual(result["held"]["album_create"], "target_incomplete")
+                self.assertEqual([(e["title"], e["target"], e["matched"]) for e in result["albums"]], [("Other", "t2", "title")])
+                self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_unread"]), (0, 1))
+
+    def test_what_is_not_an_album_record_is_unread(self):
+        for value in (None, "album", 1, []):
+            with self.subTest(value=value):
+                self.assertTrue(replicate.sharing_unread(value))
+                self.assertTrue(replicate.is_shared(value))
 
     def unread(self, **album_fields):
         """A target with a private album `Other` and an album `Trip` whose sharing state

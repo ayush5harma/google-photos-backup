@@ -192,8 +192,8 @@ until no resume token is left. Writes `out` atomically with mode 0600:
   album with `shape` and no `sharing` is not such a snapshot and reads as
   shared. And a private album in which a tenth or more of the members are
   such entries is held all the same (the private albums measured had at
-  most 0.66%, and the smallest of them 213 photos; an album of fewer than
-  ten photos with one such entry is therefore still taken for shared and
+  most 0.66%, and the smallest of them 213 photos; an album of ten
+  photos or fewer with one such entry is therefore still taken for shared and
   gets a second album, which is not measured either way): no album joined from another person has been read with a
   record of its own (in those reads they had none, so no title, and were
   never candidates), and should one come with a private state this is what

@@ -236,6 +236,8 @@ def record_shape(value: Any, limit: int = 160) -> list[str]:
 
 # The value of field 2.14.1 of an album's record on an album nobody else can see.
 PRIVATE_ALBUM = 1
+# The only other value read so far: on every album shared by link or by invitation.
+SHARED_ALBUM = 2
 
 
 def is_shared(album: Any) -> bool:
@@ -282,8 +284,8 @@ def is_shared(album: Any) -> bool:
 
 def sharing_unread(album: Any) -> bool:
     """Whether a target album's sharing state could not be read, as against
-    read and found shared: the state is there and is no plain number, or the
-    album has `shape` and no state at all.
+    read and found shared: the state is there and is not one of the two
+    numbers ever read (1 and 2), or the album has `shape` and no state at all.
 
     Such an album is shared for every purpose above, and it also stops every
     creation on its account. A shared album only loses its place as a title
@@ -295,7 +297,10 @@ def sharing_unread(album: Any) -> bool:
     """
     if not isinstance(album, dict):
         return True
-    return type(album["sharing"]) is not int if "sharing" in album else "shape" in album
+    if "sharing" not in album:
+        return "shape" in album
+    # A number that is neither of the two ever read is no more a reading than null is.
+    return type(album["sharing"]) is not int or album["sharing"] not in (PRIVATE_ALBUM, SHARED_ALBUM)
 
 
 def private_record(record: Any) -> bool:
@@ -660,6 +665,9 @@ def plan_replicate(source: dict[str, Any], target: dict[str, Any], ledger: dict[
             "title_fill_adds": sum(len(e["add"]) for e in album_entries if e["matched"] == "title"),
             "albums_held_shared": sum(1 for e in album_entries if e["held"] == "target_shared" and e.get("would_add", 0) > 0),
             "albums_held_untitled": sum(1 for e in album_entries if e["held"] == "target_untitled"),
+            # How many of the target's albums are behind an album_create hold of the
+            # unread kind; the page has no line for it, the plan file does.
+            "albums_unread": sum(1 for album in target["albums"].values() if sharing_unread(album)),
             "album_adds": adds, "archive": len(archive["set"]) + len(archive["clear"]),
             "favourite": len(favourite["set"]) + len(favourite["clear"]),
             "trash": len(removals["trash"]), "album_removals": len(removals["album"])},
