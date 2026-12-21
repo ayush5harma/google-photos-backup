@@ -45,7 +45,8 @@ def row(name, *, canonical=True, collection="", archived=False, favourite=False,
 
 def collection(key, album_id, title, total, type_=1):
     """A collection as gpmc decodes it: key d["1"], album id d["4"]["2"]["3"], title d["2"]["5"], total d["2"]["7"], type d["2"]["8"]."""
-    return {"1": key, "2": {"5": title, "7": total, "8": type_}, "4": {"2": {"3": album_id}}}
+    # 2.14.1 is the record's sharing state; 1, as on every private album of the real reads.
+    return {"1": key, "2": {"5": title, "7": total, "8": type_, "14": {"1": 1}}, "4": {"2": {"3": album_id}}}
 
 
 def page(items=(), collections=(), resume="", deletions=()):
@@ -154,7 +155,9 @@ class SnapshotTests(Scratch):
         pages = [page([row("a"), row("a", canonical=False, collection="album-1"), row("b", canonical=False, collection="album-1")],
                       [collection("ck-1", "album-1", "Trip", 2)])]
         data = self.run_and_read(pages)
-        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1,
+        self.assertEqual(data["albums"], {"album-1": {"title": "Trip", "total": 2, "type": 1, "key": "ck-1", "fields": ["1", "2", "4"], "others": 1, "sharing": 1,
+                                                      "unmatched": [dedup("b")],
+                                                      "shape": ["1=text(4)", "2.14.1=1", "2.5=text(4)", "2.7=2", "2.8=1", "4.2.3=text(7)"],
                                                       "members": {dedup("a"): "entry-album-1-a", dedup("b"): "entry-album-1-b"}}})
         # "b" has no canonical item: it is the album-only case, with what a copy needs.
         self.assertEqual(data["album_only"], {dedup("b"): {"n": "b", "s": 10, "t": 1000}})
@@ -223,6 +226,35 @@ class SnapshotTests(Scratch):
         self.snapshot([page([row("a")])], auth_data="androidId=abc&Token=t")
         self.assertEqual(self.read("s.json")["account"], "")
 
+    def test_an_album_record_keeps_its_layout_and_none_of_its_text(self):
+        record = collection("ck-1", "album-1", "A private title", 2)
+        record["2"].update({"11": 1, "12": 1_700_000_000_000, "16": {"1": "someone@example.com", "2": b"\x01\x02"}})
+        record["19"] = [{"1": "a name"}, {"1": "another"}, {"1": "x"}, {"1": "y"}]
+        pages = [page([row("a"), row("a", canonical=False, collection="album-1")], [record])]
+        shape = self.run_and_read(pages)["albums"]["album-1"]["shape"]
+        self.assertEqual(shape, ["1=text(4)", "19=list(4)", "19[0].1=text(6)", "19[1].1=text(7)", "19[2].1=text(1)",
+                                 "2.11=1", "2.12=number", "2.14.1=1", "2.16.1=text(19)", "2.16.2=bytes(2)", "2.5=text(15)", "2.7=2", "2.8=1",
+                                 "4.2.3=text(7)"])
+        self.assertNotIn("private", json.dumps(shape))
+        self.assertNotIn("example", json.dumps(shape))
+
+    def test_an_albums_sharing_state_is_read_from_its_record(self):
+        def with_state(key, album_id, title, state):
+            record = collection(key, album_id, title, 1)
+            record["2"]["14"] = {"1": state, "2": 0, "3": 0}
+            if state == "absent":
+                del record["2"]["14"]
+            return record
+        states = {"Private": 1, "Shared": 2, "Odd": "2", "Flag": True, "Missing": "absent"}
+        rows = [row("a")] + [row("a", canonical=False, collection=f"c-{title}") for title in states]
+        pages = [page(rows, [with_state(f"k-{title}", f"c-{title}", title, state) for title, state in states.items()])]
+        code, events, _ = self.snapshot(pages)
+        data = self.read("s.json")
+        self.assertEqual({a["title"]: a["sharing"] for a in data["albums"].values()},
+                         {"Private": 1, "Shared": 2, "Odd": None, "Flag": None, "Missing": None})
+        # Only the album whose record says private is not counted as shared.
+        self.assertEqual(of_type(events, "snapshot")[0]["shared_albums"], 4)
+
     def test_an_album_counts_the_members_that_are_other_peoples_photos(self):
         pages = [page([row("a"), row("a", canonical=False, collection="c1"), row("b", canonical=False, collection="c1"),
                        row("c", canonical=False, collection="c1"), row("d", canonical=False, collection="c2")],
@@ -245,6 +277,8 @@ class SnapshotTests(Scratch):
         data = self.read("s.json")
         # q has no canonical item: someone else's; r differs in size from its unhashed canonical row, so it is not paired
         self.assertEqual({a["title"]: a["others"] for a in data["albums"].values()}, {"Mine": 1, "Other": 1})
+        # The members counted are named, so that which photos they are can be looked into.
+        self.assertEqual({a["title"]: a["unmatched"] for a in data["albums"].values()}, {"Mine": [dedup("q")], "Other": [dedup("r")]})
         self.assertIn(dedup("p"), data["album_only"], "still copyable")
         self.assertEqual(data["unhashed"], 2)
 

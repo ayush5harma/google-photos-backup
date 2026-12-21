@@ -71,7 +71,9 @@ class Account:
     def snapshot(self, complete=True):
         return {"v": 1, "taken_at": "2026-12-20T00:00:00Z", "complete": complete,
                 "account": replicate.account_id(self.email), "items": {k: dict(v) for k, v in self.items.items()},
-                "albums": {a: {**v, "members": dict(v["members"]), "others": v.get("others", 0)}
+                # The sharing state the pages carry. Unlike the real read this lists an album
+                # without entries; a test that needs it left out takes it out of the file.
+                "albums": {a: {**v, "members": dict(v["members"]), "others": v.get("others", 0), "sharing": v.get("sharing", 1)}
                            for a, v in self.albums.items()},
                 "album_only": {k: dict(v) for k, v in self.only.items()}, "untitled": 0, "unhashed": 0, "undecoded": 0,
                 "locked": sum(1 for v in self.items.values() if v.get("l"))}
@@ -246,8 +248,12 @@ class _TargetApi:
         if self.client.library_error:
             raise self.client.library_error
         account = self.client.account
-        entries = [{"1": album["key"], "2": {"5": album["title"], "7": album["total"], "8": album["type"]}, "4": {"2": {"3": group}}}
-                   for group, album in account.albums.items()]
+        def record(group, album):
+            body = {"5": album["title"], "7": album["total"], "8": album["type"], "14": {"1": album.get("sharing", 1)}}
+            if album.get("sharing") == "absent":
+                del body["14"]
+            return {"1": album["key"], "2": body, "4": {"2": {"3": group}}}
+        entries = [record(group, album) for group, album in account.albums.items()]
         return {"1": {"1": "", "3": entries}, "_items": self._rows()}
 
     def _rows(self):

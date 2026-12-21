@@ -38,9 +38,11 @@ def snapshot(items=(), albums=None, album_only=None, complete=True, untitled=0, 
     return data
 
 
-def album(title, members, total=None, type_=1, others=0):
+def album(title, members, total=None, type_=1, others=0, **extra):
+    """Without `sharing` this is the shape of a read by 0.9.1 or earlier; with it, of a read
+    that took the album record's own sharing state (1 is private)."""
     return {"title": title, "total": len(members) if total is None else total, "type": type_, "others": others,
-            "members": {key: f"entry-{title}-{key}" for key in members}}
+            "members": {key: f"entry-{title}-{key}" for key in members}, **extra}
 
 
 def ledger(library=(), albums=None):
@@ -371,7 +373,7 @@ class ShapeAndIdempotenceTests(unittest.TestCase):
         result = plan(snapshot(taken="2026-12-20T01:00:00Z"), snapshot(taken="2026-12-20T02:00:00Z"))
         self.assertEqual((result["v"], result["source_taken_at"], result["target_taken_at"]), (1, "2026-12-20T01:00:00Z", "2026-12-20T02:00:00Z"))
         self.assertEqual(set(result["summary"]), {"copy", "copy_bytes", "albums_create", "albums_fill", "title_fills", "title_fill_adds", "albums_held_shared",
-                                                      "albums_held_untitled", "album_adds", "archive", "favourite", "trash", "album_removals"})
+                                                      "albums_held_untitled", "albums_unread", "album_adds", "archive", "favourite", "trash", "album_removals"})
         self.assertTrue(replicate.is_empty(result))
 
     def test_the_planner_changes_none_of_its_inputs(self):
@@ -761,6 +763,125 @@ class SharedAlbumTests(unittest.TestCase):
         result = plan(self.source(), target, led)
         self.assertEqual(copied(result), ["a", "b"])
         self.assertEqual(result["albums"][0]["would_add"], 2)
+
+    # Whether an album is shared is in its record: field 2.14.1 read 2 on the seven albums
+    # the owner of a real account had shared and 1 on its other 197, and 1 on all 834 albums
+    # of two other accounts, six of which held 1 to 10 entries with no library item
+    # (2026-12-21). A read that took that field is judged by it.
+
+    KEYS = [f"k{number:02d}" for number in range(24)]
+
+    def wide_source(self):
+        return snapshot([(key, item(key)) for key in self.KEYS], albums={"s1": album("Trip", self.KEYS)})
+
+    def wide_target(self, own=19, other=1, **extra):
+        """An album of `own` photos of the library and `other` entries with no library item."""
+        members = self.KEYS[:own] + self.KEYS[20:20 + other]
+        return snapshot([(key, item(key)) for key in self.KEYS[:own]], albums={"t1": album("Trip", members, others=other, **extra)})
+
+    def test_a_private_album_with_a_few_entries_outside_the_library_is_matched_by_title(self):
+        result = plan(self.wide_source(), self.wide_target(sharing=1))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"]), ("t1", "title", None, self.KEYS[19:20] + self.KEYS[21:]))
+        self.assertEqual((result["summary"]["albums_create"], result["summary"]["title_fills"], result["summary"]["albums_held_shared"]), (0, 1, 0))
+
+    def test_an_album_the_account_has_shared_is_never_a_title_candidate_though_every_photo_is_its_own(self):
+        result = plan(self.wide_source(), self.wide_target(other=0, sharing=2))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"]), (None, "new", None))
+        self.assertEqual(result["summary"]["title_fills"], 0)
+
+    def test_a_paired_album_that_has_since_been_shared_is_held(self):
+        led = ledger(self.KEYS[:19], {"s1": {"target": "t1", "title": "Trip", "members": self.KEYS[:19]}})
+        (entry,) = plan(self.wide_source(), self.wide_target(other=0, sharing=2), led)["albums"]
+        self.assertEqual((entry["target"], entry["matched"], entry["held"], entry["add"], entry["would_add"]), ("t1", "ledger", "target_shared", [], 5))
+
+    def test_the_one_state_seen_on_shared_albums_reads_as_shared_and_holds_nothing_else(self):
+        result = plan(self.wide_source(), self.wide_target(other=0, sharing=2))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), (None, "new", None))
+        self.assertEqual(result["summary"]["albums_unread"], 0)
+
+    def test_a_state_no_album_has_ever_shown_is_unread_and_not_shared(self):
+        # 1 and 2 are the whole of what has been read (2026-12-21: 1,038 albums on three
+        # accounts, and a test album taken through link sharing, an invitation and back
+        # to private). Another number means the field has changed its meaning or the
+        # decoder filed something else there: the album is not filled, and no second
+        # album is made beside it or beside any other.
+        for state in (0, 3, 7, -1):
+            with self.subTest(state=state):
+                result = self.unread(sharing=state)
+                self.assertEqual(result["held"]["album_create"], "target_incomplete")
+                self.assertEqual([(e["title"], e["target"], e["matched"]) for e in result["albums"]], [("Other", "t2", "title")])
+                self.assertEqual((result["summary"]["albums_create"], result["summary"]["albums_unread"]), (0, 1))
+
+    def test_what_is_not_an_album_record_is_unread(self):
+        for value in (None, "album", 1, []):
+            with self.subTest(value=value):
+                self.assertTrue(replicate.sharing_unread(value))
+                self.assertTrue(replicate.is_shared(value))
+
+    def unread(self, **album_fields):
+        """A target with a private album `Other` and an album `Trip` whose sharing state
+        could not be read; the reference has both titles and a third."""
+        source = self.wide_source()
+        source["albums"]["s2"] = album("Other", self.KEYS[:3])
+        source["albums"]["s3"] = album("Third", self.KEYS[3:6])
+        target = self.wide_target(other=0, **album_fields)
+        target["albums"]["t2"] = album("Other", self.KEYS[:2], sharing=1)
+        return plan(source, target)
+
+    def test_a_sharing_state_that_could_not_be_read_holds_every_creation_and_says_so(self):
+        # An album whose state is unknown is not filled, and no second album is made beside
+        # it either: were the field to move or be dropped, every album of a matching title
+        # would otherwise get a duplicate (the harm of #89) with nothing on screen to say why.
+        for state in (None, True, "1", 1.0, [1]):
+            with self.subTest(state=state):
+                result = self.unread(sharing=state)
+                self.assertEqual(result["held"]["album_create"], "target_incomplete")
+                self.assertEqual([(e["title"], e["target"], e["matched"], e["add"]) for e in result["albums"]],
+                                 [("Other", "t2", "title", self.KEYS[2:3])], "the private album is still filled; nothing is created")
+                self.assertEqual(result["summary"]["albums_create"], 0)
+
+    def test_an_album_of_this_version_without_its_sharing_state_holds_every_creation(self):
+        result = self.unread(shape=["2.14.1=1"])
+        self.assertEqual(result["held"]["album_create"], "target_incomplete")
+        self.assertEqual([e["title"] for e in result["albums"]], ["Other"])
+
+    def test_an_unread_sharing_state_on_the_reference_holds_nothing(self):
+        # A reference album arrives as a private album whatever it is there.
+        source = self.wide_source()
+        source["albums"]["s1"]["sharing"] = None
+        result = plan(source, self.wide_target(other=0, sharing=1))
+        (entry,) = result["albums"]
+        self.assertEqual((entry["target"], entry["matched"], result["held"]["album_create"]), ("t1", "title", None))
+
+    def test_an_album_of_an_earlier_read_is_judged_by_its_count(self):
+        (entry,) = plan(self.wide_source(), self.wide_target(other=0))["albums"]
+        self.assertEqual((entry["target"], entry["matched"]), ("t1", "title"))
+        (entry,) = plan(self.wide_source(), self.wide_target(other=1))["albums"]
+        self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
+
+    def test_a_private_album_with_a_tenth_of_its_entries_outside_the_library_is_still_held(self):
+        # No joined album has been read with a record of its own, so nothing says what its
+        # sharing state would be. On the real reads a private album had at most 0.66% such
+        # entries; one with a tenth or more is not filled whatever its record says.
+        for own, other in ((9, 1), (18, 2), (1, 1), (0, 4), (16, 4)):
+            with self.subTest(own=own, other=other):
+                (entry,) = plan(self.wide_source(), self.wide_target(own=own, other=other, sharing=1))["albums"]
+                self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
+        for own, other in ((10, 1), (19, 2)):
+            with self.subTest(own=own, other=other):
+                (entry,) = plan(self.wide_source(), self.wide_target(own=own, other=other, sharing=1))["albums"]
+                self.assertEqual((entry["target"], entry["matched"]), ("t1", "title"))
+
+    def test_a_count_of_other_entries_that_is_not_a_count_reads_as_shared(self):
+        for others in (1.0, "1", None, True, -1):
+            with self.subTest(others=others):
+                target = self.wide_target(sharing=1)
+                target["albums"]["t1"]["others"] = others
+                (entry,) = plan(self.wide_source(), target)["albums"]
+                self.assertEqual((entry["target"], entry["matched"]), (None, "new"))
 
     def test_every_entry_says_how_it_was_matched(self):
         source = snapshot([("a", item("a")), ("b", item("b")), ("c", item("c"))],

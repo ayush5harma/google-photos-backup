@@ -278,9 +278,12 @@ final class ReplicateViewTests: XCTestCase {
 
     func testTheWordsDoNotImplyAnAlbumAReplicateFilledCanNotBecomeShared() {
         XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("keeps adding"))
-        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("what is added is shared too"))
-        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("only when it holds other people's photos"))
-        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("only when the album holds other people's photos"))
+        // A paired album shared later is held from the next preview on; what went in before is shared.
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("stops adding to it at the next preview that reads it as shared"))
+        XCTAssertTrue(ReplicateView.pairedAlbumsNote.contains("What was added before you shared it is shared"))
+        // The record is what is read; the owner's own knowledge is still asked for.
+        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("an album it marks as shared is never filled"))
+        XCTAssertTrue(ReplicateView.titleSheetIntro.contains("If you know one of these is shared, do not confirm"))
         XCTAssertFalse(ReplicateView.titleSheetIntro.contains("cannot tell"))
     }
 
@@ -301,7 +304,7 @@ final class ReplicateViewTests: XCTestCase {
     }
 
     func testTheSharedAlbumWordsSayWhat() {
-        XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they hold other people's photos, so they are shared.")
+        XCTAssertEqual(ReplicateView.heldSharedLine(2), "2 albums are left alone on this account because they are shared or hold other people's photos.")
         XCTAssertTrue(ReplicateView.heldSharedLine(1).contains("1 album is left alone"))
         XCTAssertEqual(ReplicateView.sharedAlbumsLine(3), "3 shared albums; they are replicated as private albums")
         XCTAssertTrue(ReplicateView.titleFillsUnconfirmed.contains("nothing is added to them in this run"))
