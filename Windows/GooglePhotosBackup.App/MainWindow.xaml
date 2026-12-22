@@ -71,6 +71,7 @@
                                      AutomationProperties.Name="Backup progress" />
                         <TextBlock x:Name="ProgressText" Text="No backup running" Opacity="0.75"
                                    TextWrapping="Wrap" />
+                        <StackPanel x:Name="AccountProgressList" Spacing="4" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="StartButton" Content="Back Up Now" Click="Start_Click"
                                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.Name="Start backup" />
@@ -157,6 +158,7 @@
                         <Button x:Name="ICloudVerifyButton" Content="Verify code" Click="ICloudVerify_Click" />
                     </StackPanel>
                     <TextBlock Text="BACKUP TO GOOGLE PHOTOS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                    <TextBlock x:Name="ICloudDestinationText" Visibility="Collapsed" TextWrapping="Wrap" Opacity="0.75" />
                     <TextBlock x:Name="ICloudBackupStatus" Text="Connect both accounts to begin." TextWrapping="Wrap" />
                     <ProgressBar x:Name="ICloudProgress" Minimum="0" Maximum="100" Height="8"
                                  AutomationProperties.Name="iCloud backup progress" />
@@ -200,12 +202,21 @@
                 <StackPanel Spacing="22">
                     <TextBlock Text="Settings" Style="{ThemeResource TitleTextBlockStyle}" />
                     <StackPanel Spacing="10">
-                        <TextBlock Text="GOOGLE ACCOUNT" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <TextBlock Text="GOOGLE ACCOUNTS" Style="{ThemeResource CaptionTextBlockStyle}" />
                         <TextBlock x:Name="SettingsAccountText" Text="Not connected" />
+                        <RadioButtons x:Name="AccountsChoiceButtons" Header="Back up to" Visibility="Collapsed"
+                                      SelectionChanged="AccountsChoice_SelectionChanged">
+                            <x:String>All accounts</x:String>
+                            <x:String>Only the accounts I choose</x:String>
+                        </RadioButtons>
+                        <StackPanel x:Name="AccountList" Spacing="16" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="SettingsSignInButton" Content="Sign in with Google" Click="SignIn_Click" />
-                            <Button x:Name="DisconnectButton" Content="Disconnect" Click="Disconnect_Click" />
+                            <Button x:Name="CheckConnectionsButton" Content="Check connections" Click="CheckConnections_Click"
+                                    Visibility="Collapsed" />
                         </StackPanel>
+                        <TextBlock Text="Backups go to the included accounts at the same time, each with its own record. Device imports and iCloud Photos go to the primary account, the first one added, whether or not it is included."
+                                   TextWrapping="Wrap" Opacity="0.75" />
                         <TextBlock Text="If the embedded sign-in cannot complete, paste a gpmc auth_data credential below. It will be checked with Google before being saved for this Windows user."
                                    TextWrapping="Wrap" Opacity="0.75" />
                         <PasswordBox x:Name="CredentialBox" Header="Advanced: gpmc auth_data"

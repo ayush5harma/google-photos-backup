@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 
@@ -36,18 +37,7 @@ public partial class App : Application
                 var icloudPageRendered = window.ValidateICloudSmokePage();
                 if (!icloudPageRendered) throw new InvalidOperationException("The iCloud page did not render its sign-in controls.");
                 stage = "dpapi-roundtrip";
-                var tempRoot = Path.Combine(Path.GetTempPath(), "GooglePhotosBackupSmoke-" + Guid.NewGuid().ToString("N"));
-                bool encryptedCredentialRoundTrip;
-                try
-                {
-                    var testStore = new LocalStore(tempRoot);
-                    testStore.SaveCredential("fixture-only-credential");
-                    encryptedCredentialRoundTrip = testStore.LoadCredential() == "fixture-only-credential";
-                }
-                finally
-                {
-                    if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
-                }
+                var encryptedCredentialRoundTrip = CheckCredentialMigration();
                 if (!encryptedCredentialRoundTrip) throw new InvalidOperationException("DPAPI fixture roundtrip failed.");
                 var screenshotIndex = Array.IndexOf(arguments, "--screenshot");
                 string? lightIconSource = null;
@@ -66,12 +56,17 @@ public partial class App : Application
                     ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1]))!, "ui-smoke-collapsed.png")
                     : null;
                 var (navigationCollapsed, navigationReopened) = await window.ValidateNavigationPaneAsync(collapsedScreenshot);
+                stage = "accounts-page";
+                var accountsPageRendered = await window.ValidateAccountsSmokePageAsync(screenshotIndex >= 0
+                    && screenshotIndex + 1 < arguments.Length
+                    ? Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1])) : null);
                 if (reportPath is not null)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
                     File.WriteAllText(reportPath, JsonSerializer.Serialize(new
                     {
-                        status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, lightIconSource, darkIconSource,
+                        status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, accountsPageRendered,
+                        lightIconSource, darkIconSource,
                         navigationCollapsed, navigationReopened, collapsedScreenshot, versionText = window.ShownVersionText
                     }));
                 }
@@ -113,5 +108,29 @@ public partial class App : Application
         catch (UnauthorizedAccessException) { Environment.Exit(1); return; }
         _window = new MainWindow();
         _window.Activate();
+    }
+
+    /// <summary>The upgrade from one account, with the real DPAPI and a fixture credential in a folder of its own:
+    /// the old credential.bin ends up as the account's protected file and no file holds it in the clear.</summary>
+    private static bool CheckCredentialMigration()
+    {
+        const string fixture = "Email=sample%40example.invalid&Token=fixture-only-credential";
+        var root = Path.Combine(Path.GetTempPath(), "GooglePhotosBackupSmoke-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            var legacy = Path.Combine(root, "credential.bin");
+            File.WriteAllBytes(legacy, new DpapiProtector().Protect(Encoding.UTF8.GetBytes(fixture)));
+            var store = new LocalStore(root);
+            var migrated = store.OpenAccounts().Credential("sample@example.invalid") == fixture;
+            return migrated && !File.Exists(legacy)
+                && store.OpenAccounts().Credential("sample@example.invalid") == fixture
+                && Directory.GetFiles(root).All(file =>
+                    !Encoding.Latin1.GetString(File.ReadAllBytes(file)).Contains("fixture-only", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 }

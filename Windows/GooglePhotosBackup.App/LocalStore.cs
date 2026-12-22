@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using GooglePhotosBackup.Core;
 
@@ -27,7 +26,20 @@ internal sealed class AppPreferences
     }
 }
 
-internal sealed record RunRecord(DateTimeOffset Started, int Uploaded, int Existing, int Failed, bool Canceled);
+/// <summary>One account's part of one backup.</summary>
+/// <param name="Account">The account's reference (no address is kept here); null in records from before there were
+/// several.</param>
+/// <param name="Error">Why the account's part ended early.</param>
+internal sealed record RunRecord(DateTimeOffset Started, int Uploaded, int Existing, int Failed, bool Canceled,
+    string? Account = null, string? Error = null);
+
+/// <summary>Credentials are encrypted with DPAPI for this Windows user.</summary>
+internal sealed class DpapiProtector : ICredentialProtector
+{
+    public byte[] Protect(byte[] clear) => ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
+    public byte[] Unprotect(byte[] protectedBytes) =>
+        ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+}
 
 internal sealed class LocalStore
 {
@@ -44,7 +56,11 @@ internal sealed class LocalStore
 
     private string PreferencesFile => Path.Combine(Root, "settings.json");
     private string HistoryFile => Path.Combine(Root, "history.json");
-    private string CredentialFile => Path.Combine(Root, "credential.bin");
+
+    /// <summary>A line per account per run.</summary>
+    public const int HistoryLimit = 200;
+
+    public AccountStore OpenAccounts() => new(Root, new DpapiProtector());
 
     public AppPreferences LoadPreferences()
     {
@@ -79,41 +95,7 @@ internal sealed class LocalStore
     public void SaveHistory(IEnumerable<RunRecord> history)
     {
         Directory.CreateDirectory(Root);
-        WriteAtomically(HistoryFile, JsonSerializer.Serialize(history.Take(40)));
-    }
-
-    public string? LoadCredential()
-    {
-        try
-        {
-            var encrypted = File.ReadAllBytes(CredentialFile);
-            var clear = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
-            try { return Encoding.UTF8.GetString(clear); }
-            finally { CryptographicOperations.ZeroMemory(clear); }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            return null;
-        }
-    }
-
-    public void SaveCredential(string credential)
-    {
-        Directory.CreateDirectory(Root);
-        var clear = Encoding.UTF8.GetBytes(credential);
-        try
-        {
-            var encrypted = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
-            var temporary = CredentialFile + ".tmp";
-            File.WriteAllBytes(temporary, encrypted);
-            File.Move(temporary, CredentialFile, true);
-        }
-        finally { CryptographicOperations.ZeroMemory(clear); }
-    }
-
-    public void ClearCredential()
-    {
-        if (File.Exists(CredentialFile)) File.Delete(CredentialFile);
+        WriteAtomically(HistoryFile, JsonSerializer.Serialize(history.Take(HistoryLimit)));
     }
 
     private static void WriteAtomically(string path, string contents)

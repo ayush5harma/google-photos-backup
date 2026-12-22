@@ -25,16 +25,13 @@ public sealed partial class MainWindow : Window
     private readonly LocalStore? _store;
     private readonly List<RunRecord> _history = [];
     private AppPreferences _preferences = new();
-    private BackupCoordinator? _coordinator;
     private SignInWindow? _signInWindow;
     private CancellationTokenSource? _runCancellation;
-    private string? _credential;
     private bool _connecting;
     private bool _paused;
     private bool _loadingSettings;
     private bool _hasRunAttempt;
     private int _runGeneration;
-    private Action<BackupProgress>? _progressSubscription;
 
     public MainWindow(bool smokeTest = false, bool deviceSmokeTest = false)
     {
@@ -67,15 +64,23 @@ public sealed partial class MainWindow : Window
                 ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White);
             _folders.Add(@"C:\Sample Photos\Family");
             _folders.Add(@"C:\Sample Photos\Travel");
-            AccountText.Text = "sample@example.invalid";
-            SettingsAccountText.Text = AccountText.Text;
+            ShowAccounts(
+            [
+                new AccountView("sample@example.invalid", "sample@example.invalid", "Connected to Google Photos", true, true),
+                new AccountView("second@example.invalid", "second@example.invalid", "Signed in", true, false)
+            ], AccountsChoice.All, showsChoice: true, enabled: true);
+            AccountText.Text = "sample@example.invalid" + Environment.NewLine + "second@example.invalid";
             OverviewSignInButton.Visibility = Visibility.Collapsed;
-            SettingsSignInButton.Visibility = Visibility.Collapsed;
-            StatusText.Text = "Backing up sample photos";
+            StatusText.Text = "Backing up to 2 accounts";
             RunProgress.Value = 42;
-            ProgressText.Text = "42 of 100 files · 0 failed · 12.3 MB/s, about 14 min left · 8 at a time, finding the fastest";
+            ProgressText.Text = "84 of 200 uploads across accounts · 0 failed";
+            ShowAccountLines(
+            [
+                "sample@example.invalid · Uploading · 52 of 100 files · 0 failed · 12.3 MB/s, about 14 min left · 8 at a time, finding the fastest",
+                "second@example.invalid · Uploading · 32 of 100 files · 0 failed · 6.1 MB/s, about 31 min left · 4 at a time"
+            ]);
             SelectionSummary.Text = "2 folders selected";
-            _activity.Add("Today · 48 uploaded · 2 already in Google Photos · 0 failed");
+            _activity.Add("Today · sample@example.invalid · 48 uploaded · 2 already in Google Photos · 0 failed");
             StartButton.IsEnabled = false;
             PauseButton.IsEnabled = true;
             CancelButton.IsEnabled = true;
@@ -85,7 +90,7 @@ public sealed partial class MainWindow : Window
 
         _store = new LocalStore();
         _preferences = _store.LoadPreferences();
-        _credential = _store.LoadCredential();
+        _accounts = _store.OpenAccounts();
         foreach (var folder in _preferences.Folders.Distinct(StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
         _history.AddRange(_store.LoadHistory());
         RefreshHistory();
@@ -97,6 +102,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => { _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); };
         InitializeICloud();
         RefreshControls();
+        if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
 
     private void UpdateWindowIcon()
@@ -163,7 +169,10 @@ public sealed partial class MainWindow : Window
             foreach (var folder in files.Select(file => Path.GetDirectoryName(file.Path)!).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!_folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
             SavePreferences(); RefreshControls();
-            ShowDeviceNotice($"{files.Count} file(s) added. Start backup from Overview when ready; originals stay on the device.", InfoBarSeverity.Success);
+            var destination = _accounts?.Accounts.Count > 1
+                ? $" They go to {_accounts.Primary!.Email}, the primary account, only." : "";
+            ShowDeviceNotice($"{files.Count} file(s) added. Start backup from Overview when ready; originals stay on the device.{destination}",
+                InfoBarSeverity.Success);
         }
         catch (OperationCanceledException) { ShowDeviceNotice("Device import canceled. Incomplete copies were removed.", InfoBarSeverity.Warning); }
         catch (Exception) { ShowDeviceNotice("Media was not added. Keep the device connected and unlocked, then retry.", InfoBarSeverity.Error); }
@@ -225,117 +234,9 @@ public sealed partial class MainWindow : Window
         RefreshControls();
     }
 
-    private async void Start_Click(object sender, RoutedEventArgs args)
-    {
-        if (_store is null || _runCancellation is not null || _icloudRunCancellation is not null || _credential is null || _folders.Count == 0) return;
-        if (_folders.Any(folder => !Directory.Exists(folder)))
-        {
-            ShowNotice("A selected folder is unavailable. Reconnect its drive or remove it before backing up.", InfoBarSeverity.Warning);
-            return;
-        }
-        var started = DateTimeOffset.Now;
-        _hasRunAttempt = true;
-        var generation = ++_runGeneration;
-        _runCancellation = new CancellationTokenSource();
-        _paused = false;
-        BackupSummary? summary = null;
-        BridgeSessionClient? session = null;
-        try
-        {
-            // One bridge for the whole run (issue #58); Cancel kills it, the end of the run closes it.
-            session = CreateSessionBridge();
-            _coordinator = new BackupCoordinator(session, _store.StateDirectory);
-            _progressSubscription = progress => ProgressChanged(progress, generation);
-            _coordinator.ProgressChanged += _progressSubscription;
-            RefreshControls();
-            StatusText.Text = "Preparing backup";
-            var options = new BackupOptions([.. _folders], _preferences.Quality, _preferences.MirrorFolders,
-                _preferences.Threads, _preferences.ThreadsAutomatic, _preferences.BatchSize);
-            summary = await _coordinator.RunAsync(options, _credential, _runCancellation.Token);
-            if (!summary.Canceled && summary.Failed == 0)
-                new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
-            StatusText.Text = summary.Canceled ? "Backup canceled" : summary.Failed > 0 ? "Backup finished with failures" : "Backup complete";
-            ProgressText.Text = $"{summary.Uploaded} uploaded · {summary.Existing} already backed up · {summary.Failed} failed";
-        }
-        catch (OperationCanceledException) when (_runCancellation.IsCancellationRequested)
-        {
-            StatusText.Text = "Backup canceled";
-            ProgressText.Text = "Confirmed uploads remain in Google Photos.";
-        }
-        catch (Exception)
-        {
-            StatusText.Text = "Backup could not finish";
-            ShowNotice("Backup could not finish. Check folder access, the Google account, and the bundled uploader.", InfoBarSeverity.Error);
-        }
-        finally
-        {
-            _runGeneration++;
-            if (session is not null) await session.DisposeAsync();
-            if (_coordinator is not null && _progressSubscription is not null)
-                _coordinator.ProgressChanged -= _progressSubscription;
-            _progressSubscription = null;
-            _coordinator = null;
-            _runCancellation.Dispose();
-            _runCancellation = null;
-            if (summary is not null)
-            {
-                _history.Insert(0, new RunRecord(started, summary.Uploaded, summary.Existing, summary.Failed, summary.Canceled));
-                try { _store.SaveHistory(_history); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                { ShowNotice("The backup completed, but its history could not be saved.", InfoBarSeverity.Warning); }
-                RefreshHistory();
-            }
-            RefreshControls();
-        }
-    }
-
-    private void ProgressChanged(BackupProgress progress, int generation)
-    {
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (generation != _runGeneration) return;
-            StatusText.Text = progress.Phase;
-            RunProgress.Value = progress.Total > 0 ? 100.0 * progress.Completed / progress.Total : 0;
-            if (progress.Total <= 0)
-            {
-                ProgressText.Text = progress.Message ?? "Preparing files";
-                return;
-            }
-            var text = $"{progress.Completed} of {progress.Total} files · {progress.Failed} failed";
-            if (ThroughputMeter.Describe(progress.BytesPerSecond, progress.SecondsLeft) is { } throughput) text += " · " + throughput;
-            if (progress.Parallelism is { } parallelism) text += " · " + parallelism;
-            ProgressText.Text = text;
-        });
-    }
-
-    private void Pause_Click(object sender, RoutedEventArgs args)
-    {
-        if (_coordinator is null) return;
-        _coordinator.Pause();
-        _paused = true;
-        StatusText.Text = "Paused after the current upload";
-        RefreshControls();
-    }
-
-    private void Resume_Click(object sender, RoutedEventArgs args)
-    {
-        if (_coordinator is null) return;
-        _coordinator.Resume();
-        _paused = false;
-        StatusText.Text = "Resuming backup";
-        RefreshControls();
-    }
-
-    private void Cancel_Click(object sender, RoutedEventArgs args)
-    {
-        _runCancellation?.Cancel();
-        StatusText.Text = "Stopping backup";
-        CancelButton.IsEnabled = false;
-    }
-
     private async void SignIn_Click(object sender, RoutedEventArgs args)
     {
-        if (_runCancellation is not null || _connecting || _signInWindow is not null) return;
+        if (AccountsLocked) return;
         try
         {
             var window = new SignInWindow(async token =>
@@ -358,7 +259,7 @@ public sealed partial class MainWindow : Window
 
     private async void ConnectCredential_Click(object sender, RoutedEventArgs args)
     {
-        if (_runCancellation is not null || _connecting) return;
+        if (AccountsLocked) return;
         var candidate = CredentialBox.Password.Trim();
         CredentialBox.Password = string.Empty;
         if (candidate.Length == 0)
@@ -367,47 +268,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         try { await CheckAndSaveCredentialAsync(candidate); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        { ShowNotice("The account could not be saved on this PC. Check disk space and try again.", InfoBarSeverity.Error); }
         catch (Exception) { ShowNotice("The credential could not be checked. Verify it and your connection, then try again.", InfoBarSeverity.Error); }
-    }
-
-    private async Task CheckAndSaveCredentialAsync(string candidate)
-    {
-        if (_store is null || _runCancellation is not null) return;
-        _connecting = true;
-        RefreshControls();
-        try
-        {
-            var email = GoogleSignIn.Email(candidate)
-                ?? throw new InvalidOperationException("The credential has no valid account address.");
-            var accepted = await new BackupCoordinator(CreateBridge(), _store.StateDirectory)
-                .CheckAuthAsync(candidate, CancellationToken.None);
-            if (!accepted)
-                throw new InvalidOperationException("Google Photos did not accept this account. Sign in again.");
-            _store.SaveCredential(candidate);
-            _credential = candidate;
-            ShowNotice($"Connected to {email}.", InfoBarSeverity.Success);
-        }
-        finally
-        {
-            _connecting = false;
-            RefreshControls();
-        }
-    }
-
-    private void Disconnect_Click(object sender, RoutedEventArgs args)
-    {
-        if (_store is null || _runCancellation is not null || _connecting) return;
-        try
-        {
-            _store.ClearCredential();
-            _credential = null;
-            ShowNotice("Google Photos disconnected on this PC.", InfoBarSeverity.Informational);
-            RefreshControls();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            ShowNotice("The account could not be disconnected. Try again.", InfoBarSeverity.Error);
-        }
     }
 
     private void Quality_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -475,24 +338,26 @@ public sealed partial class MainWindow : Window
     private void RefreshHistory()
     {
         _activity.Clear();
-        foreach (var record in _history.Take(40))
-            _activity.Add($"{record.Started:g} · {record.Uploaded} uploaded · {record.Existing} already backed up · {record.Failed} failed{(record.Canceled ? " · canceled" : "")}");
+        foreach (var record in _history.Take(LocalStore.HistoryLimit))
+        {
+            // Lines from before there were several accounts name none.
+            var account = _accounts?.Title(record.Account) is { } email ? email + " · " : "";
+            var outcome = record.Error is { } error ? "could not finish: " + error
+                : $"{record.Uploaded} uploaded · {record.Existing} already backed up · {record.Failed} failed{(record.Canceled ? " · canceled" : "")}";
+            _activity.Add($"{record.Started:g} · {account}{outcome}");
+        }
         if (_activity.Count == 0) _activity.Add("No backup runs yet.");
     }
 
     private void RefreshControls()
     {
         var busy = _runCancellation is not null || _icloudRunCancellation is not null;
-        var email = _credential is null ? null : GoogleSignIn.Email(_credential);
-        AccountText.Text = email ?? "Not connected";
-        SettingsAccountText.Text = email ?? "Not connected";
-        OverviewSignInButton.Content = email is null ? "Connect Google Photos" : "Change Google account";
-        OverviewSignInButton.IsEnabled = !busy && !_connecting && _signInWindow is null;
-        SettingsSignInButton.IsEnabled = !busy && !_connecting && _signInWindow is null;
-        ConnectCredentialButton.IsEnabled = !busy && !_connecting && _signInWindow is null;
-        CredentialBox.IsEnabled = !busy && !_connecting && _signInWindow is null;
-        DisconnectButton.IsEnabled = email is not null && !busy && !_connecting && _signInWindow is null;
-        StartButton.IsEnabled = email is not null && _folders.Count > 0 && !busy && !_connecting && _signInWindow is null;
+        var connected = _accounts?.Accounts.Count > 0;
+        var noneIncluded = connected && _accounts!.Included.Count == 0;
+        RefreshAccounts();
+        // With no account included, a run still takes waiting device imports to the primary.
+        StartButton.IsEnabled = connected && _folders.Count > 0 && !busy && !_connecting && _signInWindow is null
+            && (!noneIncluded || _folders.Any(IsDeviceImport));
         PauseButton.IsEnabled = _runCancellation is not null && !_paused;
         ResumeButton.IsEnabled = _runCancellation is not null && _paused;
         CancelButton.IsEnabled = _runCancellation is not null;
@@ -504,8 +369,10 @@ public sealed partial class MainWindow : Window
         ThreadsBox.IsEnabled = !busy && !_preferences.ThreadsAutomatic;
         BatchSizeBox.IsEnabled = !busy;
         SelectionSummary.Text = _folders.Count == 1 ? "1 folder selected" : $"{_folders.Count} folders selected";
-        if (!busy && !_hasRunAttempt && _history.Count == 0)
-            StatusText.Text = email is null ? "Connect a Google Photos account to get started."
+        if (!busy && noneIncluded && !_folders.Any(IsDeviceImport))
+            StatusText.Text = "No Google account is included in backups. Choose one in Settings.";
+        else if (!busy && !_hasRunAttempt && _history.Count == 0)
+            StatusText.Text = !connected ? "Connect a Google Photos account to get started."
                 : _folders.Count == 0 ? "Choose a folder to get started." : "Ready to back up";
         RefreshICloudControls();
     }

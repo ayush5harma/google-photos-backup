@@ -131,6 +131,7 @@ try {
             if ($UIReport.icloudPageRendered -ne $true) { throw 'The iCloud sign-in page failed its native UI check.' }
             if ($UIReport.devicePageRendered -ne $true) { throw 'The synthetic connected-device page failed its native UI check.' }
             if ($UIReport.encryptedCredentialRoundTrip -ne $true) { throw 'Synthetic DPAPI credential round-trip failed.' }
+            if ($UIReport.accountsPageRendered -ne $true) { throw 'The Google accounts settings failed their native UI check.' }
             if ($UIReport.versionText -ne "Version $ReleaseVersion") {
                 throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
             }
