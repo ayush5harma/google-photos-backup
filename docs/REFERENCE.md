@@ -210,6 +210,14 @@ out of photo backups: then its turn in a backup carries Messages media alone,
 and a pick or device import uploads only what was picked, never the selected
 albums. The choice is stored in `accounts.json` next to the shared selection.
 
+**Android** keeps several accounts too, under **Settings > Google Photos**, with
+a shared queue, an **Include in backups** switch for each account (off for one
+added next to another), and a record of each item per account. It differs from
+the above: the accounts take turns on each staged batch rather than uploading
+side by side, there is no primary account and no one-off destination, and
+**Remove account** deletes that account's records as well as its credential.
+See [Several Google accounts](../Android/README.md#several-google-accounts).
+
 ### Replicate
 
 A backup sends this Mac's Photos albums to Google. **Replicate** works between
