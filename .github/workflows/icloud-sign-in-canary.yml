@@ -1,0 +1,87 @@
+name: iCloud sign-in canary
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report a failure without creating an issue
+        type: boolean
+        default: false
+  # A change to the pin or the bridge is tried against Apple before it merges.
+  pull_request:
+    paths:
+      - '.github/workflows/icloud-sign-in-canary.yml'
+      - 'scripts/icloud-sign-in-canary.py'
+      - 'scripts/tests/test_icloud_sign_in_canary.py'
+      - 'scripts/watch-gpmc-updates.py'
+      - 'Bridge/requirements.txt'
+      - 'Bridge/icloud_bridge.py'
+permissions:
+  contents: read
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      verdict: ${{ steps.sign-in.outputs.verdict }}
+      exception: ${{ steps.sign-in.outputs.exception }}
+      status: ${{ steps.sign-in.outputs.status }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Canary tests
+        run: python3 -B -m unittest discover -s scripts/tests -p test_icloud_sign_in_canary.py -v
+      - name: Install the pinned sign-in library
+        run: |
+          uv python install 3.13
+          uv pip install --python 3.13 --target "$RUNNER_TEMP/bridge" -r Bridge/requirements.txt
+      - name: Sign in a made-up account
+        id: sign-in
+        run: |
+          code=0
+          uv run --python 3.13 --no-project python -I -B scripts/icloud-sign-in-canary.py \
+            --site-packages "$RUNNER_TEMP/bridge" || code=$?
+          case "$code" in
+            0) ;;
+            11) echo "::warning::Apple could not be reached; sign-in was not checked." ;;
+            10|12)
+              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                echo "::error::The sign-in step is not accepted with this change."
+                exit 1
+              fi
+              echo "::warning::The sign-in step was not accepted." ;;
+            *) exit "$code" ;;
+          esac
+  # A separate job, so the one that may write issues runs no third-party code.
+  alarm:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (needs.canary.outputs.verdict == 'refused' || needs.canary.outputs.verdict == 'unexpected')
+    needs: canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: icloud-sign-in-canary-issue
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Open the alarm issue if none is open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          CANARY_VERDICT: ${{ needs.canary.outputs.verdict }}
+          CANARY_EXCEPTION: ${{ needs.canary.outputs.exception }}
+          CANARY_STATUS: ${{ needs.canary.outputs.status }}
+        run: python scripts/icloud-sign-in-canary.py --report
