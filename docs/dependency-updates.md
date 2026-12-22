@@ -25,7 +25,7 @@ The iCloud sign-in and download code comes from `pyicloud_ipd`, part of [icloud-
 
 ### Sign-in canary
 
-The `iCloud sign-in canary` workflow runs daily. It installs the pinned requirements and has the bridge sign in a made-up `example.com` account with a made-up password. No real account is used. It tries up to three times, because Apple can turn down one attempt and accept the next, and prints one line with a verdict:
+The `iCloud sign-in canary` workflow runs daily. It installs the pinned requirements and has the bridge sign in a made-up `example.com` account with a made-up password. No real account is used. It tries up to three times, because Apple can turn down one attempt and accept the next, and prints one line with a verdict, the exception class and the status of `signin/init` for each attempt:
 
 | Verdict | Meaning | Scheduled run | Pull request |
 | --- | --- | --- | --- |
@@ -35,6 +35,8 @@ The `iCloud sign-in canary` workflow runs daily. It installs the pinned requirem
 | `network` | Apple could not be reached, so nothing was checked | warns | warns |
 
 It also runs on pull requests that change the pin or the bridge, so a change is tried against Apple before it merges.
+
+On 22 December 2026 a GitHub-hosted runner got the same `healthy` verdict as a home connection, so Apple was not refusing the runner for where it is. That was one address on one day. If the canary reports `refused` while signing in works from home, Apple has started treating runners differently: close the issue and stop the schedule until the check can run somewhere else.
 
 An open issue titled `iCloud sign-in canary: ...` means new iCloud sign-ins in the released apps are probably failing. Follow the checklist in it: look for an upstream fix, bump the pin or patch the bridge, check the canary on the pull request, and release. No second issue is opened while one is open; close it once sign-in works again.
 
