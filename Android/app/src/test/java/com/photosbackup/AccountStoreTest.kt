@@ -136,6 +136,50 @@ class AccountStoreTest {
         assertTrue(store.state.value.accounts.isEmpty())
     }
 
+    @Test
+    fun aRunFreezesWhatItCoversHoweverLongTheQueue() {
+        val store = open()
+        store.connect(auth(first))
+        // WorkManager's input holds 10 KB, under 300 picked items' ids: the queue holds them.
+        store.queue(*Array(2_000) { "picked-item-$it" })
+
+        val run = store.beginRun()!!
+
+        assertEquals(2_000, run.selection.size)
+        assertTrue(run.running)
+        assertEquals(run.selection, open().state.value.selection)
+        assertNull("one run at a time", store.beginRun())
+    }
+
+    @Test
+    fun aRunNeedsAnIncludedAccountAndSomethingPending() {
+        val store = open()
+        assertNull(store.beginRun())
+        store.connect(auth(first))
+        assertNull(store.beginRun())
+        store.queue("a")
+        store.include(first, false)
+        assertNull(store.beginRun())
+        assertEquals("No account is included in backups. Turn one on in Settings.", store.state.value.notice)
+    }
+
+    @Test
+    fun accountsStayFixedUntilTheWorkerHasExited() {
+        val store = open()
+        store.connect(auth(first))
+        store.queue("a")
+        // Cancel clears "running" at once, while the worker is still inside a request.
+        store.working(true)
+        assertFalse(store.beginConnection())
+        assertTrue(runCatching { store.connect(auth(second)) }.isFailure)
+        assertTrue(runCatching { store.remove(first) }.isFailure)
+        assertTrue(runCatching { store.include(first, false) }.isFailure)
+        assertNull(store.beginRun())
+
+        store.working(false)
+        assertTrue(store.beginConnection())
+    }
+
     // Migration from the single account.enc and email of 0.6.4 and earlier.
 
     private fun installWithOneAccount(email: String = "First@Example.com", credentialFor: String = email) {

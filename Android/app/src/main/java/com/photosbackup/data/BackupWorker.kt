@@ -109,10 +109,13 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         var run: AccountRun? = null
         var broke = false
         var failed = true
+        store.working(true)
         try {
             setForegroundAsync(foreground()).get()
-            selected = inputData.getStringArray("selection")?.toSet().orEmpty()
             val state = store.state.value
+            // Work queued by an earlier build, and the instrumented tests, pass the ids as input.
+            selected =
+                inputData.getStringArray("selection")?.toSet() ?: state.selection.toSet()
             val pending = state.items.any { item ->
                 item.id in selected && state.included.any { item.needsWork(it.id) }
             }
@@ -153,6 +156,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                     )
                 }
             }
+            store.working(false)
         }
         return if (failed) Result.failure() else Result.success()
     }
@@ -351,27 +355,14 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
 
         fun start(context: Context) {
             val store = Store.get(context)
-            val current = store.state.value
-            if (current.running || current.connecting || current.accounts.isEmpty()) return
-            if (current.included.isEmpty()) {
-                store.update { it.copy(notice = "No account is included in backups. Turn one on in Settings.") }
-                return
-            }
-            val selection = current.items.filter(current::isPending).map { it.id }.toTypedArray()
-            if (selection.isEmpty()) return
-            store.update { it.copy(running = true, notice = "Waiting for a network connection…") }
+            val current = store.beginRun() ?: return
             try {
                 WorkManager.getInstance(context)
                     .enqueueUniqueWork(
                         "backup",
                         ExistingWorkPolicy.KEEP,
                         OneTimeWorkRequestBuilder<BackupWorker>()
-                            .setInputData(
-                                workDataOf(
-                                    "generation" to current.generation,
-                                    "selection" to selection,
-                                )
-                            )
+                            .setInputData(workDataOf("generation" to current.generation))
                             .setConstraints(
                                 Constraints.Builder()
                                     .setRequiredNetworkType(NetworkType.CONNECTED)

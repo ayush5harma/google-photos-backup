@@ -60,6 +60,14 @@ data class BackupState(
     val accounts: List<Account> = emptyList(),
     val items: List<MediaItem> = emptyList(),
     val running: Boolean = false,
+    /** A worker has not exited yet, though a cancel may already have cleared [running]. */
+    val working: Boolean = false,
+    /**
+     * The ids the run started with. Kept in the queue file because WorkManager's input holds
+     * 10 KB (under 300 picked items' ids), and switching an account on makes every item
+     * pending for it at once.
+     */
+    val selection: List<String> = emptyList(),
     val connecting: Boolean = false,
     val notice: String = "",
     val quality: String = "original",
@@ -117,6 +125,7 @@ object QueueCodec {
             .put("generation", state.generation)
             .put("quality", state.quality)
             .put("parallelUploads", state.parallelUploads)
+            .put("selection", JSONArray(state.selection))
             .put(
                 "accounts",
                 JSONArray(state.accounts.map {
@@ -205,6 +214,8 @@ object QueueCodec {
                 j.optInt("parallelUploads", UploadParallelism.AUTOMATIC)
                     .coerceIn(UploadParallelism.AUTOMATIC, UploadParallelism.UNMETERED_CAP),
             generation = j.optString("generation", UUID.randomUUID().toString()),
+            selection =
+                j.optJSONArray("selection")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty(),
         )
     }
 

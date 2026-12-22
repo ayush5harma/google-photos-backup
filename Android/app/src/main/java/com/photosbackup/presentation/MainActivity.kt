@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
                 .getWorkInfosForUniqueWorkLiveData("backup")
                 .observeAsStateCompat()
         val backingUp = state.running || work?.any { !it.state.isFinished } == true
-        val busy = backingUp || state.connecting || validating
+        val busy = backingUp || state.working || state.connecting || validating
         fun signIn(expected: Account? = null) {
             startActivity(
                 Intent(this@MainActivity, SignInActivity::class.java)

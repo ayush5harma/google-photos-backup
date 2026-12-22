@@ -52,7 +52,7 @@ class Store internal constructor(
 
     @Synchronized
     fun beginConnection(): Boolean {
-        if (state.value.running || state.value.connecting) return false
+        if (state.value.running || state.value.working || state.value.connecting) return false
         state.value = state.value.copy(connecting = true)
         return true
     }
@@ -75,7 +75,9 @@ class Store internal constructor(
     /** Adds the account the credential names, or signs it in again. */
     @Synchronized
     fun connect(auth: String): Account {
-        require(!state.value.running) { "Wait for backup to finish before connecting" }
+        require(!state.value.running && !state.value.working) {
+            "Wait for backup to finish before connecting"
+        }
         val email = Policy.email(auth) ?: error("Credential must include an account email")
         val id = Policy.accountKey(email)
         val known = state.value.account(id)
@@ -107,20 +109,44 @@ class Store internal constructor(
 
     @Synchronized
     fun include(account: String, included: Boolean) {
-        require(!state.value.running && !state.value.connecting)
+        require(!state.value.running && !state.value.working && !state.value.connecting)
         update { it.including(account, included) }
     }
 
     /** The credential first: a removal that cannot finish never leaves it behind. */
     @Synchronized
     fun remove(account: String) {
-        require(!state.value.running && !state.value.connecting)
+        require(!state.value.running && !state.value.working && !state.value.connecting)
         val known = state.value.account(account) ?: return
         vault.delete(known.credential)
         update {
             it.removing(account)
                 .copy(notice = "Removed ${known.email}", generation = UUID.randomUUID().toString())
         }
+    }
+
+    /** Marks a run as started and freezes what it covers; null when none can start. */
+    @Synchronized
+    fun beginRun(): BackupState? {
+        val current = state.value
+        if (current.running || current.working || current.connecting || current.accounts.isEmpty())
+            return null
+        if (current.included.isEmpty()) {
+            update { it.copy(notice = "No account is included in backups. Turn one on in Settings.") }
+            return null
+        }
+        val selection = current.items.filter(current::isPending).map { it.id }
+        if (selection.isEmpty()) return null
+        update {
+            it.copy(running = true, selection = selection, notice = "Waiting for a network connection…")
+        }
+        return state.value
+    }
+
+    /** Set by the worker from start to exit: accounts do not change under a live request. */
+    @Synchronized
+    fun working(working: Boolean) {
+        state.value = state.value.copy(working = working)
     }
 
     fun add(uris: List<Uri>) {
