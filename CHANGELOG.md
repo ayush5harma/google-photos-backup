@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.9.3 (2026-12-22)
+
+- iCloud sign-in works again on Windows and the Mac. Apple began refusing the first sign-in step from this app's iCloud library in December 2026 unless one more header is sent, so a new sign-in ended with "iCloud sign-in could not be checked" (Windows) or "The iCloud source could not finish" (Mac); accounts already signed in kept working. The app now sends the header. Measured against Apple with a made-up account: refused before, an ordinary wrong-password answer after. Not yet measured before release: a full sign-in with a verification code on a real account.
+- The same header is sent when a verification code is requested by text message. Whether Apple needs it there is not measured.
+- iOS: no change in behaviour; rebuilt at this version. Android: still 0.6.4; there is no new APK.
+
 ## 0.9.2 (2026-12-21)
 
 - Replicate: whether an album on another account is shared is now read from Google's record of the album, not guessed from whose photos are in it. Two things change. An album whose record says it is shared is never filled, even when every photo in it is your own; before, it was offered as a title match. And a private album is no longer taken for a shared one because a few of its entries have no photo in that account's library: 0.9.1 made a second album beside it (#89), now it is paired by title and filled after you confirm. Measured on reads of three real accounts: the field is 2 on the seven albums known to be shared and 1 on the other 1,031. On the saved read of the account where the duplicates were found, the plan creates 3 albums where 0.9.1 planned 9. Not yet run against that account.
