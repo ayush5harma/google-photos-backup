@@ -93,6 +93,10 @@ public sealed partial class MainWindow
             if (generation == _icloudAuthGeneration)
                 ShowICloudNotice("This Apple Account uses legacy two-step verification, which this transfer cannot use. Back up a local folder instead.", InfoBarSeverity.Warning);
         }
+        catch (ICloudNoticeException error)
+        {
+            if (generation == _icloudAuthGeneration) ShowICloudNotice(error.Message, InfoBarSeverity.Warning);
+        }
         catch (Exception)
         {
             if (generation == _icloudAuthGeneration)
@@ -133,6 +137,10 @@ public sealed partial class MainWindow
                 ShowICloudNotice("The Apple session expired. Sign in again.", InfoBarSeverity.Warning);
             }
         }
+        catch (ICloudNoticeException error)
+        {
+            if (generation == _icloudAuthGeneration) ShowICloudNotice(error.Message, InfoBarSeverity.Warning);
+        }
         catch (Exception)
         {
             if (generation == _icloudAuthGeneration)
@@ -164,6 +172,10 @@ public sealed partial class MainWindow
                 ShowICloudNotice("A code was requested for the selected trusted phone.", InfoBarSeverity.Informational);
             }
             else ShowICloudNotice("Apple could not send a code. Sign in again.", InfoBarSeverity.Warning);
+        }
+        catch (ICloudNoticeException error)
+        {
+            if (generation == _icloudAuthGeneration) ShowICloudNotice(error.Message, InfoBarSeverity.Warning);
         }
         catch (Exception)
         {
