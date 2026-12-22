@@ -27,6 +27,9 @@ SIGN_IN = re.compile(
     r"(?<![a-z0-9#])(?:auth(?!or(?:s|ed|ing|ship)?\b)|oauth|sign(?:ed|ing|s)?[ -]?ins?(?![a-z])"
     r"|log(?:ged|ging|s)?[ -]?ins?(?![a-z])|2fa|mfa|srp|503(?![0-9])|header)",
     re.IGNORECASE)
+# Whose issues acknowledge a version: the repository is public, so anyone else
+# could post the marker and hide a release.
+ISSUE_AUTHOR = "github-actions[bot]"
 TITLE_LINES = 20
 TITLE_LENGTH = 100
 
@@ -108,8 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("The latest upstream release is not a stable three-part version")
     version = _gpmc.canonical_version(tag)
     issues = client.pages(f"/repos/{repository}/issues?state=all")
-    if any(version in MARKER.findall(issue.get("body") or "")
-           for issue in issues if "pull_request" not in issue):
+    if any(version in MARKER.findall(issue.get("body") or "") for issue in issues
+           if "pull_request" not in issue and (issue.get("user") or {}).get("login") == ISSUE_AUTHOR):
         print(f"icloudpd {version} already has an issue.")
         return 0
     ahead, commits = compare(client, pin, tag)

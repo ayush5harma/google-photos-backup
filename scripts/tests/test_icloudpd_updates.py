@@ -92,7 +92,7 @@ class ComparisonTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
     def run_main(self, argv=(), release=RELEASE, ahead=3, issues=(), token="synthetic-token"):
-        writes, reads = [], []
+        writes, reads, listed = [], [], []
 
         def request(url, payload=None):
             if payload is not None:
@@ -104,12 +104,18 @@ class MainTests(unittest.TestCase):
             return {"ahead_by": ahead, "total_commits": ahead,
                     "commits": [commit("fix: send X-Apple-Frame-Id when signing in")] if ahead else []}
 
+        def pages(path):
+            listed.append(path)
+            return list(issues)
+
         environment = {"GITHUB_TOKEN": token, "GITHUB_REPOSITORY": "owner/repo", "DRY_RUN": "false"}
         with patch.dict(os.environ, environment), patch.object(monitor, "read_pin", return_value=PIN), \
                 patch.object(monitor.Client, "request", side_effect=request), \
-                patch.object(monitor.Client, "pages", return_value=list(issues)), \
+                patch.object(monitor.Client, "pages", side_effect=pages), \
                 patch("sys.stdout", new_callable=io.StringIO) as printed:
             self.assertEqual(monitor.main(list(argv)), 0)
+        # Closed issues acknowledge a version too.
+        self.assertEqual(listed, ["/repos/owner/repo/issues?state=all"])
         return writes, printed.getvalue(), reads
 
     def test_opens_one_issue_for_a_release_ahead_of_the_pin(self):
@@ -126,10 +132,15 @@ class MainTests(unittest.TestCase):
 
     def test_an_open_or_closed_issue_suppresses_the_version_but_a_pull_request_does_not(self):
         marker = "<!-- icloudpd-upstream-version:1.36.2 -->"
-        writes, _, reads = self.run_main(issues=[{"state": "closed", "body": marker}])
+        bot = {"login": "github-actions[bot]"}
+        writes, _, reads = self.run_main(issues=[{"state": "closed", "body": marker, "user": bot}])
         self.assertEqual(writes, [])
         self.assertEqual(len(reads), 1, "no need to compare an acknowledged version")
-        writes, _, _ = self.run_main(issues=[{"body": marker, "pull_request": {}}, {"body": None}])
+        # The repository is public: anyone can post the marker.
+        writes, _, _ = self.run_main(issues=[{"body": marker, "user": {"login": "someone"}},
+                                             {"body": marker, "user": None},
+                                             {"body": marker, "user": bot, "pull_request": {}},
+                                             {"body": None, "user": bot}])
         self.assertEqual(len(writes), 1)
 
     def test_nothing_to_report_when_the_pin_holds_the_release(self):
