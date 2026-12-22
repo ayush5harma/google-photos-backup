@@ -65,7 +65,10 @@ struct AssetExporter {
     ///     iCloud download) cannot be interrupted.
     ///   - started: each asset's upload filename, before its export.
     ///   - finished: each asset's result as soon as it has one.
-    func export(_ assetIDs: [String], includingHidden: Bool = false, into directory: URL = StagingArea.root,
+    ///   - pickedFiles: the picker's copies of picks PhotoKit cannot see
+    ///     (PickedFile), used only when the lookup misses.
+    func export(_ assetIDs: [String], includingHidden: Bool = false, pickedFiles: [String: URL] = [:],
+                into directory: URL = StagingArea.root,
                 shouldStop: () -> Bool,
                 started: (String, String) -> Void,
                 finished: (String, Result<ExportedAsset, Error>) -> Void) async {
@@ -82,7 +85,19 @@ struct AssetExporter {
         for (position, id) in assetIDs.enumerated() {
             if shouldStop() { return }
             guard let asset = assets[id] else {
-                finished(id, .failure(ExportError(errorDescription: "No longer in the Photos library")))
+                if let file = pickedFiles[id] {
+                    let captured = await PickedFile.capturedDate(of: file)
+                    let name = PickedFile.uploadName(file.lastPathComponent, captured: captured)
+                    started(id, name)
+                    finished(id, Self.stage(file, as: id, named: name, captured: captured,
+                                            in: ExportRendition.folder(for: position, in: directory)))
+                } else if includingHidden {
+                    // A pick PhotoKit cannot see whose file the picker did
+                    // not hand over.
+                    finished(id, .failure(ExportError(errorDescription: "Photos did not hand over this item; choose it again")))
+                } else {
+                    finished(id, .failure(ExportError(errorDescription: "No longer in the Photos library")))
+                }
                 continue
             }
             let resources = PHAssetResource.assetResources(for: asset)
@@ -118,6 +133,37 @@ struct AssetExporter {
             } catch {
                 finished(id, .failure(ExportError(errorDescription: "Export failed: \(error.localizedDescription)")))
             }
+        }
+    }
+
+    /// Which of `assetIDs` PhotoKit will not hand this app even looking for
+    /// hidden photos (the Mac's unseen; here also those outside a limited
+    /// selection), and which of the others Photos marks hidden.
+    static func visibility(of assetIDs: [String]) -> (unseen: Set<String>, hidden: Set<String>) {
+        var unseen = Set(assetIDs)
+        var hidden = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: lookup(includingHidden: true)).enumerateObjects { asset, _, _ in
+            unseen.remove(asset.localIdentifier)
+            if asset.isHidden { hidden.insert(asset.localIdentifier) }
+        }
+        return (unseen, hidden)
+    }
+
+    /// A picked file as the batch item for `id`: copied, not moved, so a
+    /// retry still has it until Google confirms the upload.
+    static func stage(_ file: URL, as id: String, named name: String, captured: Date?, in folder: URL) -> Result<ExportedAsset, Error> {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: file, to: url)
+            if let captured {
+                try? FileManager.default.setAttributes([.modificationDate: captured, .creationDate: captured], ofItemAtPath: url.path)
+            }
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            return .success(ExportedAsset(assetID: id, url: url, filename: name, size: (attributes[.size] as? NSNumber)?.int64Value ?? 0,
+                                          stamp: nil, created: captured ?? attributes[.modificationDate] as? Date))
+        } catch {
+            return .failure(ExportError(errorDescription: "Could not stage the picked file: \(error.localizedDescription)"))
         }
     }
 

@@ -39,6 +39,16 @@ final class EngineLane {
     }
 }
 
+/// An item that failed for its run, until Retry or a later run releases it.
+private struct Failure {
+    let account: String
+    let assetID: String
+    let message: String
+    let retryable: Bool
+    /// Chosen by hand, so no album pass will plan it again: only Retry does.
+    let picked: Bool
+}
+
 /// A batch exported once, for every account that planned its assets.
 struct StagedBatch {
     var items: [String: StagedItem] = [:]
@@ -57,7 +67,9 @@ struct StagedBatch {
 /// merges the plans into a SharedPass so each photo is exported and hashed
 /// once, and sends each batch to its accounts side by side, one UploadLane
 /// each (Core: dedupe, uploads, batched commits, retries, Google's holds).
-/// Album steps go through AlbumMirroring. Records are written through the
+/// Album steps go through AlbumMirroring. Choose Photos queues its items per
+/// account (PickQueue): they go first in a run, or in a run of their own that
+/// takes no albums. Records are written through the
 /// AppModel's AccountLibrary/AccountsStore at most about once a second, at
 /// every batch's end, on pause and stop, and when the app leaves the front.
 @MainActor
@@ -79,8 +91,17 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var destination: BackupDestination = .chosen
     @ObservationIgnored private var trigger: RunTrigger = .manual
     @ObservationIgnored private var overridesConditions = false
-    @ObservationIgnored private var failures: [String: (account: String, assetID: String, message: String, retryable: Bool)] = [:]
+    @ObservationIgnored private var failures: [String: Failure] = [:]
     @ObservationIgnored private var retryRequested = false
+    /// Retry asked for an album item while a run of picks alone was going.
+    @ObservationIgnored private var retryNeedsAlbums = false
+    @ObservationIgnored private var picks = PickQueue()
+    /// Picker files for picks PhotoKit cannot see, until Google has them.
+    @ObservationIgnored private var pickedFiles: [String: URL] = [:]
+    /// Whether this run takes the selected albums, or the picks alone.
+    @ObservationIgnored private var takesAlbums = true
+    /// A backup asked for while picks alone were going: it starts after them.
+    @ObservationIgnored private var albumsAfter: (destination: BackupDestination, trigger: RunTrigger, overriding: Bool)?
     @ObservationIgnored private var dirty: Set<String> = []
     @ObservationIgnored private var lastSave = Date.distantPast
     @ObservationIgnored private var waits: [String: WaitReason] = [:]
@@ -117,9 +138,33 @@ final class NativeBackupEngine: BackupEngine {
             // Asked for in person while an automatic run holds for battery or
             // Wi-Fi: the person's choice wins, as on the Mac.
             if overridingConditions { overridesConditions = true }
+            if !takesAlbums { albumsAfter = (destination, trigger, overridingConditions) }
             return
         }
         start(destination, trigger: trigger, overridingConditions: overridingConditions)
+    }
+
+    var takesOnlyPicks: Bool { task != nil && !takesAlbums }
+
+    /// Choose Photos. A run going takes the picks at its next pass, and, as
+    /// on the Mac, goes ahead whatever "When to back up" says; a paused one
+    /// carries on with them; otherwise the picks get a run of their own.
+    func backUp(picked targets: [PickTarget], files: [String: URL]) {
+        for (id, url) in files {
+            if let old = pickedFiles[id], old != url { PickedFile.discard(old) }
+            pickedFiles[id] = url
+        }
+        for target in targets {
+            picks.add(target.assetIDs, for: target.account)
+            for id in target.assetIDs { failures[Self.row(target.account, id)] = nil }
+        }
+        status.failedCount = failures.count
+        guard task == nil else {
+            if status.phase == .pausing { status.phase = .running }
+            overridesConditions = true
+            return
+        }
+        start(destination, trigger: .picker, overridingConditions: true, takesAlbums: status.phase == .paused && takesAlbums)
     }
 
     /// Whether the run in progress (or paused) goes to this account.
@@ -149,12 +194,20 @@ final class NativeBackupEngine: BackupEngine {
             return
         }
         status.phase = .idle
-        start(destination, trigger: .manual, overridingConditions: true)
+        start(destination, trigger: .manual, overridingConditions: true, takesAlbums: takesAlbums)
     }
 
     /// Uploads in flight are abandoned (the next run's hash check finds any
-    /// Google kept); every key already reported is recorded and saved.
+    /// Google kept); every key already reported is recorded and saved. Picks
+    /// still waiting are dropped, as on the Mac.
     func stop() {
+        picks.removeAll()
+        albumsAfter = nil
+        cancelRun()
+        discardPickedFiles()
+    }
+
+    private func cancelRun() {
         retryRequested = false
         guard task != nil else {
             status.phase = .idle
@@ -169,36 +222,57 @@ final class NativeBackupEngine: BackupEngine {
         guard status.phase != .stopping else { return }
         let retryable = failures.filter(\.value.retryable)
         guard !retryable.isEmpty else { return }
-        for key in retryable.keys { failures[key] = nil }
+        var needsAlbums = false
+        for (key, failure) in retryable {
+            failures[key] = nil
+            if failure.picked {
+                picks.add([failure.assetID], for: failure.account)
+            } else {
+                needsAlbums = true
+            }
+        }
         status.failedCount = failures.count
         if task == nil {
-            start(destination, trigger: .retry, overridingConditions: true)
+            // Retrying picks alone must not start an album backup.
+            start(destination, trigger: .retry, overridingConditions: true,
+                  takesAlbums: needsAlbums || (status.phase == .paused && takesAlbums))
         } else {
             retryRequested = true
+            retryNeedsAlbums = retryNeedsAlbums || needsAlbums
         }
     }
 
     /// iOS took the background time back: stop where the run is and save.
+    /// Picks wait for the next run; nobody asked for them to be dropped.
     func expire() {
         guard task != nil else { return }
         expired = true
-        stop()
+        albumsAfter = nil
+        cancelRun()
         saveAll()
     }
 
     /// The app left the front: write what is in memory now.
     func saveNow() { saveAll() }
 
-    private func start(_ destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool) {
+    private func start(_ destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool,
+                       takesAlbums: Bool = true) {
+        self.takesAlbums = takesAlbums
         self.destination = destination
         self.trigger = trigger
         overridesConditions = overridingConditions
         expired = false
         lowOnSpace = false
-        // Each run plans every selected item afresh, so the last run's
-        // failures are not this one's (review finding 9).
-        failures = [:]
-        status.failedCount = 0
+        // A run over the albums plans every selected item afresh, so the last
+        // run's failures are not this one's (review finding 9). No pass plans
+        // a failed pick again, so those stay until Retry.
+        let signedIn = Set(model.accounts.map(\.id))
+        picks.keep(accounts: signedIn)
+        picks.runStarted()
+        failures = failures.filter { signedIn.contains($0.value.account) && ($0.value.picked || !takesAlbums) }
+        if takesAlbums { albumsAfter = nil }
+        retryNeedsAlbums = false
+        status.failedCount = failures.count
         status.phase = .running
         status.lastError = nil
         observer?.runStarted(personStarted: overridingConditions)
@@ -216,6 +290,9 @@ final class NativeBackupEngine: BackupEngine {
         announcedHolds = [:]
         limitedNoted = false
         unstartedReason = nil
+        lanes = []
+        // A paused run of picks can be resumed with nothing left to send.
+        guard takesAlbums || !picks.isEmpty else { return }
         lanes = makeLanes()
         guard !lanes.isEmpty else {
             unstartedReason = "Sign in with Google in Settings to start backing up."
@@ -230,7 +307,7 @@ final class NativeBackupEngine: BackupEngine {
         // Passes repeat because one pass can make work for the next: a photo
         // uploaded for All Photos may also belong to a mirrored album.
         while !shouldHalt, lanes.contains(where: { !$0.halted }) {
-            await model.reloadAlbums()
+            if takesAlbums { await model.reloadAlbums() }
             let working = lanes.filter { !$0.halted }
             let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0)) }, batchSize: Self.batchSize)
             for lane in working { lane.tally.planned(pass.uploads[lane.account] ?? 0) }
@@ -244,9 +321,13 @@ final class NativeBackupEngine: BackupEngine {
     }
 
     private func makeLanes() -> [EngineLane] {
-        let accounts: [BackupAccount] = switch destination {
-        case .chosen: model.targetAccounts
-        case let .only(id): model.runnableAccounts.filter { $0.id == id }
+        let accounts: [BackupAccount] = if !takesAlbums {
+            model.runnableAccounts.filter { picks.accounts.contains($0.id) }
+        } else {
+            switch destination {
+            case .chosen: model.targetAccounts
+            case let .only(id): model.runnableAccounts.filter { $0.id == id }
+            }
         }
         let quality = model.settings.quality
         return accounts.compactMap { account in
@@ -264,19 +345,24 @@ final class NativeBackupEngine: BackupEngine {
         }
     }
 
-    /// One account's pass over the selected albums, as the Mac plans it.
-    /// What this run already confirmed is never planned again in it.
+    /// One account's pass, as the Mac plans it: its picks first, then the
+    /// selected albums when the run takes them. What this run already
+    /// confirmed is never planned again in it.
     private func plan(for lane: EngineLane) -> [PlannedStep] {
         let settings = model.settings
+        let done = lane.failedAssets.union(lane.tally.confirmedIDs)
+        let picked = BackupPlanner.plan(picked: picks.plan(for: lane.account, excluding: done), state: record(lane),
+                                        batchSize: Self.batchSize)
+        guard takesAlbums else { return picked }
         let albums = model.albums.map(\.snapshot)
         if settings.mirrorAlbums { rebaselineUnknownMirrors(in: albums + model.unlistedAlbums, lane: lane) }
         if settings.reuploadEdits { stampEarlierUploads(in: albums, lane: lane) }
         let steps = BackupPlanner.plan(albums: albums, state: record(lane), mirrorAlbums: settings.mirrorAlbums,
-                                       batchSize: Self.batchSize, excludingAssets: lane.failedAssets.union(lane.tally.confirmedIDs),
+                                       batchSize: Self.batchSize, excludingAssets: done.union(picks.ids(for: lane.account)),
                                        excludingAlbums: lane.failedAlbums, reuploadEdits: settings.reuploadEdits,
                                        uploadsHidden: lane.isPrimary, albumAddsThisRun: lane.albumAddsThisRun)
         if settings.mirrorAlbums { holdAlbumAdds(in: albums, lane: lane) }
-        return steps
+        return picked + steps
     }
 
     /// Every batch of the pass, each sent to its accounts side by side, then
@@ -300,7 +386,7 @@ final class NativeBackupEngine: BackupEngine {
             }
             defer { staged.remove() }
             if shouldHalt { break }
-            failExports(staged, owners: live)
+            for lane in live { failExports(staged, of: batch.sends(for: lane.account).flatMap(\.assetIDs), lane: lane) }
             if index + 1 < pass.batches.count, !lowOnSpace, staged.bytes < Self.bytesAhead, !Self.belowFreeSpaceFloor() {
                 let next = pass.batches[index + 1]
                 prefetch = (index + 1, Task { [weak self] in
@@ -354,7 +440,7 @@ final class NativeBackupEngine: BackupEngine {
         case let .upload(albumID, title, assetIDs):
             let staged = await stage(assetIDs, includingHidden: albumID == BackupPlanner.pickedAlbumID && lane.isPrimary, ahead: false)
             defer { staged.remove() }
-            failExports(staged, owners: [lane])
+            failExports(staged, of: assetIDs, lane: lane)
             let share = SharedPass.Send(account: lane.account, albumID: albumID, albumTitle: title, assetIDs: assetIDs)
             return await send(share, staged: staged, lane: lane)
         case let .addToAlbum(albumID, title, assetIDs, _):
@@ -367,7 +453,7 @@ final class NativeBackupEngine: BackupEngine {
             syncStatus()
             let staged = await stage(changed, includingHidden: false, ahead: false)
             defer { staged.remove() }
-            failExports(staged, owners: [lane])
+            failExports(staged, of: changed, lane: lane)
             let share = SharedPass.Send(account: lane.account, albumID: "edits", albumTitle: nil, assetIDs: changed)
             return await send(share, staged: staged, lane: lane)
         }
@@ -438,12 +524,14 @@ final class NativeBackupEngine: BackupEngine {
             lane.committedInSend.append(id)
             lane.failedAssets.remove(id)
             failures[row] = nil
+            if lane.isPrimary, let file = pickedFiles.removeValue(forKey: id) { PickedFile.discard(file) }
             dirty.insert(lane.account)
             saveIfDue()
         case let .failed(message, retryable):
             lane.tally.failed(id)
             lane.failedAssets.insert(id)
-            failures[row] = (lane.account, id, message, retryable)
+            failures[row] = Failure(account: lane.account, assetID: id, message: message, retryable: retryable,
+                                    picked: picks.contains(id, for: lane.account))
         case .notSent:
             break
         }
@@ -595,7 +683,8 @@ final class NativeBackupEngine: BackupEngine {
         let directory = StagingArea.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var batch = StagedBatch(directory: directory)
         var exported: [ExportedAsset] = []
-        await AssetExporter().export(assetIDs, includingHidden: includingHidden, into: directory,
+        await AssetExporter().export(assetIDs, includingHidden: includingHidden,
+                                     pickedFiles: includingHidden ? pickedFiles : [:], into: directory,
                                      shouldStop: { [weak self] in
                                          guard let self, !Task.isCancelled, self.status.phase != .stopping else { return true }
                                          if ahead, self.shouldHalt { return true }
@@ -626,16 +715,19 @@ final class NativeBackupEngine: BackupEngine {
         return batch
     }
 
-    /// A photo Photos would not hand over fails for each account that wanted it.
-    private func failExports(_ staged: StagedBatch, owners: [EngineLane]) {
-        for (id, message) in staged.failures {
-            for lane in owners where !lane.failedAssets.contains(id) {
-                lane.tally.failed(id)
-                lane.failedAssets.insert(id)
-                failures[Self.row(lane.account, id)] = (lane.account, id, message, true)
-            }
+    /// A photo Photos would not hand over fails for each account that wanted
+    /// it, and for no other: a hidden pick is the primary's alone.
+    private func failExports(_ staged: StagedBatch, of assetIDs: [String], lane: EngineLane) {
+        var failed = false
+        for id in assetIDs where !lane.failedAssets.contains(id) {
+            guard let message = staged.failures[id] else { continue }
+            lane.tally.failed(id)
+            lane.failedAssets.insert(id)
+            failures[Self.row(lane.account, id)] = Failure(account: lane.account, assetID: id, message: message, retryable: true,
+                                                           picked: picks.contains(id, for: lane.account))
+            failed = true
         }
-        if !staged.failures.isEmpty { syncStatus() }
+        if failed { syncStatus() }
     }
 
     private static func belowFreeSpaceFloor() -> Bool {
@@ -834,13 +926,38 @@ final class NativeBackupEngine: BackupEngine {
             finished(record, account: lane.account)
         }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
+        // What is backed up, or failed and listed for Retry, is picked no more.
+        for lane in lanes {
+            let uploaded = record(lane).uploaded
+            picks.drop(for: lane.account) { uploaded[$0] != nil || failures[Self.row(lane.account, $0)] != nil }
+        }
+        discardPickedFiles()
         task = nil
         status.lastRun = Date()
         status.phase = paused && !stopping ? .paused : .idle
-        let again = retryRequested && status.phase == .idle
+        let again = retryRequested
         retryRequested = false
         observer?.runEnded()
-        if again { start(destination, trigger: .retry, overridingConditions: true) }
+        guard status.phase == .idle, !expired else { return }
+        if again {
+            start(destination, trigger: .retry, overridingConditions: true, takesAlbums: takesAlbums || retryNeedsAlbums)
+        } else if let after = albumsAfter {
+            start(after.destination, trigger: after.trigger, overridingConditions: after.overriding)
+        } else if !lanes.isEmpty, picks.hasUnplanned(among: model.runnableAccounts.map(\.id)) {
+            // Chosen while the run was ending, or for an account it did not
+            // go to (the primary, left out of backups).
+            start(destination, trigger: .picker, overridingConditions: true, takesAlbums: false)
+        }
+    }
+
+    /// Picker files can be hidden photos: one is kept only while its pick
+    /// waits or is listed for Retry.
+    private func discardPickedFiles() {
+        let failed = Set(failures.values.filter(\.picked).map(\.assetID))
+        for (id, url) in pickedFiles where !picks.isWaiting(id) && !failed.contains(id) {
+            PickedFile.discard(url)
+            pickedFiles[id] = nil
+        }
     }
 
     private func finished(_ record: RunRecord, account: String?) {

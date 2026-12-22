@@ -75,6 +75,11 @@ protocol BackupEngine: AnyObject {
     ///   back up" says (only no network holds it), as Back Up Now in the app
     ///   does; a link from another app or an automatic run passes false.
     func backUpNow(to destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool)
+    /// Choose Photos: upload these once, each account what is listed for it,
+    /// with `files` for those PhotoKit cannot hand over.
+    func backUp(picked targets: [PickTarget], files: [String: URL])
+    /// The run going on takes picks alone, not the selected albums.
+    var takesOnlyPicks: Bool { get }
     /// Whether the run in progress (or paused) goes to this account.
     func isSending(to account: String) -> Bool
     /// Stop, then wait (bounded) until the run has recorded what it got.
@@ -102,6 +107,8 @@ final class FixtureBackupEngine: BackupEngine {
     }
 
     func backUpNow(to destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool) { status.phase = .running }
+    func backUp(picked targets: [PickTarget], files: [String: URL]) { status.phase = .running }
+    var takesOnlyPicks: Bool { false }
     func isSending(to account: String) -> Bool { false }
     func stopAndWait() async { status.phase = .idle }
     func pause() { status.phase = .paused }

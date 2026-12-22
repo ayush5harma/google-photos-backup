@@ -93,6 +93,7 @@ private struct OverviewHero: View {
             }
             if engine.isActive || engine.phase == .paused { runLine(engine) }
             actions(engine)
+            if model.hasAuthData { ChoosePhotosButton() }
             if let last = model.lastBackup {
                 Label("Last backup \(last.relativeDescription)", systemImage: "clock")
                     .font(.footnote)

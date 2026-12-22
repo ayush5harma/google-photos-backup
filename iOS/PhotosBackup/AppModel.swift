@@ -157,6 +157,8 @@ final class AppModel {
             diagnostics = Diagnostics(directory: support)
             loadAccounts()
             StagingArea.clear()
+            // Picker files are only known to the launch that copied them.
+            try? FileManager.default.removeItem(at: PickedFile.root)
         }
         let engine = NativeBackupEngine(model: self) { credential in
             GooglePhotosClient(credential: credential, endpoints: AppEnvironment.googleEndpoints)
@@ -580,7 +582,7 @@ final class AppModel {
     func addHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
         log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
-        guard !status.isActive, status.phase != .paused, canReadPhotos,
+        guard (!status.isActive && status.phase != .paused) || engine.takesOnlyPicks, canReadPhotos,
               runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
         backUpNow(to: .only(notice.account), trigger: .manual)
     }
@@ -706,12 +708,49 @@ final class AppModel {
     /// An automatic run: only with automatic backups on, someone signed in,
     /// Photos readable and nothing holding it.
     func automaticRun(trigger: RunTrigger) {
-        guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos, !status.isActive else { return }
+        // A run of picks alone takes no albums, so one asked for now follows it.
+        guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
+              !status.isActive || engine.takesOnlyPicks else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
         }
         engine.backUpNow(to: .chosen, trigger: trigger, overridingConditions: trigger.overridesConditions)
+    }
+
+    /// Choose Photos: a one-off upload of what was picked, to the primary
+    /// account and those "Back up to" includes (BackupPlanner.pickTargets).
+    /// The album selection stays as it is and nothing goes into an album.
+    /// - Parameter file: the picker's copy of an item, asked for only when
+    ///   PhotoKit will not show it to this app: a hidden photo, or one
+    ///   outside a limited Photos selection.
+    func backUpChosen(_ assetIDs: [String], file: (String) async throws -> URL?) async {
+        let visibility = AssetExporter.visibility(of: assetIDs)
+        let primary = runnableAccounts.first { $0.id == primaryAccount?.id }?.id
+        let targets = BackupPlanner.pickTargets(assetIDs, restricted: visibility.unseen.union(visibility.hidden), primary: primary,
+                                                others: targetAccounts.map(\.id)) { record(of: $0) }
+        guard !targets.isEmpty else {
+            return log(.photos, primary == nil
+                       ? "Nothing was uploaded: your first Google account is not ready; sign in again in Settings."
+                       : "Nothing to upload: what you chose is already backed up.")
+        }
+        func part(_ keep: (String) -> Bool) -> [PickTarget] {
+            targets.map { PickTarget(account: $0.account, assetIDs: $0.assetIDs.filter(keep)) }.filter { !$0.assetIDs.isEmpty }
+        }
+        // What the library hands over starts at once; the rest once copied.
+        let ready = part { !visibility.unseen.contains($0) }
+        if !ready.isEmpty { engine.backUp(picked: ready, files: [:]) }
+        let unseen = part { visibility.unseen.contains($0) }
+        guard !unseen.isEmpty else { return }
+        var files: [String: URL] = [:]
+        for id in Set(unseen.flatMap(\.assetIDs)) {
+            do {
+                files[id] = try await file(id)
+            } catch {
+                log(.photos, "Photos did not hand over a chosen item: \(error.localizedDescription)", problem: true)
+            }
+        }
+        engine.backUp(picked: unseen, files: files)
     }
 
     func pause() { engine.pause() }

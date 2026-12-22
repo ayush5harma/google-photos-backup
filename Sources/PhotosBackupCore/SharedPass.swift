@@ -37,7 +37,8 @@ public struct SharedPass: Equatable, Sendable {
     public struct Batch: Equatable, Sendable {
         public let assetIDs: [String]
         /// Exported with hidden photos and picker files: hand-picked steps
-        /// only (BackupPlanner.pickedAlbumID), which only the primary plans.
+        /// only (BackupPlanner.pickedAlbumID). Another account plans picks on
+        /// iOS, but never a hidden or unseen one (BackupPlanner.pickTargets).
         public let includingHidden: Bool
         /// In account order, each account's in its plan's order.
         public let sends: [Send]
