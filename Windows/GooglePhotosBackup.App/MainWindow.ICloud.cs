@@ -93,6 +93,10 @@ public sealed partial class MainWindow
             if (generation == _icloudAuthGeneration)
                 ShowICloudNotice("This Apple Account uses legacy two-step verification, which this transfer cannot use. Back up a local folder instead.", InfoBarSeverity.Warning);
         }
+        catch (ICloudNoticeException error)
+        {
+            if (generation == _icloudAuthGeneration) ShowICloudNotice(error.Message, InfoBarSeverity.Warning);
+        }
         catch (Exception)
         {
             if (generation == _icloudAuthGeneration)

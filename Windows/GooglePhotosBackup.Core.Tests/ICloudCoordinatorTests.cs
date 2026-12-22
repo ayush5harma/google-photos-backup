@@ -324,11 +324,25 @@ public sealed class ICloudCoordinatorTests
             return Task.FromResult(3);
         });
         var coordinator = new ICloudCoordinator(bridge, "state", "stage");
-        var status = await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.StatusAsync("first@example.com", CancellationToken.None));
+        var status = await Assert.ThrowsAsync<ICloudNoticeException>(() => coordinator.StatusAsync("first@example.com", CancellationToken.None));
         var backup = await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.BackupAsync("first@example.com", Credential(), CancellationToken.None));
         Assert.Contains("indexing", status.Message);
         Assert.Contains("retry", backup.Message);
         Assert.DoesNotContain("private account", status.Message + backup.Message);
+    }
+
+    [Fact]
+    public async Task AppleRefusalIsReportedAsAWaitNotAsABadPassword()
+    {
+        var bridge = new FakeBridge((_, emit, _) =>
+        {
+            emit(new JsonObject { ["type"] = "fatal", ["kind"] = "apple_refused", ["message"] = "private account details" });
+            return Task.FromResult(3);
+        });
+        var coordinator = new ICloudCoordinator(bridge, "state", "stage");
+        var error = await Assert.ThrowsAsync<ICloudNoticeException>(() => coordinator.SignInAsync("first@example.com", "private-password", CancellationToken.None));
+        Assert.Contains("Wait a few minutes", error.Message);
+        Assert.DoesNotContain("private", error.Message);
     }
 
     private static string Credential() =>

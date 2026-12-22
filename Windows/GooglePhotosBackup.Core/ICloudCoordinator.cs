@@ -25,6 +25,9 @@ public sealed record ICloudSourceAsset(string Id, string Filename);
 public sealed record ICloudReclaimPreview(string Token, int Count, long Bytes, int ExpiresIn);
 public sealed record ICloudReclaimResult(int SoftDeleted, int Retained, int Uncertain);
 
+/// <summary>A sign-in or backup failure whose message is written for the user and safe to show as it is.</summary>
+public sealed class ICloudNoticeException(string message) : InvalidOperationException(message);
+
 public sealed class ICloudCoordinator(IBridgeClient bridge, string stateDirectory, string stagingDirectory)
 {
     /// <summary>The bridge's range of uploads at once for an iCloud backup.</summary>
@@ -68,11 +71,12 @@ public sealed class ICloudCoordinator(IBridgeClient bridge, string stateDirector
         var error = false;
         var libraryUnavailable = false;
         var legacyTwoStep = false;
+        var appleRefused = false;
         TrustedPhones = [];
         DeviceCodeAvailable = false;
         var exit = await bridge.ExecuteAsync(request, message =>
         {
-            if (Text(message, "type") == "fatal") { error = true; libraryUnavailable = Text(message, "kind") == "icloud_unavailable"; legacyTwoStep = Text(message, "kind") == "unsupported_2sa"; }
+            if (Text(message, "type") == "fatal") { error = true; libraryUnavailable = Text(message, "kind") == "icloud_unavailable"; legacyTwoStep = Text(message, "kind") == "unsupported_2sa"; appleRefused = Text(message, "kind") == "apple_refused"; }
             if (Text(message, "type") != "auth") return;
             if (Text(message, "account") is { } returnedAccount &&
                 !string.Equals(returnedAccount, account.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -93,7 +97,9 @@ public sealed class ICloudCoordinator(IBridgeClient bridge, string stateDirector
                     .Where(phone => phone.Id >= 0 && phone.Label.Length > 0)
                     .ToArray();
         }, cancellationToken).ConfigureAwait(false);
-        if (libraryUnavailable) throw new InvalidOperationException("iCloud Photos is unavailable or still indexing. Check Photos on iCloud.com and web access, then retry when the library is ready.");
+        if (libraryUnavailable) throw new ICloudNoticeException("iCloud Photos is unavailable or still indexing. Check Photos on iCloud.com and web access, then retry when the library is ready.");
+        // 2026-12-23: Apple refuses some sign-in steps and rate-limits repeated ones; neither is a wrong password.
+        if (appleRefused) throw new ICloudNoticeException("Apple is refusing sign-in attempts from this app right now. Wait a few minutes, then try again.");
         if (legacyTwoStep) throw new InvalidOperationException("Legacy Apple two-step verification is not supported. Use two-factor authentication or back up a local folder.");
         if (exit != 0 || error || status is null) throw new InvalidOperationException("iCloud sign-in could not be checked. Try again.");
         return status.Value;

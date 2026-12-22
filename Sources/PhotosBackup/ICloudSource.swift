@@ -324,6 +324,7 @@ final class ICloudSource {
             case "unsupported_2sa": "Legacy Apple two-step verification is not supported. Use an account with two-factor authentication, or back up through the Mac Photos library."
             case "network": "The network interrupted this backup. Try again when connected."
             case "icloud_unavailable": "iCloud Photos is unavailable or still indexing. Check Photos on iCloud.com and web access, then retry when the library is ready."
+            case "apple_refused": "Apple is refusing requests from this app right now. Wait a few minutes, then try again."
             default: "The iCloud source could not finish. Check the account and try again."
             }
         case .unknown: break
