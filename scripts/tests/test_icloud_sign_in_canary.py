@@ -131,6 +131,8 @@ class RunTests(unittest.TestCase):
         # A rate limit answers 503 to everything; asking again only prolongs it.
         for outcome, statuses in ((refused_503(), [503]),
                                   ((PyiCloudServiceUnavailableException(), [400, 503]), [400, 503]),
+                                  # However a later provider reports a first-step 503.
+                                  ((KeyError("salt"), [503]), [503]),
                                   # A 503 from a later step leaves the first step's 200.
                                   ((PyiCloudServiceUnavailableException(), [200]), [200])):
             result, tries, pauses = self.run_with(outcome)
