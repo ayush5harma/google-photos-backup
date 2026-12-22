@@ -42,11 +42,23 @@ The hamburger button switches between labeled navigation and a compact icon rail
 
 ## Set up and back up
 
-1. Open **Settings** and choose **Sign in with Google**. Complete Google's sign-in in the embedded window. The app checks the resulting credential before saving it, encrypted with Windows DPAPI for your Windows account.
+1. Open **Settings** and choose **Sign in with Google**. Complete Google's sign-in in the embedded window. The app checks the resulting credential before saving it, encrypted with Windows DPAPI for your Windows account. **Add account** repeats this for [another account](#several-google-accounts).
 2. Open **Folders** and add the photo or video folders you want to back up. Subfolders are scanned too. Nested symbolic links and reparse points are skipped; select a real folder as the root. An unreadable source stops the scan rather than reporting a successful backup.
 3. Choose your upload quality in **Settings**. Original quality uses gpmc's Pixel XL mode. Google determines storage accounting; verify your account after a small initial backup. A finite test is not a guarantee of unlimited storage.
 4. Enable album mirroring if you want each selected root folder represented as an album in Google Photos.
 5. Open **Overview** and start a backup. Keep the app open. You can pause between batches, resume, or stop the run. **Activity** shows completed runs and failure counts.
+
+### Several Google accounts
+
+**Settings > Google accounts** lists every account with its connection status, **Check connection**, **Sign in again** and **Remove**. Adding an account never replaces one: signing in to a known address refreshes its sign-in, any other address is added after the ones there are.
+
+A folder backup goes to every included account at the same time, each with its own uploader, parallel uploads, retries, albums and record of what it has, so one account failing does not lose another's progress. **Overview** shows a line per account and **Activity** records each account's part of a run. **Pause**, **Resume** and **Cancel** act on the whole run.
+
+**Back up to** is **All accounts** (an account added later included) or **Only the accounts I choose**, with an **Include in backups** switch on each. Turning one off while backups go to all of them switches to choosing, with the others kept; while choosing, a new account waits for its switch. There is no storage check before an added account's first backup, and a free Google account has 15 GB: with a quality that counts against storage, check the account's space first.
+
+Media imported from a connected device and iCloud Photos go to the **primary** account only, the first one added, whether or not it is included. If the primary account changes, device imports still waiting are dropped; import them again.
+
+**Remove** stops backups to the account and deletes its sign-in from this PC. The other accounts are not touched, photos already in Google Photos stay there, and its backup history is kept for when you sign in again. Accounts cannot be changed while a backup is running.
 
 Only confirmed uploads enter the local resume state. A later run skips unchanged, confirmed files and retries pending files and album updates; edited files may upload again. Overlapping folder selections are deduplicated. The app uploads copies and does not delete source files or Google Photos media.
 
@@ -64,7 +76,9 @@ CI also verifies PE architecture, application version, provider imports, package
 
 ## Local data
 
-Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. Credentials are encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Disconnecting removes the saved credential. Deleting resume state can cause files to be reconsidered on the next run.
+Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. Deleting resume state can cause files to be reconsidered on the next run.
+
+An install from before several accounts keeps its account: at the first start its `credential.bin` is moved to the account's own file, and its resume state is already filed by account, so nothing is uploaded again. An older version of the app no longer finds that sign-in and asks for it again.
 
 Selected media and optional album names are sent to Google Photos using an unofficial API. Google may change authentication, upload behavior, and storage accounting. Read the repository's [privacy notes](../README.md#privacy-and-safety) and [credits](../ACKNOWLEDGEMENTS.md).
 
@@ -93,4 +107,4 @@ uv run --no-project --python 3.13 python -B -m unittest discover -s Bridge/tests
 
 The Windows preview includes an iCloud Photos source. Connect Google first, then open **iCloud Photos** and follow the Apple Account password and verification-code prompts. An iCloud for Windows installation or existing Windows iCloud sign-in is not required. Expired sessions return you to sign-in rather than silently reporting success.
 
-See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup). This version retains the iCloud originals; automatic source deletion is not enabled.
+With several Google accounts, iCloud Photos goes to the primary one. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup). This version retains the iCloud originals; automatic source deletion is not enabled.
