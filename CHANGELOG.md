@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.9.4 (2026-12-23)
+
+- iCloud sign-in, second fix. Apple refuses the first sign-in step for some attempts (HTTP 400, code -900007). The app's iCloud library gave up on the first refusal, so 0.9.3 could still end with "iCloud sign-in failed". iCloud Photos Downloader repeats this step; the app now does too, up to four times. Measured against Apple with one account name and a new session each time: 5 of 8 first steps were refused. Only this step is repeated; it carries no password.
+- When Apple refuses or rate-limits sign-in, Windows and the Mac now say so ("Apple is refusing sign-in attempts from this app right now. Wait a few minutes, then try again.") instead of the generic failure that asks you to check your account. Windows also shows the "iCloud Photos is unavailable or still indexing" message on the sign-in page, which was hidden behind the generic one.
+- Not yet measured before release: the repeat against Apple (after about twenty sign-in steps in a few minutes Apple answered 503 to every step from the test connection, so the measurement has to wait), and a full sign-in with a verification code.
+- iOS: no change in behaviour; rebuilt at this version. Android: still 0.6.4; there is no new APK.
+
 ## 0.9.3 (2026-12-22)
 
 - iCloud sign-in works again on Windows and the Mac. Apple began refusing the first sign-in step from this app's iCloud library in December 2026 unless one more header is sent, so a new sign-in ended with "iCloud sign-in could not be checked" (Windows) or "The iCloud source could not finish" (Mac); accounts already signed in kept working. The app now sends the header. Measured against Apple with a made-up account: refused before, an ordinary wrong-password answer after. Not yet measured before release: a full sign-in with a verification code on a real account.
