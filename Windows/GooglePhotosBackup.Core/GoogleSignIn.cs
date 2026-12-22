@@ -94,6 +94,10 @@ public static class GoogleSignIn
         return null;
     }
 
+    /// <summary>The one spelling every alias of an account shares: case folded, and for Gmail without dots and as
+    /// gmail.com (the Mac's GoogleSignIn.normalizedEmail).</summary>
+    public static string AccountId(string email) => CanonicalEmail(email);
+
     internal static string CanonicalEmail(string email)
     {
         var lowered = email.Trim().ToLowerInvariant();
