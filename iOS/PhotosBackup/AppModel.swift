@@ -82,6 +82,11 @@ final class AppModel {
     @ObservationIgnored private var accountLibrary = AccountLibrary()
     @ObservationIgnored private var accountSummaries: [String: (selection: Set<String>, summary: BackupSummary)] = [:]
     @ObservationIgnored private var summaryCache: BackupSummary?
+    /// heldAlbumAdds, kept like the summary; keyed by what else it reads.
+    @ObservationIgnored private var heldCache: (key: [String], notices: [HeldAlbumNotice])?
+    /// Bumped when an added account's record changes: those records live in
+    /// accountLibrary, which the views do not observe.
+    private var addedRecordChanges = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private(set) var unlistedAlbums: [AlbumSnapshot] = []
     /// Set at the end of init: the engine reports back to the model.
@@ -100,13 +105,17 @@ final class AppModel {
     private(set) var albums: [LibraryAlbum] = [] {
         didSet {
             summaryCache = nil
+            heldCache = nil
             accountSummaries = [:]
         }
     }
     private(set) var albumsLoaded = false
     private(set) var photosStatus: PHAuthorizationStatus
     var state = BackupState() {
-        didSet { summaryCache = nil }
+        didSet {
+            summaryCache = nil
+            heldCache = nil
+        }
     }
     var settings: BackupSettings {
         didSet {
@@ -133,6 +142,8 @@ final class AppModel {
     init(fixture: Bool = AppEnvironment.isFixture) {
         isFixture = fixture
         notifier = Notifier(enabled: !fixture)
+        // Before launch ends, so the tap that started the app is delivered.
+        notifier.activate()
         let support = AppEnvironment.supportDirectory
         accountsStore = AccountsStore(directory: support)
         if fixture {
@@ -162,6 +173,7 @@ final class AppModel {
             conditions.start()
         }
         if let tab = AppEnvironment.requestedTab { self.tab = tab }
+        notifier.onOpen = { [weak self] tab in self?.tab = tab }
     }
 
     /// accounts.json and each account's record, as the Mac loads them. The
@@ -549,6 +561,38 @@ final class AppModel {
         }
     }
 
+    /// Photos held back from a Google album that already exists, per account
+    /// and album, each waiting for "Add Them" or "Skip". Empty while albums
+    /// are not mirrored. The Mac's heldAlbumAdds.
+    var heldAlbumAdds: [HeldAlbumNotice] {
+        let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums
+        _ = addedRecordChanges
+        let key = accounts.map(\.id) + [mirrored ? "mirrored" : "unmirrored"]
+        if let heldCache, heldCache.key == key { return heldCache.notices }
+        let notices = BackupPlanner.heldAlbumNotices(albums: albums.map(\.snapshot), accounts: accounts,
+                                                     selection: state.selectedAlbumIDs, mirrorAlbums: mirrored) { record(of: $0) }
+        heldCache = (key, notices)
+        return notices
+    }
+
+    /// "Add Them": the held photos go into the album. A run going or paused
+    /// takes them at its next pass; otherwise one starts for that account.
+    func addHeldPhotos(_ notice: HeldAlbumNotice) {
+        changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
+        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
+        guard !status.isActive, status.phase != .paused, canReadPhotos,
+              runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
+        backUpNow(to: .only(notice.account), trigger: .manual)
+    }
+
+    /// "Skip": the held photos are recorded as known and never sent to the
+    /// album; photos added to it later still go in.
+    func skipHeldPhotos(_ notice: HeldAlbumNotice) {
+        changeRecord(of: notice.account) { $0.skipAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
+        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for \"\(notice.held.title)\": "
+            + "they stay out of its Google album.")
+    }
+
     func progress(of album: LibraryAlbum) -> AlbumProgress {
         BackupPlanner.progress(of: album.snapshot, state: state, includingHidden: true)
     }
@@ -611,7 +655,7 @@ final class AppModel {
     func modifyRecord<T>(of id: String, _ change: (inout BackupState) -> T) -> T? {
         if id == activeAccountID { return change(&state) }
         guard let result = accountLibrary.modifyState(for: id, change) else { return nil }
-        accountSummaries[id] = nil
+        addedRecordChanged(id)
         return result
     }
 
@@ -634,13 +678,19 @@ final class AppModel {
         guard let account = accountLibrary.account(id), var record = accountLibrary.storedState(for: id) else { return }
         change(&record)
         accountLibrary.update(record, for: id)
-        accountSummaries[id] = nil
+        addedRecordChanged(id)
         guard !isFixture else { return }
         do {
             try accountsStore.save(record, file: account.stateFile)
         } catch {
             saveFailure = "Could not save the backup history: \(error.localizedDescription)"
         }
+    }
+
+    private func addedRecordChanged(_ id: String) {
+        accountSummaries[id] = nil
+        heldCache = nil
+        addedRecordChanges += 1
     }
 
     // MARK: - Backing up (through the engine seam)
@@ -786,6 +836,13 @@ final class AppModel {
 }
 
 extension AppModel: BackupEngineHost {
+    /// A problem line like any other, whose notification opens the Overview,
+    /// where Add Them and Skip are.
+    func logHeldAlbumAdds(_ message: String) {
+        diagnostics.log(.photos, message, problem: true)
+        notifier.heldAlbumAdds(Redactor().redact(message), settings: settings)
+    }
+
     /// A line in the event timeline (never a token; addresses are masked by
     /// Redactor on the way in).
     func log(_ category: EventCategory, _ message: String, problem: Bool = false) {

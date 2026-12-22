@@ -545,8 +545,8 @@ final class NativeBackupEngine: BackupEngine {
         if !grown.isEmpty { save(lane) }
         for album in grown where lane.heldAlbumsLogged.insert(album.albumID).inserted {
             let photos = Self.photos(album.assetIDs.count)
-            model.log(.photos, "\(photos) waiting to be added to an album: more than \(BackupPlanner.linkedAlbumAddLimit) would have "
-                      + "gone into a Google album that already exists, so none were sent.", problem: true)
+            model.logHeldAlbumAdds("\(photos) waiting to be added to an album: more than \(BackupPlanner.linkedAlbumAddLimit) would have "
+                                   + "gone into a Google album that already exists, so none were sent. Add them or skip them on the Overview.")
             model.log(.photos, "Waiting for Add Them or Skip: \(photos) for \"\(album.title)\"\(to(lane)).")
         }
     }

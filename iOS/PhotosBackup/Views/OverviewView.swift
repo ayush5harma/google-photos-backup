@@ -13,6 +13,7 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 AttentionBanners()
+                HeldAlbumBanners()
                 OverviewHero()
                 if !model.accounts.isEmpty { AccountsOverview() }
                 stats
@@ -281,6 +282,65 @@ struct AttentionBanners: View {
                     Banner(symbol: "exclamationmark.triangle.fill", text: error, color: .orange)
                 }
             }
+        }
+    }
+}
+
+/// Photos held back from a Google album that already exists, one banner per
+/// album and account, with the two ways forward. Nothing is sent to the
+/// album until the person picks one. The Mac's banners, with the buttons
+/// under the words for a phone's width.
+struct HeldAlbumBanners: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let notices = model.heldAlbumAdds
+        if !notices.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(notices) { banner($0) }
+            }
+        }
+    }
+
+    private func banner(_ notice: HeldAlbumNotice) -> some View {
+        let photos = "\(notice.count.formatted()) photo\(notice.count == 1 ? "" : "s")"
+        let account = notice.accountTitle.map { " in \($0)" } ?? ""
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "rectangle.stack.badge.plus")
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 20))
+                .foregroundStyle(.orange)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(photos) waiting to be added to \u{201C}\(notice.held.title)\u{201D}").font(.headline)
+                    Text("More than \(BackupPlanner.linkedAlbumAddLimit) photos would have gone at once into a Google album that "
+                         + "already exists\(account), so none were sent. If the album is shared, everyone in it would see them.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                HStack(spacing: 10) {
+                    Button("Add Them") { model.addHeldPhotos(notice) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityHint("Adds these photos to the Google album")
+                    Button("Skip") { model.skipHeldPhotos(notice) }
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("Keeps these photos out of the Google album; photos added to the album later still go in")
+                }
+                .buttonBorderShape(.capsule)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
+                .fill(Color.orange.opacity(0.09))
+                .strokeBorder(Color.orange.opacity(0.22), lineWidth: 1)
         }
     }
 }
