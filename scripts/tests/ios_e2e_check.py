@@ -31,7 +31,8 @@ def check(condition: bool, text: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", required=True, choices=["first", "second", "background", "third"])
+    parser.add_argument("--scenario", required=True,
+                        choices=["first", "second", "background", "third", "albums", "picked"])
     # The simulator's library comes with sample photos of its own (six on
     # iOS 27.0, 2026-11-26), so the script knows only the ones it added.
     parser.add_argument("--at-least", type=int, required=True, help="assets the script added to the simulator library")
@@ -39,6 +40,11 @@ def main() -> int:
     parser.add_argument("--server-state", type=Path, required=True)
     parser.add_argument("--server-log", type=Path, required=True)
     parser.add_argument("--support", type=Path, required=True, help="the app's Application Support folder")
+    # The "albums" scenario: what the fake and the app's record must hold now.
+    parser.add_argument("--library", type=int, help="items in the fake's library")
+    parser.add_argument("--in-album", type=int, help="items in the fake's album")
+    parser.add_argument("--held", type=int, help="items the record holds for an answer")
+    parser.add_argument("--skipped", type=int, help="items the record only knows of")
     args = parser.parse_args()
 
     server = load(args.server_state)
@@ -59,6 +65,38 @@ def main() -> int:
     state = load(args.support / accounts[0]["stateFile"])
     uploaded: dict[str, dict] = state.get("uploaded", {})
     keys = {record["mediaKey"] for record in uploaded.values()}
+
+    if args.scenario == "albums":
+        named = [(key, album) for key, album in albums.items() if album["name"] == args.album]
+        check(len(named) == 1, f"one Google album named {args.album!r} ({len(named)})")
+        mirror = next((m for m in state.get("mirrors", {}).values() if m.get("googleAlbumID") == named[0][0]), {})
+        check(len(library) == args.library and keys == set(library.values()),
+              f"{args.library} items uploaded and recorded ({len(library)}, {len(keys)})")
+        check(len(named[0][1]["media_keys"]) == args.in_album, f"the album holds {args.in_album} ({len(named[0][1]['media_keys'])})")
+        check(len(mirror.get("addedAssetIDs", [])) == args.in_album, "the record has the same ones as added")
+        check(len(mirror.get("heldAssetIDs") or []) == args.held, f"{args.held} held ({len(mirror.get('heldAssetIDs') or [])})")
+        check(len(mirror.get("knownAssetIDs") or []) == args.skipped,
+              f"{args.skipped} skipped ({len(mirror.get('knownAssetIDs') or [])})")
+        check(not mirror.get("approvedAssetIDs"), "nothing approved is still waiting to go in")
+        if args.held:
+            check(any("Add them or skip them on the Overview" in event["message"] for event in events),
+                  "the timeline says where to answer")
+        return 0
+
+    if args.scenario == "picked":
+        finished = [run for run in runs if run.get("finishedAt")]
+        names = [item["name"] for entry in log if isinstance(entry.get("body"), dict)
+                 for item in entry["body"].get("items", []) if item.get("key")]
+        check(len(library) == 3 and keys == set(library.values()), f"the three picks and nothing else went up ({len(library)})")
+        check(len(puts) == 3, f"three uploads ({len(puts)})")
+        check("IMG_E2E_PICK.jpg" in names, "the item PhotoKit cannot see went up from the picker's file")
+        check(not albums and not state.get("mirrors"), "no album was made or linked")
+        check(state.get("selectedAlbumIDs") == ["all-photos"], "the album selection is unchanged")
+        check(len(finished) == 1 and finished[0].get("trigger") == "picker" and finished[0].get("uploaded") == 3,
+              f"one run, for the chosen photos ({[(run.get('trigger'), run.get('uploaded')) for run in finished]})")
+        picked = args.support.parents[2] / "tmp" / "PickedFiles"
+        check(not [path for path in picked.rglob("*") if path.is_file()], "no picker file is left behind")
+        return 0
 
     expected = len(uploaded)
     check(expected >= args.at_least, f"the app recorded at least the {args.at_least} added items ({expected})")
