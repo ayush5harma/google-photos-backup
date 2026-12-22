@@ -126,6 +126,84 @@ public sealed class MultiAccountBackupTests : IDisposable
     }
 
     [Fact]
+    public async Task APausePressedBeforeAnAccountIsRegisteredStillHoldsIt()
+    {
+        var uploads = 0;
+        MultiAccountBackup? run = null;
+        run = new MultiAccountBackup(() =>
+        {
+            // The part asks for its bridge before it has anything that Pause could reach.
+            run!.Pause();
+            return new ScriptedBridge((request, emit) =>
+            {
+                if (ScriptedBridge.Command(request) == "upload") Interlocked.Increment(ref uploads);
+                ScriptedBridge.Succeed(request, emit);
+                return 0;
+            });
+        }, State);
+
+        var running = run.RunAsync([Turn("one@example.com")], Options, CancellationToken.None);
+        await Task.Delay(500);
+        Assert.Equal(0, uploads);
+        Assert.False(running.IsCompleted);
+
+        run.Resume();
+        Assert.Equal(2, Assert.Single(await running.WaitAsync(Wait)).Summary!.Uploaded);
+    }
+
+    [Fact]
+    public async Task ASecondRunIsRefusedWhileOneIsRunning()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = new MultiAccountBackup(() => new ScriptedBridge(async (request, emit, ct) =>
+        {
+            await release.Task.WaitAsync(ct);
+            ScriptedBridge.Succeed(request, emit);
+            return 0;
+        }), State);
+
+        var first = run.RunAsync([Turn("one@example.com")], Options, CancellationToken.None);
+        // Bounded: let in, the second run would wait for the release below and never return.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => run.RunAsync([Turn("two@example.com")], Options, CancellationToken.None).WaitAsync(Wait));
+
+        release.SetResult();
+        Assert.Equal(2, Assert.Single(await first.WaitAsync(Wait)).Summary!.Uploaded);
+        // And the next one is let in again.
+        Assert.Single(await run.RunAsync([Turn("one@example.com")], Options, CancellationToken.None).WaitAsync(Wait));
+    }
+
+    [Theory]
+    [InlineData("network", 6)]
+    [InlineData("rate_limit", 7)]
+    public async Task AnUnreachableGoogleAtTheStartIsNotASignInProblem(string kind, int exit)
+    {
+        var bridge = new ScriptedBridge((_, emit) =>
+        {
+            emit(new JsonObject { ["type"] = "fatal", ["kind"] = kind });
+            return exit;
+        });
+
+        var result = Assert.Single(await new MultiAccountBackup(() => bridge, State)
+            .RunAsync([Turn("one@example.com")], Options, CancellationToken.None));
+
+        Assert.Equal("Google could not be reached. Check your connection and try again.", result.Error);
+    }
+
+    [Fact]
+    public void ARunSettlesWhatSettingsSaysAboutAnAccount()
+    {
+        static AccountResult Result(BackupSummary? summary, string? error) => new("one@example.com", summary, error);
+
+        // A good run clears an earlier complaint; only a refused sign-in raises one.
+        Assert.Equal("Connected to Google Photos", MultiAccountBackup.StatusAfter(Result(new(1, 0, 1, false), null)));
+        Assert.Equal(BackupCoordinator.SignInNeedsAttention,
+            MultiAccountBackup.StatusAfter(Result(null, BackupCoordinator.SignInNeedsAttention)));
+        Assert.Null(MultiAccountBackup.StatusAfter(Result(null, BackupCoordinator.GoogleUnreachable)));
+        Assert.Null(MultiAccountBackup.StatusAfter(Result(new(0, 0, 0, true), null)));
+    }
+
+    [Fact]
     public async Task CancelStopsEveryAccount()
     {
         var uploading = new CountdownEvent(2);

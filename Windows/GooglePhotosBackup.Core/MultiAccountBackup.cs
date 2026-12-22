@@ -11,8 +11,8 @@ public sealed record AccountResult(string AccountId, BackupSummary? Summary, str
 /// <summary>
 /// One folder backup to several accounts, all at the same time, as the Mac's AccountRunner does it: each account
 /// has its own bridge process (a serve session answers one request at a time), parallel uploads, retries, album
-/// work and state file, so one account failing does not touch another's progress. Pause, Resume and Stop act on
-/// all of them.
+/// work and state file, so one account failing does not touch another's progress. Pause, Resume and the run's
+/// cancellation act on all of them.
 /// </summary>
 public sealed class MultiAccountBackup(
     Func<IBridgeClient> createBridge, string stateDirectory, TimeProvider? timeProvider = null,
@@ -20,7 +20,7 @@ public sealed class MultiAccountBackup(
 {
     private readonly object _gate = new();
     private readonly List<BackupCoordinator> _running = [];
-    private CancellationTokenSource? _cancellation;
+    private bool _busy;
     private bool _paused;
 
     public event Action<AccountProgress>? ProgressChanged;
@@ -43,20 +43,20 @@ public sealed class MultiAccountBackup(
         }
     }
 
-    public void Stop()
-    {
-        lock (_gate) _cancellation?.Cancel();
-    }
+    /// <summary>What a run's result says about the account's sign-in, for its line in Settings; null when it says
+    /// nothing. A connection problem is the run's, not the account's.</summary>
+    public static string? StatusAfter(AccountResult result) =>
+        result.Summary is { Canceled: false } ? "Connected to Google Photos"
+        : result.Error == BackupCoordinator.SignInNeedsAttention ? result.Error : null;
 
     /// <summary>One result per turn, in the turns' order. Never throws for one account's failure.</summary>
     public async Task<IReadOnlyList<AccountResult>> RunAsync(
         IReadOnlyList<AccountTurn> turns, BackupOptions options, CancellationToken ct)
     {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_gate)
         {
-            if (_cancellation is not null) throw new InvalidOperationException("A backup is already running.");
-            _cancellation = cancellation;
+            if (_busy) throw new InvalidOperationException("A backup is already running.");
+            _busy = true;
         }
         try
         {
@@ -65,12 +65,12 @@ public sealed class MultiAccountBackup(
             var compute = fingerprint ?? BackupCoordinator.FingerprintAsync;
             Task<(string Hash, long Size)> Once(string path, CancellationToken token) =>
                 hashed.GetOrAdd(path, file => new Lazy<Task<(string Hash, long Size)>>(() => compute(file, token))).Value;
-            return await Task.WhenAll(turns.Select(turn => RunOneAsync(turn, options, Once, cancellation.Token)))
+            return await Task.WhenAll(turns.Select(turn => RunOneAsync(turn, options, Once, ct)))
                 .ConfigureAwait(false);
         }
         finally
         {
-            lock (_gate) { _cancellation = null; _paused = false; }
+            lock (_gate) { _busy = false; _paused = false; }
         }
     }
 

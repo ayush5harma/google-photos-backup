@@ -128,8 +128,8 @@ public sealed partial class MainWindow
                 + $"{summaries.Sum(summary => summary.Existing)} already backed up · {summaries.Sum(summary => summary.Failed)} failed";
             ShowAccountLines(results.Zip(lines, (result, line) => $"{emails[result.AccountId]} · {line}"));
         }
-        foreach (var result in errors.Where(result => result.Error == BackupCoordinator.SignInNeedsAttention))
-            _accountStatus[result.AccountId] = result.Error!;
+        foreach (var result in results)
+            if (MultiAccountBackup.StatusAfter(result) is { } status) _accountStatus[result.AccountId] = status;
         if (errors.Count > 0)
             ShowNotice(string.Join(Environment.NewLine, errors.Select(result => $"{emails[result.AccountId]}: {result.Error}")),
                 InfoBarSeverity.Error);

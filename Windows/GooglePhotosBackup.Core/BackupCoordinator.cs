@@ -16,6 +16,8 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
 {
     /// <summary>The failure that is about the account's sign-in rather than the run.</summary>
     public const string SignInNeedsAttention = "Google sign-in needs attention.";
+    /// <summary>Google could not be asked: offline, rate limited, or failing.</summary>
+    public const string GoogleUnreachable = "Google could not be reached. Check your connection and try again.";
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly Func<string, CancellationToken, Task<(string Hash, long Size)>> _fingerprint =
         fingerprint ?? FingerprintAsync;
@@ -52,7 +54,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
 
     public async Task<bool> CheckAuthAsync(string authData, CancellationToken ct)
     {
-        return await VerifiedEmailAsync(authData, ct) is not null;
+        return (await AskAsync(authData, ct).ConfigureAwait(false)).Email is not null;
     }
 
     /// <summary>A refusal is the bridge's "auth" failure; anything else means Google could not be asked, as on the
@@ -62,9 +64,6 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         var (email, refused) = await AskAsync(authData, ct).ConfigureAwait(false);
         return email is not null ? AccountCheck.Connected : refused ? AccountCheck.Refused : AccountCheck.Unreachable;
     }
-
-    private async Task<string?> VerifiedEmailAsync(string authData, CancellationToken ct) =>
-        (await AskAsync(authData, ct).ConfigureAwait(false)).Email;
 
     private async Task<(string? Email, bool Refused)> AskAsync(string authData, CancellationToken ct)
     {
@@ -91,7 +90,8 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         try
         {
             Validate(options, authData);
-            var account = await VerifiedEmailAsync(authData, linked.Token).ConfigureAwait(false);
+            var (account, refused) = await AskAsync(authData, linked.Token).ConfigureAwait(false);
+            if (account is null && !refused) throw new InvalidOperationException(GoogleUnreachable);
             if (account is null || account != GoogleSignIn.CanonicalEmail(GoogleSignIn.Email(authData)!))
                 throw new InvalidOperationException(SignInNeedsAttention);
             var accountKey = AccountStore.Reference(account);
