@@ -2,6 +2,7 @@ package com.photosbackup.domain
 
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 
 object Policy {
     fun allowedGoogleUrl(value: String): Boolean =
@@ -49,6 +50,19 @@ object Policy {
                     ?.takeIf { it.matches(Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")) }
             }
             .getOrNull()
+
+    /**
+     * The one spelling of an address that every alias of the account shares, the key of its
+     * credential and records (the Mac's GoogleSignIn.normalizedEmail): case never matters, and
+     * for Gmail neither do dots nor googlemail.com. Mistaking one account for two would upload
+     * its library again and create its albums again.
+     */
+    fun accountKey(email: String): String {
+        val lowered = email.lowercase(Locale.ROOT)
+        val domain = lowered.substringAfterLast('@', "")
+        if (domain != "gmail.com" && domain != "googlemail.com") return lowered
+        return lowered.substringBeforeLast('@').replace(".", "") + "@gmail.com"
+    }
 
     fun confirmed(eventType: String, mediaKey: String) =
         eventType == "item" && mediaKey.isNotBlank()
