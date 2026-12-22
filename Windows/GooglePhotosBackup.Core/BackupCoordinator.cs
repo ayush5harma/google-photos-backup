@@ -5,10 +5,20 @@ using System.Text.Json.Nodes;
 
 namespace GooglePhotosBackup.Core;
 
+/// <summary>What Google says about a stored sign-in.</summary>
+public enum AccountCheck { Connected, Refused, Unreachable }
+
 /// <param name="timeProvider">The clock upload samples and the throughput meter read; tests pass their own.</param>
-public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirectory, TimeProvider? timeProvider = null)
+/// <param name="fingerprint">How a scanned file is hashed; a run over several accounts passes one that hashes each
+/// file once.</param>
+public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirectory, TimeProvider? timeProvider = null,
+    Func<string, CancellationToken, Task<(string Hash, long Size)>>? fingerprint = null)
 {
+    /// <summary>The failure that is about the account's sign-in rather than the run.</summary>
+    public const string SignInNeedsAttention = "Google sign-in needs attention.";
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly Func<string, CancellationToken, Task<(string Hash, long Size)>> _fingerprint =
+        fingerprint ?? FingerprintAsync;
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".tif", ".tiff", ".bmp", ".avif",
@@ -45,15 +55,28 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         return await VerifiedEmailAsync(authData, ct) is not null;
     }
 
-    private async Task<string?> VerifiedEmailAsync(string authData, CancellationToken ct)
+    /// <summary>A refusal is the bridge's "auth" failure; anything else means Google could not be asked, as on the
+    /// Mac.</summary>
+    public async Task<AccountCheck> CheckAccountAsync(string authData, CancellationToken ct)
+    {
+        var (email, refused) = await AskAsync(authData, ct).ConfigureAwait(false);
+        return email is not null ? AccountCheck.Connected : refused ? AccountCheck.Refused : AccountCheck.Unreachable;
+    }
+
+    private async Task<string?> VerifiedEmailAsync(string authData, CancellationToken ct) =>
+        (await AskAsync(authData, ct).ConfigureAwait(false)).Email;
+
+    private async Task<(string? Email, bool Refused)> AskAsync(string authData, CancellationToken ct)
     {
         string? verified = null;
+        var refused = false;
         var request = new JsonObject { ["command"] = "check-auth", ["auth_data"] = authData };
         var code = await ExecuteBridgeAsync(request, message =>
         {
             if (Text(message, "type") == "auth") verified = Text(message, "email");
+            if (Text(message, "type") == "fatal") refused = Text(message, "kind") == "auth";
         }, ct).ConfigureAwait(false);
-        return code == 0 && verified is not null ? GoogleSignIn.CanonicalEmail(verified) : null;
+        return (code == 0 && verified is not null ? GoogleSignIn.CanonicalEmail(verified) : null, refused);
     }
 
     public async Task<BackupSummary> RunAsync(BackupOptions options, string authData, CancellationToken ct)
@@ -70,8 +93,8 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
             Validate(options, authData);
             var account = await VerifiedEmailAsync(authData, linked.Token).ConfigureAwait(false);
             if (account is null || account != GoogleSignIn.CanonicalEmail(GoogleSignIn.Email(authData)!))
-                throw new InvalidOperationException("Google sign-in needs attention.");
-            var accountKey = Digest(Encoding.UTF8.GetBytes(account));
+                throw new InvalidOperationException(SignInNeedsAttention);
+            var accountKey = AccountStore.Reference(account);
             using var stateLock = AcquireAccountLock(accountKey);
             var statePath = Path.Combine(stateDirectory, "state-" + accountKey + ".json");
             var state = Load(statePath, accountKey);
@@ -166,7 +189,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                         rateLimited || fatalKind == "rate_limit" || code == 6, serverFailures, bridge.LastRequestStartedBridge));
 
                     if (fatalKind is "auth" or "request" or "internal" || code is 1 or 2 or 4)
-                        throw new InvalidOperationException(fatalKind == "auth" ? "Google sign-in needs attention." : "The uploader stopped early.");
+                        throw new InvalidOperationException(fatalKind == "auth" ? SignInNeedsAttention : "The uploader stopped early.");
                     var next = new List<Candidate>();
                     foreach (var item in remaining)
                     {
@@ -250,7 +273,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         return failed;
     }
 
-    private static async Task<List<Candidate>> ScanAsync(IReadOnlyList<string> roots, CancellationToken ct)
+    private async Task<List<Candidate>> ScanAsync(IReadOnlyList<string> roots, CancellationToken ct)
     {
         var found = new Dictionary<string, Candidate>(PathComparer);
         foreach (var input in roots)
@@ -292,12 +315,12 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     { throw ScanUnavailable(); }
                     if (!found.TryGetValue(path, out var candidate))
                     {
-                        (string Hash, long Size) fingerprint;
-                        try { fingerprint = await FingerprintAsync(path, ct).ConfigureAwait(false); }
+                        (string Hash, long Size) file;
+                        try { file = await _fingerprint(path, ct).ConfigureAwait(false); }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                         { throw ScanUnavailable(); }
                         candidate = new Candidate(Digest(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path)),
-                            path, fingerprint.Hash, fingerprint.Size);
+                            path, file.Hash, file.Size);
                         found[path] = candidate;
                     }
                     candidate.Roots.Add(rootKey);
@@ -308,7 +331,8 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         return found.Values.ToList();
     }
 
-    private static async Task<(string Hash, long Size)> FingerprintAsync(string path, CancellationToken ct)
+    /// <summary>A file's SHA-256 and the size of what was hashed.</summary>
+    public static async Task<(string Hash, long Size)> FingerprintAsync(string path, CancellationToken ct)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 128 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
