@@ -34,6 +34,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
     }
 
     override fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean) {
+        // android_bridge answers a cancelled request without calling Google or saying anything.
+        if (cancellation.get()) return
         albums += account to JSONObject(payload)
         listener.event(JSONObject().put("type", "album").put("album_id", "album-of-$account").toString())
     }
@@ -49,6 +51,7 @@ class AccountRunTest {
     private var now = 1_000_000L
     private val bridge = FakeBridge { now }
     private var metered = false
+    private var cancelDuringPause = false
 
     init {
         store.connect(auth(A))
@@ -68,7 +71,11 @@ class AccountRunTest {
         AccountRun(
             store, store.state.value.generation, selection, bridge, cancellation,
             stopped = { false }, metered = { metered }, onProgress = { _, _ -> },
-            clock = { now }, pause = { now += it },
+            clock = { now },
+            pause = {
+                now += it
+                if (cancelDuringPause) cancellation.set(true)
+            },
         )
 
     private fun staged(vararg ids: String) =
@@ -187,7 +194,7 @@ class AccountRunTest {
 
     @Test
     fun cancelEndsTheWholeRun() {
-        queue(item("one"), item("two"))
+        queue(item("one", album = "Camera"), item("two"))
         val run = run()
         bridge.next[A] = { ids, emit ->
             emit(confirmed(A, ids.first()))
@@ -199,9 +206,33 @@ class AccountRunTest {
         run.finish(cancelled = true)
 
         assertEquals(listOf(A), bridge.uploads.map { it.account })
+        assertTrue(bridge.albums.isEmpty())
+        assertEquals("", row("one").record(A).albumCreation)
         assertEquals("key-$A-one", row("one").record(A).key)
         assertEquals("Cancelled", row("two").record(B).status)
         assertEquals("Backup cancelled. Confirmed items are kept.", run.notice(cancelled = true))
+    }
+
+    @Test
+    fun cancelDuringARateLimitPauseLeavesNoAlbumHalfStarted() {
+        queue(item("one", album = "Camera").with(A) { it.copy(key = "key-a") }, item("two"))
+        val run = run()
+        bridge.next[B] = { ids, emit ->
+            ids.forEach {
+                emit(JSONObject().put("type", "item").put("id", it).put("media_key", "key-b-$it"))
+            }
+            emit(JSONObject().put("type", "fatal").put("kind", "rate_limit"))
+        }
+        run.send(staged("one"))
+        // B is now held, and its album step is the next thing to wait for that.
+        store.updateRecords(store.state.value.generation, A, setOf("one")) { it.copy(membership = "Added") }
+        cancelDuringPause = true
+
+        run.addMemberships()
+
+        assertTrue(bridge.albums.isEmpty())
+        assertEquals("", row("one").record(B).albumCreation)
+        assertEquals("", row("one").record(B).membership)
     }
 
     @Test

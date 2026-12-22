@@ -262,6 +262,8 @@ class AccountRun(
         for ((sourceFolderId, grouped) in memberships) {
             if (stopping() || lane.refused) break
             awaitHold(lane)
+            // A cancel during the pause: nothing may be marked "Attempted" that is never sent.
+            if (stopping()) break
             val ids = grouped.map { it.id }.toSet()
             val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
             val albumName = grouped.first().albumName
