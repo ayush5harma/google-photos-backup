@@ -46,7 +46,7 @@ private fun confirmed(account: String, id: String) =
 
 class AccountRunTest {
     private val files = MemoryFiles()
-    private val store = softwareKey().let { key -> Store(files::get, { key }) }
+    private val store = softwareKey().let { key -> Store(files::get, { key }, files::names) }
     private val cancellation = AtomicBoolean(false)
     private var now = 1_000_000L
     private val bridge = FakeBridge { now }

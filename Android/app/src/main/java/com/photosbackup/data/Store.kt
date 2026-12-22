@@ -16,14 +16,34 @@ import kotlinx.coroutines.flow.update
 class Store internal constructor(
     files: (String) -> DurableFile,
     key: () -> SecretKey,
+    /** The names of the private files there are. */
+    names: () -> List<String>,
     private val displayName: (Uri) -> String = { "Selected media" },
 ) {
     private val file = files("queue.json")
     private val vault = CredentialVault(files, key)
-    val state = MutableStateFlow(load())
+    val state = MutableStateFlow(BackupState())
 
-    private fun load(): BackupState =
-        runCatching { QueueCodec.decode(String(file.read())) }.getOrDefault(BackupState())
+    init {
+        runCatching { QueueCodec.decode(String(file.read())) }
+            .onSuccess {
+                state.value = it
+                deleteStrayCredentials(names())
+            }
+    }
+
+    /**
+     * A process killed during a sign-in can leave a credential file the queue never named (or
+     * one it no longer names), which "Remove account" could then never reach. Only done once
+     * the queue has been read: without it, every file would look unnamed.
+     */
+    private fun deleteStrayCredentials(names: List<String>) {
+        val named = state.value.accounts.map { it.credential }.toSet()
+        names
+            .map { it.removeSuffix(".new").removeSuffix(".bak") }
+            .filter { it.startsWith("account") && it.endsWith(".enc") && it !in named }
+            .forEach(vault::delete)
+    }
 
     @Synchronized
     fun update(change: (BackupState) -> BackupState) {
@@ -242,6 +262,7 @@ class Store internal constructor(
             Store(
                 { name -> AtomicDurableFile(File(context.noBackupFilesDir, name)) },
                 ::keystoreKey,
+                { context.noBackupFilesDir.list().orEmpty().toList() },
             ) { uri ->
                 var name = "Selected media"
                 context.contentResolver

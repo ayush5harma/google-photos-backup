@@ -12,7 +12,7 @@ class AccountStoreTest {
     private val key = softwareKey()
 
     /** A new one is what the next process start sees. */
-    private fun open() = Store(files::get, { key })
+    private fun open() = Store(files::get, { key }, files::names)
 
     private fun Store.queue(vararg ids: String) =
         update { s -> s.copy(items = ids.map { MediaItem(it, "content://media/$it", "$it.jpg") }) }
@@ -131,7 +131,7 @@ class AccountStoreTest {
                     files.get(name).write(bytes)
                 }
             }
-        }, { key })
+        }, { key }, files::names)
         assertTrue(runCatching { store.connect(auth(first)) }.isFailure)
         assertTrue(store.state.value.accounts.isEmpty())
     }
@@ -178,6 +178,31 @@ class AccountStoreTest {
 
         store.working(false)
         assertTrue(store.beginConnection())
+    }
+
+    @Test
+    fun credentialFilesNothingNamesAreDeletedAtTheNextStart() {
+        val store = open()
+        store.connect(auth(first))
+        val kept = store.state.value.accounts.single().credential
+        // What a process killed mid sign-in leaves behind.
+        files.bytes["account-orphan.enc"] = byteArrayOf(1)
+        files.bytes["account-half.enc.new"] = byteArrayOf(1)
+        files.bytes["account.enc"] = byteArrayOf(1)
+
+        open()
+
+        assertEquals(listOf(kept), credentialFiles())
+        assertFalse(files.bytes.containsKey("account-half.enc.new"))
+    }
+
+    @Test
+    fun noCredentialIsDeletedWhenTheQueueCannotBeRead() {
+        open().connect(auth(first))
+        val before = credentialFiles()
+        files.bytes["queue.json"] = "damaged".toByteArray()
+        open()
+        assertEquals(before, credentialFiles())
     }
 
     // Migration from the single account.enc and email of 0.6.4 and earlier.

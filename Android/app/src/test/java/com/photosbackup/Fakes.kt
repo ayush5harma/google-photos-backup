@@ -11,6 +11,8 @@ class MemoryFiles {
     val bytes = HashMap<String, ByteArray>()
     val failing = HashSet<String>()
 
+    fun names() = bytes.keys.toList()
+
     fun get(name: String): DurableFile =
         object : DurableFile {
             override fun read() = bytes[name]?.copyOf() ?: throw IOException("no $name")
@@ -21,7 +23,8 @@ class MemoryFiles {
             }
 
             override fun delete() {
-                this@MemoryFiles.bytes.remove(name)
+                // As AtomicFile: the unfinished and backup copies go with the file.
+                listOf("", ".new", ".bak").forEach { this@MemoryFiles.bytes.remove(name + it) }
             }
         }
 }
