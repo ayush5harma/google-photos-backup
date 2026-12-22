@@ -12,6 +12,9 @@ struct ExportedAsset: Equatable {
     let stamp: EditStamp?
     /// PHAsset.creationDate: the timestamp Google Photos is given.
     let created: Date?
+    /// Hidden when exported, or only the picker's copy: whatever was queued,
+    /// no account but the primary may have it.
+    var primaryOnly = false
 }
 
 struct ExportError: LocalizedError, Equatable {
@@ -129,7 +132,7 @@ struct AssetExporter {
                 }
                 let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
                 finished(id, .success(ExportedAsset(assetID: id, url: url, filename: filename, size: size, stamp: stamp,
-                                                    created: asset.creationDate)))
+                                                    created: asset.creationDate, primaryOnly: asset.isHidden)))
             } catch {
                 finished(id, .failure(ExportError(errorDescription: "Export failed: \(error.localizedDescription)")))
             }
@@ -161,7 +164,7 @@ struct AssetExporter {
             }
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             return .success(ExportedAsset(assetID: id, url: url, filename: name, size: (attributes[.size] as? NSNumber)?.int64Value ?? 0,
-                                          stamp: nil, created: captured ?? attributes[.modificationDate] as? Date))
+                                          stamp: nil, created: captured ?? attributes[.modificationDate] as? Date, primaryOnly: true))
         } catch {
             return .failure(ExportError(errorDescription: "Could not stage the picked file: \(error.localizedDescription)"))
         }

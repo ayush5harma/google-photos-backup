@@ -80,6 +80,11 @@ protocol BackupEngine: AnyObject {
     func backUp(picked targets: [PickTarget], files: [String: URL])
     /// The run going on takes picks alone, not the selected albums.
     var takesOnlyPicks: Bool { get }
+    /// While takesOnlyPicks: a backup over the albums to follow the picks,
+    /// without resuming them.
+    func backUpAfterPicks(to destination: BackupDestination)
+    /// Drops what waits for an account being removed.
+    func forget(account: String)
     /// Whether the run in progress (or paused) goes to this account.
     func isSending(to account: String) -> Bool
     /// Stop, then wait (bounded) until the run has recorded what it got.
@@ -109,6 +114,8 @@ final class FixtureBackupEngine: BackupEngine {
     func backUpNow(to destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool) { status.phase = .running }
     func backUp(picked targets: [PickTarget], files: [String: URL]) { status.phase = .running }
     var takesOnlyPicks: Bool { false }
+    func backUpAfterPicks(to destination: BackupDestination) {}
+    func forget(account: String) {}
     func isSending(to account: String) -> Bool { false }
     func stopAndWait() async { status.phase = .idle }
     func pause() { status.phase = .paused }

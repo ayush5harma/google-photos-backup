@@ -87,6 +87,8 @@ final class AppModel {
     /// Bumped when an added account's record changes: those records live in
     /// accountLibrary, which the views do not observe.
     private var addedRecordChanges = 0
+    /// Stops asked for, so work prepared before one can see it came.
+    @ObservationIgnored private var stopRequests = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private(set) var unlistedAlbums: [AlbumSnapshot] = []
     /// Set at the end of init: the engine reports back to the model.
@@ -405,6 +407,7 @@ final class AppModel {
     /// Signs one account out: its Keychain item goes and runs stop going to
     /// it. Its record stays, so signing in again carries on where it left off.
     func removeAccount(_ id: String) async {
+        defer { if accountLibrary.account(id) == nil { engine.forget(account: id) } }
         let title = accountLibrary.account(id)?.title ?? "an account"
         // The Mac's guard (review finding 2): a run going to this account
         // stops as a whole, and its Keychain item goes only once the run has
@@ -577,14 +580,18 @@ final class AppModel {
         return notices
     }
 
-    /// "Add Them": the held photos go into the album. A run going or paused
-    /// takes them at its next pass; otherwise one starts for that account.
+    /// "Add Them": the held photos go into the album. A backup going or paused
+    /// takes them at its next pass; behind chosen photos, which take no
+    /// albums, one is queued; otherwise one starts for that account.
     func addHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
         log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
-        guard (!status.isActive && status.phase != .paused) || engine.takesOnlyPicks, canReadPhotos,
-              runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
-        backUpNow(to: .only(notice.account), trigger: .manual)
+        guard canReadPhotos, runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
+        if engine.takesOnlyPicks {
+            engine.backUpAfterPicks(to: .only(notice.account))
+        } else if !status.isActive, status.phase != .paused {
+            backUpNow(to: .only(notice.account), trigger: .manual)
+        }
     }
 
     /// "Skip": the held photos are recorded as known and never sent to the
@@ -736,28 +743,39 @@ final class AppModel {
                        ? "Nothing was uploaded: your first Google account is not ready; sign in again in Settings."
                        : "Nothing to upload: what you chose is already backed up.")
         }
-        func part(_ keep: (String) -> Bool) -> [PickTarget] {
-            targets.map { PickTarget(account: $0.account, assetIDs: $0.assetIDs.filter(keep)) }.filter { !$0.assetIDs.isEmpty }
-        }
-        // What the library hands over starts at once; the rest once copied.
-        let ready = part { !visibility.unseen.contains($0) }
-        if !ready.isEmpty { engine.backUp(picked: ready, files: [:]) }
-        let unseen = part { visibility.unseen.contains($0) }
-        guard !unseen.isEmpty else { return }
+        // The picker's copies are made first, so that the engine hears of the
+        // selection once: a Stop or Pause in the meantime then holds for it.
+        let stops = stopRequests
+        let wasPaused = isPausing
         var files: [String: URL] = [:]
-        for id in Set(unseen.flatMap(\.assetIDs)) {
+        for id in visibility.unseen.intersection(targets.flatMap(\.assetIDs)) {
+            if NativeBackupEngine.belowFreeSpaceFloor() {
+                log(.photos, "This iPhone is almost out of storage, so not every chosen item could be prepared.", problem: true)
+                break
+            }
             do {
                 files[id] = try await file(id)
             } catch {
                 log(.photos, "Photos did not hand over a chosen item: \(error.localizedDescription)", problem: true)
             }
         }
-        engine.backUp(picked: unseen, files: files)
+        guard stops == stopRequests else {
+            files.values.forEach(PickedFile.discard)
+            return log(.photos, "Nothing was uploaded: the backup was stopped while the chosen photos were being prepared.")
+        }
+        let pausedMeanwhile = !wasPaused && isPausing
+        engine.backUp(picked: targets, files: files)
+        if pausedMeanwhile { engine.pause() }
     }
+
+    private var isPausing: Bool { status.phase == .pausing || status.phase == .paused }
 
     func pause() { engine.pause() }
     func resume() { engine.resume() }
-    func stop() { engine.stop() }
+    func stop() {
+        stopRequests += 1
+        engine.stop()
+    }
     func retryFailed() { engine.retryFailed() }
 
     func finishOnboarding() {
