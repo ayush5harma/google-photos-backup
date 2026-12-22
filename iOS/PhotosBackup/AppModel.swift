@@ -708,9 +708,11 @@ final class AppModel {
     /// An automatic run: only with automatic backups on, someone signed in,
     /// Photos readable and nothing holding it.
     func automaticRun(trigger: RunTrigger) {
-        // A run of picks alone takes no albums, so one asked for now follows it.
+        // A run of picks alone takes no albums, so one asked for now follows
+        // it; but an automatic request must not undo a Pause or Stop.
+        let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
         guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
-              !status.isActive || engine.takesOnlyPicks else { return }
+              !status.isActive || followsPicks else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
