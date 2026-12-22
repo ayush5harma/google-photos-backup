@@ -135,26 +135,31 @@ public sealed partial class MainWindow
     private async Task RemoveAccountAsync(string id, string email)
     {
         if (_accounts is null || AccountsLocked) return;
+        // Removing the primary moves device imports and iCloud, so that is said before it happens.
+        var next = _accounts.PrimaryWithout(id);
+        var consequence = _accounts.Primary?.Id != id ? "Your other accounts are not changed."
+            : next is null ? "Device imports waiting to be backed up are dropped (the originals stay on the device), and "
+                + "iCloud Photos goes to whichever account you add next."
+            : $"{next.Email} becomes the primary account: iCloud Photos goes to it from then on. Device imports waiting "
+                + "to be backed up are dropped; the originals stay on the device.";
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot, Title = $"Remove {email}?",
-            Content = "Backups to this account stop and its sign-in is removed from this PC. Your other accounts are not "
-                + "touched. Photos already in this Google account stay there, and its backup history is kept for when you "
-                + "sign in again.",
+            Content = "Backups to this account stop and its sign-in is removed from this PC. Photos already in this Google "
+                + "account stay there, and its backup history is kept for when you sign in again. " + consequence,
             PrimaryButtonText = "Remove", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || AccountsLocked) return;
-        try
-        {
-            var before = _accounts.Primary?.Id;
-            _accounts.Remove(id);
-            _accountStatus.Remove(id);
-            ShowNotice($"Removed {email}." + PrimaryChanged(before), InfoBarSeverity.Informational);
-        }
+        var before = _accounts.Primary?.Id;
+        try { _accounts.Remove(id); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowNotice($"{email} could not be removed. Try again.", InfoBarSeverity.Error);
+            RefreshControls();
+            return;
         }
+        _accountStatus.Remove(id);
+        ShowNotice($"Removed {email}." + PrimaryChanged(before), InfoBarSeverity.Informational);
         RefreshControls();
     }
 
@@ -207,16 +212,22 @@ public sealed partial class MainWindow
         {
             var email = GoogleSignIn.Email(candidate)
                 ?? throw new InvalidOperationException("The credential has no valid account address.");
-            var accepted = await new BackupCoordinator(CreateBridge(), _store.StateDirectory)
-                .CheckAuthAsync(candidate, CancellationToken.None);
-            if (!accepted)
-                throw new InvalidOperationException("Google Photos did not accept this account. Sign in again.");
+            switch (await new BackupCoordinator(CreateBridge(), _store.StateDirectory)
+                .CheckAccountAsync(candidate, CancellationToken.None))
+            {
+                case AccountCheck.Refused:
+                    throw new InvalidOperationException("Google Photos did not accept this account. Sign in again.");
+                case AccountCheck.Unreachable:
+                    throw new InvalidOperationException(BackupCoordinator.GoogleUnreachable);
+            }
             var before = _accounts.Primary?.Id;
-            var connection = _accounts.Connect(candidate);
-            _accountStatus[connection.Account.Id] = "Connected to Google Photos";
-            var message = !connection.IsNew || _accounts.Accounts.Count == 1 ? $"Connected to {email}."
-                : _accounts.IsIncluded(connection.Account.Id) ? $"Added {email}. Backups now go to it as well."
-                : $"Added {email}. Turn on Include in backups in Settings to back up to it.";
+            var joined = _accounts.Accounts.All(account => account.Id != GoogleSignIn.AccountId(email));
+            var id = _accounts.Connect(candidate).Account.Id;
+            _accountStatus[id] = "Connected to Google Photos";
+            var message = joined && _accounts.Accounts.Count > 1 ? $"Added {email}." : $"Connected to {email}.";
+            if (!_accounts.IsIncluded(id))
+                message += " It is not included in backups: turn on Include in backups for it in Settings.";
+            else if (joined && _accounts.Accounts.Count > 1) message += " Backups go to it as well.";
             ShowNotice(message + PrimaryChanged(before), InfoBarSeverity.Success);
         }
         finally
@@ -226,21 +237,26 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>What the old primary was still to take does not carry over to the new one (the Mac's
-    /// primaryChanged). Returns what to tell the person about it.</summary>
+    /// <summary>What the old primary was still to take does not carry over to another (the Mac's primaryChanged).
+    /// Returns what to tell the person about it. It runs after the accounts have already changed, so it never
+    /// throws.</summary>
     private string PrimaryChanged(string? previous)
     {
         var primary = _accounts?.Primary;
         if (primary?.Id == previous) return "";
         // Confirmed against the other account's Google Photos.
         ClearICloudReclaimPreview();
-        if (previous is null || primary is null || _store is null) return "";
+        if (!AccountStore.DropsWaitingImports(previous, primary?.Id) || _store is null) return "";
+        var message = primary is null ? ""
+            : $" {primary.Email} is now the primary account: iCloud Photos and device imports go to it.";
         var imports = _folders.Where(IsDeviceImport).ToList();
-        if (imports.Count == 0) return "";
+        if (imports.Count == 0) return message;
         foreach (var folder in imports) _folders.Remove(folder);
-        new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
         SavePreferences();
-        return $" Device imports that were waiting were dropped; import them again to send them to {primary.Email}. "
+        try { new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { return message + " Waiting device imports were dropped, but their copies could not all be deleted from this PC."; }
+        return message + " Device imports that were waiting were dropped; import them again to back them up. "
             + "The originals are still on the device.";
     }
 

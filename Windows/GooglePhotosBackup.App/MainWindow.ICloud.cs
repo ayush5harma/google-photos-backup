@@ -339,11 +339,18 @@ public sealed partial class MainWindow
         try
         {
             _icloudReclaiming = true;
+            // The account rows follow AccountsLocked.
+            RefreshControls();
             var result = await GetICloudCoordinator().ReclaimAsync(account, credential, _icloudReclaimPreview.Token, CancellationToken.None);
             ICloudReclaimStatus.Text = $"Recently Deleted: {result.SoftDeleted}; retained: {result.Retained}; needs review: {result.Uncertain}.";
         }
         catch { ICloudReclaimStatus.Text = "Reclaim was not fully confirmed. Check iCloud Recently Deleted before taking further action."; }
-        finally { _icloudReclaiming = false; ClearICloudReclaimPreview(); }
+        finally
+        {
+            _icloudReclaiming = false;
+            ClearICloudReclaimPreview();
+            RefreshControls();
+        }
     }
 
     private void ClearICloudReclaimPreview()
@@ -357,9 +364,9 @@ public sealed partial class MainWindow
     {
         var busy = _icloudRunCancellation is not null;
         var hasGoogle = PrimaryCredential() is not null;
-        ICloudDestinationText.Text = hasGoogle && _accounts!.Accounts.Count > 1
-            ? $"Copies go to {_accounts.Primary!.Email}, the primary account."
-            : "";
+        ICloudDestinationText.Text = !hasGoogle ? ""
+            : _accounts!.Accounts.Count > 1 ? $"Copies go to {_accounts.Primary!.Email}, the primary account."
+            : $"Copies go to {_accounts.Primary!.Email}.";
         ICloudDestinationText.Visibility = ICloudDestinationText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ICloudSignInButton.IsEnabled = !_icloudConnecting && !busy;
         ICloudVerifyButton.IsEnabled = !_icloudConnecting && !busy;

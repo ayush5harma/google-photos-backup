@@ -215,7 +215,7 @@
                             <Button x:Name="CheckConnectionsButton" Content="Check connections" Click="CheckConnections_Click"
                                     Visibility="Collapsed" />
                         </StackPanel>
-                        <TextBlock Text="Backups go to the included accounts at the same time, each with its own record. Device imports and iCloud Photos go to the primary account, the first one added, whether or not it is included."
+                        <TextBlock Text="Backups go to the included accounts at the same time, each with its own record. An account you add starts left out: turn on Include in backups to send it your folders. Device imports and iCloud Photos go to the primary account, the first one added, whether or not it is included."
                                    TextWrapping="Wrap" Opacity="0.75" />
                         <TextBlock Text="If the embedded sign-in cannot complete, paste a gpmc auth_data credential below. It will be checked with Google before being saved for this Windows user."
                                    TextWrapping="Wrap" Opacity="0.75" />
