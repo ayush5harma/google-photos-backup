@@ -245,12 +245,37 @@ def session_directory(state: Path, account: str) -> Iterator[Path]:
             shutil.rmtree(cookie_dir, ignore_errors=True)
 
 
+def with_frame_id(provider: type) -> type:
+    """The provider's service class, sending X-Apple-Frame-Id when signing in.
+
+    2026-12-22: since 11 December 2026 Apple answers the first sign-in step
+    (signin/init) with 503 unless this header carries the same value as
+    X-Apple-OAuth-State. The pinned icloudpd (30 May 2026) does not send it,
+    so every new sign-in failed as "could not be checked" while saved sessions
+    kept working; upstream added it on 12 December (icloudpd #1559). Measured
+    with the library in the 0.9.2 Mac app and a made-up account: 503 at
+    signin/init without the header, an ordinary failed login with it. A
+    provider that sends the header itself is left alone, so this becomes a
+    no-op once the pin moves past the upstream fix.
+    """
+
+    class Service(provider):  # type: ignore[misc, valid-type]
+        def _get_auth_headers(self, overrides: dict[str, str] | None = None) -> dict[str, str]:
+            headers = super()._get_auth_headers(overrides)
+            state = headers.get("X-Apple-OAuth-State")
+            if state is not None:
+                headers.setdefault("X-Apple-Frame-Id", state)
+            return headers
+
+    return Service
+
+
 def make_service(account: str, password: str | None, cookie_dir: Path) -> Any:
     # 2026-10-15: The 1.32.3 PyPI wheel exposed no pyicloud_ipd import in the
     # local inspection; the pinned source distribution supplies this API.
     from pyicloud_ipd import PyiCloudService
 
-    return PyiCloudService("com", account, lambda: password, cookie_directory=str(cookie_dir))
+    return with_frame_id(PyiCloudService)("com", account, lambda: password, cookie_directory=str(cookie_dir))
 
 
 def auth_status(service: Any) -> str:

@@ -223,6 +223,30 @@ class ICloudBridgeTests(unittest.TestCase):
         self.assertEqual(self.events[-1]["kind"], "internal")
         self.assertNotIn("private-password", str(self.events))
 
+    def test_sign_in_requests_carry_the_frame_id_apple_asks_for(self):
+        class Provider:
+            def _get_auth_headers(self, overrides=None):
+                headers = {"X-Apple-OAuth-State": "auth-client-1", "scnt": "from-session"}
+                if overrides:
+                    headers.update(overrides)
+                return headers
+
+        service = icloud_bridge.with_frame_id(Provider)()
+        self.assertEqual(service._get_auth_headers()["X-Apple-Frame-Id"], "auth-client-1")
+        self.assertEqual(service._get_auth_headers()["scnt"], "from-session")
+        overridden = service._get_auth_headers({"scnt": "override", "X-Apple-OAuth-State": "auth-client-2"})
+        self.assertEqual(overridden["scnt"], "override")
+        # The two must be equal on the wire, also when a caller overrides the state.
+        self.assertEqual(overridden["X-Apple-Frame-Id"], "auth-client-2")
+
+    def test_a_provider_that_sends_the_frame_id_itself_is_left_alone(self):
+        class Provider:
+            def _get_auth_headers(self, overrides=None):
+                return {"X-Apple-OAuth-State": "auth-client-1", "X-Apple-Frame-Id": "provider-value"}
+
+        self.assertEqual(icloud_bridge.with_frame_id(Provider)()._get_auth_headers()["X-Apple-Frame-Id"],
+                         "provider-value")
+
     def test_photo_library_indexing_reports_retry_later(self):
         class PyiCloudServiceNotActivatedException(Exception):
             pass
