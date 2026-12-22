@@ -50,15 +50,17 @@ The hamburger button switches between labeled navigation and a compact icon rail
 
 ### Several Google accounts
 
-**Settings > Google accounts** lists every account with its connection status, **Check connection**, **Sign in again** and **Remove**. Adding an account never replaces one: signing in to a known address refreshes its sign-in, any other address is added after the ones there are.
+**Settings > Google accounts** lists every account with its connection status, **Check connection**, **Sign in again** and **Remove**. Adding an account never replaces one: signing in to a known address refreshes its sign-in, any other address is added after the ones there are, including one picked by mistake under **Sign in again**.
 
 A folder backup goes to every included account at the same time, each with its own uploader, parallel uploads, retries, albums and record of what it has, so one account failing does not lose another's progress. **Overview** shows a line per account and **Activity** records each account's part of a run. **Pause**, **Resume** and **Cancel** act on the whole run.
 
-**Back up to** is **All accounts** (an account added later included) or **Only the accounts I choose**, with an **Include in backups** switch on each. Turning one off while backups go to all of them switches to choosing, with the others kept; while choosing, a new account waits for its switch. There is no storage check before an added account's first backup, and a free Google account has 15 GB: with a quality that counts against storage, check the account's space first.
+An account you add next to another is not sent anything yet: turn on its **Include in backups** switch. A free Google account has 15 GB and there is no storage check, so with a quality that counts against storage, check the account's space first.
 
-Media imported from a connected device and iCloud Photos go to the **primary** account only, the first one added, whether or not it is included. If the primary account changes, device imports still waiting are dropped; import them again.
+**Back up to** is **All accounts** (every one signed in now) or **Only the accounts I choose**. Turning a switch off while backups go to all of them switches to choosing, with the others kept, and so does adding an account, with the new one off. A removed account that signs in again comes back as it was when it was removed.
 
-**Remove** stops backups to the account and deletes its sign-in from this PC. The other accounts are not touched, photos already in Google Photos stay there, and its backup history is kept for when you sign in again. Accounts cannot be changed while a backup is running.
+Media imported from a connected device and iCloud Photos go to the **primary** account only, the first one added, whether or not it is included. When the primary account is removed or another takes its place, device imports still waiting are dropped (import them again; the originals stay on the device) and iCloud Photos goes to the new primary. An earlier account that signs in again takes its old place, so it can become the primary again.
+
+**Remove** stops backups to the account and deletes its sign-in from this PC. Photos already in Google Photos stay there, and its backup history is kept for when you sign in again. Accounts cannot be changed while a backup is running.
 
 Only confirmed uploads enter the local resume state. A later run skips unchanged, confirmed files and retries pending files and album updates; edited files may upload again. Overlapping folder selections are deduplicated. The app uploads copies and does not delete source files or Google Photos media.
 

@@ -217,12 +217,15 @@ backups** switch (**Settings > Google accounts**), and backs up the chosen
 folders to every included account at the same time, each with its own uploader
 and state file; Pause, Resume and Cancel act on all of them. Device imports and
 iCloud Photos go to the primary account, the first one added, whether or not it
-is included. Each credential is a file of its own, encrypted with DPAPI for your
+is included. An account added next to another starts left out until its switch
+is turned on, which also moves **Back up to** to the chosen accounts. When the
+primary account is removed or another takes its place, device imports still
+waiting are dropped and iCloud Photos goes to the new primary. Each credential is a file of its own, encrypted with DPAPI for your
 Windows account, and `accounts.json` lists the addresses and the choice. The
 sign-in saved by an earlier version moves to its account at the first start; its
 backup history is already filed by account, so nothing is uploaded again.
 Windows differs from the Mac in four ways: an added account has no storage check
-before its first backup, there is no one-off backup to a chosen account,
+(it waits for its switch instead), there is no one-off backup to a chosen account,
 accounts cannot be changed while a backup is running, and there is no **Re-check
 Backups** or **Forget Album Links**.
 
