@@ -1,0 +1,288 @@
+package com.photosbackup
+
+import com.photosbackup.data.*
+import java.io.File
+import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val A = "a@example.com"
+private const val B = "b@example.com"
+
+/** Answers upload and album requests as gpmc_bridge words them, per account. */
+private class FakeBridge(private val clock: () -> Long) : RunBridge {
+    class Upload(val account: String, val ids: List<String>, val threads: Int, val at: Long)
+
+    val uploads = mutableListOf<Upload>()
+    val albums = mutableListOf<Pair<String, JSONObject>>()
+    /** What an account's next upload does instead of confirming every item. */
+    val next = HashMap<String, (List<String>, (JSONObject) -> Unit) -> Unit>()
+
+    override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
+        val request = JSONObject(payload)
+        // The request carries this account's own credential and no other.
+        val email = request.getString("auth_data").substringAfter("Email=").substringBefore('&')
+        assertEquals(account, URLDecoder.decode(email, "UTF-8"))
+        val items = request.getJSONArray("items")
+        val ids = (0 until items.length()).map { items.getJSONObject(it).getString("id") }
+        uploads += Upload(account, ids, request.getInt("threads"), clock())
+        val behaviour = next.remove(account)
+        if (behaviour != null) behaviour(ids) { listener.event(it.toString()) }
+        else ids.forEach { listener.event(confirmed(account, it).toString()) }
+    }
+
+    override fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean) {
+        albums += account to JSONObject(payload)
+        listener.event(JSONObject().put("type", "album").put("album_id", "album-of-$account").toString())
+    }
+}
+
+private fun confirmed(account: String, id: String) =
+    JSONObject().put("type", "item").put("id", id).put("media_key", "key-$account-$id").put("status", "uploaded")
+
+class AccountRunTest {
+    private val files = MemoryFiles()
+    private val store = softwareKey().let { key -> Store(files::get, { key }) }
+    private val cancellation = AtomicBoolean(false)
+    private var now = 1_000_000L
+    private val bridge = FakeBridge { now }
+    private var metered = false
+
+    init {
+        store.connect(auth(A))
+        store.connect(auth(B))
+        store.include(B, true)
+    }
+
+    private fun queue(vararg items: MediaItem) = store.update { it.copy(items = items.toList()) }
+
+    private fun item(id: String, sha256: String = "hash-$id", album: String = "") =
+        MediaItem(
+            id, "content://media/$id", "$id.jpg", albumName = album, sha256 = sha256,
+            folderId = if (album.isBlank()) "" else "external:$album",
+        )
+
+    private fun run(selection: Set<String> = store.state.value.items.map { it.id }.toSet()) =
+        AccountRun(
+            store, store.state.value.generation, selection, bridge, cancellation,
+            stopped = { false }, metered = { metered }, onProgress = { _, _ -> },
+            clock = { now }, pause = { now += it },
+        )
+
+    private fun staged(vararg ids: String) =
+        ids.map { id ->
+            val item = store.state.value.items.first { it.id == id }
+            StagedItem(item, File("upload-$id.jpg"), 10, item.sha256)
+        }
+
+    private fun row(id: String) = store.state.value.items.first { it.id == id }
+
+    @Test
+    fun everyIncludedAccountGetsTheBatchAndConfirmsForItself() {
+        store.connect(auth("left-out@example.com"))
+        queue(item("one"), item("two"))
+        val run = run()
+        assertEquals(listOf("one", "two"), run.uploadQueue().map { it.id })
+
+        run.send(staged("one", "two"))
+
+        assertEquals(listOf(A, B), bridge.uploads.map { it.account })
+        for (id in listOf("one", "two")) {
+            assertEquals("key-$A-$id", row(id).record(A).key)
+            assertEquals("key-$B-$id", row(id).record(B).key)
+            assertEquals("", row(id).record("left-out@example.com").key)
+        }
+        assertFalse(run.failed)
+        assertEquals("Selected media and albums are backed up.", run.notice(cancelled = false))
+    }
+
+    @Test
+    fun anAccountThatHasAnItemIsNotSentItAgain() {
+        queue(item("one").with(A) { it.copy(key = "old-key") })
+        run().send(staged("one"))
+        assertEquals(listOf(B), bridge.uploads.map { it.account })
+        assertEquals("old-key", row("one").record(A).key)
+    }
+
+    @Test
+    fun theSameBytesGoOnceToEachAccount() {
+        queue(item("first", "same").with(A) { it.copy(key = "old-key") }, item("copy", "same"), item("third", "same"))
+        run().send(staged("copy", "third"))
+
+        assertEquals(listOf(B), bridge.uploads.map { it.account })
+        assertEquals(listOf("copy"), bridge.uploads.single().ids)
+        assertEquals("old-key", row("copy").record(A).key)
+        assertEquals("Already backed up", row("third").record(A).status)
+        assertEquals("key-$B-copy", row("third").record(B).key)
+    }
+
+    @Test
+    fun aRefusedAccountEndsItsOwnPartOnly() {
+        queue(item("one"), item("two"))
+        val run = run()
+        bridge.next[A] = { _, emit -> emit(JSONObject().put("type", "fatal").put("kind", "auth")) }
+
+        run.send(staged("one"))
+        run.send(staged("two"))
+        run.finish(cancelled = false)
+
+        assertEquals(listOf(A, B, B), bridge.uploads.map { it.account })
+        assertEquals("key-$B-two", row("two").record(B).key)
+        assertEquals("", row("two").record(A).key)
+        assertEquals("Not sent. Sign in again in Settings.", row("two").record(A).status)
+        assertTrue(run.failed)
+        assertTrue(run.live)
+        assertEquals("Sign in again in Settings for $A. Confirmed items are kept.", run.notice(cancelled = false))
+    }
+
+    @Test
+    fun aRunWithEveryAccountRefusedWantsNothingMore() {
+        queue(item("one"), item("two"))
+        val run = run()
+        listOf(A, B).forEach { account ->
+            bridge.next[account] = { _, emit -> emit(JSONObject().put("type", "fatal").put("kind", "auth")) }
+        }
+        run.send(staged("one"))
+        assertFalse(run.live)
+        assertTrue(run.wanting("two").isEmpty())
+    }
+
+    @Test
+    fun aRateLimitPausesAndSlowsOnlyTheAccountGoogleAnswered() {
+        queue(item("one"), item("two"))
+        val run = run()
+        bridge.next[A] = { ids, emit ->
+            ids.forEach {
+                emit(JSONObject().put("type", "item_failed").put("id", it).put("message", "429 Client Error"))
+            }
+        }
+        val started = now
+
+        run.send(staged("one"))
+        run.send(staged("two"))
+
+        val (b, a) = bridge.uploads.drop(2)
+        assertEquals(B, b.account)
+        assertEquals("B does not wait for A's pause", started, b.at)
+        assertEquals(4, b.threads)
+        assertEquals(A, a.account)
+        assertEquals(started + 30_000, a.at)
+        assertEquals(2, a.threads)
+        assertEquals("key-$A-two", row("two").record(A).key)
+    }
+
+    @Test
+    fun oneAccountsBrokenRequestKeepsTheOthersConfirmations() {
+        queue(item("one"))
+        val run = run()
+        bridge.next[B] = { _, _ -> throw IllegalStateException("synthetic") }
+        run.send(staged("one"))
+        assertEquals("key-$A-one", row("one").record(A).key)
+        assertEquals("", row("one").record(B).key)
+        assertEquals("Could not upload. Check connection and sign-in.", row("one").record(B).status)
+        assertEquals("Some items need attention for $B. Start again to retry.", run.notice(cancelled = false))
+    }
+
+    @Test
+    fun cancelEndsTheWholeRun() {
+        queue(item("one"), item("two"))
+        val run = run()
+        bridge.next[A] = { ids, emit ->
+            emit(confirmed(A, ids.first()))
+            cancellation.set(true)
+        }
+        run.send(staged("one", "two"))
+        run.addMemberships()
+        store.updateRecords(store.state.value.generation, B, setOf("two")) { it.copy(status = "Preparing") }
+        run.finish(cancelled = true)
+
+        assertEquals(listOf(A), bridge.uploads.map { it.account })
+        assertEquals("key-$A-one", row("one").record(A).key)
+        assertEquals("Cancelled", row("two").record(B).status)
+        assertEquals("Backup cancelled. Confirmed items are kept.", run.notice(cancelled = true))
+    }
+
+    @Test
+    fun anUnreadableCredentialDoesNotStopTheOtherAccount() {
+        queue(item("one"))
+        files.bytes.remove(store.state.value.account(A)!!.credential)
+        val run = run()
+        run.send(staged("one"))
+        assertEquals(listOf(B), bridge.uploads.map { it.account })
+        assertEquals("key-$B-one", row("one").record(B).key)
+        assertEquals("Not sent. Sign in again in Settings.", row("one").record(A).status)
+        assertTrue(run.failed)
+        assertEquals("Sign in again in Settings for $A. Confirmed items are kept.", run.notice(cancelled = false))
+    }
+
+    @Test
+    fun anItemThatCannotBeStagedFailsForEveryAccountThatLacksIt() {
+        queue(item("one").with(A) { it.copy(key = "old-key", status = "Backed up") })
+        val run = run()
+        run.preparing("one")
+        assertEquals("Preparing", row("one").record(B).status)
+        assertEquals("Backed up", row("one").record(A).status)
+
+        run.unstaged("one", "Could not upload. Check connection and sign-in.")
+
+        assertEquals("Could not upload. Check connection and sign-in.", row("one").record(B).status)
+        assertEquals("Backed up", row("one").record(A).status)
+        assertTrue(run.failed)
+    }
+
+    @Test
+    fun aMeteredNetworkCapsEveryAccount() {
+        metered = true
+        queue(item("one"))
+        run().send(staged("one"))
+        assertEquals(listOf(2, 2), bridge.uploads.map { it.threads })
+    }
+
+    @Test
+    fun eachAccountGetsItsOwnAlbum() {
+        queue(item("one", album = "Camera"))
+        val run = run()
+        run.send(staged("one"))
+        run.addMemberships()
+
+        assertEquals(listOf(A, B), bridge.albums.map { it.first })
+        for ((account, request) in bridge.albums) {
+            assertEquals("key-$account-one", request.getJSONArray("media_keys").getString(0))
+            assertEquals("Camera", request.getJSONObject("album").getString("name"))
+            assertEquals("album-of-$account", row("one").record(account).albumId)
+            assertEquals("Added", row("one").record(account).membership)
+        }
+    }
+
+    @Test
+    fun anInterruptedAlbumCreationHoldsOnlyItsOwnAccount() {
+        queue(
+            item("one", album = "Camera")
+                .with(A) { it.copy(key = "key-a", albumCreation = "Attempted") }
+                .with(B) { it.copy(key = "key-b") },
+        )
+        val run = run()
+        assertTrue(run.uploadQueue().isEmpty())
+        run.addMemberships()
+        assertEquals(listOf(B), bridge.albums.map { it.first })
+        assertEquals("Remote album creation needs review", row("one").record(A).membership)
+        assertEquals("Added", row("one").record(B).membership)
+
+        assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
+        assertEquals("User confirmed retry", row("one").record(A).albumCreation)
+        assertEquals("Acknowledged", row("one").record(B).albumCreation)
+    }
+
+    @Test
+    fun nothingIsRecordedForARemovedAccount() {
+        queue(item("one"))
+        val generation = store.state.value.generation
+        val late = EventListener(store, A, "one", generation)
+        store.remove(A)
+        late.event(confirmed(A, "one").toString())
+        store.updateRecords(store.state.value.generation, A, setOf("one")) { it.copy(key = "late") }
+        assertTrue(row("one").records.isEmpty())
+    }
+}

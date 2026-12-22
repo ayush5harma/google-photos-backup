@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
         var folders by remember { mutableStateOf<List<DeviceFolder>>(emptyList()) }
         var showFolders by remember { mutableStateOf(false) }
         var loadingFolders by remember { mutableStateOf(false) }
-        var albumRecovery by remember { mutableStateOf<MediaItem?>(null) }
+        var albumRecovery by remember { mutableStateOf<Pair<Account, MediaItem>?>(null) }
         DisposableEffect(advanced) {
             if (advanced) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -99,6 +99,12 @@ class MainActivity : ComponentActivity() {
                 .observeAsStateCompat()
         val backingUp = state.running || work?.any { !it.state.isFinished } == true
         val busy = backingUp || state.connecting || validating
+        fun signIn(expected: Account? = null) {
+            startActivity(
+                Intent(this@MainActivity, SignInActivity::class.java)
+                    .putExtra(SignInActivity.EXPECTED_EMAIL, expected?.email)
+            )
+        }
         val notificationPermission =
             rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         fun refreshFolders() {
@@ -204,32 +210,30 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Icon(Icons.Rounded.CloudDone, null, Modifier.size(40.dp))
                                 Text(
-                                    if (state.email == null) "A home for every memory"
+                                    if (state.accounts.isEmpty()) "A home for every memory"
                                     else "Ready when you are",
                                     style = MaterialTheme.typography.headlineMedium,
                                 )
                                 Text(
-                                    if (state.email == null)
+                                    if (state.accounts.isEmpty())
                                         "Connect Google Photos, then choose the photos and videos you want to preserve."
                                     else
-                                        "${state.items.count { it.key.isBlank() }} selected for backup · ${state.items.count { it.key.isNotBlank() }} confirmed",
+                                        "${state.items.count(state::isPending)} selected for backup · ${state.items.count { !state.isPending(it) }} confirmed",
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
-                                if (state.email == null)
-                                    Button(
-                                        onClick = {
-                                            startActivity(
-                                                Intent(
-                                                    this@MainActivity,
-                                                    SignInActivity::class.java,
-                                                )
-                                            )
-                                        }
-                                    ) {
+                                if (state.accounts.isEmpty())
+                                    Button(onClick = { signIn() }) {
                                         Text("Connect Google Photos")
                                     }
+                                else if (state.accounts.size == 1 && state.included.size == 1)
+                                    Text(state.accounts.single().email, style = MaterialTheme.typography.labelLarge)
                                 else
-                                    Text(state.email!!, style = MaterialTheme.typography.labelLarge)
+                                    state.accounts.forEach {
+                                        Text(
+                                            "${it.email} · ${accountLine(state, it)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
                             }
                         }
                     }
@@ -249,9 +253,7 @@ class MainActivity : ComponentActivity() {
                             busy = busy,
                             backingUp = backingUp,
                             loadingFolders = loadingFolders,
-                            canStart = state.email != null && state.items.any {
-                                it.key.isEmpty() || (it.albumName.isNotBlank() && it.membership != "Added")
-                            },
+                            canStart = state.included.isNotEmpty() && state.items.any(state::isPending),
                             onSelect = {
                                 picker.launch(
                                     PickVisualMediaRequest(
@@ -306,8 +308,8 @@ class MainActivity : ComponentActivity() {
                                 "Choose photos and videos with Android's private photo picker.",
                             )
                         }
-                    items(state.items.filter { it.key.isBlank() || (it.albumName.isNotBlank() && it.membership != "Added") }, key = { it.id }) {
-                        MediaRow(it, !busy, {
+                    items(state.items.filter(state::isPending), key = { it.id }) {
+                        MediaRow(it, state.accounts, !busy, {
                             store.update { s ->
                                 s.copy(items = s.items.filter { row -> row.id != it.id })
                             }
@@ -317,7 +319,7 @@ class MainActivity : ComponentActivity() {
                                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                                 )
                             }
-                        }) { candidate -> albumRecovery = candidate }
+                        }) { account -> albumRecovery = account to it }
                     }
                 }
                 if (tab == 1) {
@@ -335,32 +337,28 @@ class MainActivity : ComponentActivity() {
                                 "Your selected items and confirmed backups will appear here.",
                             )
                         }
-                    items(state.items, key = { it.id }) { MediaRow(it, false, {}, {}) }
+                    items(state.items, key = { it.id }) { MediaRow(it, state.accounts, false, {}, {}) }
                 }
                 if (tab == 2) {
                     item {
                         SettingsCard("Google Photos") {
-                            Text(state.email ?: "No account connected")
-                            if (state.email != null)
-                                TextButton(
-                                    onClick = {
-                                        BackupWorker.cancel(this@MainActivity)
-                                        scope.launch(Dispatchers.IO) { store.disconnect() }
-                                    },
-                                    enabled = !busy,
-                                ) {
-                                    Text("Disconnect & clear history")
-                                }
-                            else
-                                Button(
-                                    onClick = {
-                                        startActivity(
-                                            Intent(this@MainActivity, SignInActivity::class.java)
-                                        )
+                            AccountsSettings(
+                                state = state,
+                                busy = busy,
+                                onInclude = { account, included ->
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.include(account.id, included) }
                                     }
-                                ) {
-                                    Text("Connect Google Photos")
-                                }
+                                },
+                                onSignInAgain = { signIn(it) },
+                                onRemove = { account ->
+                                    BackupWorker.cancel(this@MainActivity)
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.remove(account.id) }
+                                    }
+                                },
+                                onAdd = { signIn() },
+                            )
                         }
                     }
                     item {
@@ -501,7 +499,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     enabled = secret.isNotBlank() && !busy,
                                 ) {
-                                    Text(if (validating) "Checking…" else "Check & connect")
+                                    Text(if (validating) "Checking…" else "Check & add account")
                                 }
                             }
                             Text(
@@ -544,19 +542,19 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { refreshFolders() }) { Text("Refresh") } },
             )
         }
-        albumRecovery?.let { item ->
+        albumRecovery?.let { (account, item) ->
             AlertDialog(
                 onDismissRequest = { albumRecovery = null },
                 title = { Text("Retry album creation?") },
                 text = {
                     Text(
-                        "Check Google Photos first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
+                        "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        store.confirmAlbumCreateRetry(item.folderId)
+                        store.confirmAlbumCreateRetry(account.id, item.folderId)
                         albumRecovery = null
                     }) { Text("Create again") }
                 },
@@ -584,13 +582,20 @@ private fun Empty(title: String, description: String) {
     }
 }
 
+/**
+ * One queued item with what each account has of it. With several accounts every line names
+ * its account; a left-out account shows only if it has something recorded for the item.
+ */
 @Composable
 internal fun MediaRow(
     item: MediaItem,
+    accounts: List<Account>,
     removable: Boolean,
     onRemove: () -> Unit,
-    onRecoverAlbum: (MediaItem) -> Unit = {},
+    onRecoverAlbum: (Account) -> Unit = {},
 ) {
+    val shown = accounts.filter { it.included || it.id in item.records }
+    val confirmed = shown.isNotEmpty() && shown.all { item.record(it.id).key.isNotBlank() }
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -598,37 +603,50 @@ internal fun MediaRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(
-                if (item.key.isNotBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.Image,
+                if (confirmed) Icons.Rounded.CheckCircle else Icons.Rounded.Image,
                 null,
                 tint =
-                    if (item.key.isNotBlank()) MaterialTheme.colorScheme.secondary
+                    if (confirmed) MaterialTheme.colorScheme.secondary
                     else MaterialTheme.colorScheme.primary,
             )
             Column(Modifier.weight(1f)) {
                 Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    item.status,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (item.albumName.isNotBlank())
-                    Text(
-                        "Google album: ${item.albumName} · ${item.membership.ifBlank { "Pending album" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                if (item.membership == "Remote album creation needs review" && item.folderId.isNotBlank())
-                    TextButton(onClick = { onRecoverAlbum(item) }) { Text("Review & retry album") }
-                if (item.status == "Uploading")
-                    LinearProgressIndicator(
-                        progress = { item.progress },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    )
+                if (shown.isEmpty()) RecordLines(item, null, onRecoverAlbum)
+                else shown.forEach { RecordLines(item, it, onRecoverAlbum, named = accounts.size > 1) }
             }
             if (removable)
                 IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove ${item.name}") }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.RecordLines(
+    item: MediaItem,
+    account: Account?,
+    onRecoverAlbum: (Account) -> Unit,
+    named: Boolean = false,
+) {
+    val record = account?.let { item.record(it.id) } ?: ItemRecord()
+    val prefix = if (named && account != null) "${account.email} · " else ""
+    Text(
+        prefix + record.status,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (item.albumName.isNotBlank())
+        Text(
+            "${prefix}Google album: ${item.albumName} · ${record.membership.ifBlank { "Pending album" }}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    if (account != null && record.membership == "Remote album creation needs review" && item.folderId.isNotBlank())
+        TextButton(onClick = { onRecoverAlbum(account) }) { Text("Review & retry album") }
+    if (record.status == "Uploading")
+        LinearProgressIndicator(
+            progress = { record.progress },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
 }
 
 @Composable

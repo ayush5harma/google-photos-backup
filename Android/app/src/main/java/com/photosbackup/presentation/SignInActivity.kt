@@ -17,6 +17,11 @@ import com.photosbackup.domain.Policy
 import kotlinx.coroutines.*
 
 class SignInActivity : ComponentActivity() {
+    companion object {
+        /** The account "Sign in again" was asked for; absent when adding one. */
+        const val EXPECTED_EMAIL = "expected-email"
+    }
+
     private var web: WebView? = null
     private var checking = false
     private var ownsConnection = false
@@ -33,6 +38,9 @@ class SignInActivity : ComponentActivity() {
             return
         }
         ownsConnection = true
+        intent.getStringExtra(EXPECTED_EMAIL)?.let {
+            message = "Sign in as $it on Google's page. Your password stays with Google."
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         WebView.setWebContentsDebuggingEnabled(false)
         CookieManager.getInstance().removeAllCookies(null)
@@ -132,7 +140,14 @@ class SignInActivity : ComponentActivity() {
                     withContext(Dispatchers.IO) {
                         GoogleAuth.exchange(token).also { require(GoogleAuth.validate(it)) }
                     }
-                Store.get(this@SignInActivity).connect(auth)
+                val store = Store.get(this@SignInActivity)
+                val account = store.connect(auth)
+                val expected = intent.getStringExtra(EXPECTED_EMAIL)
+                // Google's page lets any account sign in; the address decides which one this was.
+                if (expected != null && account.id != Policy.accountKey(expected))
+                    store.update {
+                        it.copy(notice = "Signed in to ${account.email}, not $expected, which was not changed.")
+                    }
                 finish()
             } catch (e: Exception) {
                 message =

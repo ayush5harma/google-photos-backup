@@ -1,0 +1,222 @@
+package com.photosbackup.data
+
+import com.photosbackup.domain.Policy
+import com.photosbackup.domain.UploadParallelism
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One Google account backed up to. */
+data class Account(
+    /** [Policy.accountKey] of the address: the key of its records. */
+    val id: String,
+    /** As Google spelled it when first signed in. */
+    val email: String,
+    /** The file its encrypted credential is in. */
+    val credential: String,
+    /** "Include in backups". */
+    val included: Boolean = true,
+)
+
+/** What one account has of one queued item. Never carried over to another account. */
+data class ItemRecord(
+    val status: String = "Ready",
+    val key: String = "",
+    val progress: Float = 0f,
+    /** Google's acknowledged stable identifier of the item's album in this account. */
+    val albumId: String = "",
+    val membership: String = "",
+    /** A name-based create may have reached Google before Android crashed. Never retry it blindly. */
+    val albumCreation: String = "",
+)
+
+data class MediaItem(
+    val id: String,
+    val uri: String,
+    val name: String,
+    /** The device folder's name, mirrored as a Google album; user-visible only. */
+    val albumName: String = "",
+    val sha256: String = "",
+    /** Stable MediaStore volume + bucket id. Folder names are not unique. */
+    val folderId: String = "",
+    /** By account id. */
+    val records: Map<String, ItemRecord> = emptyMap(),
+) {
+    fun record(account: String) = records[account] ?: ItemRecord()
+
+    fun with(account: String, change: (ItemRecord) -> ItemRecord) =
+        copy(records = records + (account to change(record(account))))
+
+    fun needsUpload(account: String) = record(account).key.isBlank()
+
+    fun needsAlbum(account: String) =
+        record(account).let { it.key.isNotBlank() && albumName.isNotBlank() && it.membership != "Added" }
+
+    fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
+}
+
+/** The accounts and the one queue they share. */
+data class BackupState(
+    val accounts: List<Account> = emptyList(),
+    val items: List<MediaItem> = emptyList(),
+    val running: Boolean = false,
+    val connecting: Boolean = false,
+    val notice: String = "",
+    val quality: String = "original",
+    /** UploadParallelism.AUTOMATIC, or exactly this many uploads at once (issue #59). */
+    val parallelUploads: Int = UploadParallelism.AUTOMATIC,
+    /** Changes with every account change, so work started before it is ignored. */
+    val generation: String = UUID.randomUUID().toString(),
+) {
+    /** The accounts a backup goes to. */
+    val included get() = accounts.filter { it.included }
+
+    fun account(id: String) = accounts.firstOrNull { it.id == id }
+
+    /** Whether a backup still has something to do for [item]. With no account to ask, it does. */
+    fun isPending(item: MediaItem): Boolean {
+        val targets = included.ifEmpty { accounts }
+        return targets.isEmpty() || targets.any { item.needsWork(it.id) }
+    }
+
+    /**
+     * The account [email] is signed in to with [credential]. A known account keeps its records,
+     * its place, its spelling and its choice. A new one is included only as the first: one added
+     * next to another waits for its switch, because a free account fills up fast when uploads
+     * count against its storage (the Mac's storage check).
+     */
+    fun signedIn(email: String, credential: String): BackupState {
+        val id = Policy.accountKey(email)
+        if (account(id) != null)
+            return copy(accounts = accounts.map { if (it.id == id) it.copy(credential = credential) else it })
+        return copy(accounts = accounts + Account(id, email, credential, included = accounts.isEmpty()))
+    }
+
+    /** Without the account and everything recorded for it; the queue and other accounts stay. */
+    fun removing(id: String) =
+        copy(
+            accounts = accounts.filterNot { it.id == id },
+            items = items.map { it.copy(records = it.records - id) },
+        )
+
+    fun including(id: String, included: Boolean) =
+        copy(accounts = accounts.map { if (it.id == id) it.copy(included = included) else it })
+
+    fun withRecords(account: String, ids: Set<String>, change: (ItemRecord) -> ItemRecord) =
+        if (account(account) == null) this
+        else copy(items = items.map { if (it.id in ids) it.with(account, change) else it })
+}
+
+/** queue.json. */
+object QueueCodec {
+    /** The one credential file of the builds that held one account (0.6.4 and earlier). */
+    const val SINGLE_ACCOUNT_CREDENTIAL = "account.enc"
+
+    fun encode(state: BackupState): String =
+        JSONObject()
+            .put("generation", state.generation)
+            .put("quality", state.quality)
+            .put("parallelUploads", state.parallelUploads)
+            .put(
+                "accounts",
+                JSONArray(state.accounts.map {
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("email", it.email)
+                        .put("credential", it.credential)
+                        .put("included", it.included)
+                }),
+            )
+            .put("items", JSONArray(state.items.map(::encode)))
+            .toString()
+
+    private fun encode(item: MediaItem): JSONObject {
+        val records = JSONObject()
+        item.records.forEach { (account, record) ->
+            records.put(
+                account,
+                JSONObject()
+                    .put("status", record.status)
+                    .put("key", record.key)
+                    .put("progress", record.progress)
+                    .put("albumId", record.albumId)
+                    .put("membership", record.membership)
+                    .put("albumCreation", record.albumCreation),
+            )
+        }
+        return JSONObject()
+            .put("id", item.id)
+            .put("uri", item.uri)
+            .put("name", item.name)
+            .put("albumName", item.albumName)
+            .put("sha256", item.sha256)
+            .put("folderId", item.folderId)
+            .put("records", records)
+    }
+
+    /**
+     * Also reads the single-account queue, which has an "email" and each item's record flat in
+     * the item: they become that account's records, so nothing confirmed is uploaded again. Its
+     * credential stays in [SINGLE_ACCOUNT_CREDENTIAL], so the upgrade moves no secret.
+     */
+    fun decode(text: String): BackupState {
+        val j = JSONObject(text)
+        val single = !j.has("accounts")
+        val accounts =
+            if (single) {
+                val email = j.optString("email")
+                if (email.isBlank()) emptyList()
+                else listOf(Account(Policy.accountKey(email), email, SINGLE_ACCOUNT_CREDENTIAL))
+            } else {
+                j.getJSONArray("accounts").objects().map {
+                    Account(
+                        it.getString("id"),
+                        it.getString("email"),
+                        it.getString("credential"),
+                        it.getBoolean("included"),
+                    )
+                }
+            }
+        val items =
+            j.getJSONArray("items").objects().map { item ->
+                val records =
+                    if (single) {
+                        val record = record(item)
+                        accounts.filter { record != ItemRecord() }.associate { it.id to record }
+                    } else {
+                        val all = item.getJSONObject("records")
+                        all.keys().asSequence().associateWith { record(all.getJSONObject(it)) }
+                    }
+                MediaItem(
+                    item.getString("id"),
+                    item.getString("uri"),
+                    item.getString("name"),
+                    item.optString("albumName"),
+                    item.optString("sha256"),
+                    item.optString("folderId"),
+                    records,
+                )
+            }
+        return BackupState(
+            accounts,
+            items,
+            quality = j.optString("quality", "original"),
+            parallelUploads =
+                j.optInt("parallelUploads", UploadParallelism.AUTOMATIC)
+                    .coerceIn(UploadParallelism.AUTOMATIC, UploadParallelism.UNMETERED_CAP),
+            generation = j.optString("generation", UUID.randomUUID().toString()),
+        )
+    }
+
+    private fun record(j: JSONObject) =
+        ItemRecord(
+            j.optString("status", "Ready"),
+            j.optString("key"),
+            j.optDouble("progress", 0.0).toFloat(),
+            j.optString("albumId"),
+            j.optString("membership"),
+            j.optString("albumCreation"),
+        )
+
+    private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+}

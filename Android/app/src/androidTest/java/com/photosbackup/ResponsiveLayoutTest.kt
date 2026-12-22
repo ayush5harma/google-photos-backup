@@ -17,6 +17,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.photosbackup.data.Account
+import com.photosbackup.data.ItemRecord
 import com.photosbackup.data.MediaItem
 import com.photosbackup.presentation.*
 import org.junit.Assert.*
@@ -114,7 +116,12 @@ class ResponsiveLayoutTest {
         var removed = false
         content(2f) {
             Column(Modifier.width(272.dp).testTag("media")) {
-                MediaRow(MediaItem("synthetic", "file:///synthetic", name, status = "Backed up"), true, { removed = true })
+                val account = Account("person@example.com", "person@example.com", "synthetic.enc")
+                val item = MediaItem(
+                    "synthetic", "file:///synthetic", name,
+                    records = mapOf(account.id to ItemRecord(status = "Backed up")),
+                )
+                MediaRow(item, listOf(account), true, { removed = true })
             }
         }
         val row = compose.onNodeWithTag("media").fetchSemanticsNode().boundsInRoot

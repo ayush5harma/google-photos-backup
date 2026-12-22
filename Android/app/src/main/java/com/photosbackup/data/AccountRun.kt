@@ -1,0 +1,518 @@
+package com.photosbackup.data
+
+import com.photosbackup.domain.Policy
+import com.photosbackup.domain.StagingWindow
+import com.photosbackup.domain.ThroughputMeter
+import com.photosbackup.domain.UploadFailure
+import com.photosbackup.domain.UploadParallelism
+import com.photosbackup.domain.UploadSample
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun monotonicMillis() = System.nanoTime() / 1_000_000
+
+/** One selected item copied into the app's cache and hashed, ready for the bridge. */
+class StagedItem(val item: MediaItem, val file: File, val bytes: Long, val sha256: String)
+
+/** The bridge as a run calls it: each account keeps a client and connections of its own. */
+interface RunBridge {
+    fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean)
+
+    fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean)
+}
+
+/** One account's part of a run: Google limits each account by itself (the Mac's AccountLane). */
+private class AccountLane(
+    val account: Account,
+    val auth: String,
+    var parallelism: UploadParallelism,
+) {
+    var first = true
+    /** Google answered 429: nothing more is sent to this account before this time. */
+    var holdUntil = 0L
+    /** Google refused the sign-in: this account's part is over. */
+    @Volatile var refused = false
+}
+
+/**
+ * One backup to every included account. A staged batch is copied out of MediaStore once and
+ * sent to each account that lacks it, one account after another: the upload caps are the
+ * phone's (battery and heat), and one bridge request at a time keeps each file's failure
+ * reason with its own account (gpmc_bridge's FailureLog hangs off the root logger). What one
+ * account confirmed is recorded for it at once, whatever happens to the others.
+ */
+class AccountRun(
+    private val store: Store,
+    private val generation: String,
+    private val selection: Set<String>,
+    private val bridge: RunBridge,
+    private val cancellation: AtomicBoolean,
+    private val stopped: () -> Boolean,
+    private val metered: () -> Boolean,
+    /** From the bridge's upload threads: the latest fraction sent of each item in flight. */
+    private val onProgress: (Account, ConcurrentHashMap<String, Float>) -> Unit,
+    val meter: ThroughputMeter = ThroughputMeter(),
+    private val clock: () -> Long = ::monotonicMillis,
+    private val pause: (Long) -> Unit = Thread::sleep,
+) {
+    /** The accounts this run is for, as they stood when it started. */
+    val accounts = store.state.value.included
+    @Volatile var failed = false
+        private set
+
+    /** Accounts whose credential could not be read. */
+    private val unreadable = mutableListOf<Account>()
+    private val lanes =
+        accounts.mapNotNull { account ->
+            runCatching {
+                    AccountLane(
+                        account,
+                        store.auth(generation, account.id),
+                        UploadParallelism.forSetting(store.state.value.parallelUploads, metered()),
+                    )
+                }
+                .onFailure { unreadable += account }
+                .getOrNull()
+        }
+
+    init {
+        unreadable.forEach { notSent(it.id) }
+    }
+
+    /** Whether any account can still be sent to; staging ends when none can. */
+    val live: Boolean
+        get() = lanes.any { !it.refused }
+
+    fun stopping() =
+        stopped() || cancellation.get() || store.state.value.generation != generation
+
+    private fun items() = store.state.value.items
+
+    private fun row(id: String) = items().firstOrNull { it.id == id }
+
+    private fun keyOf(account: String, id: String) = row(id)?.record(account)?.key.orEmpty()
+
+    /** The selected items some account lacks, each once: each is staged once. */
+    fun uploadQueue(): List<MediaItem> = items().filter { it.id in selection && wanting(it.id).isNotEmpty() }
+
+    /** The accounts still being sent to that lack the item. */
+    fun wanting(id: String): Set<String> =
+        lanes.filter { !it.refused && keyOf(it.account.id, id).isBlank() }.map { it.account.id }.toSet()
+
+    /** The item is being copied out for the accounts that lack it. */
+    fun preparing(id: String) {
+        val accounts = wanting(id)
+        store.showFor(generation) { s ->
+            accounts.fold(s) { state, account ->
+                state.withRecords(account, setOf(id)) { it.copy(status = "Preparing", progress = 0f) }
+            }
+        }
+    }
+
+    /** The item could not be copied out, so none of them gets it this run. */
+    fun unstaged(id: String, status: String) {
+        failed = true
+        wanting(id).forEach { setStatus(it, listOf(id), status) }
+    }
+
+    /** An account Google is holding goes last, so the others do not sit out its pause. */
+    fun send(batch: List<StagedItem>) {
+        val now = clock()
+        for (lane in lanes.sortedBy { maxOf(it.holdUntil, now) }) {
+            if (stopping()) return
+            if (!lane.refused) send(lane, batch)
+        }
+    }
+
+    private fun send(lane: AccountLane, batch: List<StagedItem>) {
+        val account = lane.account.id
+        val wanted = batch.filter { keyOf(account, it.item.id).isBlank() }
+        if (wanted.isEmpty()) return
+        awaitHold(lane)
+        if (stopping()) return
+        lane.parallelism = lane.parallelism.recapped(UploadParallelism.networkCap(metered()))
+        // The same bytes as an item this account already confirmed are that item: never sent
+        // to it twice. Within a batch the first copy goes up and the others take its key.
+        val leads = mutableListOf<StagedItem>()
+        val followers = mutableListOf<Pair<StagedItem, StagedItem>>()
+        for (staged in wanted) {
+            val known = items().firstOrNull {
+                it.id != staged.item.id && it.sha256 == staged.sha256 && it.record(account).key.isNotBlank()
+            }
+            if (known != null) {
+                markKnown(account, staged.item.id, known.record(account).key)
+                continue
+            }
+            val lead = leads.firstOrNull { it.sha256 == staged.sha256 }
+            if (lead != null) followers += staged to lead else leads += staged
+        }
+        if (leads.isEmpty() || stopping()) return
+        val ordered = StagingWindow.largestFirst(leads) { it.bytes }
+        val request =
+            JSONObject()
+                .put("command", "upload")
+                .put("auth_data", lane.auth)
+                .put("quality", store.state.value.quality)
+                .put("timeout", 60)
+                .put("threads", lane.parallelism.current)
+                .put(
+                    "items",
+                    JSONArray(ordered.map {
+                        JSONObject()
+                            .put("id", it.item.id)
+                            .put("path", it.file.absolutePath)
+                            .put("filename", it.item.name)
+                    }),
+                )
+        val shown = ConcurrentHashMap<String, Float>()
+        val listener =
+            EventListener(
+                store, account, ordered.associate { it.item.id to it.bytes }, generation, meter, shown,
+            ) { onProgress(lane.account, shown) }
+        val sentAt = System.nanoTime()
+        try {
+            bridge.upload(account, request.toString(), listener, cancellation)
+        } catch (e: Exception) {
+            failed = true
+            val status =
+                if (stopped()) "Cancelled" else "Could not upload. Check connection and sign-in."
+            setStatus(account, ordered.map { it.item.id }.filter { keyOf(account, it).isBlank() }, status)
+        } finally {
+            // Threads the bridge abandoned on a stop can still report; nothing may land later.
+            listener.close()
+        }
+        for ((follower, lead) in followers) {
+            val key = keyOf(account, lead.item.id)
+            if (key.isNotBlank()) markKnown(account, follower.item.id, key)
+            else setStatus(
+                account,
+                listOf(follower.item.id),
+                if (stopped() || cancellation.get()) "Cancelled"
+                else "Upload failed. Check connection or reconnect.",
+            )
+        }
+        if (wanted.any { keyOf(account, it.item.id).isBlank() }) failed = true
+        val sample = listener.sample(sentAt, includesStartUp = lane.first)
+        lane.first = false
+        lane.parallelism = lane.parallelism.measured(sample)
+        if (sample.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
+        if (listener.refused) refuse(lane)
+    }
+
+    private fun refuse(lane: AccountLane) {
+        lane.refused = true
+        failed = true
+        notSent(lane.account.id)
+    }
+
+    /** Marks what [account] was still to be sent in this run. */
+    private fun notSent(account: String) {
+        failed = true
+        setStatus(
+            account,
+            items().filter { it.id in selection && it.needsUpload(account) }.map { it.id },
+            NOT_SENT,
+        )
+    }
+
+    /**
+     * Google answered 429: halving the uploads at once is not enough on its own, since the next
+     * batch would go at once and its items fail the same way. The Mac holds the account's
+     * uploads (its RateLimiter); this is the simple form of that, a fixed pause that a cancel
+     * ends. 30 s is a chosen margin, not a measured window.
+     */
+    private fun awaitHold(lane: AccountLane) {
+        if (clock() >= lane.holdUntil) return
+        val whose = if (lanes.size > 1) "${lane.account.email}: uploads" else "Uploads"
+        notice("$whose go ${lane.parallelism.summary}; they continue shortly…")
+        while (clock() < lane.holdUntil && !stopping()) pause(250)
+        notice("Preparing selected media…")
+    }
+
+    private fun notice(text: String) = store.updateFor(generation) { it.copy(notice = text) }
+
+    private fun markKnown(account: String, id: String, key: String) =
+        store.updateRecords(generation, account, setOf(id)) {
+            it.copy(key = key, status = "Already backed up", progress = 1f)
+        }
+
+    private fun setStatus(account: String, ids: List<String>, status: String) {
+        if (ids.isEmpty()) return
+        store.updateRecords(generation, account, ids.toSet()) { it.copy(status = status) }
+    }
+
+    fun addMemberships() {
+        for (lane in lanes) {
+            if (stopping()) return
+            if (!lane.refused) addMemberships(lane)
+        }
+    }
+
+    private fun addMemberships(lane: AccountLane) {
+        // Upload confirmation and album membership are independent. Once a media key is
+        // persisted, never send the bytes again just because Google album membership failed.
+        val account = lane.account.id
+        val whose = if (lanes.size > 1) "${lane.account.email}: " else ""
+        val memberships = items()
+            .filter { it.id in selection && it.needsAlbum(account) }
+            .groupBy { it.folderId.ifBlank { "legacy-name:${it.albumName}" } }
+        for ((sourceFolderId, grouped) in memberships) {
+            if (stopping() || lane.refused) break
+            awaitHold(lane)
+            val ids = grouped.map { it.id }.toSet()
+            val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
+            val albumName = grouped.first().albumName
+            val priorIds = grouped.map { it.record(account).albumId }.filter { it.isNotBlank() }.distinct()
+            if (priorIds.size > 1) {
+                notice("${whose}Album $albumName needs review before retrying.")
+                failed = true
+                continue
+            }
+            if (priorIds.isEmpty() && grouped.any { it.record(account).albumCreation == "Attempted" }) {
+                store.updateRecords(generation, account, folder) {
+                    it.copy(membership = "Remote album creation needs review")
+                }
+                notice("${whose}Google album creation for $albumName was interrupted. It will not be retried automatically.")
+                failed = true
+                continue
+            }
+            val album = JSONObject().apply {
+                if (priorIds.singleOrNull() != null) put("id", priorIds.single()) else put("name", albumName)
+            }
+            // This must reach durable storage before a name-based Google call. If the
+            // process dies before Google returns an ID, retrying could make a duplicate.
+            if (priorIds.isEmpty()) store.updateRecords(generation, account, folder) {
+                it.copy(albumCreation = "Attempted", membership = "Creating remote album")
+            }
+            store.updateRecords(generation, account, ids) { it.copy(membership = "Adding to album") }
+            val listener = AlbumListener(store, account, ids, generation)
+            try {
+                val request = JSONObject()
+                    .put("command", "add-to-album")
+                    .put("auth_data", lane.auth)
+                    .put("timeout", 60)
+                    .put("album", album)
+                    .put("media_keys", JSONArray(grouped.map { it.record(account).key }))
+                bridge.addToAlbum(account, request.toString(), listener, cancellation)
+                if (ids.any { row(it)?.record(account)?.membership != "Added" }) failed = true
+            } catch (e: Exception) {
+                failed = true
+                store.updateRecords(generation, account, ids) {
+                    it.copy(membership = if (priorIds.isEmpty()) "Remote album creation needs review" else "Album retry needed")
+                }
+            }
+            if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
+            if (listener.refused) refuse(lane)
+        }
+    }
+
+    /** Nothing may be left looking as if it were still on its way. */
+    fun finish(cancelled: Boolean) {
+        val refused = lanes.filter { it.refused }.map { it.account.id } + unreadable.map { it.id }
+        store.updateFor(generation) { s ->
+            s.copy(items = s.items.map { item ->
+                item.copy(records = item.records.mapValues { (account, record) ->
+                    if (record.key.isNotBlank() || record.status !in listOf("Preparing", "Uploading")) record
+                    else record.copy(status = if (account in refused && !cancelled) NOT_SENT else "Cancelled")
+                })
+            })
+        }
+    }
+
+    /** What the screen says once the run is over. */
+    fun notice(cancelled: Boolean): String {
+        val items = items()
+        val targets = store.state.value.included
+        val signIn = unreadable + lanes.filter { it.refused }.map { it.account }
+        val behind = targets.filter { a -> items.any { it.id in selection && it.needsWork(a.id) } }
+        return when {
+            targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->
+                "Selected media and albums are backed up."
+            cancelled -> "Backup cancelled. Confirmed items are kept."
+            signIn.isNotEmpty() ->
+                "Sign in again in Settings for ${signIn.joinToString { it.email }}. Confirmed items are kept."
+            failed && targets.size > 1 && behind.isNotEmpty() ->
+                "Some items need attention for ${behind.joinToString { it.email }}. Start again to retry."
+            failed -> "Some items need attention. Start again to retry."
+            else -> "Ready to back up your remaining selection."
+        }
+    }
+
+    private companion object {
+        const val RATE_LIMIT_HOLD_MILLIS = 30_000L
+        const val NOT_SENT = "Not sent. Sign in again in Settings."
+    }
+}
+
+/**
+ * The bridge's events for one account's request: confirmations and failures persist per item,
+ * and the request's outcome feeds the parallelism controller. Progress comes from all of the
+ * bridge's upload threads, inside gpmc's upload stream, so it takes no lock that a
+ * confirmation's disk write holds: it goes to the meter and to [shown], which the worker puts
+ * on the screen once a second. Confirmations and failures come from the bridge's request
+ * thread, one at a time.
+ */
+class EventListener(
+    private val store: Store,
+    private val account: String,
+    /** Each item's id and staged size. */
+    private val sizes: Map<String, Long>,
+    private val generation: String,
+    private val meter: ThroughputMeter? = null,
+    /** Latest fraction sent per item; null shows progress at once (single-item use). */
+    private val shown: ConcurrentHashMap<String, Float>? = null,
+    private val onProgress: () -> Unit = {},
+) {
+    /** One item of unknown size: the shape a single-item request and its tests use. */
+    constructor(store: Store, account: String, id: String, generation: String) :
+        this(store, account, mapOf(id to 0L), generation)
+
+    /** Google refused the account's sign-in. */
+    var refused = false
+        private set
+
+    @Volatile private var closed = false
+    private val answered: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val lock = Any()
+    private var uploadedItems = 0
+    private var uploadedBytes = 0L
+    private var serverFailures = 0
+    private var rateLimited = false
+    private var lastAnswerAt = 0L
+
+    fun close() {
+        synchronized(lock) { closed = true }
+        // The same ids go to the next account, from nothing.
+        sizes.keys.forEach { meter?.finished(it) }
+    }
+
+    @Suppress("unused")
+    fun event(raw: String) {
+        if (closed) return
+        val e = JSONObject(raw)
+        val type = e.optString("type")
+        // An id names one of this request's items; an event without one belongs to the request,
+        // or to its only item.
+        val id = if (e.isNull("id")) sizes.keys.singleOrNull() else e.optString("id").takeIf { it in sizes }
+        if (type == "progress") {
+            if (id == null || id in answered) return
+            progress(id, e)
+        } else synchronized(lock) {
+            // Rechecked under the lock: close() after the request returns ends every answer.
+            if (closed) return
+            when {
+                type == "fatal" -> {
+                    if (e.optString("kind") == "rate_limit") rateLimited = true
+                    if (e.optString("kind") == "auth") refused = true
+                    (sizes.keys - answered).forEach { setStatus(it, "Upload failed. Check connection or reconnect.") }
+                }
+                id == null || id in answered -> return
+                Policy.confirmed(type, e.optString("media_key")) -> confirm(id, e)
+                type == "item_failed" -> fail(id, e)
+                else -> return
+            }
+        }
+        onProgress()
+    }
+
+    private fun confirm(id: String, e: JSONObject) {
+        answer(id)
+        val existing = e.optString("status") == "existing"
+        if (!existing) {
+            uploadedItems += 1
+            uploadedBytes += sizes[id] ?: 0L
+        }
+        store.updateRecords(generation, account, setOf(id)) {
+            it.copy(
+                status = if (existing) "Already backed up" else "Backed up",
+                key = e.optString("media_key"),
+                progress = 1f,
+            )
+        }
+    }
+
+    private fun progress(id: String, e: JSONObject) {
+        val completed = e.optLong("bytes_completed")
+        val total = e.optLong("bytes_total")
+        if (e.optString("phase") == "uploading") meter?.sent(id, completed, monotonicMillis())
+        val fraction = if (total > 0) (completed.toFloat() / total).coerceIn(0f, 1f) else 0f
+        if (shown != null) {
+            shown[id] = fraction
+            return
+        }
+        store.showFor(generation) { s ->
+            s.withRecords(account, setOf(id)) { it.copy(status = "Uploading", progress = fraction) }
+        }
+    }
+
+    private fun fail(id: String, e: JSONObject) {
+        answer(id)
+        val retryable = if (e.has("retryable")) e.optBoolean("retryable") else null
+        when (UploadFailure.classify(e.optString("message"), retryable)) {
+            UploadFailure.Kind.RATE_LIMITED -> rateLimited = true
+            UploadFailure.Kind.RETRYABLE -> serverFailures += 1
+            UploadFailure.Kind.PERMANENT -> Unit
+        }
+        setStatus(id, "Upload failed. Check connection or reconnect.")
+    }
+
+    private fun answer(id: String) {
+        answered += id
+        shown?.remove(id)
+        meter?.finished(id)
+        lastAnswerAt = System.nanoTime()
+    }
+
+    private fun setStatus(id: String, status: String) =
+        store.updateRecords(generation, account, setOf(id)) { it.copy(status = status) }
+
+    /** The request as the controller reads it, timed to its last item's answer. */
+    fun sample(sentAtNanos: Long, includesStartUp: Boolean): UploadSample = synchronized(lock) {
+        val end = if (lastAnswerAt != 0L) lastAnswerAt else System.nanoTime()
+        UploadSample(
+            bytes = uploadedBytes,
+            seconds = (end - sentAtNanos) / 1e9,
+            items = uploadedItems,
+            rateLimited = rateLimited,
+            serverFailures = serverFailures,
+            includesStartUp = includesStartUp,
+        )
+    }
+}
+
+class AlbumListener(
+    private val store: Store,
+    private val account: String,
+    private val ids: Set<String>,
+    private val generation: String,
+) {
+    var refused = false
+        private set
+    var rateLimited = false
+        private set
+
+    @Suppress("unused")
+    fun event(raw: String) {
+        val event = JSONObject(raw)
+        if (event.optString("type") == "fatal") {
+            if (event.optString("kind") == "auth") refused = true
+            if (event.optString("kind") == "rate_limit") rateLimited = true
+        }
+        store.updateRecords(generation, account, ids) { record ->
+            when (event.optString("type")) {
+                "album" -> {
+                    val remoteId = event.optString("album_id")
+                    // An empty acknowledgement is ambiguous: keep it retryable rather than
+                    // pretending we know which remote album Google chose.
+                    if (remoteId.isBlank()) record.copy(membership = "Album retry needed")
+                    else record.copy(albumId = remoteId, albumCreation = "Acknowledged", membership = "Added")
+                }
+                "album_failed", "fatal" -> record.copy(membership = "Album retry needed")
+                else -> record
+            }
+        }
+    }
+}

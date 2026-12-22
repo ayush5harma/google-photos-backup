@@ -4,127 +4,35 @@ import android.content.Context
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import com.photosbackup.domain.Policy
-import com.photosbackup.domain.UploadParallelism
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import org.json.JSONArray
-import org.json.JSONObject
 
-data class MediaItem(
-    val id: String,
-    val uri: String,
-    val name: String,
-    val status: String = "Ready",
-    val key: String = "",
-    val progress: Float = 0f,
-    /** Name is user-visible only; remoteId is Google's acknowledged stable identifier. */
-    val albumName: String = "",
-    val albumId: String = "",
-    val membership: String = "",
-    val sha256: String = "",
-    /** Stable MediaStore volume + bucket id. Folder names are not unique. */
-    val folderId: String = "",
-    /** A name-based create may have reached Google before Android crashed. Never retry it blindly. */
-    val albumCreation: String = "",
+class Store internal constructor(
+    files: (String) -> DurableFile,
+    key: () -> SecretKey,
+    private val displayName: (Uri) -> String = { "Selected media" },
 ) {
-    fun json() =
-        JSONObject()
-            .put("id", id)
-            .put("uri", uri)
-            .put("name", name)
-            .put("status", status)
-            .put("key", key)
-            .put("progress", progress)
-            .put("albumName", albumName)
-            .put("albumId", albumId)
-            .put("membership", membership)
-            .put("sha256", sha256)
-            .put("folderId", folderId)
-            .put("albumCreation", albumCreation)
-
-    companion object {
-        fun from(j: JSONObject) =
-            MediaItem(
-                j.getString("id"),
-                j.getString("uri"),
-                j.getString("name"),
-                j.getString("status"),
-                j.optString("key"),
-                j.optDouble("progress", 0.0).toFloat(),
-                j.optString("albumName"),
-                j.optString("albumId"),
-                j.optString("membership"),
-                j.optString("sha256"),
-                j.optString("folderId"),
-                j.optString("albumCreation"),
-            )
-    }
-}
-
-data class BackupState(
-    val email: String? = null,
-    val items: List<MediaItem> = emptyList(),
-    val running: Boolean = false,
-    val connecting: Boolean = false,
-    val notice: String = "",
-    val quality: String = "original",
-    /** UploadParallelism.AUTOMATIC, or exactly this many uploads at once (issue #59). */
-    val parallelUploads: Int = UploadParallelism.AUTOMATIC,
-    val generation: String = UUID.randomUUID().toString(),
-)
-
-class Store private constructor(private val context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "queue.json"))
-    private val credential = File(context.noBackupFilesDir, "account.enc")
+    private val file = files("queue.json")
+    private val vault = CredentialVault(files, key)
     val state = MutableStateFlow(load())
 
     private fun load(): BackupState =
-        runCatching {
-                val j = JSONObject(String(file.readFully()))
-                BackupState(
-                    j.optString("email").takeIf { it.isNotBlank() },
-                    (j.getJSONArray("items")).let { a ->
-                        (0 until a.length()).map { MediaItem.from(a.getJSONObject(it)) }
-                    },
-                    running = false,
-                    notice = "",
-                    quality = j.optString("quality", "original"),
-                    parallelUploads = j.optInt("parallelUploads", UploadParallelism.AUTOMATIC)
-                        .coerceIn(UploadParallelism.AUTOMATIC, UploadParallelism.UNMETERED_CAP),
-                    generation = j.optString("generation", UUID.randomUUID().toString()),
-                )
-            }
-            .getOrDefault(BackupState())
+        runCatching { QueueCodec.decode(String(file.read())) }.getOrDefault(BackupState())
 
     @Synchronized
     fun update(change: (BackupState) -> BackupState) {
         val next = change(state.value)
-        val j =
-            JSONObject()
-                .put("generation", next.generation)
-                .put("email", next.email ?: "")
-                .put("quality", next.quality)
-                .put("parallelUploads", next.parallelUploads)
-                .put("items", JSONArray(next.items.map { it.json() }))
-        var out: java.io.FileOutputStream? = null
+        val bytes = QueueCodec.encode(next).toByteArray()
         try {
-            out = file.startWrite()
-            out.write(j.toString().toByteArray())
-            file.finishWrite(out)
-            check(file.readFully().contentEquals(j.toString().toByteArray())) {
-                "Queue was not persisted"
-            }
+            file.write(bytes)
+            check(file.read().contentEquals(bytes)) { "Queue was not persisted" }
         } catch (e: Exception) {
-            if (out != null) file.failWrite(out)
             state.value =
                 state.value.copy(
                     running = false,
@@ -135,34 +43,11 @@ class Store private constructor(private val context: Context) {
         state.value = next
     }
 
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return (ks.getKey("photos-backup", null) as? SecretKey)
-            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-                .apply {
-                    init(
-                        KeyGenParameterSpec.Builder(
-                                "photos-backup",
-                                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                            )
-                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                            .build()
-                    )
-                }
-                .generateKey()
-    }
-
     @Synchronized
-    fun auth(generation: String): String {
+    fun auth(generation: String, account: String): String {
         require(state.value.generation == generation)
-        val bytes = credential.readBytes()
-        require(bytes.size > 28)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        val payload = JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size))))
-        require(payload.getString("generation") == generation)
-        return payload.getString("auth")
+        val known = requireNotNull(state.value.account(account))
+        return vault.read(known.credential, known.id)
     }
 
     @Synchronized
@@ -177,76 +62,70 @@ class Store private constructor(private val context: Context) {
         state.value = state.value.copy(connecting = false)
     }
 
-    suspend fun connectValidated(auth: String, validate: suspend (String) -> Boolean) {
+    suspend fun connectValidated(auth: String, validate: suspend (String) -> Boolean): Account {
         check(beginConnection()) { "Another account operation or backup is running" }
         try {
             require(validate(auth)) { "Google Photos did not accept the account" }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { connect(auth) }
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { connect(auth) }
         } finally {
             endConnection()
         }
     }
 
+    /** Adds the account the credential names, or signs it in again. */
     @Synchronized
-    fun connect(auth: String) {
+    fun connect(auth: String): Account {
         require(!state.value.running) { "Wait for backup to finish before connecting" }
         val email = Policy.email(auth) ?: error("Credential must include an account email")
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val generation = UUID.randomUUID().toString()
-        val payload = JSONObject().put("generation", generation).put("auth", auth).toString()
-        val f = AtomicFile(credential)
-        val out = f.startWrite()
+        val id = Policy.accountKey(email)
+        val known = state.value.account(id)
+        // A file of its own: the one in use stays whole until the queue names this one.
+        val name = "account-${UUID.randomUUID()}.enc"
         try {
-            out.write(cipher.iv + cipher.doFinal(payload.toByteArray()))
-            f.finishWrite(out)
-            val persisted = credential.readBytes()
-            check(persisted.size > 28)
-            val verify = Cipher.getInstance("AES/GCM/NoPadding")
-            verify.init(
-                Cipher.DECRYPT_MODE,
-                key(),
-                GCMParameterSpec(128, persisted.copyOfRange(0, 12)),
-            )
-            check(String(verify.doFinal(persisted.copyOfRange(12, persisted.size))) == payload)
+            vault.write(name, id, auth)
+            update {
+                it.signedIn(email, name)
+                    .copy(
+                        running = false,
+                        connecting = false,
+                        notice =
+                            when {
+                                known != null -> "Signed in to ${known.email} again"
+                                it.accounts.isEmpty() -> "Connected to Google Photos"
+                                else -> "Added $email. Turn on Include in backups when you're ready."
+                            },
+                        generation = UUID.randomUUID().toString(),
+                    )
+            }
         } catch (e: Exception) {
-            f.failWrite(out)
+            if (state.value.accounts.none { it.credential == name }) vault.delete(name)
             throw e
         }
-        update {
-            it.copy(
-                email = email,
-                running = false,
-                connecting = false,
-                items = emptyList(),
-                notice = "Connected to Google Photos",
-                generation = generation,
-            )
-        }
+        known?.let { vault.delete(it.credential) }
+        return state.value.account(id)!!
     }
 
     @Synchronized
-    fun disconnect() {
+    fun include(account: String, included: Boolean) {
         require(!state.value.running && !state.value.connecting)
-        credential.delete()
-        update { BackupState() }
+        update { it.including(account, included) }
+    }
+
+    /** The credential first: a removal that cannot finish never leaves it behind. */
+    @Synchronized
+    fun remove(account: String) {
+        require(!state.value.running && !state.value.connecting)
+        val known = state.value.account(account) ?: return
+        vault.delete(known.credential)
+        update {
+            it.removing(account)
+                .copy(notice = "Removed ${known.email}", generation = UUID.randomUUID().toString())
+        }
     }
 
     fun add(uris: List<Uri>) {
         val added =
-            uris.map { uri ->
-                var name = "Selected media"
-                context.contentResolver
-                    .query(
-                        uri,
-                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null,
-                    )
-                    ?.use { if (it.moveToFirst()) name = it.getString(0) }
-                MediaItem(UUID.randomUUID().toString(), uri.toString(), name)
-            }
+            uris.map { uri -> MediaItem(UUID.randomUUID().toString(), uri.toString(), displayName(uri)) }
         update { s ->
             s.copy(
                 items = s.items + added.filter { a -> s.items.none { it.uri == a.uri } },
@@ -268,7 +147,6 @@ class Store private constructor(private val context: Context) {
                         uri = candidate.uri,
                         name = candidate.name,
                         albumName = folder.name,
-                        membership = "Pending album",
                         folderId = folder.id,
                     )
             }
@@ -281,13 +159,14 @@ class Store private constructor(private val context: Context) {
 
     /** This is deliberately user initiated after they inspect Google Photos. It never guesses
      * whether an interrupted name-based request created an album. */
-    fun confirmAlbumCreateRetry(folderId: String): Boolean {
+    fun confirmAlbumCreateRetry(account: String, folderId: String): Boolean {
         var changed = false
         update { state ->
             val next = state.items.map { item ->
-                if (item.folderId == folderId && item.albumId.isBlank() && item.albumCreation == "Attempted") {
+                val record = item.record(account)
+                if (item.folderId == folderId && record.albumId.isBlank() && record.albumCreation == "Attempted") {
                     changed = true
-                    item.copy(albumCreation = "User confirmed retry", membership = "Pending album")
+                    item.with(account) { it.copy(albumCreation = "User confirmed retry", membership = "Pending album") }
                 } else item
             }
             if (changed)
@@ -304,6 +183,14 @@ class Store private constructor(private val context: Context) {
     fun updateFor(generation: String, change: (BackupState) -> BackupState) {
         if (state.value.generation == generation) update(change)
     }
+
+    /** Changes what [account] has of [ids]; nothing is recorded for an account that is gone. */
+    fun updateRecords(
+        generation: String,
+        account: String,
+        ids: Set<String>,
+        change: (ItemRecord) -> ItemRecord,
+    ) = updateFor(generation) { it.withRecords(account, ids, change) }
 
     /** For what the screen shows but a restart need not keep (upload progress): update writes
      * and reads back the whole queue, and with several uploads at once progress arrives many
@@ -322,7 +209,44 @@ class Store private constructor(private val context: Context) {
         fun get(c: Context): Store =
             instance
                 ?: synchronized(this) {
-                    instance ?: Store(c.applicationContext).also { instance = it }
+                    instance ?: open(c.applicationContext).also { instance = it }
                 }
+
+        private fun open(context: Context) =
+            Store(
+                { name -> AtomicDurableFile(File(context.noBackupFilesDir, name)) },
+                ::keystoreKey,
+            ) { uri ->
+                var name = "Selected media"
+                context.contentResolver
+                    .query(
+                        uri,
+                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )
+                    ?.use { if (it.moveToFirst()) name = it.getString(0) }
+                name
+            }
     }
+}
+
+/** The key every credential file is sealed with; it never leaves the Android Keystore. */
+private fun keystoreKey(): SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    return (ks.getKey("photos-backup", null) as? SecretKey)
+        ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            .apply {
+                init(
+                    KeyGenParameterSpec.Builder(
+                            "photos-backup",
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                        )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build()
+                )
+            }
+            .generateKey()
 }
