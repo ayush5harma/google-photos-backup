@@ -106,23 +106,28 @@ def attempt_sign_in(cookie_dir: Path) -> tuple[BaseException | None, int | None]
 
 
 def settle(once: Callable[[Path], tuple[BaseException | None, int | None]],
-           pause: Callable[[float], None] = time.sleep) -> tuple[str, str, int | None]:
+           pause: Callable[[float], None] = time.sleep) -> tuple[str, str, list[int | None]]:
     """Sign in until healthy, or give the last of a few attempts.
+
+    Also returns signin/init's status for every attempt made, so a log shows
+    how often Apple turns one down.
 
     2026-12-22: signin/init answered one made-up sign-in with 400 and the next
     with 200 (upstream icloudpd #1499 describes Apple doing this), so one bad
     answer of any kind is not an alarm. The attempts share a directory, as a
     user's second try does.
     """
+    statuses: list[int | None] = []
     with tempfile.TemporaryDirectory() as folder:
         for attempt in range(ATTEMPTS):
             if attempt:
                 pause(PAUSE_SECONDS)
             error, status = once(Path(folder))
+            statuses.append(status)
             verdict = classify(error, status)
             if verdict == "healthy":
                 break
-    return verdict, type(error).__name__ if error is not None else "NoException", status
+    return verdict, type(error).__name__ if error is not None else "NoException", statuses
 
 
 def issue_body(verdict: str, exception: str, status: str, today: str) -> str:
@@ -190,14 +195,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.disable(logging.CRITICAL)
     warnings.simplefilter("ignore")
     try:
-        verdict, exception, status = settle(attempt_sign_in)
+        verdict, exception, statuses = settle(attempt_sign_in)
     finally:
         logging.disable(logging.NOTSET)
-    print(f"{verdict}: {exception} (signin/init {status or 'none'})")
+    print(f"{verdict}: {exception} (signin/init {', '.join(str(s or 'none') for s in statuses)})")
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
         with open(outputs, "a", encoding="utf-8") as handle:
-            handle.write(f"verdict={verdict}\nexception={exception}\nstatus={status or 'none'}\n")
+            handle.write(f"verdict={verdict}\nexception={exception}\nstatus={statuses[-1] or 'none'}\n")
     return EXIT[verdict]
 
 

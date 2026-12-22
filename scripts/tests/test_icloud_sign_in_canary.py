@@ -88,36 +88,36 @@ class RunTests(unittest.TestCase):
         return result, len(directories), pauses
 
     def test_healthy_settles_at_once(self):
-        (verdict, name, status), tries, pauses = self.run_with((failed_login("401"), 200))
-        self.assertEqual((verdict, name, status), ("healthy", "PyiCloudFailedLoginException", 200))
+        result, tries, pauses = self.run_with((failed_login("401"), 200))
+        self.assertEqual(result, ("healthy", "PyiCloudFailedLoginException", [200]))
         self.assertEqual((tries, pauses), (1, []))
 
     def test_a_single_refusal_of_the_first_step_does_not_alarm(self):
         # Measured 22 December 2026: signin/init answered 400, then 200.
         result, tries, pauses = self.run_with((KeyError("salt"), 400), (failed_login("401"), 200))
-        self.assertEqual(result[0], "healthy")
+        self.assertEqual((result[0], result[2]), ("healthy", [400, 200]))
         self.assertEqual((tries, len(pauses)), (2, 1))
 
     def test_a_lasting_failure_settles_after_three_tries(self):
         result, tries, pauses = self.run_with(*[(PyiCloudConnectionErrorException(), None)] * 3)
-        self.assertEqual(result[0], "network")
+        self.assertEqual((result[0], result[2]), ("network", [None, None, None]))
         self.assertEqual((tries, len(pauses)), (3, 2))
 
-    def test_the_printed_line_has_class_names_only(self):
+    def test_one_line_gives_the_class_name_and_each_attempts_status(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "outputs"
-            with patch.object(canary, "settle", return_value=("healthy", "PyiCloudFailedLoginException", 200)), \
+            with patch.object(canary, "settle", return_value=("healthy", "PyiCloudFailedLoginException", [400, None, 200])), \
                     patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
                     patch("sys.stdout", new_callable=io.StringIO) as printed:
                 self.assertEqual(canary.main([]), 0)
             self.assertEqual(printed.getvalue(),
-                             "healthy: PyiCloudFailedLoginException (signin/init 200)\n")
+                             "healthy: PyiCloudFailedLoginException (signin/init 400, none, 200)\n")
             self.assertEqual(output.read_text(),
                              "verdict=healthy\nexception=PyiCloudFailedLoginException\nstatus=200\n")
 
     def test_each_verdict_returns_its_exit_code(self):
         for verdict, code in canary.EXIT.items():
-            with patch.object(canary, "settle", return_value=(verdict, "KeyError", None)), \
+            with patch.object(canary, "settle", return_value=(verdict, "KeyError", [None])), \
                     patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), \
                     patch("sys.stdout", new_callable=io.StringIO):
                 self.assertEqual(canary.main([]), code)
