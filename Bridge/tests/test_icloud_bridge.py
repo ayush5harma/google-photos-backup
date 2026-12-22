@@ -247,6 +247,35 @@ class ICloudBridgeTests(unittest.TestCase):
         self.assertEqual(icloud_bridge.with_frame_id(Provider)()._get_auth_headers()["X-Apple-Frame-Id"],
                          "provider-value")
 
+    def test_make_service_signs_in_through_the_frame_id_wrapper(self):
+        # The provider as a stand-in package: the real one signs in to Apple on construction.
+        class PyiCloudService:
+            def __init__(self, domain, account, password, cookie_directory):
+                self.arguments = (domain, account, password(), cookie_directory)
+
+            def _get_auth_headers(self, overrides=None):
+                return {"X-Apple-OAuth-State": "auth-client-1"}
+
+        sms = types.ModuleType("pyicloud_ipd.sms")
+        sms._oauth_headers = lambda session: {"X-Apple-OAuth-State": session, "scnt": "from-session"}
+        package = types.ModuleType("pyicloud_ipd")
+        package.PyiCloudService, package.sms = PyiCloudService, sms
+        with patch.dict(sys.modules, {"pyicloud_ipd": package, "pyicloud_ipd.sms": sms}):
+            service = icloud_bridge.make_service("person@example.com", "private-password", Path("cookies"))
+            again = icloud_bridge.make_service("person@example.com", None, Path("cookies"))
+        self.assertEqual(service.arguments, ("com", "person@example.com", "private-password", "cookies"))
+        self.assertEqual(service._get_auth_headers()["X-Apple-Frame-Id"], "auth-client-1")
+        self.assertEqual(again._get_auth_headers()["X-Apple-Frame-Id"], "auth-client-1")
+        # The text-message requests build their headers in the provider's sms module.
+        self.assertEqual(sms._oauth_headers("auth-client-3"),
+                         {"X-Apple-OAuth-State": "auth-client-3", "scnt": "from-session",
+                          "X-Apple-Frame-Id": "auth-client-3"})
+
+    def test_a_provider_without_the_text_message_headers_still_signs_in(self):
+        sms = types.ModuleType("pyicloud_ipd.sms")
+        icloud_bridge.sms_frame_id(sms)
+        self.assertFalse(hasattr(sms, "_oauth_headers"))
+
     def test_photo_library_indexing_reports_retry_later(self):
         class PyiCloudServiceNotActivatedException(Exception):
             pass
