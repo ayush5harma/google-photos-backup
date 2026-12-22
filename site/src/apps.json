@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.9.4",
+          "buildVersion": "38",
+          "date": "2026-12-23",
+          "localizedDescription": "No change in behaviour on iOS; rebuilt at this version. The release fixes iCloud sign-in on Windows and the Mac.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.9.4/Photos-Backup-0.9.4-iOS.ipa",
+          "size": 4125723,
+          "sha256": "879206ffd65e695ac7b9c564f4ceed63121a4c4bd922db34c4e6d1432a9ff5c0",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.9.2",
           "buildVersion": "36",
           "date": "2026-12-21",
