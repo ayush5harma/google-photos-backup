@@ -25,7 +25,7 @@ public sealed record ICloudSourceAsset(string Id, string Filename);
 public sealed record ICloudReclaimPreview(string Token, int Count, long Bytes, int ExpiresIn);
 public sealed record ICloudReclaimResult(int SoftDeleted, int Retained, int Uncertain);
 
-/// <summary>A sign-in or backup failure whose message is written for the user and safe to show as it is.</summary>
+/// <summary>A sign-in failure whose message is written for the user and safe to show as it is.</summary>
 public sealed class ICloudNoticeException(string message) : InvalidOperationException(message);
 
 public sealed class ICloudCoordinator(IBridgeClient bridge, string stateDirectory, string stagingDirectory)
