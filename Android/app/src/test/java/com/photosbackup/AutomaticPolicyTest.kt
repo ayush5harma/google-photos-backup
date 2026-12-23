@@ -66,8 +66,11 @@ class AutomaticPolicyTest {
         val poor = DeviceConditions(online = true, metered = true, charging = false, batteryLow = true)
         assertNull(AutomaticPolicy.blocking(any, poor))
         assertEquals(WaitReason.OFFLINE, AutomaticPolicy.blocking(any, poor.copy(online = false)))
-        // A charging phone is not held for its low battery.
-        assertNull(AutomaticPolicy.blocking(on, home.copy(charging = true, batteryLow = true)))
+        // As WorkManager's constraint: the charger does not lift it.
+        assertEquals(
+            WaitReason.BATTERY_LOW,
+            AutomaticPolicy.blocking(on, home.copy(charging = true, batteryLow = true)),
+        )
     }
 
     @Test

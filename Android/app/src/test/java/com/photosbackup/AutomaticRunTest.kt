@@ -233,7 +233,7 @@ class AutomaticRunTest {
         device.camera = listOf("1")
         end(go(), stop = RunStop.FOREGROUND_TIME)
 
-        assertEquals(now, store.state.value.marks.foregroundSpentAt)
+        assertEquals(now, store.state.value.marks.foregroundRefusedAt)
     }
 
     @Test

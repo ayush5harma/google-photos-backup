@@ -106,7 +106,7 @@ class AutomaticRun(
         store.mark {
             when (stop) {
                 RunStop.SYSTEM -> it.copy(interruptedAt = now)
-                RunStop.FOREGROUND_TIME -> it.copy(interruptedAt = now, foregroundSpentAt = now)
+                RunStop.FOREGROUND_TIME -> it.copy(interruptedAt = now, foregroundRefusedAt = now)
                 else -> it.copy(interruptedAt = 0)
             }
         }

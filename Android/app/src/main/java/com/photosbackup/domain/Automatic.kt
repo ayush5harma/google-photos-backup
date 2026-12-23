@@ -70,13 +70,13 @@ object AutomaticPolicy {
 
     /**
      * One reason, in a fixed order so the one shown does not flicker between two that apply.
-     * A charging phone is not held for its battery, as Android's own constraint has it.
+     * A low battery holds even on the charger, as WorkManager's constraint does.
      */
     fun blocking(settings: AutomaticSettings, conditions: DeviceConditions): WaitReason? =
         when {
             !conditions.online -> WaitReason.OFFLINE
             settings.wifiOnly && conditions.metered -> WaitReason.METERED
-            settings.notWhenBatteryLow && conditions.batteryLow && !conditions.charging -> WaitReason.BATTERY_LOW
+            settings.notWhenBatteryLow && conditions.batteryLow -> WaitReason.BATTERY_LOW
             settings.onlyWhileCharging && !conditions.charging -> WaitReason.ON_BATTERY
             else -> null
         }
@@ -120,13 +120,13 @@ object AutomaticPolicy {
     /**
      * Android 12 refuses a foreground service started in the background unless the app is exempt
      * from battery optimisation, and Android 15 refuses one once the day's dataSync time is
-     * spent ([spentAt]) until the person opens the app. Asking anyway is not harmless:
+     * spent until the person opens the app; [refusedAt] is when that last happened. Asking anyway is not harmless:
      * WorkManager then treats the work as in the foreground and ignores the system's stop.
      */
-    fun foregroundAllowed(sdk: Int, exempt: Boolean, visible: Boolean, spentAt: Long, now: Long): Boolean =
+    fun foregroundAllowed(sdk: Int, exempt: Boolean, visible: Boolean, refusedAt: Long, now: Long): Boolean =
         when {
             visible -> true
-            spentAt > 0 && now - spentAt in 0 until FOREGROUND_DAY_MILLIS -> false
+            refusedAt > 0 && now - refusedAt in 0 until FOREGROUND_DAY_MILLIS -> false
             else -> sdk < 31 || exempt
         }
 }

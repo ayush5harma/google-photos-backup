@@ -28,8 +28,8 @@ data class WatchedFolder(val id: String, val name: String)
 data class AutomaticMarks(
     /** A run began, or Android cut it off, and it has not ended in the ordinary way since. */
     val interruptedAt: Long = 0,
-    /** Android ended a run at the end of its dataSync foreground service time. */
-    val foregroundSpentAt: Long = 0,
+    /** Android refused or ended a run's foreground service, as when the day's time is spent. */
+    val foregroundRefusedAt: Long = 0,
     /** When failures alone were last notified. */
     val failureNotifiedAt: Long = 0,
 )
@@ -227,7 +227,7 @@ object QueueCodec {
                 "marks",
                 JSONObject()
                     .put("interruptedAt", state.marks.interruptedAt)
-                    .put("foregroundSpentAt", state.marks.foregroundSpentAt)
+                    .put("foregroundRefusedAt", state.marks.foregroundRefusedAt)
                     .put("failureNotifiedAt", state.marks.failureNotifiedAt),
             )
             .put(
@@ -336,7 +336,7 @@ object QueueCodec {
             marks =
                 AutomaticMarks(
                     marks.optLong("interruptedAt"),
-                    marks.optLong("foregroundSpentAt"),
+                    marks.optLong("foregroundRefusedAt"),
                     marks.optLong("failureNotifiedAt"),
                 ),
             quality = j.optString("quality", "original"),
