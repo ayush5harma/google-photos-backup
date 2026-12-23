@@ -180,4 +180,17 @@ class AutomaticPolicyTest {
             HeldAlbumText.body("b@example.com"),
         )
     }
+
+    @Test
+    fun theScreenSaysWhenAnUpdateIsWhatHoldsRuns() {
+        val on = AutomaticSettings(enabled = true)
+        val home = DeviceConditions(online = true, metered = false, charging = false, batteryLow = false)
+
+        assertNull(AutomaticPolicy.shown(on, home, updating = false))
+        assertEquals(
+            "Paused while an app update waits to be installed",
+            AutomaticPolicy.shown(on, home.copy(metered = true), updating = true)?.title,
+        )
+        assertEquals(WaitReason.METERED, AutomaticPolicy.shown(on, home.copy(metered = true), updating = false))
+    }
 }

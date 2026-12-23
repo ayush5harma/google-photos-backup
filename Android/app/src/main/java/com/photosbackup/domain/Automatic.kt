@@ -22,6 +22,8 @@ enum class WaitReason(val title: String) {
     METERED("Paused on a metered network"),
     BATTERY_LOW("Paused while the battery is low"),
     ON_BATTERY("Paused on battery power"),
+    /** Not a condition of the settings: an update holds the app until it is installed. */
+    UPDATE("Paused while an app update waits to be installed"),
 }
 
 /** The part of the settings that WorkManager's constraints say exactly. */
@@ -80,6 +82,10 @@ object AutomaticPolicy {
             settings.onlyWhileCharging && !conditions.charging -> WaitReason.ON_BATTERY
             else -> null
         }
+
+    /** What the screen gives as the reason: [gate] holds for an update too, as busy. */
+    fun shown(settings: AutomaticSettings, conditions: DeviceConditions, updating: Boolean): WaitReason? =
+        if (updating) WaitReason.UPDATE else blocking(settings, conditions)
 
     fun schedule(settings: AutomaticSettings) =
         ScheduleSpec(settings.wifiOnly, settings.onlyWhileCharging, settings.notWhenBatteryLow)

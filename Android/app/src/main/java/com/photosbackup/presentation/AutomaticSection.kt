@@ -37,7 +37,7 @@ internal data class PhoneState(
 
 private fun read(context: Context, settings: AutomaticSettings) =
     PhoneState(
-        waiting = AutomaticPolicy.blocking(settings, PhoneDevice(context).conditions()),
+        waiting = PhoneDevice(context).let { AutomaticPolicy.shown(settings, it.conditions(), it.updating()) },
         restricted = context.backgroundRestricted(),
         unrestricted = context.batteryOptimizationIgnored(),
         mayReadMedia = context.mayReadMedia(),
@@ -104,6 +104,7 @@ internal fun ColumnScope.AutomaticSettingsContent(
     }
 
     Toggle("Back up automatically", settings.enabled) { onChange(settings.copy(enabled = it)) }
+    Note("Switching this off does not stop a backup that is already uploading; Cancel backup on the Backup tab does.")
     Note(
         "Checks about once an hour, and when new photos or videos appear. It backs up what is listed on the Backup tab, and new items in the folders below, to the included accounts, without asking again.",
     )
