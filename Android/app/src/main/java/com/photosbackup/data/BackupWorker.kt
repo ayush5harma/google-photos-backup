@@ -109,7 +109,8 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         var run: AccountRun? = null
         var broke = false
         var failed = true
-        store.working(true)
+        // Queued before a Replicate run took the accounts, and started by WorkManager during it.
+        if (!store.beginWork()) return Result.retry()
         try {
             setForegroundAsync(foreground()).get()
             val state = store.state.value

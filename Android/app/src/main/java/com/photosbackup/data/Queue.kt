@@ -69,6 +69,12 @@ data class BackupState(
      */
     val selection: List<String> = emptyList(),
     val connecting: Boolean = false,
+    /** A Replicate run holds [working] too, so neither a backup nor an account change starts. */
+    val replicating: Boolean = false,
+    /** The account Replicate follows; empty means the first. */
+    val replicateReference: String = "",
+    /** Accounts whose "Replicate to this account" switch is off. */
+    val replicateOff: Set<String> = emptySet(),
     val notice: String = "",
     val quality: String = "original",
     /** UploadParallelism.AUTOMATIC, or exactly this many uploads at once (issue #59). */
@@ -104,6 +110,8 @@ data class BackupState(
     fun removing(id: String) =
         copy(
             accounts = accounts.filterNot { it.id == id },
+            replicateReference = if (replicateReference == id) "" else replicateReference,
+            replicateOff = replicateOff - id,
             items = items.map { it.copy(records = it.records - id) },
         )
 
@@ -126,6 +134,8 @@ object QueueCodec {
             .put("quality", state.quality)
             .put("parallelUploads", state.parallelUploads)
             .put("selection", JSONArray(state.selection))
+            .put("replicateReference", state.replicateReference)
+            .put("replicateOff", JSONArray(state.replicateOff.toList()))
             .put(
                 "accounts",
                 JSONArray(state.accounts.map {
@@ -214,10 +224,14 @@ object QueueCodec {
                 j.optInt("parallelUploads", UploadParallelism.AUTOMATIC)
                     .coerceIn(UploadParallelism.AUTOMATIC, UploadParallelism.UNMETERED_CAP),
             generation = j.optString("generation", UUID.randomUUID().toString()),
-            selection =
-                j.optJSONArray("selection")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty(),
+            selection = j.strings("selection"),
+            replicateReference = j.optString("replicateReference"),
+            replicateOff = j.strings("replicateOff").toSet(),
         )
     }
+
+    private fun JSONObject.strings(key: String) =
+        optJSONArray(key)?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
 
     private fun record(j: JSONObject) =
         ItemRecord(

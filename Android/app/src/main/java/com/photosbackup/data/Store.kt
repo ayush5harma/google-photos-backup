@@ -19,6 +19,8 @@ class Store internal constructor(
     /** The names of the private files there are. */
     names: () -> List<String>,
     private val displayName: (Uri) -> String = { "Selected media" },
+    /** Drops what Replicate keeps about an account and each of the others. */
+    private val forgetReplicate: (String, List<String>) -> Unit = { _, _ -> },
 ) {
     private val file = files("queue.json")
     private val vault = CredentialVault(files, key)
@@ -139,6 +141,9 @@ class Store internal constructor(
         require(!state.value.running && !state.value.working && !state.value.connecting)
         val known = state.value.account(account) ?: return
         vault.delete(known.credential)
+        // Before the queue forgets the account: without a ledger Replicate only asks again,
+        // but one left behind by an interrupted removal would be trusted after a new sign-in.
+        forgetReplicate(account, state.value.accounts.map { it.id } - account)
         update {
             it.removing(account)
                 .copy(notice = "Removed ${known.email}", generation = UUID.randomUUID().toString())
@@ -167,6 +172,40 @@ class Store internal constructor(
     @Synchronized
     fun working(working: Boolean) {
         state.value = state.value.copy(working = working)
+    }
+
+    /** [working] for a backup; false while Replicate has the accounts, and the worker retries. */
+    @Synchronized
+    fun beginWork(): Boolean {
+        if (state.value.replicating) return false
+        working(true)
+        return true
+    }
+
+    /** Takes the accounts for a Replicate run; false while anything else is using them. */
+    @Synchronized
+    fun beginReplicate(): Boolean {
+        val current = state.value
+        if (current.running || current.working || current.connecting || current.replicating) return false
+        state.value = current.copy(replicating = true, working = true)
+        return true
+    }
+
+    @Synchronized
+    fun endReplicate() {
+        if (state.value.replicating) state.value = state.value.copy(replicating = false, working = false)
+    }
+
+    @Synchronized
+    fun replicateFrom(account: String) {
+        require(!state.value.replicating)
+        update { it.copy(replicateReference = account) }
+    }
+
+    @Synchronized
+    fun replicateTo(account: String, on: Boolean) {
+        require(!state.value.replicating)
+        update { it.copy(replicateOff = if (on) it.replicateOff - account else it.replicateOff + account) }
     }
 
     fun add(uris: List<Uri>) {
@@ -263,19 +302,21 @@ class Store internal constructor(
                 { name -> AtomicDurableFile(File(context.noBackupFilesDir, name)) },
                 ::keystoreKey,
                 { context.noBackupFilesDir.list().orEmpty().toList() },
-            ) { uri ->
-                var name = "Selected media"
-                context.contentResolver
-                    .query(
-                        uri,
-                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null,
-                    )
-                    ?.use { if (it.moveToFirst()) name = it.getString(0) }
-                name
-            }
+                displayName = { uri ->
+                    var name = "Selected media"
+                    context.contentResolver
+                        .query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )
+                        ?.use { if (it.moveToFirst()) name = it.getString(0) }
+                    name
+                },
+                forgetReplicate = ReplicateStore(context.noBackupFilesDir, context.cacheDir)::removeLedgers,
+            )
     }
 }
 
