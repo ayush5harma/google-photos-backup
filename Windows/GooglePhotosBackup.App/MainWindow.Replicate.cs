@@ -380,7 +380,8 @@ public sealed partial class MainWindow
         if (!result.LeftOutDuringRun)
         {
             var storage = ReplicateText.Storage(result.Charge);
-            lines.Add(result.Charge is { Bytes: > 0 } ? Warning(null, storage) : Wrapped(storage));
+            // Anything but a charge known to be nothing is pointed out.
+            lines.Add(result.Charge is { Known: true, Bytes: 0 } ? Wrapped(storage) : Warning(null, storage));
         }
         if (result.Left is { } left) lines.Add(Wrapped(ReplicateText.LeftReading(left), faint: true));
         if (result.FailedAlbums.Count > 0)
@@ -537,7 +538,7 @@ public sealed partial class MainWindow
             {
                 Totals = new ReplicateTotals { Copied = 119, Failed = 1, AlbumsCreated = 1, AlbumsFilled = 1, RemovalsUnconfirmed = 2 },
                 Left = new ReplicatePlanSummary { Copy = 1, Trash = 2 },
-                Charge = new ReplicateCharge(119, 0, 0),
+                Charge = new ReplicateCharge(119, 119, 0, 0, Complete: true),
                 Failures = new ReplicateFailedItem[] { new("IMG_2001.mov", "copy failed") }
             }),
             CanReplicate = false

@@ -101,7 +101,7 @@ public sealed class ReplicateRealBridgeTests : IAsyncLifetime
             ResultOfTarget.Totals.AlbumsCreated, ResultOfTarget.Totals.Archived, ResultOfTarget.Totals.Favourited));
         Assert.True(ResultOfTarget.Left!.IsEmpty);
         // Nothing the copies added counts against storage.
-        Assert.Equal(new ReplicateCharge(2, 0, 0), ResultOfTarget.Charge);
+        Assert.Equal(new ReplicateCharge(2, 2, 0, 0, Complete: true), ResultOfTarget.Charge);
         Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], Names(Target));
         Assert.True(Flag(Target, "b.jpg", "archived"));
         Assert.True(Flag(Target, "c.jpg", "favourite"));

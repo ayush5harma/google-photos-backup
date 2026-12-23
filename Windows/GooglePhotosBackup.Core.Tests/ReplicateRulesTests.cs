@@ -284,9 +284,41 @@ public sealed class ReplicateRulesTests : IDisposable
     public void TheChargeCountsOnlyTheCopiedItemsStillThere()
     {
         var charge = ReplicateCharge.Of("""{"items":{"a":{"q":4096},"b":{"q":0},"c":{"q":99}}}""",
-            new HashSet<string> { "a", "b", "gone" });
+            new HashSet<string> { "a", "b", "gone" }, complete: true);
 
-        Assert.Equal(new ReplicateCharge(Found: 2, Items: 1, Bytes: 4096), charge);
+        Assert.Equal(new ReplicateCharge(Copied: 3, Found: 2, Items: 1, Bytes: 4096, Complete: true), charge);
+    }
+
+    [Theory]
+    // An item Google sent that could not be read carries a placeholder zero, and one with no charge field says nothing.
+    [InlineData("""{"items":{"a":{"q":0,"u":1}}}""")]
+    [InlineData("""{"items":{"a":{}}}""")]
+    [InlineData("""{"items":{"a":{"q":null}}}""")]
+    public void ACopyWhoseChargeCannotBeReadIsNotFound(string snapshot)
+    {
+        var charge = ReplicateCharge.Of(snapshot, new HashSet<string> { "a" }, complete: true);
+
+        Assert.Equal(0, charge.Found);
+        Assert.False(charge.Known);
+    }
+
+    [Fact]
+    public void NothingChargedIsSaidOnlyWhenEveryCopyWasFoundInACompleteRead()
+    {
+        const string nothing = "Nothing the copies added counts against this account's storage.";
+        Assert.Equal(nothing, ReplicateText.Storage(new ReplicateCharge(2, 2, 0, 0, Complete: true)));
+        // Nothing copied: there is nothing whose charge could be missing.
+        Assert.Equal(nothing, ReplicateText.Storage(new ReplicateCharge(0, 0, 0, 0, Complete: false)));
+
+        Assert.Equal("2 of 2 copies were not found again, so their charge is not known.",
+            ReplicateText.Storage(new ReplicateCharge(2, 0, 0, 0, Complete: true)));
+        Assert.Equal("1 of 2 copies was not found again, so its charge is not known.",
+            ReplicateText.Storage(new ReplicateCharge(2, 1, 0, 0, Complete: true)));
+        Assert.Equal("The account was not read completely, so what the copies cost in storage is not known.",
+            ReplicateText.Storage(new ReplicateCharge(2, 2, 0, 0, Complete: false)));
+        Assert.Equal("1 copied item counts against this account's storage: 4 KB. 1 of 2 copies was not found again, "
+            + "so its charge is not known.", ReplicateText.Storage(new ReplicateCharge(2, 1, 1, 4096, Complete: true)));
+        Assert.Equal("Storage charged for the copies could not be read.", ReplicateText.Storage(null));
     }
 
     [Fact]

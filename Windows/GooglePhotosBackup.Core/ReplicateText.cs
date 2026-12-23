@@ -253,12 +253,21 @@ public static class ReplicateText
     }
 
     /// <summary>What the target charges for the copies; null charge means it could not be read.</summary>
-    public static string Storage(ReplicateCharge? charge) => charge switch
+    public static string Storage(ReplicateCharge? charge)
     {
-        null => "Storage charged for the copies could not be read.",
-        { Bytes: 0 } => "Nothing the copies added counts against this account's storage.",
-        _ => $"{N(charge.Items)} copied item{S(charge.Items)} count against this account's storage: {Bytes(charge.Bytes)}."
-    };
+        if (charge is null) return "Storage charged for the copies could not be read.";
+        var charged = charge.Items == 0 ? null : $"{N(charge.Items)} copied item{S(charge.Items)} "
+            + $"{(charge.Items == 1 ? "counts" : "count")} against this account's storage: {Bytes(charge.Bytes)}.";
+        var missing = charge.Copied - charge.Found;
+        var unknown = missing > 0
+            ? $"{N(missing)} of {N(charge.Copied)} copies {(missing == 1 ? "was" : "were")} not found again, so "
+                + $"{(missing == 1 ? "its" : "their")} charge is not known."
+            : null;
+        if (charged is not null) return unknown is null ? charged : $"{charged} {unknown}";
+        if (unknown is not null) return unknown;
+        return charge.Known ? "Nothing the copies added counts against this account's storage."
+            : "The account was not read completely, so what the copies cost in storage is not known.";
+    }
 
     /// <summary>What a fresh plan still finds. Albums held back never make it "work left", but the untitled one is the
     /// person's to resolve, so it is said.</summary>

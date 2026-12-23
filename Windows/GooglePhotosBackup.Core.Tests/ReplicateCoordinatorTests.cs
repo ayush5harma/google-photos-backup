@@ -94,10 +94,26 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         Assert.Equal(ReplicatePhase.Finished, Screen.Phase);
         var result = Screen.Results[First];
         Assert.Equal(1, result.Totals.Copied);
-        Assert.Equal(new ReplicateCharge(1, 1, 4096), result.Charge);
+        Assert.Equal(new ReplicateCharge(1, 1, 1, 4096, Complete: true), result.Charge);
         Assert.NotNull(result.Left);
         Assert.False(result.CountsAreLowerBound);
         Assert.False(_store.HasRunFiles);
+    }
+
+    [Theory]
+    [InlineData("""{"items":{}}""", true)]
+    [InlineData("""{"items":{"k1":{"q":0}}}""", false)]
+    public async Task ACopyNotSeenInACompleteReadBackIsNotCalledFree(string snapshot, bool complete)
+    {
+        var applied = false;
+        _world.OnApply = (_, _) => { applied = true; return null; };
+        _world.OnSnapshot = (_, onEvent) => applied ? _world.Read(snapshot, complete, onEvent) : null;
+        await _replicate.PreviewAsync();
+        await _replicate.ReplicateAsync();
+
+        var charge = Screen.Results[First].Charge!;
+        Assert.False(charge.Known);
+        Assert.DoesNotContain("Nothing the copies added", ReplicateText.Storage(charge));
     }
 
     [Fact]
@@ -648,6 +664,14 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         {
             var path = (request["command"]!.GetValue<string>() == "snapshot" ? request["out"] : request["target"])!.GetValue<string>();
             return Accounts[Path.GetFileNameWithoutExtension(path)["snapshot-".Length..]];
+        }
+
+        /// <summary>A read that wrote <paramref name="snapshot"/>.</summary>
+        public int Read(string snapshot, bool complete, Action<JsonObject> onEvent)
+        {
+            File.WriteAllText(Requests[^1]["out"]!.GetValue<string>(), snapshot);
+            return Emit(onEvent, 0, $$"""{"type":"snapshot","items":1,"albums":0,"complete":{{(complete ? "true" : "false")}}}""",
+                """{"type":"done"}""");
         }
 
         public Task<int> Answer(JsonObject request, Action<JsonObject> onEvent, CancellationToken token)

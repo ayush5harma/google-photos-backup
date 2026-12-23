@@ -439,14 +439,15 @@ public sealed class ReplicateCoordinator
             if (_results.TryGetValue(party.Id, out var done) && done.LeftOutDuringRun) continue;
             ThrowIfStopped(stop);
             Change(() => _applying = new ReplicateApplyProgress(party.Title, offset + 1, job.Targets.Count, Verifying: true));
-            var plan = await ReadAndPlanAsync(job, party, stop);
+            var (read, plan) = await ReadAndPlanAsync(job, party, stop);
             var uploaded = copied.GetValueOrDefault(party.Id) ?? [];
             var path = _store.SnapshotPath(party.Id);
-            var charge = await Task.Run(() => ReadCharge(path, uploaded));
+            var charge = await Task.Run(() => ReadCharge(path, uploaded, read.Complete));
             ThrowIfStopped(stop);
             Change(() => _results = _results.SetItem(party.Id, _results[party.Id] with { Left = plan.Summary, Charge = charge }));
             if (charge is not null)
-                _host.Log($"Replicate to {party.Mask}: {charge.Found} copied items found again, {charge.Items} charged to storage", false, true);
+                _host.Log($"Replicate to {party.Mask}: {charge.Found} of {charge.Copied} copied items found again, "
+                    + $"{charge.Items} charged to storage" + (charge.Known ? "" : ", the rest not known"), !charge.Known, true);
         }
         Change(() =>
         {
@@ -600,7 +601,7 @@ public sealed class ReplicateCoordinator
                     _applying = new ReplicateApplyProgress(party.Title, offset + 1, job.Targets.Count, width);
                     _meter.Reset();
                 });
-                var fresh = await ReadAndPlanAsync(job, party, stop);
+                var (_, fresh) = await ReadAndPlanAsync(job, party, stop);
                 ThrowIfStopped(stop);
                 Change(() => _plans = _plans.SetItem(party.Id, fresh));
                 if (confirm && (fresh.RemovalsUnlisted
@@ -738,10 +739,11 @@ public sealed class ReplicateCoordinator
         return report!;
     }
 
-    private async Task<ReplicateTargetPlan> ReadAndPlanAsync(Job job, Party party, CancellationToken stop)
+    private async Task<(SnapshotReport Read, ReplicateTargetPlan Plan)> ReadAndPlanAsync(Job job, Party party,
+        CancellationToken stop)
     {
-        await ReadAccountAsync(party, stop);
-        return await PlanTargetAsync(job, party, stop);
+        var read = await ReadAccountAsync(party, stop);
+        return (read, await PlanTargetAsync(job, party, stop));
     }
 
     /// <summary>Plans one target against the reference's snapshot and reads the plan file for what the page lists by
@@ -796,9 +798,9 @@ public sealed class ReplicateCoordinator
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    private static ReplicateCharge? ReadCharge(string path, IReadOnlySet<string> copied)
+    private static ReplicateCharge? ReadCharge(string path, IReadOnlySet<string> copied, bool complete)
     {
-        try { return ReplicateCharge.Of(File.ReadAllText(path), copied); }
+        try { return ReplicateCharge.Of(File.ReadAllText(path), copied, complete); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 

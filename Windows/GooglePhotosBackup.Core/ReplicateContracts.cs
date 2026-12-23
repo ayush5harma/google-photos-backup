@@ -261,12 +261,17 @@ public sealed record ReplicateTotals
 }
 
 /// <summary>The storage the target charges for what Replicate copied: the design says none.</summary>
-/// <param name="Found">Copied items found in the fresh read of the target.</param>
+/// <param name="Copied">Items the run saw uploaded.</param>
+/// <param name="Found">Of those, items in the fresh read of the target whose charge could be read.</param>
 /// <param name="Items">Of those, items with charged bytes.</param>
-public sealed record ReplicateCharge(int Found, int Items, long Bytes)
+/// <param name="Complete">The fresh read of the target was whole.</param>
+public sealed record ReplicateCharge(int Copied, int Found, int Items, long Bytes, bool Complete)
 {
+    /// <summary>Only then is <see cref="Bytes"/> the whole charge, and only then may a zero be said.</summary>
+    public bool Known => Found == Copied && (Complete || Copied == 0);
+
     /// <summary>Read from a snapshot file: <c>q</c> of each copied item.</summary>
-    public static ReplicateCharge Of(string snapshotJson, IReadOnlySet<string> copied)
+    public static ReplicateCharge Of(string snapshotJson, IReadOnlySet<string> copied, bool complete)
     {
         var items = (JsonNode.Parse(snapshotJson) as JsonObject)?["items"] as JsonObject
             ?? throw new JsonException("The snapshot lists no items.");
@@ -274,13 +279,14 @@ public sealed record ReplicateCharge(int Found, int Items, long Bytes)
         long bytes = 0;
         foreach (var key in copied)
         {
-            if (items[key] is not JsonObject item) continue;
+            // A row Google sent that could not be read (u) carries a placeholder zero.
+            if (items[key] is not JsonObject item || ReplicateJson.Count(item, "u") != 0
+                || item["q"] is not JsonValue value || !value.TryGetValue<long>(out var quota)) continue;
             found++;
-            var quota = ReplicateJson.Long(item, "q");
             if (quota <= 0) continue;
             charged++;
             bytes += quota;
         }
-        return new ReplicateCharge(found, charged, bytes);
+        return new ReplicateCharge(copied.Count, found, charged, bytes, complete);
     }
 }
