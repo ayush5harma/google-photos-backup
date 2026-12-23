@@ -2,6 +2,21 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.10.0 (2026-12-24)
+
+- Windows: several Google accounts. **Settings > Google accounts** holds more than one; chosen folders back up to every account whose **Include in backups** switch is on, at the same time. An account added next to another starts left out until you turn its switch on. Device imports and iCloud Photos go to the first account.
+- Windows: **Replicate**, as on the Mac. Pick one account as the reference and the app brings the others in line with it, after a preview, with separate confirmations for albums matched by title and for anything moved to the trash.
+- Windows: opt-in automatic backups. With **Settings > Automatic backups > Back up automatically** on, chosen folders back up when they change, after the PC wakes and every 30 minutes; the app stays in the notification area and can open at sign-in. Uploads wait on a metered network, with battery saver on and, if you choose, on battery.
+- iPhone and iPad: an album addition the app held back can be answered (add or skip), and **Choose Photos** backs up photos you pick, to the primary account and every account **Back up to** includes.
+- Mac, Replicate: the page no longer says nothing was charged to storage unless every copy was found again in a complete read and read as 0 bytes. Before, a copy that was not found again, or an account that was not read completely, still got the line.
+- Mac, Replicate: a previewed plan is dropped as soon as a backup uploads or changes an album, and you are asked to preview again. Before, a plan made before a backup could create a second album beside one the backup had just made.
+- Mac, Replicate: a run that was stopped or failed is no longer shown as done with counts of 0; counts the app never received are not shown at all.
+- Mac, Replicate: removing an account keeps the record of which albums were paired, without album titles. Before, the record was deleted, and after signing in again a renamed or since-shared album could get a second album.
+- Mac, Replicate: when the list of held albums cannot be read, the page says so instead of showing none.
+- A daily check now tries the first iCloud sign-in step with a made-up account and opens an issue when Apple starts refusing it, and another watches for new iCloud Photos Downloader releases, so a break like the one fixed in 0.9.3 is seen before you meet it. Neither publishes anything by itself.
+- Not yet run on real hardware: the Windows features above were checked by automated tests against the real uploader and a stand-in for Google, and the iOS ones in the Simulator. Replicate on Windows has not touched a real account. Please look at the preview before pressing Replicate.
+- Android: still 0.6.4; there is no new APK. Several accounts, Replicate and automatic backups for Android are in the source (#97, #102, #105) and will ship with the next signed APK.
+
 ## 0.9.4 (2026-12-23)
 
 - iCloud sign-in, second fix. Apple refuses the first sign-in step for some attempts (HTTP 400, code -900007). The app's iCloud library gave up on the first refusal, so 0.9.3 could still end with "iCloud sign-in failed". iCloud Photos Downloader repeats this step; the app now does too, up to four times. Measured against Apple with one account name and a new session each time: 5 of 8 first steps were refused. Only this step is repeated; it carries no password.
@@ -11,7 +26,7 @@ What changed in each release, newest first. Downloads and full notes are on the 
 
 ## 0.9.3 (2026-12-22)
 
-- iCloud sign-in works again on Windows and the Mac. Apple began refusing the first sign-in step from this app's iCloud library in December 2026 unless one more header is sent, so a new sign-in ended with "iCloud sign-in could not be checked" (Windows) or "The iCloud source could not finish" (Mac); accounts already signed in kept working. The app now sends the header. Measured against Apple with a made-up account: refused before, an ordinary wrong-password answer after. Not yet measured before release: a full sign-in with a verification code on a real account.
+- iCloud sign-in works again on Windows and the Mac. Apple began refusing the first sign-in step from this app's iCloud library in December 2026 unless one more header is sent, so a new sign-in ended with "iCloud sign-in failed. Check your account, connection, and Apple verification settings." (Windows) or "The iCloud source could not finish" (Mac); accounts already signed in kept working. The app now sends the header. Measured against Apple with a made-up account: refused before, an ordinary wrong-password answer after. Not yet measured before release: a full sign-in with a verification code on a real account.
 - The same header is sent when a verification code is requested by text message. Whether Apple needs it there is not measured.
 - iOS: no change in behaviour; rebuilt at this version. Android: still 0.6.4; there is no new APK.
 
