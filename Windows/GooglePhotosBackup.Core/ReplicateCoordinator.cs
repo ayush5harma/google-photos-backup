@@ -356,9 +356,10 @@ public sealed class ReplicateCoordinator
         if (plan.Alarm) line += ", alarm raised";
         if (plan.Held.Removals is not null) line += ", removals held back";
         if (plan.Held.AlbumCreate is not null) line += ", album creation held back";
-        if (plan.AlbumsHeldShared.Count is var shared and > 0)
+        // The plan's own numbers stand in for a list that could not be read.
+        if (Math.Max(plan.AlbumsHeldShared.Count, plan.Summary.AlbumsHeldShared) is var shared and > 0)
             line += $", {shared} shared album{(shared == 1 ? "" : "s")} left alone";
-        if (plan.AlbumsHeldUntitled.Count is var untitled and > 0)
+        if (Math.Max(plan.AlbumsHeldUntitled.Count, plan.Summary.AlbumsHeldUntitled) is var untitled and > 0)
             line += $", {Albums(untitled)} not created because an untitled album may be the same one";
         if (plan.AlbumsHeldUnknown.Count is var unknown and > 0)
             line += $", {Albums(unknown)} held for a reason this version does not know";
@@ -804,12 +805,15 @@ public sealed class ReplicateCoordinator
             Removals = removals,
             Albums = file?.Albums ?? [],
             RemovalsUnlisted = file is null,
-            AlbumsUnlisted = file is null
+            AlbumsUnlisted = file is not { AlbumsRead: true }
         };
         // A list that does not match its count is shorter than what would be applied, so it is treated as
         // unreadable and is never confirmable.
         if (summary.Trash != plan.Removals.Trash.Count) plan = plan with { RemovalsUnlisted = true };
-        if (summary.TitleFills != plan.AlbumsTitleMatched.Count || summary.AlbumsCreate != plan.AlbumsToCreate.Count)
+        if (summary.TitleFills != plan.AlbumsTitleMatched.Count || summary.AlbumsCreate != plan.AlbumsToCreate.Count
+            || summary.AlbumsFill != plan.Albums.Count(album => !album.Creates && album.Held is null && album.Adds > 0)
+            || summary.AlbumsHeldShared != plan.AlbumsHeldShared.Count(album => album.WouldAdd > 0)
+            || summary.AlbumsHeldUntitled != plan.AlbumsHeldUntitled.Count)
             plan = plan with { AlbumsUnlisted = true };
         return plan;
     }

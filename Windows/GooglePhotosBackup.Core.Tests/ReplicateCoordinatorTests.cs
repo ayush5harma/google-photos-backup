@@ -276,6 +276,54 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         Assert.Empty(Screen.ConfirmedTitleFills);
     }
 
+    [Theory]
+    [InlineData("albums_fill", "[]")]
+    [InlineData("albums_create", "[]")]
+    [InlineData("albums_held_shared", "[]")]
+    [InlineData("albums_held_untitled", "[]")]
+    // A list the file does not carry, or with one entry that cannot be read, is not a list of nothing.
+    [InlineData("album_adds", "null")]
+    [InlineData("album_adds", """[{"title":"Private","target":"t","add":["k"],"matched":"title"},7]""")]
+    public async Task AlbumsThatCannotAllBeListedAreSaidToBe(string counted, string albums)
+    {
+        var plan = Plan(albums: albums);
+        plan["summary"]![counted] = 2;
+        _world.Plans[First] = plan;
+        await _replicate.PreviewAsync();
+
+        Assert.True(PlanOf(First).AlbumsUnlisted);
+        Assert.Contains(ReplicateText.AlbumListUnreadable, ReplicateText.UnlistedAlbums(PlanOf(First)));
+    }
+
+    [Fact]
+    public async Task HeldAlbumsThatCannotBeListedAreStillCounted()
+    {
+        _world.PlanFileText = "not json";
+        var plan = Plan(copy: 0);
+        plan["summary"]!["albums_held_shared"] = 2;
+        plan["summary"]!["albums_held_untitled"] = 1;
+        _world.Plans[First] = plan;
+        await _replicate.PreviewAsync();
+
+        var lines = ReplicateText.UnlistedAlbums(PlanOf(First));
+        Assert.Contains(ReplicateText.AlbumListUnreadable, lines);
+        Assert.Contains(ReplicateText.HeldSharedLine(2), lines);
+        Assert.Contains(ReplicateText.HeldUntitledLine(1), lines);
+        Assert.Contains(_host.Lines, line => line.Contains("2 shared albums left alone") && line.Contains("1 album not created"));
+    }
+
+    [Fact]
+    public async Task AHeldSharedAlbumWithNothingToAddIsNotCounted()
+    {
+        // The bridge counts a held shared album only when it would have received something.
+        var plan = Plan(albums: """[{"title":"Private","target":"t","add":[],"held":"target_shared","would_add":0,"matched":"ledger"}]""");
+        _world.Plans[First] = plan;
+        await _replicate.PreviewAsync();
+
+        Assert.False(PlanOf(First).AlbumsUnlisted);
+        Assert.Empty(ReplicateText.UnlistedAlbums(PlanOf(First)));
+    }
+
     [Fact]
     public async Task HoldsAreKeptForThePageAndCountedInTheLogWithoutTitles()
     {

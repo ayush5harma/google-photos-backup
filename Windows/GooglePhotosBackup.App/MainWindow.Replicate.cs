@@ -301,10 +301,7 @@ public sealed partial class MainWindow
     private void AddAlbums(ReplicateScreen screen, BackupAccount account, ReplicateTargetPlan plan, UIElementCollection lines)
     {
         if (plan.Held.AlbumCreate is { } hold) lines.Add(Warning(null, ReplicateText.AlbumCreateHeld(hold)));
-        if (plan.AlbumsUnlisted && (plan.Summary.AlbumsCreate > 0 || plan.Summary.AlbumsFill > 0))
-            lines.Add(Wrapped(ReplicateText.AlbumListUnreadable, faint: true));
-        if (plan.AlbumsUnlisted && plan.Summary.TitleFills > 0)
-            lines.Add(Wrapped(ReplicateText.TitleFillsUnlisted(plan.Summary.TitleFills), faint: true));
+        foreach (var line in ReplicateText.UnlistedAlbums(plan)) lines.Add(Warning(null, line));
 
         void List(string key, string title, IReadOnlyList<ReplicatePlanAlbum> albums, bool open)
         {
@@ -337,10 +334,11 @@ public sealed partial class MainWindow
             }
         }
         var shared = plan.AlbumsHeldShared;
-        if (shared.Count > 0) lines.Add(Warning(null, ReplicateText.HeldSharedLine(shared.Count)));
+        // Unlisted, the held counts are already said above, from the plan's numbers.
+        if (shared.Count > 0 && !plan.AlbumsUnlisted) lines.Add(Warning(null, ReplicateText.HeldSharedLine(shared.Count)));
         List("shared", "Left alone", shared, Short(shared));
         var untitled = plan.AlbumsHeldUntitled;
-        if (untitled.Count > 0) lines.Add(Warning(null, ReplicateText.HeldUntitledNote));
+        if (untitled.Count > 0 && !plan.AlbumsUnlisted) lines.Add(Warning(null, ReplicateText.HeldUntitledNote));
         List("untitled", "Not created", untitled, Short(untitled));
         var unknown = plan.AlbumsHeldUnknown;
         if (unknown.Count > 0) lines.Add(Warning(null, ReplicateText.HeldUnknownLine(unknown.Count)));

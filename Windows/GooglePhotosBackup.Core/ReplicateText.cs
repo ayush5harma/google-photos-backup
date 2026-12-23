@@ -189,6 +189,22 @@ public static class ReplicateText
         $"{N(count)} album{(count == 1 ? " is" : "s are")} held back on this account for a reason this version of Photos "
         + "Backup does not know, so nothing is created or added.";
 
+    public static string HeldUntitledLine(int count) =>
+        $"{N(count)} album{(count == 1 ? " is" : "s are")} not created on this account because an album without a title "
+        + "already holds some of the same photos.";
+
+    /// <summary>What is still said when the albums cannot all be listed: that they cannot, and how many the plan
+    /// counts as matched by title or held back. Empty when they can.</summary>
+    public static IReadOnlyList<string> UnlistedAlbums(ReplicateTargetPlan plan)
+    {
+        if (!plan.AlbumsUnlisted) return [];
+        var lines = new List<string> { AlbumListUnreadable };
+        if (plan.Summary.TitleFills > 0) lines.Add(TitleFillsUnlisted(plan.Summary.TitleFills));
+        if (plan.Summary.AlbumsHeldShared > 0) lines.Add(HeldSharedLine(plan.Summary.AlbumsHeldShared));
+        if (plan.Summary.AlbumsHeldUntitled > 0) lines.Add(HeldUntitledLine(plan.Summary.AlbumsHeldUntitled));
+        return lines;
+    }
+
     public static string AlbumItems(ReplicatePlanAlbum album)
     {
         var count = album.Held is null ? album.Adds : album.WouldAdd;

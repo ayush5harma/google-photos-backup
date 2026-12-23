@@ -47,6 +47,8 @@ public sealed record ReplicatePlanSummary
     /// <summary>Of <see cref="AlbumsFill"/>, albums matched by title alone: nothing is added to them unconfirmed.
     /// </summary>
     public int TitleFills { get; init; }
+    /// <summary>Shared target albums left alone that would otherwise have received something.</summary>
+    public int AlbumsHeldShared { get; init; }
     /// <summary>Reference albums not created because an untitled album on the target may be the same one.</summary>
     public int AlbumsHeldUntitled { get; init; }
 
@@ -66,6 +68,7 @@ public sealed record ReplicatePlanSummary
         Trash = ReplicateJson.Count(node, "trash"),
         AlbumRemovals = ReplicateJson.Count(node, "album_removals"),
         TitleFills = ReplicateJson.Count(node, "title_fills"),
+        AlbumsHeldShared = ReplicateJson.Count(node, "albums_held_shared"),
         AlbumsHeldUntitled = ReplicateJson.Count(node, "albums_held_untitled")
     };
 }
@@ -157,31 +160,39 @@ public sealed record ReplicateRemovals(IReadOnlyList<ReplicateTrashEntry> Trash,
 public sealed record ReplicatePlanFile(ReplicatePlanSummary Summary, ReplicateRemovals Removals,
     IReadOnlyList<ReplicatePlanAlbum> Albums)
 {
+    /// <summary>False when the album list is missing or has an entry that cannot be read.</summary>
+    public bool AlbumsRead { get; init; } = true;
+
     /// <summary>Throws <see cref="JsonException"/> for a file that is not a plan.</summary>
     public static ReplicatePlanFile Parse(string json)
     {
         var root = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("The plan is not an object.");
         var removals = root["removals"] as JsonObject;
+        var albums = Whole(root["albums"], ReplicatePlanAlbum.From);
         return new ReplicatePlanFile(
             ReplicatePlanSummary.From(root["summary"] as JsonObject),
             new ReplicateRemovals(
                 // One entry that cannot be read empties its whole list: the coordinator then sees a list shorter
                 // than its count and never lets it be confirmed.
                 Whole(removals?["trash"], entry => ReplicateJson.Text(entry, "dedup") is { } dedup
-                    && ReplicateJson.Text(entry, "name") is { } name ? new ReplicateTrashEntry(dedup, name) : null),
+                    && ReplicateJson.Text(entry, "name") is { } name ? new ReplicateTrashEntry(dedup, name) : null) ?? [],
                 Whole(removals?["album"], entry => ReplicateJson.Text(entry, "title") is { } title
-                    && ReplicateJson.Text(entry, "name") is { } name ? new ReplicateAlbumRemoval(title, name) : null),
+                    && ReplicateJson.Text(entry, "name") is { } name ? new ReplicateAlbumRemoval(title, name) : null) ?? [],
                 ReplicateJson.Flag(removals, "alarm")),
-            Whole(root["albums"], ReplicatePlanAlbum.From).Where(album => album.Adds > 0 || album.Held is not null).ToList());
+            (albums ?? []).Where(album => album.Adds > 0 || album.Held is not null).ToList())
+        {
+            AlbumsRead = albums is not null
+        };
     }
 
-    private static IReadOnlyList<T> Whole<T>(JsonNode? node, Func<JsonObject, T?> read) where T : class
+    /// <summary>Null when this is not a list, or one entry of it cannot be read.</summary>
+    private static IReadOnlyList<T>? Whole<T>(JsonNode? node, Func<JsonObject, T?> read) where T : class
     {
-        if (node is not JsonArray array) return [];
+        if (node is not JsonArray array) return null;
         var list = new List<T>(array.Count);
         foreach (var entry in array)
         {
-            if (entry is not JsonObject item || read(item) is not { } value) return [];
+            if (entry is not JsonObject item || read(item) is not { } value) return null;
             list.Add(value);
         }
         return list;
