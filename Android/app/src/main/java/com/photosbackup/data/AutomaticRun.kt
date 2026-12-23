@@ -121,8 +121,10 @@ class AutomaticRun(
         val selection = begun.state.selection.toSet()
         val earlier = begun.state.items.associateBy { it.id }
         val selected = after.items.filter { it.id in selection }
+        // A run that wrote nothing has backed nothing up, whatever its rows say.
         val uploaded =
-            selected.count { item ->
+            if (after.backupRuns == begun.state.backupRuns) 0
+            else selected.count { item ->
                 accounts.any {
                     val record = item.record(it)
                     record.status == "Backed up" && earlier[item.id]?.record(it)?.key.isNullOrBlank()

@@ -48,8 +48,10 @@ class AutomaticRunTest {
         store.updateRecords(store.state.value.generation, account, setOf("external:$id"), change)
 
     /** Confirmed, and in the folder's album. */
-    private fun upload(id: String, account: String = A) =
+    private fun upload(id: String, account: String = A) {
+        store.remoteWrite()
         record(id, account) { it.copy(key = "key-$id", status = "Backed up", membership = "Added") }
+    }
 
     private fun failUpload(id: String) =
         record(id) { it.copy(status = "Upload failed. Check connection or reconnect.") }
@@ -196,8 +198,10 @@ class AutomaticRunTest {
 
     @Test
     fun aDeadAlbumIsAnnouncedOnceForItsFolderAndNothingIsPromisedForLater() {
-        fun refused(id: String) =
-            record(id) { it.copy(key = "key-$id", status = "Backed up", membership = ItemRecord.ALBUM_GONE) }
+        fun refused(id: String) {
+            upload(id)
+            record(id) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+        }
         device.camera = listOf("1")
         val first = go()
         refused("1")
@@ -211,6 +215,15 @@ class AutomaticRunTest {
         val second = go()
         refused("2")
         assertFalse(RunNotices.ALBUM_REVIEW in end(second, failed = true).notices)
+    }
+
+    @Test
+    fun aRunThatWroteNothingNeverSaysSomethingWasBackedUp() {
+        device.camera = listOf("1")
+        val begun = go()
+        record("1") { it.copy(key = "key-1", status = "Backed up", membership = "Added") }
+
+        assertEquals(emptyList<String>(), end(begun).notices.map { it.title })
     }
 
     @Test

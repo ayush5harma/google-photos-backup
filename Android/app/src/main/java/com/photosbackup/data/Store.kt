@@ -181,14 +181,21 @@ class Store internal constructor(
     @Synchronized
     fun beginWork(): Boolean {
         if (state.value.replicating || state.value.working) return false
-        state.value = state.value.copy(working = true, backupRuns = state.value.backupRuns + 1)
+        state.value = state.value.copy(working = true)
         return true
     }
 
     /**
+     * A backup is about to change, or has changed, what an account holds, which makes a reviewed
+     * Replicate plan stale. Not at the start of a run: one that only fails to read a file writes
+     * nothing, and an automatic one may do that every hour.
+     */
+    fun remoteWrite() = state.update { it.copy(backupRuns = it.backupRuns + 1) }
+
+    /**
      * [beginRun] and [beginWork] in one step for a run nobody is watching, over what [accounts]
      * still lack. Null, with nothing changed, when anything else is using the accounts or there is
-     * nothing to do: only a run that will write makes a reviewed Replicate plan stale.
+     * nothing to do.
      */
     @Synchronized
     fun beginAutomaticRun(accounts: List<String>): BackupState? {
@@ -197,7 +204,7 @@ class Store internal constructor(
         val selection = current.items.filter { item -> accounts.any(item::actionable) }.map { it.id }
         if (selection.isEmpty()) return null
         update { it.copy(running = true, selection = selection, notice = "Preparing selected media…") }
-        state.value = state.value.copy(working = true, backupRuns = state.value.backupRuns + 1)
+        state.value = state.value.copy(working = true)
         return state.value
     }
 

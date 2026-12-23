@@ -513,6 +513,35 @@ class AccountRunTest {
     }
 
     @Test
+    fun onlyAWriteToGoogleCountsAsARunThatMakesAPlanStale() {
+        store.include(B, false)
+        queue(item("unreadable"), item("known"), item("sent"))
+        val before = store.state.value.backupRuns
+        val run = run()
+        run.unstaged("unreadable", "Could not upload. Select the item again or check storage.")
+        bridge.next[A] = { ids, emit -> emit(confirmed(A, ids.single()).put("status", "existing")) }
+        run.send(staged("known"))
+        assertEquals(before, store.state.value.backupRuns)
+
+        run.send(staged("sent"))
+        run.addMemberships()
+
+        assertEquals("once a run", before + 1, store.state.value.backupRuns)
+    }
+
+    @Test
+    fun anAlbumCallIsAWriteEvenWhenItFails() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+        bridge.albumAnswer = refusal("503 Server Error: unavailable")
+        val before = store.state.value.backupRuns
+
+        run().addMemberships()
+
+        assertEquals(before + 1, store.state.value.backupRuns)
+    }
+
+    @Test
     fun nothingIsRecordedForARemovedAccount() {
         queue(item("one"))
         val generation = store.state.value.generation

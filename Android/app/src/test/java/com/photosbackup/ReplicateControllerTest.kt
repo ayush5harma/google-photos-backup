@@ -434,8 +434,10 @@ class ReplicateControllerTest {
         assertTrue(store.state.value.replicateOff.isEmpty())
     }
 
+    /** One that wrote to Google, which is what makes a reviewed plan stale. */
     private fun runABackup() {
         assertTrue(store.beginWork())
+        store.remoteWrite()
         store.working(false)
     }
 

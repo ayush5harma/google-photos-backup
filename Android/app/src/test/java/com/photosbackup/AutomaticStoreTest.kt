@@ -206,7 +206,7 @@ class AutomaticStoreTest {
         assertEquals(listOf("external:2"), begun.selection)
         assertTrue(begun.running)
         assertTrue(begun.working)
-        assertEquals(before + 1, begun.backupRuns)
+        assertEquals("nothing has been written yet", before, begun.backupRuns)
         assertNull("a manual start beside it", store.beginRun())
         assertFalse("a queued manual worker waits", store.beginWork())
         assertFalse(store.beginReplicate())

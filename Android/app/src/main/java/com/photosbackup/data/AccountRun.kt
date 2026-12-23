@@ -66,6 +66,15 @@ class AccountRun(
     @Volatile var failed = false
         private set
 
+    /** Whether this run has said it writes to Google; once is enough. */
+    private var wrote = false
+
+    private fun writing() {
+        if (wrote) return
+        wrote = true
+        store.remoteWrite()
+    }
+
     /** Accounts whose credential could not be read. */
     private val unreadable = mutableListOf<Account>()
     private val lanes =
@@ -179,7 +188,9 @@ class AccountRun(
         val listener =
             EventListener(
                 store, account, ordered.associate { it.item.id to it.bytes }, generation, meter, shown,
-            ) { onProgress(lane.account, shown) }
+                onProgress = { onProgress(lane.account, shown) },
+                onWrite = ::writing,
+            )
         val sentAt = System.nanoTime()
         try {
             bridge.upload(account, request.toString(), listener, cancellation)
@@ -301,6 +312,7 @@ class AccountRun(
             }
             store.updateRecords(generation, account, ids) { it.copy(membership = "Adding to album") }
             val listener = AlbumListener(store, account, ids, generation, byId = albumId != null)
+            writing()
             try {
                 val request = JSONObject()
                     .put("command", "add-to-album")
@@ -411,6 +423,8 @@ class EventListener(
     /** Latest fraction sent per item; null shows progress at once (single-item use). */
     private val shown: ConcurrentHashMap<String, Float>? = null,
     private val onProgress: () -> Unit = {},
+    /** Google confirmed a file it did not have before. */
+    private val onWrite: () -> Unit = {},
 ) {
     /** One item of unknown size: the shape a single-item request and its tests use. */
     constructor(store: Store, account: String, id: String, generation: String) :
@@ -468,6 +482,7 @@ class EventListener(
         answer(id)
         val existing = e.optString("status") == "existing"
         if (!existing) {
+            onWrite()
             uploadedItems += 1
             uploadedBytes += sizes[id] ?: 0L
         }
