@@ -323,7 +323,7 @@ class Store internal constructor(
                         changed = true
                         item.with(account) { it.copy(albumId = "", membership = "Added", albumCreation = "") }
                     }
-                    record.albumId.isBlank() && (gone || record.albumCreation == "Attempted") &&
+                    record.albumId.isBlank() &&
                         (record.albumCreation == "Attempted" || record.membership == ItemRecord.ALBUM_GONE) -> {
                         changed = true
                         item.with(account) { it.copy(albumCreation = "User confirmed retry", membership = "Pending album") }

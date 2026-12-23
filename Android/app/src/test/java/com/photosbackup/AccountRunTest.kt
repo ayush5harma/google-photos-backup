@@ -530,6 +530,35 @@ class AccountRunTest {
     }
 
     @Test
+    fun makingAnotherAlbumLeavesSkippedAndHeldPhotosAsTheyWere() {
+        store.include(B, false)
+        fun decided(id: String, hold: String, said: String) =
+            backedUp(id, "").with(A) { it.copy(albumHold = hold, membership = said) }
+        queue(
+            decided("skipped", ItemRecord.SKIPPED, "Skipped"),
+            decided("held", ItemRecord.HELD, "Waiting for Add Them or Skip"),
+            backedUp("new", ""),
+        )
+
+        run().addMemberships()
+
+        assertEquals("Skipped", row("skipped").record(A).membership)
+        assertEquals("Waiting for Add Them or Skip", row("held").record(A).membership)
+        assertEquals("", row("held").record(A).albumCreation)
+    }
+
+    @Test
+    fun aDeadAlbumIsSaidBeforeAnyQuestionAboutHowManyToAdd() {
+        waiting(26)
+        store.updateRecords(store.state.value.generation, A, setOf("n0")) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+
+        run(automatic = true).addMemberships()
+
+        assertEquals(0, held())
+        assertEquals(ItemRecord.ALBUM_GONE, row("n25").record(A).membership)
+    }
+
+    @Test
     fun aNewAlbumAndAStartedBackupHaveNoLimit() {
         store.include(B, false)
         queue(*Array(30) { backedUp("n$it", "") })

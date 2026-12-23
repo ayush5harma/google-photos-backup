@@ -295,20 +295,22 @@ class AccountRun(
             awaitHold(lane)
             // A cancel during the pause: nothing may be marked "Attempted" that is never sent.
             if (stopping()) break
-            if (automatic && albumOfFolder(account, sourceFolderId) != null) grouped = holdBulk(account, grouped)
-            if (grouped.isEmpty()) continue
-            val ids = grouped.map { it.id }.toSet()
-            val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
-            val albumName = grouped.first().albumName
             // The folder's album, if it has one: asking by name again would make a second album
             // of that title.
             val albumId = albumOfFolder(account, sourceFolderId)
             // An id Google has already refused is not tried again for each new photo.
             if (items().any { it.folderId == sourceFolderId && it.record(account).membership == ItemRecord.ALBUM_GONE }) {
-                store.updateRecords(generation, account, ids) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+                store.updateRecords(generation, account, grouped.map { it.id }.toSet()) {
+                    it.copy(membership = ItemRecord.ALBUM_GONE)
+                }
                 failed = true
                 continue
             }
+            if (automatic && albumId != null) grouped = holdBulk(account, grouped)
+            if (grouped.isEmpty()) continue
+            val ids = grouped.map { it.id }.toSet()
+            val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
+            val albumName = grouped.first().albumName
             if (albumId == null && grouped.any { it.record(account).albumCreation == "Attempted" }) {
                 markFolder(account, folder) { it.copy(membership = ItemRecord.CREATE_REVIEW) }
                 notice("${whose}Google album creation for $albumName was interrupted. It will not be retried automatically.")
@@ -364,11 +366,15 @@ class AccountRun(
     }
 
     /**
-     * The folder's rows that do not have their album yet. One marked "Added" stays so: it may
-     * have been in an album that is gone, and is not to be sent to the next one.
+     * The folder's rows that do not have their album yet. One marked "Added" stays so (it may
+     * have been in an album that is gone, and is not to be sent to the next one), and so does
+     * one the person was asked about.
      */
     private fun markFolder(account: String, ids: Set<String>, mark: (ItemRecord) -> ItemRecord) =
-        store.updateRecords(generation, account, ids) { if (it.membership == "Added") it else mark(it) }
+        store.updateRecords(generation, account, ids) {
+            if (it.membership == "Added" || it.albumHold in setOf(ItemRecord.HELD, ItemRecord.SKIPPED)) it
+            else mark(it)
+        }
 
     /** The album most of the folder's items are in; a folder split by an earlier build has several. */
     private fun albumOfFolder(account: String, folderId: String): String? =
