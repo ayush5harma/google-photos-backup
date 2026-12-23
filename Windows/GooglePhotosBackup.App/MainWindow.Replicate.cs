@@ -38,13 +38,13 @@ public sealed partial class MainWindow
         _replicate.DiscardLeftovers();
     }
 
-    private void CloseReplicate()
+    private void CloseReplicate(TimeSpan? wait = null)
     {
         if (_replicate is null) return;
         if (_replicate.IsRunning)
         {
             _replicate.Stop();
-            _replicateBridge!.WaitForStop(ReplicateCloseWait);
+            _replicateBridge!.WaitForStop(wait ?? ReplicateCloseWait);
         }
         _replicate.DiscardLeftovers(atQuit: true);
     }

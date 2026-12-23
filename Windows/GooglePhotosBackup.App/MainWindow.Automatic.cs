@@ -29,6 +29,10 @@ public sealed partial class MainWindow : IAutomaticHost
     private bool _leftSomethingOut;
     private bool _quitting;
 
+    /// <summary>Windows allows about five seconds from the end-of-session message before ending the process itself.
+    /// </summary>
+    private static readonly TimeSpan SessionEndWait = TimeSpan.FromSeconds(3);
+
     private nint WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
     private static string IconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "app-icon.ico");
@@ -222,9 +226,15 @@ public sealed partial class MainWindow : IAutomaticHost
             // Signing out, shutting down, or an installer replacing the files: really end, window hidden or not.
             else if (message == WmEndSession && wParam != 0)
             {
-                _runCancellation?.Cancel();
-                _tray?.Dispose();
-                Environment.Exit(0);
+                try
+                {
+                    // Every uploader goes with the app: one left behind would keep its files open and go on writing.
+                    _runCancellation?.Cancel();
+                    _icloudRunCancellation?.Cancel();
+                    CloseReplicate(SessionEndWait);
+                    _tray?.Dispose();
+                }
+                finally { Environment.Exit(0); }
             }
         }
         catch (Exception) { }
