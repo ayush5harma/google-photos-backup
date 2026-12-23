@@ -513,4 +513,6 @@ command.
 
 - Taking an item out of an album on a target.
 - Restoring something from a target's trash.
-- Windows, Android and iOS screens (the bridge commands are shared).
+- Android and iOS screens (the bridge commands are shared). Windows has the
+  page; [REFERENCE.md](REFERENCE.md#replicate-on-windows) lists where it
+  differs from the Mac.

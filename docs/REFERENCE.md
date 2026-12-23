@@ -281,6 +281,39 @@ the other accounts.
 The bridge commands, the files and the planning rules are in
 [REPLICATE.md](REPLICATE.md).
 
+#### Replicate on Windows
+
+The **Replicate** page does the same work through the same bridge commands: the
+reference account, a switch per target, **Preview**, the per-account plan, the
+two confirmations, **Replicate** and the result with what Google charged to
+storage. It differs from the Mac in these ways:
+
+- There is no storage check, so a target is any other signed-in account that is
+  included in backups. A newly added account is left out of backups until you
+  turn on **Include in backups**; its Replicate switch then starts on.
+- Replicate does not start while a backup, an iCloud import or reclaim, a
+  sign-in or connection check, or an update is running, and none of those start
+  while it runs. There is no Messages archive to wait for.
+- **Remove** on an account also deletes Replicate's record of what it copied
+  between that account and the others, and the confirmation says so. After
+  adding it again, the next run matches photos by content as before, proposes
+  no removals on its first pass, and asks again before adding to albums of the
+  same title.
+- A confirmation covers only the plan its dialog listed, and Replicate refuses
+  a plan whose reference account is no longer the chosen one.
+- The page shows its own wording for a failed run, never the uploader's error
+  text. Lines about an applied run go to **Activity**, with account addresses
+  masked and no album titles or file names; a preview writes one only if it
+  fails or is stopped.
+- **Stop** asks the uploader to finish recording the albums Google has already
+  made, and ends it after 60 seconds if it has not. Closing the window waits up
+  to 15 seconds for the same.
+- Files are under `%LOCALAPPDATA%\GooglePhotosBackup\Replicate\`, private to
+  your Windows account through the folder's permissions.
+
+The Windows page has run only against fixtures and a fake Google: not on a real
+account.
+
 If the in-app page will not work, **Other ways to connect** accepts the
 `oauth_token` cookie copied from Safari's Web Inspector, or a whole `auth_data`
 line from gpmc's own methods: [ReVanced (no root)](https://github.com/xob0t/gpmc#option-1---revanced-no-root-required)
@@ -619,7 +652,7 @@ shortcuts.
   from the trash (gpmc has no call for the first two); it lists what you
   would do by hand. It knows an album is shared only when it holds other
   people's photos.
-- Replicate is in the Mac app only.
+- Replicate has a page on Mac and Windows only; Android and iOS have none.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded
