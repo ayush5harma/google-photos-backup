@@ -34,7 +34,7 @@ for all upstream projects.
 
 ## Media sources added in v0.5.0
 
-**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. Android Wi-Fi pairing validation is pending.
+**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. With [automatic backups](#automatic-backups-on-android) on, new items in an added folder are picked up by themselves. Android Wi-Fi pairing validation is pending.
 
 **Connected devices.** macOS imports selected originals from an unlocked, trusted iPhone or camera exposed through Image Capture; Windows imports selected media exposed through Windows portable storage/DCIM. These sources are file imports, not access to PhotoKit albums or cloud-only items. Windows also offers an optional ADB source for an explicitly configured wireless Android connection. A single disposable iPhone HEIC passed import and independent Google-original SHA-256 readback on 16 October 2026, with the source retained. Both iPhone and iPad catalogs and explicit device selection were checked; physical Windows import remains unverified.
 
@@ -90,6 +90,23 @@ hash check on the next run. An album that is being created is always allowed to
 finish first, so a stop cannot leave a duplicate album behind. Quitting the app
 mid-batch stops the same way before it exits. While a run is uploading, the app
 holds off idle sleep; it lets the Mac sleep again while a run waits.
+
+### Automatic backups on Android
+
+Off by default, under **Settings > Automatic backups**. A run is asked for about
+once an hour, when new or changed photos or videos appear (after 20 seconds of
+quiet), when the app is opened, and after you switch it on, change a condition,
+add a folder or sign in. It sends what is listed on the Backup tab and new items
+in the added device folders to the included accounts.
+
+It waits for an unmetered network (**Wi-Fi only**, on by default), for power
+(**Only while charging**, off) and for a battery that is not low (on). It does
+not start while a backup, a sign-in, an update or Replicate is busy. Android ends
+a background run after about ten minutes unless the app's battery use is
+**Unrestricted** or the app is on screen, and limits foreground uploads on
+Android 15 and later; an interrupted run continues later. See
+[Automatic backups on Android](../Android/README.md#automatic-backups). Not yet
+run on a device.
 
 ## Retries, rate limits and conditions
 
