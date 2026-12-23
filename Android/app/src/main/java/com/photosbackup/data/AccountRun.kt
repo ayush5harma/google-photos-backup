@@ -497,7 +497,7 @@ class AccountRun(
         val behind = targets.filter { a -> items.any { it.id in selection && it.needsWork(a.id) } }
         val waits = behind.isNotEmpty() && behind.none { a -> items.any { it.id in selection && it.actionable(a.id) } }
         val again = items.count { item ->
-            item.id in selection && targets.any { item.record(it.id).let { r -> r.force && r.key.isBlank() } }
+            item.id in selection && targets.any { item.record(it.id).status == ItemRecord.UPLOADS_AGAIN }
         }
         return when {
             targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->

@@ -876,6 +876,22 @@ class AccountRunTest {
     }
 
     @Test
+    fun anUploadAgainThatFailsIsReportedAsAFailureNotAsARefusal() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("dead", ""))
+        albumRefuses("key-dead")
+        run().addMemberships()
+        bridge.next[A] = { ids, emit ->
+            ids.forEach { emit(JSONObject().put("type", "item_failed").put("id", it).put("message", "503")) }
+        }
+        val next = run()
+
+        next.send(staged("dead"))
+
+        assertEquals("Some items need attention. Start again to retry.", next.notice(cancelled = false))
+    }
+
+    @Test
     fun aPhotoRefusedAfterTwoMoreUploadsWaitsForThePerson() {
         store.include(B, false)
         queue(backedUp("old", "album-a"), backedUp("odd", ""))
