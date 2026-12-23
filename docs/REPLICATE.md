@@ -518,11 +518,13 @@ What differs:
 - A target is every other account with **Include in backups** on; Android has no
   storage check, and an account added next to another starts off.
 - The reviewed plan is held in memory and in the app's private files. A new
-  process deletes the files, so nothing can apply a plan it never showed.
+  process deletes the files, so nothing can apply a plan it never showed. A
+  backup begun after the preview drops the plan too, as an account change does.
 - Stopping and Google's 429 need the adapter's help, since there is no child
-  process to end and Python logging is off: it ends uploads at their next
-  progress report, raises the 429 gpmc would only have logged, and returns only
-  when the request's threads have ended.
+  process to end and Python logging is off: the bridge's own stop checks read
+  Cancel directly, as they see SIGTERM on the Mac, and the adapter ends uploads
+  at their next progress report, raises the 429 gpmc would only have logged, and
+  returns only when the request's threads have ended.
 - Accounts and switches are locked for the length of a run, so no target is left
   out part way.
 - Snapshots, plans and ledgers are under `noBackupFilesDir/replicate`, downloads
