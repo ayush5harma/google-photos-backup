@@ -215,6 +215,15 @@ class Store internal constructor(
             s.copy(accounts = s.accounts.map { if (it.id == account) it.copy(signInNeeded = true) else it })
         }
 
+    /** A request of this sign-in went through. */
+    @Synchronized
+    fun signInAccepted(generation: String, account: String) {
+        if (state.value.account(account)?.signInNeeded != true) return
+        updateFor(generation) { s ->
+            s.copy(accounts = s.accounts.map { if (it.id == account) it.copy(signInNeeded = false) else it })
+        }
+    }
+
     @Synchronized
     fun mark(change: (AutomaticMarks) -> AutomaticMarks) {
         val next = change(state.value.marks)

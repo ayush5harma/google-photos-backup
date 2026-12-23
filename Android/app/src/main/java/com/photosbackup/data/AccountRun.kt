@@ -34,6 +34,8 @@ private class AccountLane(
     var first = true
     /** Google answered 429: nothing more is sent to this account before this time. */
     var holdUntil = 0L
+    /** Google took a request of this run, so the sign-in works. */
+    @Volatile var accepted = false
     /** Google refused the sign-in: this account's part is over. */
     @Volatile var refused = false
 }
@@ -225,6 +227,7 @@ class AccountRun(
         lane.first = false
         lane.parallelism = lane.parallelism.measured(sample)
         if (sample.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
+        if (listener.confirmed) lane.accepted = true
         if (listener.refused) refuse(lane)
     }
 
@@ -341,6 +344,7 @@ class AccountRun(
             if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
                 notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")
             if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
+            if (ids.any { row(it)?.record(account)?.membership == "Added" }) lane.accepted = true
             if (listener.refused) refuse(lane)
         }
     }
@@ -379,6 +383,8 @@ class AccountRun(
 
     /** Nothing may be left looking as if it were still on its way. */
     fun finish(cancelled: Boolean) {
+        // A refusal that passed, or a Keystore hiccup, must not keep automatic runs off for good.
+        lanes.filter { it.accepted && !it.refused }.forEach { store.signInAccepted(generation, it.account.id) }
         val refused = lanes.filter { it.refused }.map { it.account.id } + unreadable.map { it.id }
         store.updateFor(generation) { s ->
             s.copy(items = s.items.map { item ->
@@ -463,6 +469,10 @@ class EventListener(
     constructor(store: Store, account: String, id: String, generation: String) :
         this(store, account, mapOf(id to 0L), generation)
 
+    /** Google answered for at least one item. */
+    var confirmed = false
+        private set
+
     /** Google refused the account's sign-in. */
     var refused = false
         private set
@@ -516,6 +526,7 @@ class EventListener(
 
     private fun confirm(id: String, e: JSONObject) {
         answer(id)
+        confirmed = true
         val existing = e.optString("status") == "existing"
         if (!existing) {
             onWrite()

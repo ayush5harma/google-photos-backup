@@ -665,6 +665,21 @@ class AccountRunTest {
     private fun ids() = store.state.value.items.map { it.id }
 
     @Test
+    fun aBackupThatGetsThroughClearsAnEarlierSignInRefusal() {
+        val generation = store.state.value.generation
+        store.signInRefused(generation, A)
+        store.signInRefused(generation, B)
+        queue(item("one"))
+        bridge.next[B] = { _, emit -> emit(JSONObject().put("type", "fatal").put("kind", "auth")) }
+        val run = run()
+
+        run.send(staged("one"))
+        run.finish(cancelled = false)
+
+        assertEquals(listOf(false, true), store.state.value.accounts.map { it.signInNeeded })
+    }
+
+    @Test
     fun nothingIsRecordedForARemovedAccount() {
         queue(item("one"))
         val generation = store.state.value.generation
