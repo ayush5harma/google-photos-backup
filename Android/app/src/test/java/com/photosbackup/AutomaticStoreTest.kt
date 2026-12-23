@@ -275,6 +275,25 @@ class AutomaticStoreTest {
         assertTrue(row("h.jpg").needsUpload(B))
     }
 
+    /** Under the store's lock, where a scan of every row for every file held it for seconds. */
+    @Test(timeout = 10_000)
+    fun aVeryLargeFolderIsMatchedAfterARenumberWithoutScanningItForEachFile() {
+        val count = 60_000
+        val rows =
+            List(count) {
+                MediaItem(
+                    "renumbered:$it", "", "$it.jpg", albumName = "Camera", folderId = "7",
+                    size = 100, was = "external:$it",
+                )
+            }
+        // Listed in the other order, so that a search from the front finds each file last.
+        val media = List(count) { file("${count + it}", "$it.jpg", 100) }.asReversed()
+
+        val listed = BackupState(items = rows).withFolder(DeviceFolder("7", "Camera", count), media, byPerson = false)
+
+        assertEquals(count, listed.items.count { it.uri.isNotEmpty() })
+    }
+
     @Test
     fun theFirstVersionSeenChangesNothingAndIsKept() {
         add("1")

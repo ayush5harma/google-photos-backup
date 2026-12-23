@@ -478,19 +478,24 @@ data class BackupState(
      * one is listed as new, where its bytes' hash still finds the earlier upload.
      */
     private fun claims(folder: String, media: List<DeviceMedia>): Map<String, MediaItem> {
-        val free = items.filter { it.folderId == folder && it.uri.isEmpty() }.toMutableList()
+        // Indexed, not searched: a folder can hold tens of thousands, and this runs under the
+        // store's lock. A size never read (0) matches nothing.
+        val free =
+            items.filter { it.folderId == folder && it.uri.isEmpty() && it.size > 0 }
+                .groupByTo(HashMap()) { it.name to it.size }
         val claimed = HashMap<String, MediaItem>()
-        fun claim(matches: (MediaItem, DeviceMedia) -> Boolean) {
-            for (candidate in media) {
-                if (candidate.stableId in claimed) continue
-                val row = free.firstOrNull { matches(it, candidate) } ?: continue
-                free.remove(row)
-                claimed[candidate.stableId] = row
-            }
-        }
+        fun same(candidate: DeviceMedia) = free[candidate.name to candidate.size]
         // Among equals, the one that had this number.
-        claim { row, it -> row.was == it.stableId && sameContent(row.name, row.size, it) }
-        claim { row, it -> sameContent(row.name, row.size, it) }
+        for (candidate in media) {
+            val rows = same(candidate) ?: continue
+            val index = rows.indexOfFirst { it.was == candidate.stableId }
+            if (index >= 0) claimed[candidate.stableId] = rows.removeAt(index)
+        }
+        for (candidate in media) {
+            if (candidate.stableId in claimed) continue
+            val rows = same(candidate)
+            if (!rows.isNullOrEmpty()) claimed[candidate.stableId] = rows.removeAt(0)
+        }
         return claimed
     }
 
