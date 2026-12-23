@@ -6,7 +6,7 @@ import android.os.Build
 import android.provider.MediaStore
 
 data class DeviceFolder(val id: String, val name: String, val count: Int)
-data class DeviceMedia(val stableId: String, val uri: String, val name: String)
+data class DeviceMedia(val stableId: String, val uri: String, val name: String, val size: Long = 0)
 
 /** MediaStore only returns media the user has granted this app access to. */
 class DeviceLibrary(private val context: Context) {
@@ -18,12 +18,16 @@ class DeviceLibrary(private val context: Context) {
         MediaStore.Files.FileColumns.BUCKET_ID,
         MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME,
         MediaStore.Files.FileColumns.MEDIA_TYPE,
+        MediaStore.Files.FileColumns.SIZE,
     )
     private val visualSelection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
     private val visualArgs = arrayOf(
         MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
         MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
     )
+
+    /** Changes when MediaStore may have numbered its files anew, after which an id or uri says nothing. */
+    fun version(): String = runCatching { MediaStore.getVersion(context) }.getOrNull().orEmpty()
 
     fun folders(): List<DeviceFolder> {
         val groups = linkedMapOf<String, Pair<String, Int>>()
@@ -48,10 +52,11 @@ class DeviceLibrary(private val context: Context) {
             resolver.query(collection, projection, selection, args, "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC")?.use { cursor ->
                 val id = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val name = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val size = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(id)
                     val displayName = cursor.getString(name)?.takeIf { it.isNotBlank() } ?: "Selected media"
-                    add(DeviceMedia("external:$mediaId", ContentUris.withAppendedId(collection, mediaId).toString(), displayName))
+                    add(DeviceMedia("external:$mediaId", ContentUris.withAppendedId(collection, mediaId).toString(), displayName, cursor.getLong(size)))
                 }
             }
         }

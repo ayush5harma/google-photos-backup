@@ -21,6 +21,22 @@ data class Account(
     val signInNeeded: Boolean = false,
 )
 
+/** A file the person took off a watched folder's list: a refresh does not bring it back. */
+data class Dismissed(val id: String, val folder: String, val name: String, val size: Long) {
+    fun hides(inFolder: String, media: DeviceMedia) =
+        sameNumber(id, name, size, media) || (id.isEmpty() && folder == inFolder && sameContent(name, size, media))
+}
+
+/**
+ * Whether what was listed as [id] is this file. MediaStore reuses its numbers, so one whose
+ * name and size both differ is another file.
+ */
+private fun sameNumber(id: String, name: String, size: Long, media: DeviceMedia) =
+    id == media.stableId && (name == media.name || (size > 0 && size == media.size))
+
+private fun sameContent(name: String, size: Long, media: DeviceMedia) =
+    name == media.name && size > 0 && size == media.size
+
 /** A device folder the person added: automatic backups look in it for new items. */
 data class WatchedFolder(val id: String, val name: String)
 
@@ -83,7 +99,18 @@ data class MediaItem(
     val gone: Boolean = false,
     /** Times Android cut a run off while this was uploading: it goes behind what has not been. */
     val interrupted: Int = 0,
+    /** MediaStore's size when last listed; 0 where it was never read. */
+    val size: Long = 0,
 ) {
+    /** Google confirmed it for some account. */
+    val confirmed get() = records.values.any { it.key.isNotBlank() }
+
+    /**
+     * Kept for what Google confirmed, under an id no file has: MediaStore reuses its numbers,
+     * so this row's may name another file by now.
+     */
+    fun retired() = copy(id = "retired:${UUID.randomUUID()}", uri = "", gone = true)
+
     fun record(account: String) = records[account] ?: ItemRecord()
 
     fun with(account: String, change: (ItemRecord) -> ItemRecord) =
@@ -193,7 +220,9 @@ data class BackupState(
     val automatic: AutomaticSettings = AutomaticSettings(),
     val folders: List<WatchedFolder> = emptyList(),
     /** Items of a watched folder the person took off the list: a refresh does not bring them back. */
-    val dismissed: Set<String> = emptySet(),
+    val dismissed: Set<Dismissed> = emptySet(),
+    /** MediaStore's version string when the folders were last listed; see [withMediaVersion]. */
+    val mediaVersion: String = "",
     val marks: AutomaticMarks = AutomaticMarks(),
     val albums: List<FolderAlbum> = emptyList(),
     /** Changes with every account change, so work started before it is ignored. */
@@ -280,36 +309,81 @@ data class BackupState(
         )
 
     /**
+     * A new version string means MediaStore may have numbered its files anew: no row of a folder
+     * can be read or matched by its number until its folder is listed again, which finds it by
+     * name and size.
+     */
+    fun withMediaVersion(version: String): BackupState {
+        if (version.isEmpty() || version == mediaVersion) return this
+        if (mediaVersion.isEmpty()) return copy(mediaVersion = version)
+        return copy(
+            mediaVersion = version,
+            items = items.mapNotNull {
+                when {
+                    it.folderId.isBlank() -> it
+                    it.confirmed -> it.retired()
+                    else -> null
+                }
+            },
+            dismissed = dismissed.map { it.copy(id = "") }.toSet(),
+        )
+    }
+
+    /**
      * The folder's currently accessible media takes the place of what was listed of it. Records
-     * stay with their items, so nothing confirmed is uploaded again, and an item Google confirmed
-     * stays listed after it leaves the phone. [byPerson] is the folder being added by hand, which watches it and brings back what
-     * had been taken off the list.
+     * stay with their files, so nothing confirmed is uploaded again, and an item Google confirmed
+     * stays listed after it leaves the phone. [byPerson] is the folder being added by hand, which
+     * watches it and brings back what had been taken off the list.
      */
     fun withFolder(folder: DeviceFolder, media: List<DeviceMedia>, byPerson: Boolean): BackupState {
-        val offered = media.map { it.stableId }.toSet()
-        val stillDismissed = if (byPerson) dismissed - offered else dismissed
-        val old = items.filter { it.folderId == folder.id }.associateBy { it.uri }
-        // A photo moved between folders keeps its id: it has one row, under where it is now.
-        val elsewhere = items.filter { it.folderId != folder.id }.associateBy { it.id }
-        val listed = media.filterNot { it.stableId in stillDismissed }.map { candidate ->
-            val row =
-                old[candidate.uri]?.copy(name = candidate.name, gone = false)
-                    ?: MediaItem(
+        val stillDismissed =
+            if (!byPerson) dismissed
+            else dismissed.filterNot { gone -> media.any { gone.hides(folder.id, it) } }.toSet()
+        val byId = items.associateBy { it.id }
+        val retired = items.filter { it.folderId == folder.id && it.uri.isEmpty() }.toMutableList()
+        /** Rows this listing took over, by the id they had. */
+        val used = mutableSetOf<String>()
+        val listed =
+            media.filterNot { candidate -> stillDismissed.any { it.hides(folder.id, candidate) } }.map { candidate ->
+                val fresh =
+                    MediaItem(
                         id = candidate.stableId,
                         uri = candidate.uri,
                         name = candidate.name,
                         albumName = folder.name,
                         folderId = folder.id,
+                        size = candidate.size,
                     )
-            elsewhere[row.id]?.let(row::movedFrom) ?: row
-        }
-        val ids = listed.map { it.id }.toSet()
-        val gone =
-            old.values
-                .filter { item -> item.id !in ids && item.records.values.any { it.key.isNotBlank() } }
-                .map { it.copy(gone = true) }
+                val known = byId[candidate.stableId]?.takeIf { sameNumber(it.id, it.name, it.size, candidate) }
+                if (known != null) {
+                    used += known.id
+                    // A photo moved between folders keeps its number: it has one row, under where it is now.
+                    if (known.folderId != folder.id) fresh.movedFrom(known)
+                    else known.copy(uri = candidate.uri, name = candidate.name, size = candidate.size, gone = false)
+                } else {
+                    val old = retired.firstOrNull { sameContent(it.name, it.size, candidate) }
+                    if (old == null) fresh
+                    else {
+                        retired.remove(old)
+                        used += old.id
+                        old.copy(id = candidate.stableId, uri = candidate.uri, gone = false)
+                    }
+                }
+            }
+        val taken = listed.map { it.id }.toSet()
+        val rest =
+            items.filterNot { it.id in used }.mapNotNull {
+                when {
+                    // Its number now names another file.
+                    it.id in taken -> if (it.confirmed) it.retired() else null
+                    it.folderId != folder.id -> it
+                    it.confirmed -> it.copy(gone = true)
+                    else -> null
+                }
+            }
+        val (here, elsewhere) = rest.partition { it.folderId == folder.id }
         return copy(
-            items = items.filterNot { it.folderId == folder.id || it.id in ids } + listed + gone,
+            items = elsewhere + listed + here,
             dismissed = stillDismissed,
             folders =
                 if (!byPerson || folders.any { it.id == folder.id }) folders
@@ -322,7 +396,9 @@ data class BackupState(
         val item = items.firstOrNull { it.id == id } ?: return this
         return copy(
             items = items - item,
-            dismissed = if (folders.any { it.id == item.folderId }) dismissed + id else dismissed,
+            dismissed =
+                if (folders.none { it.id == item.folderId }) dismissed
+                else dismissed + Dismissed(id, item.folderId, item.name, item.size),
         )
     }
 
@@ -359,7 +435,13 @@ object QueueCodec {
                 "folders",
                 JSONArray(state.folders.map { JSONObject().put("id", it.id).put("name", it.name) }),
             )
-            .put("dismissed", JSONArray(state.dismissed.toList()))
+            .put(
+                "dismissed",
+                JSONArray(state.dismissed.map {
+                    JSONObject().put("id", it.id).put("folder", it.folder).put("name", it.name).put("size", it.size)
+                }),
+            )
+            .put("mediaVersion", state.mediaVersion)
             .put(
                 "marks",
                 JSONObject()
@@ -412,6 +494,7 @@ object QueueCodec {
             .put("folderId", item.folderId)
             .put("gone", item.gone)
             .put("interrupted", item.interrupted)
+            .put("size", item.size)
             .put("records", records)
     }
 
@@ -466,6 +549,7 @@ object QueueCodec {
                     records,
                     item.optBoolean("gone"),
                     item.optInt("interrupted"),
+                    item.optLong("size"),
                 )
             }
         // An older queue holds folders only as its items: each was added by hand.
@@ -494,7 +578,11 @@ object QueueCodec {
                     automatic.optBoolean("notWhenBatteryLow", defaults.notWhenBatteryLow),
                 ),
             folders = folders,
-            dismissed = j.strings("dismissed").toSet(),
+            dismissed =
+                j.optJSONArray("dismissed")?.objects()?.map {
+                    Dismissed(it.optString("id"), it.getString("folder"), it.getString("name"), it.optLong("size"))
+                }?.toSet().orEmpty(),
+            mediaVersion = j.optString("mediaVersion"),
             marks =
                 AutomaticMarks(
                     marks.optLong("interruptedAt"),

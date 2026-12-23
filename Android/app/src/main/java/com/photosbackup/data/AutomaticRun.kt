@@ -18,6 +18,9 @@ interface AutomaticDevice {
 
     /** What the folder holds now; null when Android gives no access to photos and videos. */
     fun media(folder: WatchedFolder): List<DeviceMedia>?
+
+    /** [DeviceLibrary.version]. */
+    fun mediaVersion(): String
 }
 
 /** [stopped] and [cancelled] are the worker's own; [reason] is WorkManager's stop reason. */
@@ -90,8 +93,22 @@ class AutomaticRun(
         return Start.Go(begun, accounts)
     }
 
+    /**
+     * A backup reads its rows by their uris: when Android has numbered its library anew, the
+     * watched folders are listed first. True when it did, and the ids listed before are gone.
+     */
+    fun relistIfRenumbered(): Boolean {
+        val state = store.state.value
+        val version = device.mediaVersion()
+        if (state.mediaVersion.isEmpty() || version.isEmpty() || version == state.mediaVersion) return false
+        store.updateFor(state.generation) { it.withMediaVersion(version) }
+        look(store.state.value)
+        return true
+    }
+
     /** Lists what is new in the watched folders. A folder that cannot be read keeps its list. */
     private fun look(state: BackupState) {
+        val version = device.mediaVersion()
         for (folder in state.folders) {
             val media = runCatching { device.media(folder) }.getOrNull() ?: continue
             store.replaceFolderFor(
@@ -99,6 +116,7 @@ class AutomaticRun(
                 DeviceFolder(folder.id, folder.name, media.size),
                 media,
                 byPerson = false,
+                version = version,
             )
         }
     }

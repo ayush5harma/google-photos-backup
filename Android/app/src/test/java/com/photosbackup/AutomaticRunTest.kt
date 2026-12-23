@@ -21,10 +21,13 @@ private class FakeDevice : AutomaticDevice {
     /** Null when Android gives no access to the library. */
     var camera: List<String>? = emptyList()
     var queries = 0
+    var version = "v1"
 
     override fun conditions() = network
 
     override fun updating() = updating
+
+    override fun mediaVersion() = version
 
     override fun media(folder: WatchedFolder): List<DeviceMedia>? {
         queries++
@@ -341,6 +344,22 @@ class AutomaticRunTest {
         val next = accountRun(go().plan)
 
         assertEquals(listOf("external:1", "external:2", "external:video"), next.uploadQueue().map { it.id })
+    }
+
+    @Test
+    fun aBackupStartedAfterTheLibraryWasRenumberedListsItsFoldersFirst() {
+        device.camera = listOf("1")
+        go().let { upload("1"); end(it) }
+        assertFalse(automatic.relistIfRenumbered())
+        val queries = device.queries
+
+        device.version = "v2"
+        device.camera = listOf("2")
+
+        assertTrue(automatic.relistIfRenumbered())
+        assertEquals(queries + 1, device.queries)
+        assertEquals("v2", store.state.value.mediaVersion)
+        assertEquals("content://media/2", store.state.value.items.single { it.uri.isNotEmpty() }.uri)
     }
 
     @Test

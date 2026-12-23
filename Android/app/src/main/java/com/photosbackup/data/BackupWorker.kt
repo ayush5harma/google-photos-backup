@@ -129,18 +129,22 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         val failed =
             backUp(generation) {
                 enterForeground()
+                val renumbered =
+                    runCatching { AutomaticRun(store, PhoneDevice(applicationContext)).relistIfRenumbered() }
+                        .getOrDefault(false)
                 val state = store.state.value
                 // Work queued by an earlier build, and the instrumented tests, pass the ids as input.
-                val selection =
+                val chosen =
                     inputData.getStringArray("selection")?.toSet() ?: state.selection.toSet()
-                val pending = state.items.any { item ->
-                    item.id in selection && state.included.any { item.needsWork(it.id) }
-                }
-                if (!pending || state.generation != generation) return@backUp null
+                // After a relist the ids chosen at the start name nothing: all that is pending goes.
+                val selection =
+                    if (renumbered) state.items.filter(state::isPending).map { it.id }.toSet() else chosen
+                val plan = RunPlan.manual(state, selection)
+                if (plan == null || state.generation != generation) return@backUp null
                 store.updateFor(generation) {
-                    it.copy(running = true, notice = "Preparing selected media…")
+                    it.copy(running = true, selection = selection.toList(), notice = "Preparing selected media…")
                 }
-                RunPlan(selection, state.included)
+                plan
             }
         return if (failed) Result.failure() else Result.success()
     }

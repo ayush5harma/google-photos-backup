@@ -300,9 +300,11 @@ class Store internal constructor(
         folder: DeviceFolder,
         media: List<DeviceMedia>,
         byPerson: Boolean = true,
+        /** [DeviceLibrary.version] as the folder was listed. */
+        version: String = "",
     ) {
         updateFor(generation) { state ->
-            val next = state.withFolder(folder, media, byPerson)
+            val next = state.withMediaVersion(version).withFolder(folder, media, byPerson)
             if (!byPerson) next
             else {
                 val then =

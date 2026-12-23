@@ -604,7 +604,7 @@ class MainActivity : ComponentActivity() {
                                     scope.launch(Dispatchers.IO) {
                                         val result = runCatching { DeviceLibrary(this@MainActivity).media(folder) }
                                         result.onSuccess { media ->
-                                            store.replaceFolderFor(generation, folder, media)
+                                            store.replaceFolderFor(generation, folder, media, version = DeviceLibrary(this@MainActivity).version())
                                             AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
                                         }
                                             .onFailure { store.updateFor(generation) { state -> state.copy(notice = "Could not read ${folder.name}.") } }

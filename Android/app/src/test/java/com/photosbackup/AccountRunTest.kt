@@ -849,6 +849,22 @@ class AccountRunTest {
     }
 
     @Test
+    fun aBackupThePersonStartedIsNotAnAutomaticOne() {
+        waiting(30)
+        val state = store.state.value
+
+        val plan = RunPlan.manual(state, state.items.map { it.id }.toSet())!!
+        plan.accountRun(
+            store, state.generation, bridge, cancellation,
+            stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+        ).addMemberships()
+
+        assertEquals(30, sent())
+        assertEquals(0, held())
+        assertNull("nothing of it is left", RunPlan.manual(store.state.value, setOf("old")))
+    }
+
+    @Test
     fun makingAnotherAlbumLeavesSkippedAndHeldPhotosAsTheyWere() {
         store.include(B, false)
         fun decided(id: String, hold: String, said: String) =

@@ -57,6 +57,8 @@ class PhoneDevice(private val context: Context) : AutomaticDevice {
     override fun media(folder: WatchedFolder): List<DeviceMedia>? =
         if (!context.mayReadMedia()) null
         else DeviceLibrary(context).media(DeviceFolder(folder.id, folder.name, 0))
+
+    override fun mediaVersion() = DeviceLibrary(context).version()
 }
 
 /** Any access counts: with partial access the library lists only what was granted. */

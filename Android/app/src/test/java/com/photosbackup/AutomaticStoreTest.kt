@@ -186,6 +186,122 @@ class AutomaticStoreTest {
         assertEquals("Added", record.membership)
     }
 
+    private fun file(id: String, name: String, size: Long) =
+        DeviceMedia("external:$id", "content://media/$id", name, size)
+
+    private fun list(folder: DeviceFolder, vararg media: DeviceMedia, version: String = "v1") =
+        store.replaceFolderFor(store.state.value.generation, folder, media.toList(), byPerson = false, version = version)
+
+    private fun row(name: String) = store.state.value.items.single { it.name == name && it.uri.isNotEmpty() }
+
+    private fun assertIdsDistinct() =
+        store.state.value.items.map { it.id }.let { assertEquals(it.distinct(), it) }
+
+    @Test
+    fun anotherFileUnderAReusedNumberInAnotherFolderStartsFromNothing() {
+        list(camera, file("5", "IMG_1.jpg", 100))
+        confirm(A, "5", "album-camera")
+        list(camera)
+
+        list(holiday, file("5", "scan.jpg", 7))
+
+        assertTrue("it was never uploaded", row("scan.jpg").needsUpload(A))
+        assertEquals(ItemRecord(), row("scan.jpg").record(A))
+        val before = store.state.value.items.single { it.name == "IMG_1.jpg" }
+        assertEquals("what Google confirmed of the old one is kept", "key-5", before.record(A).key)
+        assertFalse(before.needsUpload(A))
+        assertIdsDistinct()
+    }
+
+    @Test
+    fun anotherFileUnderAReusedNumberInTheSameFolderStartsFromNothing() {
+        list(camera, file("5", "IMG_1.jpg", 100))
+        confirm(A, "5")
+
+        list(camera, file("5", "IMG_2.jpg", 101))
+
+        assertTrue(row("IMG_2.jpg").needsUpload(A))
+        assertIdsDistinct()
+    }
+
+    @Test
+    fun aRenamedOrEditedFileKeepsWhatGoogleHasOfIt() {
+        list(camera, file("5", "IMG_1.jpg", 100), file("6", "IMG_2.jpg", 200))
+        confirm(A, "5")
+        confirm(A, "6")
+
+        list(camera, file("5", "beach.jpg", 100), file("6", "IMG_2.jpg", 250))
+
+        assertEquals("key-5", row("beach.jpg").record(A).key)
+        assertEquals("key-6", row("IMG_2.jpg").record(A).key)
+    }
+
+    @Test
+    fun whenAndroidNumbersItsLibraryAnewNothingIsCarriedByNumber() {
+        list(camera, file("5", "IMG_1.jpg", 100), file("6", "IMG_2.jpg", 200))
+        confirm(A, "5", "album-camera")
+        confirm(A, "6", "album-camera")
+
+        // IMG_1 is now 9; number 6 is another file of the same size.
+        list(camera, file("9", "IMG_1.jpg", 100), file("6", "IMG_3.jpg", 200), version = "v2")
+
+        assertEquals("the same file is found by name and size", "key-5", row("IMG_1.jpg").record(A).key)
+        assertEquals("external:9", row("IMG_1.jpg").id)
+        assertEquals("album-camera", row("IMG_1.jpg").record(A).albumId)
+        assertTrue(row("IMG_3.jpg").needsUpload(A))
+        assertEquals("content://media/6", row("IMG_3.jpg").uri)
+        assertIdsDistinct()
+    }
+
+    @Test
+    fun rowsOfAFolderNotListedSinceTheNumbersChangedAreNotRead() {
+        list(camera, file("5", "IMG_1.jpg", 100))
+        confirm(A, "5")
+        list(holiday, file("7", "h.jpg", 70))
+        confirm(A, "7")
+        store.connect(auth(B))
+        store.include(B, true)
+
+        list(camera, file("5", "IMG_1.jpg", 100), version = "v2")
+
+        val holidayRow = store.state.value.items.single { it.name == "h.jpg" }
+        assertEquals("", holidayRow.uri)
+        assertFalse("its number may name another file now", holidayRow.needsUpload(B))
+        assertTrue(row("IMG_1.jpg").needsUpload(B))
+
+        list(holiday, file("8", "h.jpg", 70), version = "v2")
+        assertEquals("content://media/8", row("h.jpg").uri)
+        assertTrue(row("h.jpg").needsUpload(B))
+    }
+
+    @Test
+    fun theFirstVersionSeenChangesNothingAndIsKept() {
+        add("1")
+        confirm(A, "1")
+
+        list(camera, file("1", "1.jpg", 10))
+
+        assertEquals("key-1", row("1.jpg").record(A).key)
+        assertEquals("v1", open().state.value.mediaVersion)
+        assertEquals(10, open().state.value.items.single().size)
+    }
+
+    @Test
+    fun whatWasRemovedStaysRemovedByTheFileNotTheNumber() {
+        store.replaceFolderFor(
+            store.state.value.generation, camera,
+            listOf(file("5", "IMG_1.jpg", 100), file("6", "IMG_2.jpg", 200)), version = "v1",
+        )
+        store.removeItem("external:5")
+
+        list(camera, file("9", "IMG_1.jpg", 100), file("6", "IMG_2.jpg", 200), version = "v2")
+        assertEquals(listOf("IMG_2.jpg"), store.state.value.items.map { it.name })
+
+        store.removeItem("external:6")
+        list(camera, file("6", "other.jpg", 5), version = "v2")
+        assertEquals(listOf("other.jpg"), open().state.value.items.map { it.name })
+    }
+
     @Test
     fun aSignInGoogleRefusedIsRememberedUntilTheAccountSignsInAgain() {
         store.signInRefused(store.state.value.generation, A)

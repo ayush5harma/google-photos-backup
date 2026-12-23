@@ -11,6 +11,19 @@ class RunPlan(
     /** Nobody is watching: see [AccountRun] for what that holds back. */
     val automatic: Boolean = false,
 ) {
+    companion object {
+        /**
+         * The run of a backup the person started, with no limit on album adds; null when
+         * nothing is left of [selection].
+         */
+        fun manual(state: BackupState, selection: Set<String>): RunPlan? {
+            val pending = state.items.any { item ->
+                item.id in selection && state.included.any { item.needsWork(it.id) }
+            }
+            return if (pending) RunPlan(selection, state.included) else null
+        }
+    }
+
     fun accountRun(
         store: Store,
         generation: String,
