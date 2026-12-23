@@ -623,6 +623,60 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         Assert.Equal(lapses, Screen.Results[First].ConfirmationLapsed);
     }
 
+    /// <summary>With the second plan unreadable its lists are empty, which is a subset of anything: only "it could
+    /// not be listed" keeps the confirmations from carrying over.</summary>
+    [Fact]
+    public async Task APlanMadeAgainThatCannotBeReadKeepsNoConfirmation()
+    {
+        _world.Plans[First] = Plan(trash: ["a"], titleFills: 1, albumsFill: 1, albums: TitleAlbum("x"));
+        var tries = 0;
+        _world.OnApply = (account, onEvent) =>
+        {
+            if (account != First || tries++ > 0) return null;
+            _world.PlanFileText = "not json";
+            return Emit(onEvent, 6, Limited);
+        };
+        await _replicate.PreviewAsync();
+        _replicate.ConfirmRemovals(First, PlanOf(First));
+        _replicate.ConfirmTitleFills(First, PlanOf(First));
+        await _replicate.ReplicateAsync();
+
+        var retry = _world.Applies[1];
+        Assert.False(retry["confirm_removals"]!.GetValue<bool>());
+        Assert.False(retry["allow_title_fills"]!.GetValue<bool>());
+        Assert.True(Screen.Results[First].ConfirmationLapsed);
+        Assert.True(Screen.Results[First].TitleFillsLapsed);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AnAlarmFromEitherThePlanOrItsFileReachesThePage(bool fromEvent, bool fromFile)
+    {
+        var plan = Plan(trash: ["a"]);
+        plan["removals"]!["alarm"] = fromFile;
+        _world.Plans[First] = plan;
+        _world.Alarm = fromEvent;
+        await _replicate.PreviewAsync();
+
+        Assert.True(PlanOf(First).Alarm);
+        Assert.Contains(_host.Lines, line => line.Contains("alarm raised"));
+    }
+
+    /// <summary>A Stop must not end the bridge while the request it is waiting on may still answer: an album Google
+    /// has just made is written to the ledger only then.</summary>
+    [Fact]
+    public async Task TheStopGraceOutlastsEveryRequestTimeout()
+    {
+        await _replicate.PreviewAsync();
+        await _replicate.ReplicateAsync();
+
+        var timeouts = _world.Requests.Where(request => request["timeout"] is not null)
+            .Select(request => TimeSpan.FromSeconds(request["timeout"]!.GetValue<int>())).ToList();
+        Assert.NotEmpty(timeouts);
+        Assert.All(timeouts, timeout => Assert.True(ReplicateCoordinator.StopGrace >= timeout + TimeSpan.FromSeconds(30)));
+    }
+
     [Fact]
     public async Task APlanMadeAgainThatMatchesAnotherAlbumByTitleFillsNothing()
     {
@@ -792,6 +846,7 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         public List<JsonObject> Applies { get; } = [];
         public Dictionary<string, JsonObject> Plans { get; } = [];
         public JsonObject Held { get; set; } = [];
+        public bool Alarm { get; set; }
         public string? PlanFileText { get; set; }
         public int Quota { get; set; }
         /// <summary>Null: answer as usual.</summary>
@@ -837,7 +892,8 @@ public sealed class ReplicateCoordinatorTests : IDisposable
                     File.WriteAllText(request["out"]!.GetValue<string>(), PlanFileText ?? plan.ToJsonString());
                     onEvent(new JsonObject
                     {
-                        ["type"] = "plan", ["summary"] = plan["summary"]!.DeepClone(), ["held"] = Held.DeepClone()
+                        ["type"] = "plan", ["summary"] = plan["summary"]!.DeepClone(), ["held"] = Held.DeepClone(),
+                        ["alarm"] = Alarm && account == First
                     });
                     break;
                 default:

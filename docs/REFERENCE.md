@@ -312,7 +312,7 @@ storage. It differs from the Mac in these ways:
   masked and no album titles or file names; a preview writes one only if it
   fails or is stopped.
 - **Stop** asks the uploader to finish recording the albums Google has already
-  made, and ends it after 60 seconds if it has not. Closing the window waits up
+  made, and ends it after 90 seconds if it has not. Closing the window waits up
   to 15 seconds for the same.
 - Files are under `%LOCALAPPDATA%\GooglePhotosBackup\Replicate\`, private to
   your Windows account through the folder's permissions. The pairing record of

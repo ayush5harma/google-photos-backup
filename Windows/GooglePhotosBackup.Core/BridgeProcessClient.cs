@@ -15,8 +15,8 @@ public sealed class BridgeProcessClient(string pythonPath, string bridgePath) : 
     /// <summary>Null: cancelling a request kills the bridge at once. Set: cancelling asks the bridge to stop
     /// (Ctrl+Break, the signal it handles on Windows; SIGTERM elsewhere), keeps reading what it reports and returns
     /// its exit status, and kills it only after this long. Replicate needs that: the bridge defers a stop while
-    /// Google has made an album its ledger does not name yet, and a kill there makes the next run create a second
-    /// one.</summary>
+    /// Google has made an album its ledger does not name yet. After a kill there the next preview normally offers that
+    /// album as a title match, which then needs confirming.</summary>
     public TimeSpan? StopGrace { get; init; }
 
     /// <summary>For an app that is closing, after it has cancelled the request: false when the bridge was still

@@ -12,9 +12,7 @@ namespace GooglePhotosBackup.App;
 // ReplicateCoordinator.
 public sealed partial class MainWindow
 {
-    /// <summary>How long a Stop may take: the bridge first finishes the albums Google has made.</summary>
-    private static readonly TimeSpan ReplicateStopGrace = TimeSpan.FromSeconds(60);
-    /// <summary>How long closing the window waits for that, as the Mac does at quit.</summary>
+    /// <summary>How long closing the window waits for a stopped run, as the Mac does at quit.</summary>
     private static readonly TimeSpan ReplicateCloseWait = TimeSpan.FromSeconds(15);
     private const int AlbumListLimit = 500;
     private const int AlbumListOpenLimit = 12;
@@ -33,7 +31,7 @@ public sealed partial class MainWindow
     private void InitializeReplicate()
     {
         var (python, script) = BridgePaths();
-        _replicateBridge = new BridgeProcessClient(python, script) { StopGrace = ReplicateStopGrace };
+        _replicateBridge = new BridgeProcessClient(python, script) { StopGrace = ReplicateCoordinator.StopGrace };
         _replicate = new ReplicateCoordinator(new ReplicateHost(this), new ReplicateStore(_store!.Root), _replicateBridge);
         _replicate.Changed += RequestReplicateRender;
         // What a crash or a forced quit left behind: snapshots and plans hold file names and album titles.

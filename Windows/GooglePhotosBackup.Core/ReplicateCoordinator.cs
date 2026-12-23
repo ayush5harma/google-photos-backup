@@ -37,6 +37,10 @@ public interface IReplicateHost
 public sealed class ReplicateCoordinator
 {
     public const int RateLimitRetries = 3;
+    private const int RequestTimeoutSeconds = 60;
+    /// <summary>How long a Stop may take before the bridge is killed. Longer than a request's own timeout, so a hung
+    /// album create still returns and reaches the ledger.</summary>
+    public static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(90);
     private const int FailureListLimit = 200;
     private const int FailedAlbumListLimit = 100;
     private const string NoResult =
@@ -536,7 +540,7 @@ public sealed class ReplicateCoordinator
                     ["confirm_removals"] = confirm,
                     ["allow_title_fills"] = allowTitleFills,
                     ["max_temp_bytes"] = 2_147_483_648,
-                    ["timeout"] = 60
+                    ["timeout"] = RequestTimeoutSeconds
                 };
                 removalsAttempted |= confirm;
                 var outcome = await ExecuteAsync(request, message =>
@@ -743,7 +747,7 @@ public sealed class ReplicateCoordinator
             ["command"] = "snapshot",
             ["auth_data"] = party.Credential,
             ["out"] = _store.SnapshotPath(party.Id),
-            ["timeout"] = 60
+            ["timeout"] = RequestTimeoutSeconds
         }, party.Mask, message =>
         {
             if (Text(message, "type") == "snapshot_progress")
