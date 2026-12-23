@@ -232,13 +232,14 @@ object RunNotices {
     }
 
     /** Why "everything is in Google Photos" would not be true though no run has work left; counts only. */
-    fun shortfall(offPhone: Int, notInGoogle: Int): String? =
+    fun shortfall(offPhone: Int, notAccepted: Int): String? =
         listOfNotNull(
                 if (offPhone == 0) null
                 else "$offPhone ${if (offPhone == 1) "item is" else "items are"} no longer on the phone " +
                     "and did not reach every account.",
-                if (notInGoogle == 0) null
-                else "$notInGoogle ${if (notInGoogle == 1) "photo is" else "photos are"} no longer in Google Photos.",
+                if (notAccepted == 0) null
+                else "$notAccepted ${if (notAccepted == 1) "photo is not in its album: Google Photos did not accept it."
+                    else "photos are not in their albums: Google Photos did not accept them."}",
             )
             .joinToString(" ")
             .ifEmpty { null }

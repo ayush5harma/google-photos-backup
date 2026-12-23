@@ -338,12 +338,20 @@ class Store internal constructor(
                 .withRecords(account, ids) { it.copy(albumId = id, membership = "Added") }
         }
 
-    /** Google does not have these media keys any more: see [ItemRecord.keyGone]. */
-    fun keysGone(generation: String, account: String, keys: Set<String>) =
+    /** An album add said Google does not have these keys: see [ItemRecord.refusedByAlbum]. */
+    fun keysRefused(generation: String, account: String, keys: Set<String>) =
         updateFor(generation) { s ->
-            val ids = s.items.filter { it.needsAlbum(account) && it.record(account).key in keys }.map { it.id }.toSet()
-            s.withRecords(account, ids) { it.copy(membership = ItemRecord.NOT_IN_GOOGLE, keyGone = true) }
+            s.copy(items = s.items.map { item ->
+                if (!item.needsAlbum(account) || item.record(account).key !in keys) item
+                else item.with(account) { it.refusedByAlbum(canSend = !item.gone) }
+            })
         }
+
+    /** The person asks for a photo an album would not take to be tried again. */
+    fun retryRefused(account: String, id: String) = update { s ->
+        if (s.items.none { it.id == id && it.record(account).notAccepted }) s
+        else s.withRecords(account, setOf(id)) { it.copy(notAccepted = false, lost = 0, membership = "Pending album") }
+    }
 
     /** A create by name found every photo gone from Google, so it made no album to ask about. */
     fun nothingCreated(generation: String, account: String, folder: String) =

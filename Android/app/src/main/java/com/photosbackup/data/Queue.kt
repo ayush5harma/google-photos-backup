@@ -63,22 +63,35 @@ data class ItemRecord(
     val membership: String = "",
     /** [HELD], [APPROVED] or [SKIPPED]: the person's say on an add an automatic run held back. */
     val albumHold: String = "",
-    /**
-     * An album call found [key] gone from Google Photos. Final: the key is in no later request,
-     * and the photo is not uploaded again, since the person may have deleted it there.
-     */
-    val keyGone: Boolean = false,
+    /** Uploads forgotten because an album add said Google did not have the key. */
+    val lost: Int = 0,
+    /** The next upload skips gpmc's hash check, which could hand a forgotten key back. */
+    val force: Boolean = false,
+    /** Refused again after [FORGETS] more uploads: it waits for the person. */
+    val notAccepted: Boolean = false,
 ) {
     val albumNeedsReview get() = membership == CREATE_REVIEW || membership == ALBUM_GONE
 
     /** The album waits for the person: no run acts on it by itself. */
     val albumWaits get() = albumNeedsReview || albumHold == HELD
 
+    /**
+     * An album add said Google does not have [key]. As the Mac does, the upload is forgotten so
+     * the photo goes up again without the hash check. Bounded, and never for a photo with no file
+     * left to send: past that the key stays, since nothing says the photo itself is gone.
+     */
+    fun refusedByAlbum(canSend: Boolean) =
+        if (canSend && lost < FORGETS)
+            copy(status = UPLOADS_AGAIN, key = "", progress = 0f, membership = "", lost = lost + 1, force = true)
+        else copy(membership = NOT_ACCEPTED, notAccepted = true)
+
     companion object {
         const val CREATE_REVIEW = "Remote album creation needs review"
         /** Google answered 404 to adding to the folder's album: it was deleted. */
         const val ALBUM_GONE = "Album not found, needs review"
-        const val NOT_IN_GOOGLE = "No longer in Google Photos"
+        const val NOT_ACCEPTED = "Google Photos did not accept this photo into the album"
+        const val UPLOADS_AGAIN = "Uploads again with the next backup"
+        const val FORGETS = 2
         const val HELD = "held"
         const val APPROVED = "approved"
         const val SKIPPED = "skipped"
@@ -127,14 +140,18 @@ data class MediaItem(
             records =
                 records +
                     old.records
-                        .filter { (account, record) -> record.key.isNotBlank() && this.record(account).key.isBlank() }
+                        .filter { (account, record) ->
+                            (record.key.isNotBlank() || record.lost > 0) && this.record(account).key.isBlank()
+                        }
                         .mapValues { (_, record) ->
                             ItemRecord(
                                 record.status,
                                 record.key,
                                 record.progress,
-                                membership = if (record.keyGone) ItemRecord.NOT_IN_GOOGLE else "",
-                                keyGone = record.keyGone,
+                                membership = if (record.notAccepted) ItemRecord.NOT_ACCEPTED else "",
+                                lost = record.lost,
+                                force = record.force,
+                                notAccepted = record.notAccepted,
                             )
                         },
         )
@@ -145,7 +162,7 @@ data class MediaItem(
     fun status(account: String) =
         when {
             gone && record(account).key.isBlank() -> "No longer in its folder on this phone"
-            record(account).keyGone -> ItemRecord.NOT_IN_GOOGLE
+            record(account).notAccepted -> ItemRecord.NOT_ACCEPTED
             else -> record(account).status
         }
 
@@ -157,7 +174,7 @@ data class MediaItem(
     fun needsAlbum(account: String) =
         record(account).let {
             it.key.isNotBlank() && albumName.isNotBlank() && it.albumId.isBlank() &&
-                it.membership != "Added" && it.albumHold != ItemRecord.SKIPPED && !it.keyGone
+                it.membership != "Added" && it.albumHold != ItemRecord.SKIPPED && !it.notAccepted
         }
 
     fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
@@ -274,7 +291,7 @@ data class BackupState(
     fun shortfall(targets: List<Account>): String? =
         RunNotices.shortfall(
             offPhone = items.count { item -> item.gone && targets.any { item.record(it.id).key.isBlank() } },
-            notInGoogle = items.count { item -> targets.any { item.record(it.id).keyGone } },
+            notAccepted = items.count { item -> targets.any { item.record(it.id).notAccepted } },
         )
 
     /** What the screen says when a started backup has nothing left to do. */
@@ -494,7 +511,9 @@ object QueueCodec {
                     .put("albumId", record.albumId)
                     .put("membership", record.membership)
                     .put("albumHold", record.albumHold)
-                    .put("keyGone", record.keyGone),
+                    .put("lost", record.lost)
+                    .put("force", record.force)
+                    .put("notAccepted", record.notAccepted),
             )
         }
         return JSONObject()
@@ -655,7 +674,9 @@ object QueueCodec {
                 j.optString("albumId"),
                 j.optString("membership"),
                 j.optString("albumHold"),
-                j.optBoolean("keyGone"),
+                j.optInt("lost"),
+                j.optBoolean("force"),
+                j.optBoolean("notAccepted"),
             )
         // 0.6.4 left "Creating remote album" on rows that were already in one.
         return if (record.albumId.isBlank()) record else record.copy(membership = "Added")

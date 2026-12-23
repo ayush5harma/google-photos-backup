@@ -175,10 +175,13 @@ class AccountRun(
         // to it twice. Within a batch the first copy goes up and the others take its key.
         val leads = mutableListOf<StagedItem>()
         val followers = mutableListOf<Pair<StagedItem, StagedItem>>()
+        // Bytes whose earlier key an album would not take: they go up again, whoever else
+        // still holds that key.
+        val forced = wanted.filter { row(it.item.id)?.record(account)?.force == true }.map { it.sha256 }.toSet()
         for (staged in wanted) {
             val known = items().firstOrNull {
-                it.id != staged.item.id && it.sha256 == staged.sha256 &&
-                    it.record(account).let { record -> record.key.isNotBlank() && !record.keyGone }
+                staged.sha256 !in forced && it.id != staged.item.id && it.sha256 == staged.sha256 &&
+                    it.record(account).key.isNotBlank()
             }
             if (known != null) {
                 markKnown(account, staged.item.id, known.record(account).key)
@@ -203,6 +206,7 @@ class AccountRun(
                             .put("id", it.item.id)
                             .put("path", it.file.absolutePath)
                             .put("filename", it.item.name)
+                            .put("force", it.sha256 in forced)
                     }),
                 )
         val shown = ConcurrentHashMap<String, Float>()
@@ -281,7 +285,7 @@ class AccountRun(
 
     private fun markKnown(account: String, id: String, key: String) =
         store.updateRecords(generation, account, setOf(id)) {
-            it.copy(key = key, status = "Already backed up", progress = 1f)
+            it.copy(key = key, status = "Already backed up", progress = 1f, force = false)
         }
 
     private fun setStatus(account: String, ids: List<String>, status: String) {
@@ -370,8 +374,8 @@ class AccountRun(
                 .put("media_keys", JSONArray(keys.values.distinct()))
             bridge.addToAlbum(account, request.toString(), listener, cancellation)
             returned = true
-            // A photo Google no longer has is settled, not a failure to retry.
-            if (ids.any { row(it)?.record(account)?.let { r -> r.membership == "Added" || r.keyGone } != true })
+            // One set aside for the person is settled; one to upload again is not.
+            if (ids.any { row(it)?.record(account)?.let { r -> r.membership == "Added" || r.notAccepted } != true })
                 failed = true
         } catch (e: Exception) {
             failed = true
@@ -490,10 +494,15 @@ class AccountRun(
         val signIn = unreadable + lanes.filter { it.refused }.map { it.account } + skipped
         val behind = targets.filter { a -> items.any { it.id in selection && it.needsWork(a.id) } }
         val waits = behind.isNotEmpty() && behind.none { a -> items.any { it.id in selection && it.actionable(a.id) } }
+        val again = items.count { item ->
+            item.id in selection && targets.any { item.record(it.id).let { r -> r.force && r.key.isBlank() } }
+        }
         return when {
             targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->
                 store.state.value.doneNotice(targets)
             cancelled -> "Backup cancelled. Confirmed items are kept."
+            again > 0 && signIn.isEmpty() ->
+                "Google Photos did not accept $again ${if (again == 1) "photo into an album. It uploads" else "photos into albums. They upload"} again with the next backup."
             waits && signIn.isEmpty() -> "Some photos wait for you. Confirmed items are kept."
             signIn.isNotEmpty() ->
                 "Sign in again in Settings for ${signIn.joinToString { it.email }}. Confirmed items are kept."
@@ -604,6 +613,7 @@ class EventListener(
                 status = if (existing) "Already backed up" else "Backed up",
                 key = e.optString("media_key"),
                 progress = 1f,
+                force = false,
             )
         }
     }
@@ -693,7 +703,7 @@ class AlbumListener(
         when (event.optString("type")) {
             "missing_media" -> {
                 missing = true
-                store.keysGone(generation, account, mediaKeys(event).orEmpty())
+                store.keysRefused(generation, account, mediaKeys(event).orEmpty())
             }
             "album" -> confirmed(event)
             "album_failed" -> failed(event)

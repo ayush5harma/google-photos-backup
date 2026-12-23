@@ -358,7 +358,9 @@ class MainActivity : ComponentActivity() {
                                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                                 )
                             }
-                        }) { account -> albumRecovery = account to it }
+                        }, onTryAgain = { account -> store.retryRefused(account.id, it.id) }) { account ->
+                            albumRecovery = account to it
+                        }
                     }
                 }
                 if (tab == 1) {
@@ -377,7 +379,10 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     items(state.items, key = { it.id }) {
-                        MediaRow(it, state.accounts, false, {}) { account -> albumRecovery = account to it }
+                        MediaRow(
+                            it, state.accounts, false, {},
+                            onTryAgain = { account -> store.retryRefused(account.id, it.id) },
+                        ) { account -> albumRecovery = account to it }
                     }
                 }
                 if (tab == 2) {
@@ -673,11 +678,12 @@ internal fun MediaRow(
     accounts: List<Account>,
     removable: Boolean,
     onRemove: () -> Unit,
+    onTryAgain: (Account) -> Unit = {},
     onRecoverAlbum: (Account) -> Unit = {},
 ) {
     val shown = accounts.filter { it.included || it.id in item.records }
     val confirmed =
-        shown.isNotEmpty() && shown.all { item.record(it.id).let { r -> r.key.isNotBlank() && !r.keyGone } }
+        shown.isNotEmpty() && shown.all { item.record(it.id).let { r -> r.key.isNotBlank() && !r.notAccepted } }
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -693,8 +699,10 @@ internal fun MediaRow(
             )
             Column(Modifier.weight(1f)) {
                 Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                if (shown.isEmpty()) RecordLines(item, null, onRecoverAlbum)
-                else shown.forEach { RecordLines(item, it, onRecoverAlbum, named = accounts.size > 1) }
+                if (shown.isEmpty()) RecordLines(item, null, onRecoverAlbum, onTryAgain)
+                else shown.forEach {
+                    RecordLines(item, it, onRecoverAlbum, onTryAgain, named = accounts.size > 1)
+                }
             }
             if (removable)
                 IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove ${item.name}") }
@@ -707,6 +715,7 @@ private fun ColumnScope.RecordLines(
     item: MediaItem,
     account: Account?,
     onRecoverAlbum: (Account) -> Unit,
+    onTryAgain: (Account) -> Unit,
     named: Boolean = false,
 ) {
     val record = account?.let { item.record(it.id) } ?: ItemRecord()
@@ -724,6 +733,8 @@ private fun ColumnScope.RecordLines(
         )
     if (account != null && record.albumNeedsReview && item.albumName.isNotBlank())
         TextButton(onClick = { onRecoverAlbum(account) }) { Text("Review & retry album") }
+    if (account != null && record.notAccepted)
+        TextButton(onClick = { onTryAgain(account) }) { Text("Try adding to the album again") }
     if (record.status == "Uploading")
         LinearProgressIndicator(
             progress = { record.progress },

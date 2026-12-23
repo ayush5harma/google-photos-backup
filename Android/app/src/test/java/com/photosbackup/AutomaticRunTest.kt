@@ -298,14 +298,14 @@ class AutomaticRunTest {
     }
 
     @Test
-    fun aPhotoGoogleNoLongerHasIsNotCalledBackedUp() {
+    fun aPhotoTheAlbumWouldNotTakeIsNotCalledBackedUp() {
         device.camera = listOf("1", "2")
         val begun = go()
         upload("1")
         upload("2")
-        record("2") { it.copy(keyGone = true) }
+        record("2") { it.copy(notAccepted = true) }
 
-        assertEquals("1 photo is no longer in Google Photos.", end(begun).notices.single().body)
+        assertEquals("1 photo is not in its album: Google Photos did not accept it.", end(begun).notices.single().body)
     }
 
     @Test

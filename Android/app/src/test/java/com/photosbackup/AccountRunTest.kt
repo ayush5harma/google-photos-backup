@@ -15,7 +15,7 @@ private const val B = "b@example.com"
 
 /** Answers upload and album requests as gpmc_bridge words them, per account. */
 private class FakeBridge(private val clock: () -> Long) : RunBridge {
-    class Upload(val account: String, val ids: List<String>, val threads: Int, val at: Long)
+    class Upload(val account: String, val ids: List<String>, val threads: Int, val at: Long, val forced: List<Boolean>)
 
     val uploads = mutableListOf<Upload>()
     val albums = mutableListOf<Pair<String, JSONObject>>()
@@ -37,7 +37,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
         assertEquals(account, URLDecoder.decode(email, "UTF-8"))
         val items = request.getJSONArray("items")
         val ids = (0 until items.length()).map { items.getJSONObject(it).getString("id") }
-        uploads += Upload(account, ids, request.getInt("threads"), clock())
+        val forced = (0 until items.length()).map { items.getJSONObject(it).optBoolean("force") }
+        uploads += Upload(account, ids, request.getInt("threads"), clock(), forced)
         val behaviour = next.remove(account)
         if (behaviour != null) behaviour(ids) { listener.event(it.toString()) }
         else ids.forEach { listener.event(confirmed(account, it).toString()) }
@@ -726,28 +727,114 @@ class AccountRunTest {
         assertEquals("album-a", asked().getString("id"))
     }
 
+    private val notAccepted = "Google Photos did not accept this photo into the album"
+
+    /** The album takes every key except these. */
+    private fun albumRefuses(vararg dead: String) {
+        bridge.albumScript = { request ->
+            val keys = requested(request)
+            val missed = keys.filter { it in dead }
+            listOfNotNull(
+                if (missed.isEmpty()) null else missing(*missed.toTypedArray()),
+                albumEvent("album-a", *(keys - missed.toSet()).toTypedArray()),
+            )
+        }
+    }
+
     @Test
-    fun aPhotoGoogleNoLongerHasIsSetAsideAndTheRestGoIn() {
+    fun aPhotoTheAlbumWouldNotTakeGoesUpAgainWithoutTheHashCheck() {
         store.include(B, false)
         queue(backedUp("old", "album-a"), backedUp("dead", ""), backedUp("live", ""))
-        bridge.albumEvents = listOf(missing("key-dead"), albumEvent("album-a", "key-live"))
+        albumRefuses("key-dead")
         val run = run()
 
         run.addMemberships()
 
         assertEquals("Added", row("live").record(A).membership)
-        assertTrue(row("dead").record(A).keyGone)
-        assertEquals("No longer in Google Photos", row("dead").status(A))
-        assertFalse(row("dead").needsWork(A))
-        assertFalse(run.failed)
+        assertEquals("the upload is forgotten", "", row("dead").record(A).key)
+        assertTrue(row("dead").needsUpload(A))
+        assertEquals("Uploads again with the next backup", row("dead").status(A))
+        assertTrue("an automatic run tries again", run.failed)
+        assertEquals(
+            "Google Photos did not accept 1 photo into an album. It uploads again with the next backup.",
+            run.notice(cancelled = false),
+        )
         assertEquals(FolderAlbum(A, "external:Camera", "album-a"), album())
 
-        bridge.albumEvents = null
-        store.update { it.copy(items = it.items + backedUp("later", "")) }
+        val next = run()
+        next.send(staged("dead"))
+        next.addMemberships()
+
+        assertEquals(listOf("dead"), bridge.uploads.last().ids)
+        assertEquals("only that photo skips the hash check", listOf(true), bridge.uploads.last().forced)
+        assertEquals("album-a" to "Added", row("dead").record(A).let { it.albumId to it.membership })
+        assertFalse(row("dead").record(A).force)
+        assertFalse(next.failed)
+    }
+
+    @Test
+    fun aPhotoRefusedAfterTwoMoreUploadsWaitsForThePerson() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("odd", ""))
+        // Google hands the same key back each time, and the album refuses it each time.
+        bridge.albumScript = { listOf(missing(*requested(it).toTypedArray()), albumEvent("album-a")) }
+        fun round() {
+            val run = run()
+            if (row("odd").needsUpload(A)) run.send(staged("odd"))
+            run.addMemberships()
+        }
+
+        repeat(2) {
+            round()
+            assertTrue("round $it uploads it again", row("odd").needsUpload(A))
+        }
+        round()
+
+        assertEquals(notAccepted, row("odd").status(A))
+        assertFalse(row("odd").needsWork(A))
+        assertFalse(row("odd").actionable(A))
+        assertEquals("the key stays: nothing says the photo is gone", "key-$A-odd", row("odd").record(A).key)
+        val sent = bridge.albums.size
+        round()
+        assertEquals("it is in no later request", sent, bridge.albums.size)
+        assertEquals(2, bridge.uploads.size)
+        assertEquals(
+            "1 photo is not in its album: Google Photos did not accept it. Confirmed items are kept.",
+            store.state.value.doneNotice(store.state.value.included),
+        )
+        val kept = QueueCodec.decode(QueueCodec.encode(store.state.value)).items.first { it.id == "odd" }.record(A)
+        assertEquals(row("odd").record(A), kept)
+
+        store.retryRefused(A, "odd")
+
+        assertTrue(row("odd").actionable(A))
+        round()
+        assertTrue("it has its two uploads again", row("odd").needsUpload(A))
+    }
+
+    @Test
+    fun aRefusedPhotoThatLeftThePhoneCannotGoUpAgainAndWaits() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("left", "").copy(gone = true))
+        albumRefuses("key-left")
+
         run().addMemberships()
 
-        assertEquals("the dead key is in no later request", "[\"key-later\"]", bridge.albums.last().second.getJSONArray("media_keys").toString())
-        assertTrue(QueueCodec.decode(QueueCodec.encode(store.state.value)).items.first { it.id == "dead" }.record(A).keyGone)
+        assertEquals("key-left", row("left").record(A).key)
+        assertEquals(notAccepted, row("left").status(A))
+    }
+
+    @Test
+    fun theUploadCountAndTheForcedFlagAreSaved() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("dead", ""))
+        albumRefuses("key-dead")
+        run().addMemberships()
+
+        val kept = QueueCodec.decode(QueueCodec.encode(store.state.value)).items.first { it.id == "dead" }.record(A)
+
+        assertEquals(1, kept.lost)
+        assertTrue(kept.force)
     }
 
     @Test
@@ -796,7 +883,7 @@ class AccountRunTest {
         bridge.albumEvents = listOf(missing("key-dead"), albumEvent("album-a"), notFound)
         run().addMemberships()
 
-        assertTrue(row("dead").record(A).keyGone)
+        assertTrue(row("dead").needsUpload(A))
         assertEquals("Album retry needed", row("other").record(A).membership)
         assertFalse(album()!!.gone)
 
@@ -805,8 +892,8 @@ class AccountRunTest {
 
         assertTrue(album()!!.gone)
         assertEquals(ItemRecord.ALBUM_GONE, row("other").record(A).membership)
-        assertTrue("a retry does not bring the dead one back", store.confirmAlbumCreateRetry(A, "external:Camera"))
-        assertFalse(row("dead").needsAlbum(A))
+        assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
+        assertFalse("retrying the album does not send the refused key", row("dead").needsAlbum(A))
     }
 
     private fun requested(request: JSONObject) =
@@ -827,7 +914,7 @@ class AccountRunTest {
 
         assertEquals(listOf(100, 16), bridge.albums.map { requested(it.second).size })
         assertFalse(album()!!.gone)
-        assertEquals(16, store.state.value.items.count { it.record(A).keyGone })
+        assertEquals(16, store.state.value.items.count { it.record(A).force })
         assertEquals("Album retry needed", row("n99").record(A).membership)
     }
 
@@ -851,13 +938,13 @@ class AccountRunTest {
 
         run().addMemberships()
 
-        assertTrue(row("dead").record(A).keyGone)
+        assertTrue(row("dead").needsUpload(A))
         assertNull("nothing was created", album())
         assertFalse(row("dead").record(A).albumNeedsReview)
     }
 
     @Test
-    fun aDeadKeyIsSetAsideInEveryFolderThatHoldsIt() {
+    fun aRefusedKeyIsForgottenInEveryFolderThatHoldsIt() {
         store.include(B, false)
         queue(
             backedUp("one", ""),
@@ -868,18 +955,34 @@ class AccountRunTest {
         run().addMemberships()
 
         assertEquals(1, bridge.albums.size)
-        assertTrue(row("copy").record(A).keyGone)
+        assertTrue(row("copy").needsUpload(A))
     }
 
     @Test
-    fun aDeadKeyIsNotHandedToTheSameBytesAgain() {
+    fun aForgottenKeyIsNotHandedBackByTheSameBytes() {
         store.include(B, false)
-        queue(item("gone", "same").with(A) { it.copy(key = "dead-key", keyGone = true) }, item("again", "same"))
+        // Another row still holds the dead key: its folder has not asked yet.
+        queue(
+            item("kept", "same").with(A) { it.copy(key = "dead-key") },
+            item("again", "same").with(A) { it.copy(lost = 1, force = true) },
+        )
 
         run().send(staged("again"))
 
         assertEquals(listOf("again"), bridge.uploads.single().ids)
         assertEquals("key-$A-again", row("again").record(A).key)
+    }
+
+    @Test
+    fun theSameBytesUploadOnceAndSkipTheHashCheckIfEitherMust() {
+        store.include(B, false)
+        queue(item("first", "same"), item("second", "same").with(A) { it.copy(lost = 1, force = true) })
+
+        run().send(staged("first", "second"))
+
+        assertEquals(listOf("first"), bridge.uploads.single().ids)
+        assertEquals(listOf(true), bridge.uploads.single().forced)
+        assertFalse(row("second").record(A).force)
     }
 
     @Test
