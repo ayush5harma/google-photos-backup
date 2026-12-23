@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.10.0",
+          "buildVersion": "39",
+          "date": "2026-12-24",
+          "localizedDescription": "Held album additions can be answered (add or skip), and Choose Photos backs up photos you pick to the primary account and every account Back up to includes. Not yet run on a device.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.10.0/Photos-Backup-0.10.0-iOS.ipa",
+          "size": 4216913,
+          "sha256": "30d6ef313fcf69063d372d050773f0fa4a86c802130dd9fb6358cc4a09d2d046",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.9.4",
           "buildVersion": "38",
           "date": "2026-12-23",
