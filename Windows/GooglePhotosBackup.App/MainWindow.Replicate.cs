@@ -275,7 +275,7 @@ public sealed partial class MainWindow
         foreach (var account in screen.Accounts)
         {
             if (screen.Results.TryGetValue(account.Id, out var result))
-                ReplicateTargets.Children.Add(ResultCard(account, result));
+                ReplicateTargets.Children.Add(ResultCard(account, result, screen.Phase));
             else if (screen.Plans.TryGetValue(account.Id, out var plan)
                 && screen.Eligibility.Targets.Any(target => target.Id == account.Id))
                 ReplicateTargets.Children.Add(PlanCard(screen, account, plan));
@@ -373,11 +373,11 @@ public sealed partial class MainWindow
             lines.Add(Wrapped(ReplicateText.AlbumRemovalsByHand(summary.AlbumRemovals), faint: true));
     }
 
-    private StackPanel ResultCard(BackupAccount account, ReplicateTargetResult result)
+    private StackPanel ResultCard(BackupAccount account, ReplicateTargetResult result, ReplicatePhase phase)
     {
         var card = new StackPanel { Spacing = 10 };
         var lines = card.Children;
-        lines.Add(Heading($"{account.Email} · {ReplicateText.ResultStatus(result)}"));
+        lines.Add(Heading($"{account.Email} · {ReplicateText.ResultStatus(result, phase)}"));
         lines.Add(Rows(ReplicateText.ResultRows(result)));
         foreach (var note in ReplicateText.ResultNotes(result)) lines.Add(Wrapped(note, faint: true));
         if (!result.LeftOutDuringRun)

@@ -45,7 +45,9 @@ public static class ReplicateText
         + "unticked, left out of backups or signed out), so it was not changed from then on. What was done before is "
         + "counted above.";
     public const string CountsMayBeShort = "Google asked the app to slow down or a step ended early, so these counts may "
-        + "be short. The check below, made by reading the account again, is what is true.";
+        + "be short.";
+    public const string TheCheckIsTrue = "The check below, made by reading the account again, is what is true.";
+    public const string PreviewToCheck = "Preview again to see what is left.";
     public const string ConfirmationLapsed = "Google asked the app to slow down and the plan was made again. It listed "
         + "removals you had not seen, so this account went on without removals. Preview again to review them.";
     public const string TitleFillsLapsed = "Google asked the app to slow down and the plan was made again. It matched "
@@ -203,19 +205,35 @@ public static class ReplicateText
     public static IReadOnlyList<(string Label, string Value)> ResultRows(ReplicateTargetResult result)
     {
         var totals = result.Totals;
-        var rows = new List<(string, string)> { ("Photos copied", N(totals.Copied)) };
-        if (totals.Existing > 0) rows.Add(("Already there", N(totals.Existing)));
-        rows.Add(("Failed", N(totals.Failed)));
-        rows.Add(("Albums created, filled", $"{N(totals.AlbumsCreated)}, {N(totals.AlbumsFilled)}"));
-        if (totals.AlbumsFailed > 0) rows.Add(("Albums that failed", N(totals.AlbumsFailed)));
+        // The bridge sends the trash, archive and favourite counts only when it finishes, so a nought from a try that
+        // ended early says nothing.
+        string Count(int count) => !result.CountsAreLowerBound ? N(count)
+            : count > 0 ? $"at least {N(count)}" : "not known";
+        var rows = new List<(string, string)> { ("Photos copied", Count(totals.Copied)) };
+        if (totals.Existing > 0) rows.Add(("Already there", Count(totals.Existing)));
+        rows.Add(("Failed", Count(totals.Failed)));
+        rows.Add(("Albums created, filled", $"{Count(totals.AlbumsCreated)}, {Count(totals.AlbumsFilled)}"));
+        if (totals.AlbumsFailed > 0) rows.Add(("Albums that failed", Count(totals.AlbumsFailed)));
         rows.Add(("Archive, favourites changed",
-            $"{N(totals.Archived + totals.Unarchived)}, {N(totals.Favourited + totals.Unfavourited)}"));
-        if (result.RemovalsConfirmed || totals.Trashed > 0) rows.Add(("Moved to the trash", N(totals.Trashed)));
+            $"{Count(totals.Archived + totals.Unarchived)}, {Count(totals.Favourited + totals.Unfavourited)}"));
+        if (result.RemovalsConfirmed || result.RemovalsAttempted || totals.Trashed > 0)
+            rows.Add(("Moved to the trash", Count(totals.Trashed)));
         return rows;
     }
 
-    public static string ResultStatus(ReplicateTargetResult result) => result.LeftOutDuringRun ? "Left out"
-        : result.Left is null ? "Done" : result.Left.IsEmpty ? "In line" : "Some work left";
+    /// <summary>"In line" and "Some work left" come from reading the account again; without that read the run's own
+    /// state says why it is missing.</summary>
+    public static string ResultStatus(ReplicateTargetResult result, ReplicatePhase phase)
+    {
+        if (result.LeftOutDuringRun) return "Left out";
+        if (result.Left is { } left) return left.IsEmpty ? "In line" : "Some work left";
+        return phase switch
+        {
+            ReplicatePhase.Stopped => "Stopped",
+            ReplicatePhase.Applying or ReplicatePhase.Verifying => "Not checked yet",
+            _ => "Not finished"
+        };
+    }
 
     /// <summary>What the person is told about a result, beyond its counts.</summary>
     public static IReadOnlyList<string> ResultNotes(ReplicateTargetResult result)
@@ -226,7 +244,8 @@ public static class ReplicateText
             notes.Add($"{N(totals.RemovalsUnconfirmed)} planned removals were left alone, as you did not confirm them. "
                 + "They stay listed, and the next preview proposes them again until you confirm them.");
         if (result.LeftOutDuringRun) notes.Add(LeftOutDuringRun);
-        if (result.CountsAreLowerBound) notes.Add(CountsMayBeShort);
+        if (result.CountsAreLowerBound)
+            notes.Add($"{CountsMayBeShort} {(result.Left is null ? PreviewToCheck : TheCheckIsTrue)}");
         if (result.ConfirmationLapsed) notes.Add(ConfirmationLapsed);
         if (totals.RemovalsStillInReference is var still and > 0)
             notes.Add($"{N(still)} item{S(still)} planned for the trash turned out to be in the reference account still, "

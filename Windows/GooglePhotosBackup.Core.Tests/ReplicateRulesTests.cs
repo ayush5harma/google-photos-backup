@@ -330,4 +330,50 @@ public sealed class ReplicateRulesTests : IDisposable
         Assert.Equal("Waiting 0 s, then reading again (retry 1 of 3).",
             ReplicateText.Waiting(hold with { Threads = 0 }, now.AddSeconds(90)));
     }
+
+    private static string Row(ReplicateTargetResult result, string label) =>
+        ReplicateText.ResultRows(result).Single(row => row.Label == label).Value;
+
+    /// <summary>The bridge sends the trash, archive and favourite counts only when it finishes.</summary>
+    [Fact]
+    public void ACountFromATryThatEndedEarlyIsNeverShownAsNought()
+    {
+        var cut = new ReplicateTargetResult
+        {
+            Totals = new ReplicateTotals { Copied = 2 },
+            CountsAreLowerBound = true,
+            RemovalsAttempted = true
+        };
+
+        Assert.Equal("at least 2", Row(cut, "Photos copied"));
+        Assert.Equal("not known", Row(cut, "Failed"));
+        Assert.Equal("not known, not known", Row(cut, "Albums created, filled"));
+        Assert.Equal("not known, not known", Row(cut, "Archive, favourites changed"));
+        Assert.Equal("not known", Row(cut, "Moved to the trash"));
+        Assert.Equal("at least 3", Row(cut with { Totals = new ReplicateTotals { Trashed = 3 } }, "Moved to the trash"));
+        // Whole counts are said as they are.
+        Assert.Equal("0", Row(cut with { CountsAreLowerBound = false }, "Moved to the trash"));
+    }
+
+    [Theory]
+    [InlineData(ReplicatePhase.Stopped, "Stopped")]
+    [InlineData(ReplicatePhase.Failed, "Not finished")]
+    [InlineData(ReplicatePhase.Applying, "Not checked yet")]
+    [InlineData(ReplicatePhase.Verifying, "Not checked yet")]
+    public void AResultThatWasNotCheckedIsNotCalledDone(ReplicatePhase phase, string status)
+    {
+        Assert.Equal(status, ReplicateText.ResultStatus(new ReplicateTargetResult(), phase));
+        Assert.Equal("In line", ReplicateText.ResultStatus(new ReplicateTargetResult { Left = new() }, phase));
+    }
+
+    [Fact]
+    public void TheCheckIsMentionedOnlyWhenThereIsOne()
+    {
+        var cut = new ReplicateTargetResult { CountsAreLowerBound = true };
+
+        var unchecked_ = Assert.Single(ReplicateText.ResultNotes(cut));
+        Assert.DoesNotContain("check below", unchecked_);
+        Assert.Contains("Preview again", unchecked_);
+        Assert.Contains("check below", Assert.Single(ReplicateText.ResultNotes(cut with { Left = new() })));
+    }
 }

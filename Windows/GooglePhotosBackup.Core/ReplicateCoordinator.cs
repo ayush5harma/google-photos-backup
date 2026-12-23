@@ -474,6 +474,7 @@ public sealed class ReplicateCoordinator
     {
         ReplicateTargetPlan reviewed = _plans[party.Id];
         var confirm = confirmed.Removals;
+        var removalsAttempted = false;
         // What the person saw and confirmed, by content key; a plan made again may only trash a subset of it.
         var confirmedTrash = reviewed.Removals.Trash.Select(entry => entry.Dedup).ToHashSet(StringComparer.Ordinal);
         var lapsed = false;
@@ -498,6 +499,7 @@ public sealed class ReplicateCoordinator
             Failures = failures.ToList(),
             FailedAlbums = failedAlbums.ToList(),
             RemovalsConfirmed = confirm,
+            RemovalsAttempted = removalsAttempted,
             ConfirmationLapsed = lapsed,
             TitleFillsLapsed = titlesLapsed,
             CountsAreLowerBound = lowerBound,
@@ -534,6 +536,7 @@ public sealed class ReplicateCoordinator
                     ["max_temp_bytes"] = 2_147_483_648,
                     ["timeout"] = 60
                 };
+                removalsAttempted |= confirm;
                 var outcome = await ExecuteAsync(request, message =>
                 {
                     switch (Text(message, "type"))
@@ -638,13 +641,21 @@ public sealed class ReplicateCoordinator
         {
             // The run has ended (stopped or failed) with the state settled; the counts still belong on the page.
             Record();
+            if (removalsAttempted && lowerBound)
+                _host.Log($"Replicate to {party.Mask}: ended with removals confirmed and without its totals, so how many "
+                    + "were moved to the trash is not known", true, true);
             throw;
         }
         Record();
         var t = _results[party.Id].Totals;
-        _host.Log($"Replicate to {party.Mask}: copied {t.Copied}, {t.Failed} failed, {t.AlbumsCreated} albums created, "
-            + $"{t.Trashed} moved to the trash"
-            + (t.AlbumsFailed > 0 ? $", {t.AlbumsFailed} album{(t.AlbumsFailed == 1 ? "" : "s")} failed" : ""), false, true);
+        string Counted(int count) => lowerBound ? $"at least {count}" : $"{count}";
+        // Without a confirmation nothing is removed, so only then is a nought certain.
+        var trashed = !removalsAttempted ? $"{t.Trashed}"
+            : lowerBound && t.Trashed == 0 ? "an unknown number" : Counted(t.Trashed);
+        _host.Log($"Replicate to {party.Mask}: copied {Counted(t.Copied)}, {Counted(t.Failed)} failed, "
+            + $"{Counted(t.AlbumsCreated)} albums created, {trashed} moved to the trash"
+            + (t.AlbumsFailed > 0 ? $", {t.AlbumsFailed} album{(t.AlbumsFailed == 1 ? "" : "s")} failed" : "")
+            + (lowerBound ? ". A try ended without its totals, so the counts may be short" : ""), false, true);
     }
 
     private bool TitleFillsStillCovered(string target, ReplicateTargetPlan fresh)

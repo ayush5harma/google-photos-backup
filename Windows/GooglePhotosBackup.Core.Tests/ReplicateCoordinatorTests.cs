@@ -432,6 +432,51 @@ public sealed class ReplicateCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AStopDuringConfirmedRemovalsDoesNotSayNoneWereMade()
+    {
+        _world.Plans[First] = Plan(trash: ["a"]);
+        _world.OnApply = (_, onEvent) =>
+        {
+            _replicate.Stop();
+            return Emit(onEvent, 5, """{"type":"stopped"}""");
+        };
+        await _replicate.PreviewAsync();
+        _replicate.ConfirmRemovals(First, PlanOf(First));
+        await _replicate.ReplicateAsync();
+
+        var result = Screen.Results[First];
+        Assert.True(result.RemovalsAttempted);
+        Assert.Equal("Stopped", ReplicateText.ResultStatus(result, Screen.Phase));
+        Assert.Contains(("Moved to the trash", "not known"), ReplicateText.ResultRows(result));
+        Assert.Contains(_host.Recorded, line => line.Contains("how many were moved to the trash is not known"));
+    }
+
+    [Fact]
+    public async Task TheLineAfterARetryDoesNotUnderReportRemovals()
+    {
+        _world.Plans[First] = Plan(trash: ["a", "b"]);
+        var tries = 0;
+        _world.OnApply = (account, onEvent) =>
+        {
+            if (account != First || tries++ > 0) return null;
+            // The retry's plan lists something unseen, so it goes on without removals.
+            _world.Plans[First] = Plan(trash: ["z"]);
+            return Emit(onEvent, 6, Limited);
+        };
+        await _replicate.PreviewAsync();
+        _replicate.ConfirmRemovals(First, PlanOf(First));
+        await _replicate.ReplicateAsync();
+
+        var result = Screen.Results[First];
+        Assert.False(result.RemovalsConfirmed);
+        Assert.True(result.RemovalsAttempted);
+        Assert.Contains(("Moved to the trash", "not known"), ReplicateText.ResultRows(result));
+        var line = Assert.Single(_host.Recorded, line => line.StartsWith("Replicate to f***@example.com: copied "));
+        Assert.Contains("an unknown number moved to the trash", line);
+        Assert.Contains("counts may be short", line);
+    }
+
+    [Fact]
     public async Task ARateLimitWaitsAndCarriesOnWithHalfTheThreads()
     {
         var tries = 0;

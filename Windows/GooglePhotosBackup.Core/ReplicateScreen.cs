@@ -56,6 +56,8 @@ public sealed record ReplicateTargetResult
     public IReadOnlyList<ReplicateFailedItem> Failures { get; init; } = [];
     public IReadOnlyList<ReplicateFailedAlbum> FailedAlbums { get; init; } = [];
     public bool RemovalsConfirmed { get; init; }
+    /// <summary>A try ran with removals confirmed, even if a later one lost the confirmation.</summary>
+    public bool RemovalsAttempted { get; init; }
     /// <summary>Confirmed, but the plan made again after a rate-limit hold listed something unseen.</summary>
     public bool ConfirmationLapsed { get; init; }
     public bool TitleFillsLapsed { get; init; }
