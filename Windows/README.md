@@ -21,7 +21,7 @@ The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64
 
 **Settings > About** shows the version you are running. **Check for Updates** asks GitHub for the newest stable release; the app never checks on its own. If a newer one exists, **What's New** opens its release page and **Update and Restart** downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Previews and drafts are never offered.
 
-The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. Your settings, history and sign-in are kept.
+The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. An automatic backup is stopped for the update instead. Your settings, history and sign-in are kept.
 
 The installer is unsigned, so SmartScreen may ask before it runs. Before running it the app compares the download's SHA-256 with the checksum GitHub lists for that release asset; if they differ it deletes the file and installs nothing. That is the same trust as downloading the installer from the release page yourself and comparing the checksum by hand, with no separate signature behind it. If a release has no installer the app can verify, it offers only the release page.
 
@@ -47,6 +47,13 @@ The hamburger button switches between labeled navigation and a compact icon rail
 3. Choose your upload quality in **Settings**. Original quality uses gpmc's Pixel XL mode. Google determines storage accounting; verify your account after a small initial backup. A finite test is not a guarantee of unlimited storage.
 4. Enable album mirroring if you want each selected root folder represented as an album in Google Photos.
 5. Open **Overview** and start a backup. Keep the app open. You can pause between batches, resume, or stop the run. **Activity** shows completed runs and failure counts.
+6. Optionally, turn on [automatic backups](#automatic-backups).
+
+### Automatic backups
+
+**Settings > Automatic backups > Back up automatically** is off until you turn it on. Chosen folders then back up when they change, after your PC wakes and every 30 minutes, by the same run as **Back Up Now**. Closing the window keeps the app in the notification area (next to the clock), whose menu has **Back up now**, **Pause**, **Open** and **Quit**. **Open at sign-in**, also off by default, starts it there when you sign in to Windows; the uninstaller removes that entry.
+
+Uploads wait on a metered network or with battery saver on, and, if you choose, on battery; the page says which is holding them. Notifications tell you what an automatic run backed up and when something needs you, without account names or file names. The rules are in the [reference](../docs/REFERENCE.md#automatic-backups-on-windows). Automatic backups have been compiled and checked by CI on synthetic data only; they have not yet run on a real PC with a real account.
 
 ### Several Google accounts
 
@@ -74,7 +81,7 @@ Only confirmed uploads enter the local resume state. A later run skips unchanged
 
 A backup runs one uploader process for the whole run, so Python's start-up, the Google sign-in, and connections to Google are paid once rather than for every batch. In **Settings**, **Choose parallel uploads automatically** starts with 4 uploads at once and adds one each time a measurement (at least 24 MB and 4 seconds of uploads) shows that is at least 10% faster, never more than 32; if every upload adds the same speed, one more adds less than 10% past 10 at once, so expect the climb to stop around there unless the line is the limit sooner. One slower measurement is repeated before it ends the climb. When Google asks the app to slow down, it halves the number, and repeated server errors take one off; either holds for the rest of the backup. Turn it off to use exactly the number you choose for every batch. **Items per batch** (5-100, default 50) sets how many files go in one request to the uploader. The run view shows the upload speed, the estimated time left, and how many uploads are going at once. Upload quality is never changed by these settings: Original quality always uses gpmc's Pixel XL mode.
 
-This preview does not yet provide automatic scheduling, a tray app, Windows Photos library integration, or the macOS Messages features.
+This preview does not yet provide Windows Photos library integration or the macOS Messages features.
 
 ## Windows verification
 
@@ -84,7 +91,7 @@ CI also verifies PE architecture, application version, provider imports, package
 
 ## Local data
 
-Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. `Replicate\` holds one record per reference and target pair of what Replicate copied: content hashes, album ids and titles, and a short hash of each address; the titles are stripped when an account is removed. Account snapshots and plans, which include file names and album titles, are there only from Preview until the run ends. Deleting resume state can cause files to be reconsidered on the next run.
+Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. **Open at sign-in** also adds one value, `GooglePhotosBackup`, to your account's `Run` registry key. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. `Replicate\` holds one record per reference and target pair of what Replicate copied: content hashes, album ids and titles, and a short hash of each address; the titles are stripped when an account is removed. Account snapshots and plans, which include file names and album titles, are there only from Preview until the run ends. Deleting resume state can cause files to be reconsidered on the next run.
 
 An install from before several accounts keeps its account: at the first start its `credential.bin` is moved to the account's own file, and its resume state is already filed by account, so nothing is uploaded again. An older version of the app no longer finds that sign-in and asks for it again.
 

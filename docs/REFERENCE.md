@@ -141,6 +141,81 @@ a photo whose edit changed since its backup is uploaded again as edited. A
 favourite, keyword or re-render does not change the stamp's edit identity and
 sends nothing; items backed up before stamps existed only get a stamp.
 
+### Automatic backups on Windows
+
+**Settings > Automatic backups > Back up automatically** is off until you turn it
+on. While it is on, the app backs up the chosen folders by itself, with the same
+run as **Back Up Now**: the same included accounts, record of what each has,
+album rules, upload settings and **Activity**.
+
+A run starts when the switch is turned on and when the app starts, every 30
+minutes, 20 seconds after photos or videos in a chosen folder stop changing, 30
+seconds after the PC wakes, when a blocking condition clears, after a sign-in,
+and after a folder is added or an account included. It never starts while
+something else is going on: a backup, a device import, an iCloud backup or
+reclaim, a sign-in or connection check, Replicate, an update being installed, or
+a question waiting on screen. It starts when that ends.
+
+**The notification area.** While automatic backups are on, closing the window
+leaves the app running as an icon next to the clock. Its menu shows what it is
+doing and has **Back up now**, **Pause** or **Resume**, **Open** and **Quit**.
+**Pause** finishes the current batch and holds automatic runs until **Resume**
+or the app is started again. Starting the app a second time brings the window up
+instead of starting a second one. With the switch off, closing the window quits
+the app.
+
+**Open at sign-in** (off by default, and off whenever automatic backups are)
+starts the app in the notification area when you sign in to Windows. It is an
+entry in your account's `Run` registry key, removed when you turn the switch off
+and by the uninstaller. Turning the entry off under **Settings > Apps >
+Startup** or in Task Manager is recorded by Windows separately, so the switch in
+the app still shows on. A portable ZIP copy registers its own path.
+
+**Pause uploads when** holds automatic runs; a run already going finishes its
+current batch and waits. **Back Up Now** ignores these settings, and also lets a
+waiting automatic run go on.
+
+| Setting | Default | What Windows is asked |
+| --- | --- | --- |
+| On a metered network, like a phone hotspot | on | The connection's cost is fixed or variable, or it is roaming. |
+| On battery power | off | The PC is not on AC power. |
+| With battery saver on | on | Battery saver is on. |
+
+No network at all always holds. The page shows one reason, in this order:
+offline, metered, battery saver, battery.
+
+**Folders.** Folders on removable drives are not watched, because a watched
+folder cannot be ejected; the half-hourly run covers them, and network shares
+that send no change notices. A file another program is still writing is left for
+a later run. While a chosen folder is unavailable nothing is backed up, as with
+**Back Up Now**; you are told once and it is tried again. An automatic run reads
+a file again only if its size or modification time changed since the app
+started; **Back Up Now** reads every file.
+
+**Failures.** After a run that did not finish, or in which every upload failed,
+the next automatic run waits 1 minute, then 5, 15, 30, an hour and then two
+hours. A folder change does not shorten the wait; **Back Up Now** runs at once. An account whose sign-in Google refuses is left out of automatic runs, also
+after a restart, until you sign in to it again; the others carry on.
+
+**Notifications** come from the icon, as Windows banners, for automatic runs
+only: how many photos were backed up, how many could not be, a sign-in that
+needs you, or why runs are stopping. They name no account, album or file.
+**When an automatic backup finishes** and **About problems that need you** turn
+them off. A kind of problem is said at most once an hour, and a count of failed
+items that repeats is said once. **Activity** lists an automatic run only when it uploaded, found or
+failed something.
+
+**Replicate and updates.** An automatic run drops a Replicate preview only when
+it is about to upload or change an album, so a run with nothing to do leaves
+your review alone. **Update and Restart** stops an automatic run, keeping what
+it confirmed, instead of being refused for it.
+
+Windows differs from the Mac in these ways: there is no Low Data Mode; the app
+does not keep the PC awake during a run (what was confirmed is kept, and the
+next run takes the rest); a manual run does not give up after two minutes
+offline; and automatic backups are off until you turn them on, where the Mac's
+welcome guide turns them on.
+
 ## Connect your Google account
 
 Use the welcome guide's account page, or open **Settings > Account > Sign In with Google** (or **Sign In** on the Overview banner).
@@ -307,7 +382,8 @@ storage. It differs from the Mac in these ways:
   says so. Snapshots and plans are deleted.
 - A confirmation covers only the plan its dialog listed, and Replicate refuses
   a plan whose reference account is no longer the chosen one. A backup, device
-  import or iCloud run started after a preview drops the plan.
+  import or iCloud run you start after a preview drops the plan; an automatic
+  backup drops it only when it is about to upload or change an album.
 - The result says nothing was charged to storage only when every copy was found
   in a complete read of the account. After a stop or a cut-short try, counts the
   uploader did not report read as not known.
@@ -391,6 +467,7 @@ In every app:
 - **What's New** opens the release page.
 - An update is refused while a backup runs, because replacing the app would pull
   the bundled uploader out from under it. Stop or finish the backup first.
+  Windows stops an automatic run for the update instead.
 
 Platform details:
 
