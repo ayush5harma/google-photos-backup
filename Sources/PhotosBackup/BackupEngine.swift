@@ -391,8 +391,6 @@ final class BackupEngine {
             if trigger.overridesConditions { overridesConditions = true }
             return
         }
-        // Every new run of the queue above passes here, Resume included.
-        model.replicate.backupStarted()
         let plans = nextPlans ?? defaultPlans()
         nextPlans = nil
         phase = .running

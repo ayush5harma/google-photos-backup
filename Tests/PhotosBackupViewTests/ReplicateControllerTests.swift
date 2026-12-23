@@ -525,7 +525,7 @@ final class ReplicateControllerTests: XCTestCase {
         controller.preview()
         await controller.waitUntilIdle()
         controller.confirmRemovals(for: first.id)
-        controller.backupStarted()
+        controller.accountWriteStarting()
         XCTAssertEqual(controller.state.phase, .idle)
         XCTAssertTrue(controller.plans.isEmpty)
         XCTAssertFalse(store.hasRunFiles)
@@ -541,7 +541,7 @@ final class ReplicateControllerTests: XCTestCase {
         await controller.waitUntilIdle()
         controller.replicate()
         await controller.waitUntilIdle()
-        controller.backupStarted()
+        controller.accountWriteStarting()
         XCTAssertEqual(controller.state.phase, .finished)
         XCTAssertNotNil(controller.results[first.id])
         XCTAssertNil(controller.notice)
@@ -604,6 +604,21 @@ final class ReplicateControllerTests: XCTestCase {
         controller.forget(account: first.id)
         XCTAssertFalse(store.hasRunFiles)
         XCTAssertNil(controller.notice)
+    }
+
+    /// The iCloud helper uploads out of the app's sight, so handing it a backup is the last point to act.
+    func testHandingTheICloudHelperABackupDiscardsThePlanAndNothingElseDoes() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        let pipe = Pipe()
+        func hand(_ command: ICloudCommand) throws {
+            try ICloudSource.send(ICloudRequest(command: command, account: "nobody@example.com", stateDir: "/nowhere"), to: pipe.fileHandleForWriting)
+        }
+        for command in [ICloudCommand.status, .signIn, .sendCode, .verify2FA, .reclaimStatus, .reclaimPreview, .reclaim] { try hand(command) }
+        XCTAssertEqual(controller.state.phase, .planned)
+        try hand(.backup)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, "A backup ran since the preview. Preview again.")
     }
 
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {

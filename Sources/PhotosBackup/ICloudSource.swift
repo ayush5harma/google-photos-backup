@@ -156,7 +156,6 @@ final class ICloudSource {
         speed = nil; uploadsAtOnce = nil
         notice = nil
         reclaimFiles = [:]; reclaimSelection = []; reclaimToken = nil
-        model.replicate.backupStarted()
         phase = .backingUp
         start(.init(command: .backup, account: account, stateDir: stateDirectory.path,
                     stagingDir: stagingDirectory.path, authData: auth,
@@ -259,11 +258,22 @@ final class ICloudSource {
         }
         process = child
         defer { process = nil }
-        do { try input.fileHandleForWriting.write(contentsOf: request.encoded()) }
+        do { try Self.send(request, to: input.fileHandleForWriting) }
         catch { if child.isRunning { child.terminate() } }
         try? input.fileHandleForWriting.close()
         for await event in events { receive(event) }
         return await Task.detached { child.waitUntilExit(); return child.terminationStatus }.value
+    }
+
+    /// Hands the helper its request. Its uploads happen inside that process,
+    /// out of the app's sight, so a backup is announced as a write here.
+    /// Static so a test reaches it without an AppModel.
+    static func send(_ request: ICloudRequest, to input: FileHandle) throws {
+        switch request.command {
+        case .backup: AccountWrites.announce()
+        case .status, .signIn, .sendCode, .verify2FA, .reclaimStatus, .reclaimPreview, .reclaim: break
+        }
+        try input.write(contentsOf: request.encoded())
     }
 
     private func receive(_ event: ICloudEvent) {

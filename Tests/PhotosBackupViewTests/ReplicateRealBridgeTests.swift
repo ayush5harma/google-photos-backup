@@ -528,7 +528,7 @@ final class ReplicateRealBridgeTests: XCTestCase {
         await controller.waitUntilIdle()
         XCTAssertEqual(controller.plans[target.id]?.albumsToCreate.map(\.title), ["Trip"])
         try await upload(Self.targetAuth, ["x.jpg"], album: "Trip")
-        controller.backupStarted()
+        XCTAssertEqual(controller.notice, Self.stalePlan, "the upload itself discards the plan")
         controller.replicate()
         await controller.waitUntilIdle()
         XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
@@ -610,6 +610,47 @@ final class ReplicateRealBridgeTests: XCTestCase {
         controller.replicate()
         await controller.waitUntilIdle()
         XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+    }
+
+    private static let stalePlan = "A backup ran since the preview. Preview again."
+
+    /// A run's own door to Google: its accounts' serve sessions.
+    private func send(_ request: BridgeRequest, on session: BridgeSession) async throws -> [BridgeEvent] {
+        var events: [BridgeEvent] = []
+        _ = try await session.run(request, runtime: fake.runtime, workDirectory: fake.logs, log: fake.log) { events.append($0) }
+        return events
+    }
+
+    func testAnUploadOrAnAlbumAddThroughARunsSessionDiscardsThePlan() async throws {
+        let session = BridgeSession()
+        defer { session.close() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        let items = try [fake.stage("x.jpg")]
+        let events = try await send(.upload(Self.targetAuth, items: items, quality: .original, threads: 1, album: nil), on: session)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, Self.stalePlan)
+
+        let key = try XCTUnwrap(events.compactMap { if case let .item(_, mediaKey, _) = $0 { mediaKey } else { nil } }.first)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+        _ = try await send(.addToAlbum(Self.targetAuth, mediaKeys: [key], album: AlbumTarget(name: "Later", splitMissing: true)), on: session)
+        XCTAssertEqual(try targetAlbumCount(named: "Later"), 1)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, Self.stalePlan)
+    }
+
+    /// What a run that finds nothing to upload asks of the uploader, at most.
+    func testRequestsThatWriteNothingLeaveThePlan() async throws {
+        let session = BridgeSession()
+        defer { session.close() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        _ = try await send(.checkAuth(Self.targetAuth), on: session)
+        _ = try await BridgeProcess().run(.version, runtime: fake.runtime, workDirectory: fake.logs, log: fake.log) { _ in }
+        XCTAssertEqual(controller.state.phase, .planned)
+        XCTAssertNil(controller.notice)
     }
 
     // MARK: - Albums matched by title

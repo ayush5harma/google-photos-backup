@@ -258,8 +258,9 @@ the other accounts.
   your own photos.
 - An account left out of backups is not a target, and each target has its own
   switch, so you can try Replicate on one account first.
-- A preview is discarded when a backup or an import starts after it,
-  automatic ones included: preview again.
+- A preview is discarded when a backup or an import uploads or changes an
+  album after it, automatic ones included, and when an iCloud backup starts:
+  preview again. A run with nothing to upload leaves it.
 - Replicate does not start while a backup, an iCloud import or a Messages
   scan is running, and they do not start while it runs. Stop ends the run
   after the photo in hand, and the next preview continues from what is there.

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 import PhotosBackupCore
@@ -230,6 +231,8 @@ final class ReplicateController {
     /// Rate-limit holds one target may sit through before the run fails.
     static let rateLimitRetries = 3
 
+    @ObservationIgnored private var accountWrites: AnyCancellable?
+
     /// `now` and `sleep` are the clock a rate-limit hold waits on; a test moves
     /// them instead of waiting a minute.
     init(host: any ReplicateHost, store: ReplicateStore, bridge: any ReplicateBridge, now: @escaping () -> Date = Date.init,
@@ -239,6 +242,10 @@ final class ReplicateController {
         self.bridge = bridge
         self.now = now
         self.sleep = sleep
+        // Posted on the main actor by the code about to write, and delivered
+        // before it does.
+        accountWrites = NotificationCenter.default.publisher(for: AccountWrites.starting)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.accountWriteStarting() } }
     }
 
     // MARK: - What the page reads
@@ -326,11 +333,12 @@ final class ReplicateController {
         store.finishRun()
     }
 
-    /// A backup, an import or a Messages upload has started: it can upload to
-    /// the accounts and create albums on them, and `replicate-apply` compares
-    /// a plan only with the snapshot files it was made from. A plan kept past
-    /// such a run can create a second album of a title the run just made.
-    func backupStarted() {
+    /// A backup, an import or a Messages upload is about to change an account
+    /// (`AccountWrites`), and `replicate-apply` compares a plan only with the
+    /// snapshot files it was made from: a plan kept past such a write can
+    /// create a second album of a title the run just made. A run that finds
+    /// nothing to write says nothing, so it leaves a review alone.
+    func accountWriteStarting() {
         guard state.phase == .planned else { return }
         discardPlan()
         notice = "A backup ran since the preview. Preview again."
