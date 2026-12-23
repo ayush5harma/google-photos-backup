@@ -566,6 +566,39 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(client.album_calls, [("name", "Trip", ["k1"]), ("name", "Trip", ["k1"])])
         self.assertEqual(of_type(events, "album")[0]["album_id"], "album-new")
 
+    def test_a_create_is_sent_once_when_the_app_says_not_to_retry_it(self):
+        # Google may have made the album before it answered 503, and the
+        # Android app asks the person instead of risking a second one.
+        waits = []
+        client = FakeClient(flaky=[503])
+        album = {"name": "Trip", "split_missing": True, "retry_create": False}
+        with mock.patch.object(gpmc_bridge, "_sleep", waits.append):
+            code, events, _ = run({"command": "add-to-album", "auth_data": AUTH, "media_keys": ["k1"], "album": album}, client)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_INTERNAL)
+        self.assertEqual((client.album_calls, waits), ([("name", "Trip", ["k1"])], []))
+        self.assertEqual(of_type(events, "album"), [])
+        self.assertIn("503", events[-1]["message"])
+
+    def test_appends_are_still_retried_when_only_the_create_is_not(self):
+        client = FakeClient(flaky=[503])
+        album = {"id": "album-1", "split_missing": True, "retry_create": False}
+        with mock.patch.object(gpmc_bridge, "_sleep", lambda seconds: None):
+            code, events, _ = run({"command": "add-to-album", "auth_data": AUTH, "media_keys": ["k1"], "album": album}, client)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(len(client.album_calls), 2)
+        self.assertEqual(of_type(events, "album")[0]["media_keys"], ["k1"])
+
+    def test_a_dead_key_is_still_split_out_of_a_create_that_is_not_retried(self):
+        client = FakeClient(dead_keys={"gone"})
+        album = {"name": "Trip", "split_missing": True, "retry_create": False}
+        code, events, _ = run({"command": "add-to-album", "auth_data": AUTH, "media_keys": ["gone", "k1"], "album": album}, client)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(of_type(events, "missing_media")[0]["media_keys"], ["gone"])
+        self.assertEqual(of_type(events, "album")[0]["media_keys"], ["k1"])
+
     def test_an_album_call_that_keeps_failing_gives_up_as_before(self):
         client = FakeClient(flaky=[503, 503, 503, 503])
         with mock.patch.object(gpmc_bridge, "_sleep", lambda seconds: None):
@@ -772,6 +805,7 @@ class OtherCommandTests(unittest.TestCase):
             {"command": "upload", "auth_data": AUTH, "items": items("a.jpg"), "quality": "best"},
             {"command": "add-to-album", "auth_data": AUTH, "media_keys": ["k"], "album": {}},
             {"command": "add-to-album", "auth_data": AUTH, "media_keys": ["k"], "album": {"id": "a", "split_missing": "yes"}},
+            {"command": "add-to-album", "auth_data": AUTH, "media_keys": ["k"], "album": {"name": "a", "retry_create": "no"}},
             {"command": "upload", "auth_data": AUTH, "items": [dict(items("a.jpg")[0], force="yes")]},
             {"command": "explode"},
         ]
