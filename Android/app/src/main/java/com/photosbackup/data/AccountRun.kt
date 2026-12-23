@@ -372,10 +372,13 @@ class AccountRun(
                 store.nothingCreated(generation, account, folder)
         } catch (e: Exception) {
             failed = true
-            store.updateRecords(generation, account, ids) {
-                if (it.keyGone) it
-                else it.copy(membership = if (albumId == null) ItemRecord.CREATE_REVIEW else "Album retry needed")
-            }
+            // What was heard before it died stands: only the rest is marked, and a creation
+            // needs review only if no id came back.
+            val left = ids.filter { row(it)?.needsAlbum(account) == true }.toSet()
+            val said =
+                if (store.state.value.album(account, folder)?.id?.isBlank() == true) ItemRecord.CREATE_REVIEW
+                else "Album retry needed"
+            store.updateRecords(generation, account, left) { it.copy(membership = said) }
         }
         if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
             notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")

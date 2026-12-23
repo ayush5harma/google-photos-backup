@@ -590,10 +590,14 @@ object QueueCodec {
                     automatic.optBoolean("notWhenBatteryLow", defaults.notWhenBatteryLow),
                 ),
             folders = folders,
+            // An entry in another shape is dropped: it must not make the whole queue unreadable.
             dismissed =
-                j.optJSONArray("dismissed")?.objects()?.map {
-                    Dismissed(it.optString("id"), it.getString("folder"), it.getString("name"), it.optLong("size"))
-                }?.toSet().orEmpty(),
+                j.optJSONArray("dismissed")?.let { a -> (0 until a.length()).mapNotNull(a::optJSONObject) }
+                    ?.map {
+                        Dismissed(it.optString("id"), it.optString("folder"), it.optString("name"), it.optLong("size"))
+                    }
+                    ?.toSet()
+                    .orEmpty(),
             mediaVersion = j.optString("mediaVersion"),
             marks =
                 AutomaticMarks(

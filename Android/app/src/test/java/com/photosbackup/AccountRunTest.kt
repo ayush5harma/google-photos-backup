@@ -25,6 +25,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
     var albumEvents: List<JSONObject>? = null
     /** The album call dies without an answer. */
     var albumThrows = false
+    /** The album call dies after [albumEvents] were heard. */
+    var albumDiesAfter = false
 
     override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
         val request = JSONObject(payload)
@@ -52,6 +54,7 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
                     .put("media_keys", request.getJSONArray("media_keys")),
             )
         events.forEach { listener.event(it.toString()) }
+        check(!albumDiesAfter) { "synthetic" }
     }
 }
 
@@ -674,6 +677,20 @@ class AccountRunTest {
 
         assertEquals("album-a" to "Added", row("in").record(A).let { it.albumId to it.membership })
         assertEquals("" to "Album retry needed", row("out").record(A).let { it.albumId to it.membership })
+    }
+
+    @Test
+    fun aRequestThatDiesAfterMakingTheAlbumKeepsWhatItHeard() {
+        store.include(B, false)
+        queue(backedUp("in", ""), backedUp("out", ""))
+        bridge.albumEvents = listOf(albumEvent("album-new", "key-in"))
+        bridge.albumDiesAfter = true
+
+        run().addMemberships()
+
+        assertEquals("Added", row("in").record(A).membership)
+        assertEquals("the album is known, so it is simply added to again", "Album retry needed", row("out").record(A).membership)
+        assertEquals("album-new", album()!!.id)
     }
 
     @Test

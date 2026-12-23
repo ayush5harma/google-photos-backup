@@ -3,6 +3,7 @@ package com.photosbackup
 import com.photosbackup.data.*
 import com.photosbackup.domain.AutomaticSettings
 import kotlin.concurrent.thread
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -300,6 +301,14 @@ class AutomaticStoreTest {
         store.removeItem("external:6")
         list(camera, file("6", "other.jpg", 5), version = "v2")
         assertEquals(listOf("other.jpg"), open().state.value.items.map { it.name })
+    }
+
+    @Test
+    fun aDismissedEntryInAnUnknownShapeDoesNotLoseTheQueue() {
+        add("1")
+        val older = JSONObject(QueueCodec.encode(store.state.value)).put("dismissed", JSONArray(listOf("external:9")))
+
+        assertEquals(1, QueueCodec.decode(older.toString()).items.size)
     }
 
     @Test
