@@ -82,6 +82,13 @@ final class AppModel {
     @ObservationIgnored private var accountLibrary = AccountLibrary()
     @ObservationIgnored private var accountSummaries: [String: (selection: Set<String>, summary: BackupSummary)] = [:]
     @ObservationIgnored private var summaryCache: BackupSummary?
+    /// heldAlbumAdds, kept like the summary; keyed by what else it reads.
+    @ObservationIgnored private var heldCache: (key: [String], notices: [HeldAlbumNotice])?
+    /// Bumped when an added account's record changes: those records live in
+    /// accountLibrary, which the views do not observe.
+    private var addedRecordChanges = 0
+    /// Stops asked for, so work prepared before one can see it came.
+    @ObservationIgnored private var stopRequests = 0
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private(set) var unlistedAlbums: [AlbumSnapshot] = []
     /// Set at the end of init: the engine reports back to the model.
@@ -100,13 +107,17 @@ final class AppModel {
     private(set) var albums: [LibraryAlbum] = [] {
         didSet {
             summaryCache = nil
+            heldCache = nil
             accountSummaries = [:]
         }
     }
     private(set) var albumsLoaded = false
     private(set) var photosStatus: PHAuthorizationStatus
     var state = BackupState() {
-        didSet { summaryCache = nil }
+        didSet {
+            summaryCache = nil
+            heldCache = nil
+        }
     }
     var settings: BackupSettings {
         didSet {
@@ -133,6 +144,8 @@ final class AppModel {
     init(fixture: Bool = AppEnvironment.isFixture) {
         isFixture = fixture
         notifier = Notifier(enabled: !fixture)
+        // Before launch ends, so the tap that started the app is delivered.
+        notifier.activate()
         let support = AppEnvironment.supportDirectory
         accountsStore = AccountsStore(directory: support)
         if fixture {
@@ -146,6 +159,8 @@ final class AppModel {
             diagnostics = Diagnostics(directory: support)
             loadAccounts()
             StagingArea.clear()
+            // Picker files are only known to the launch that copied them.
+            try? FileManager.default.removeItem(at: PickedFile.root)
         }
         let engine = NativeBackupEngine(model: self) { credential in
             GooglePhotosClient(credential: credential, endpoints: AppEnvironment.googleEndpoints)
@@ -162,6 +177,7 @@ final class AppModel {
             conditions.start()
         }
         if let tab = AppEnvironment.requestedTab { self.tab = tab }
+        notifier.onOpen = { [weak self] tab in self?.tab = tab }
     }
 
     /// accounts.json and each account's record, as the Mac loads them. The
@@ -391,6 +407,7 @@ final class AppModel {
     /// Signs one account out: its Keychain item goes and runs stop going to
     /// it. Its record stays, so signing in again carries on where it left off.
     func removeAccount(_ id: String) async {
+        defer { if accountLibrary.account(id) == nil { engine.forget(account: id) } }
         let title = accountLibrary.account(id)?.title ?? "an account"
         // The Mac's guard (review finding 2): a run going to this account
         // stops as a whole, and its Keychain item goes only once the run has
@@ -549,6 +566,42 @@ final class AppModel {
         }
     }
 
+    /// Photos held back from a Google album that already exists, per account
+    /// and album, each waiting for "Add Them" or "Skip". Empty while albums
+    /// are not mirrored. The Mac's heldAlbumAdds.
+    var heldAlbumAdds: [HeldAlbumNotice] {
+        let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums
+        _ = addedRecordChanges
+        let key = accounts.map(\.id) + [mirrored ? "mirrored" : "unmirrored"]
+        if let heldCache, heldCache.key == key { return heldCache.notices }
+        let notices = BackupPlanner.heldAlbumNotices(albums: albums.map(\.snapshot), accounts: accounts,
+                                                     selection: state.selectedAlbumIDs, mirrorAlbums: mirrored) { record(of: $0) }
+        heldCache = (key, notices)
+        return notices
+    }
+
+    /// "Add Them": the held photos go into the album. A backup going or paused
+    /// takes them at its next pass; behind chosen photos, which take no
+    /// albums, one is queued; otherwise one starts for that account.
+    func addHeldPhotos(_ notice: HeldAlbumNotice) {
+        changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
+        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
+        guard canReadPhotos, runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
+        if engine.takesOnlyPicks {
+            engine.backUpAfterPicks(to: .only(notice.account))
+        } else if !status.isActive, status.phase != .paused {
+            backUpNow(to: .only(notice.account), trigger: .manual)
+        }
+    }
+
+    /// "Skip": the held photos are recorded as known and never sent to the
+    /// album; photos added to it later still go in.
+    func skipHeldPhotos(_ notice: HeldAlbumNotice) {
+        changeRecord(of: notice.account) { $0.skipAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
+        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for \"\(notice.held.title)\": "
+            + "they stay out of its Google album.")
+    }
+
     func progress(of album: LibraryAlbum) -> AlbumProgress {
         BackupPlanner.progress(of: album.snapshot, state: state, includingHidden: true)
     }
@@ -611,7 +664,7 @@ final class AppModel {
     func modifyRecord<T>(of id: String, _ change: (inout BackupState) -> T) -> T? {
         if id == activeAccountID { return change(&state) }
         guard let result = accountLibrary.modifyState(for: id, change) else { return nil }
-        accountSummaries[id] = nil
+        addedRecordChanged(id)
         return result
     }
 
@@ -634,13 +687,19 @@ final class AppModel {
         guard let account = accountLibrary.account(id), var record = accountLibrary.storedState(for: id) else { return }
         change(&record)
         accountLibrary.update(record, for: id)
-        accountSummaries[id] = nil
+        addedRecordChanged(id)
         guard !isFixture else { return }
         do {
             try accountsStore.save(record, file: account.stateFile)
         } catch {
             saveFailure = "Could not save the backup history: \(error.localizedDescription)"
         }
+    }
+
+    private func addedRecordChanged(_ id: String) {
+        accountSummaries[id] = nil
+        heldCache = nil
+        addedRecordChanges += 1
     }
 
     // MARK: - Backing up (through the engine seam)
@@ -656,7 +715,11 @@ final class AppModel {
     /// An automatic run: only with automatic backups on, someone signed in,
     /// Photos readable and nothing holding it.
     func automaticRun(trigger: RunTrigger) {
-        guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos, !status.isActive else { return }
+        // A run of picks alone takes no albums, so one asked for now follows
+        // it; but an automatic request must not undo a Pause or Stop.
+        let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
+        guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
+              !status.isActive || followsPicks else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
@@ -664,9 +727,55 @@ final class AppModel {
         engine.backUpNow(to: .chosen, trigger: trigger, overridingConditions: trigger.overridesConditions)
     }
 
+    /// Choose Photos: a one-off upload of what was picked, to the primary
+    /// account and those "Back up to" includes (BackupPlanner.pickTargets).
+    /// The album selection stays as it is and nothing goes into an album.
+    /// - Parameter file: the picker's copy of an item, asked for only when
+    ///   PhotoKit will not show it to this app: a hidden photo, or one
+    ///   outside a limited Photos selection.
+    func backUpChosen(_ assetIDs: [String], file: (String) async throws -> URL?) async {
+        let visibility = AssetExporter.visibility(of: assetIDs)
+        let primary = runnableAccounts.first { $0.id == primaryAccount?.id }?.id
+        let targets = BackupPlanner.pickTargets(assetIDs, restricted: visibility.unseen.union(visibility.hidden), primary: primary,
+                                                others: targetAccounts.map(\.id)) { record(of: $0) }
+        guard !targets.isEmpty else {
+            return log(.photos, primary == nil
+                       ? "Nothing was uploaded: your first Google account is not ready; sign in again in Settings."
+                       : "Nothing to upload: what you chose is already backed up.")
+        }
+        // The picker's copies are made first, so that the engine hears of the
+        // selection once: a Stop or Pause in the meantime then holds for it.
+        let stops = stopRequests
+        let wasPaused = isPausing
+        var files: [String: URL] = [:]
+        for id in visibility.unseen.intersection(targets.flatMap(\.assetIDs)) {
+            if NativeBackupEngine.belowFreeSpaceFloor() {
+                log(.photos, "This iPhone is almost out of storage, so not every chosen item could be prepared.", problem: true)
+                break
+            }
+            do {
+                files[id] = try await file(id)
+            } catch {
+                log(.photos, "Photos did not hand over a chosen item: \(error.localizedDescription)", problem: true)
+            }
+        }
+        guard stops == stopRequests else {
+            files.values.forEach(PickedFile.discard)
+            return log(.photos, "Nothing was uploaded: the backup was stopped while the chosen photos were being prepared.")
+        }
+        let pausedMeanwhile = !wasPaused && isPausing
+        engine.backUp(picked: targets, files: files)
+        if pausedMeanwhile { engine.pause() }
+    }
+
+    private var isPausing: Bool { status.phase == .pausing || status.phase == .paused }
+
     func pause() { engine.pause() }
     func resume() { engine.resume() }
-    func stop() { engine.stop() }
+    func stop() {
+        stopRequests += 1
+        engine.stop()
+    }
     func retryFailed() { engine.retryFailed() }
 
     func finishOnboarding() {
@@ -786,6 +895,13 @@ final class AppModel {
 }
 
 extension AppModel: BackupEngineHost {
+    /// A problem line like any other, whose notification opens the Overview,
+    /// where Add Them and Skip are.
+    func logHeldAlbumAdds(_ message: String) {
+        diagnostics.log(.photos, message, problem: true)
+        notifier.heldAlbumAdds(Redactor().redact(message), settings: settings)
+    }
+
     /// A line in the event timeline (never a token; addresses are masked by
     /// Redactor on the way in).
     func log(_ category: EventCategory, _ message: String, problem: Bool = false) {

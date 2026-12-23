@@ -1,0 +1,91 @@
+name: iCloud sign-in canary
+on:
+  schedule:
+    - cron: '43 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report a failure without creating an issue
+        type: boolean
+        default: false
+  # A change to the pin or the bridge is tried against Apple before it merges.
+  pull_request:
+    paths:
+      - '.github/workflows/icloud-sign-in-canary.yml'
+      - '.github/actions/icloud-sign-in-canary/action.yml'
+      - 'scripts/icloud-sign-in-canary.py'
+      - 'scripts/tests/test_icloud_sign_in_canary.py'
+      - 'scripts/watch-gpmc-updates.py'
+      - 'Bridge/requirements.txt'
+      - 'Bridge/icloud_bridge.py'
+permissions:
+  contents: read
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Quick pushes take turns, so their requests to Apple do not pile up. Runs
+    # for another event have their own group and cannot displace a daily one.
+    concurrency:
+      group: icloud-sign-in-canary-${{ github.event_name }}
+      cancel-in-progress: false
+    outputs:
+      verdict: ${{ steps.sign-in.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: sign-in
+        uses: ./.github/actions/icloud-sign-in-canary
+  # A rate limit on one runner looks like an outage, so before the alarm a
+  # fresh runner asks again some minutes later.
+  confirm:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (needs.canary.outputs.verdict == 'refused' || needs.canary.outputs.verdict == 'unexpected')
+    needs: canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: icloud-sign-in-canary-${{ github.event_name }}
+      cancel-in-progress: false
+    outputs:
+      verdict: ${{ steps.sign-in.outputs.verdict }}
+      exception: ${{ steps.sign-in.outputs.exception }}
+      statuses: ${{ steps.sign-in.outputs.statuses }}
+    steps:
+      - name: Wait before asking again
+        run: sleep 600
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: sign-in
+        uses: ./.github/actions/icloud-sign-in-canary
+  # A separate job, so the one that may write issues runs no third-party code.
+  alarm:
+    if: needs.confirm.outputs.verdict == 'refused' || needs.confirm.outputs.verdict == 'unexpected'
+    needs: confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: icloud-sign-in-canary-issue
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Open the alarm issue if none is open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          CANARY_VERDICT: ${{ needs.confirm.outputs.verdict }}
+          CANARY_EXCEPTION: ${{ needs.confirm.outputs.exception }}
+          CANARY_STATUSES: ${{ needs.confirm.outputs.statuses }}
+        run: python scripts/icloud-sign-in-canary.py --report

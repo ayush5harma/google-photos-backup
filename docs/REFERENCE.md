@@ -34,7 +34,7 @@ for all upstream projects.
 
 ## Media sources added in v0.5.0
 
-**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. Android Wi-Fi pairing validation is pending.
+**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. With [automatic backups](#automatic-backups-on-android) on, new items in an added folder are picked up by themselves. Android Wi-Fi pairing validation is pending.
 
 **Connected devices.** macOS imports selected originals from an unlocked, trusted iPhone or camera exposed through Image Capture; Windows imports selected media exposed through Windows portable storage/DCIM. These sources are file imports, not access to PhotoKit albums or cloud-only items. Windows also offers an optional ADB source for an explicitly configured wireless Android connection. A single disposable iPhone HEIC passed import and independent Google-original SHA-256 readback on 16 October 2026, with the source retained. Both iPhone and iPad catalogs and explicit device selection were checked; physical Windows import remains unverified.
 
@@ -75,6 +75,10 @@ Apple Photos ──PhotoKit──▶ Photos Backup.app ──JSON over a pipe─
    Google Photos album of the same name. It is created by its first batch, and
    later batches and later runs append to it. Smart albums and All Photos only
    upload their items.
+   A Google album that existed before the run takes at most 25 new photos at
+   once by itself. More than that are backed up but wait to be added: **Add
+   Them** or **Skip**, per album and account, on the Mac's Overview and on the
+   iPhone and iPad Overview and Albums.
 5. **Record.** Media keys and album links go to the account's record in
    `~/Library/Application Support/io.github.ayush5harma.PhotosBackup/`
    (`state.json` for the first account, `state-<hash>.json` for each one added)
@@ -90,6 +94,32 @@ hash check on the next run. An album that is being created is always allowed to
 finish first, so a stop cannot leave a duplicate album behind. Quitting the app
 mid-batch stops the same way before it exits. While a run is uploading, the app
 holds off idle sleep; it lets the Mac sleep again while a run waits.
+
+### Automatic backups on Android
+
+Off by default, under **Settings > Automatic backups**. A run is asked for about
+once an hour, when new or changed photos or videos appear (after 20 seconds of
+quiet), when the app is opened, and after you switch it on, change a condition,
+add a folder or sign in. It sends what is listed on the Backup tab and new items
+in the added device folders to the included accounts.
+
+New items in a watched folder go into its Google Photos album, including for
+anyone that album is shared with. More than 25 at once into an album that
+already exists, counted for each folder, account and run, wait for **Add Them**
+or **Skip**, as on the Mac. A photo an album will not take is uploaded again
+without the hash check, as the Mac does, twice at most, and then waits with a
+retry button. A refused album waits for **Review & retry album**: look for it in
+Google Photos, then try the same album again or make a new one.
+
+It waits for an unmetered network (**Wi-Fi only**, on by default), for power
+(**Only while charging**, off) and for a battery that is not low (on). It does
+not start while a backup, a sign-in, an update or Replicate is busy. Android ends
+a background run after about ten minutes unless the app's battery use is
+**Unrestricted** or the app is on screen, and limits foreground uploads on
+Android 15 and later; an interrupted run continues later, with what was
+uploading then at the end of the queue. See
+[Automatic backups on Android](../Android/README.md#automatic-backups). Not yet
+run on a device.
 
 ## Retries, rate limits and conditions
 
@@ -276,8 +306,10 @@ selected items it lacks and roughly how large they are, whether the quality
 counts against its storage, and a link to its Google One storage page (Google
 does not tell the app an account's free space). **Remove** signs one account
 out and deletes its keychain item; the others are not touched and its record is
-kept for a later sign-in. Messages media, chosen photos, connected-device
-imports and iCloud go to the first (primary) account only. One keychain item per
+kept for a later sign-in, as is Replicate's pairing record, without album titles
+(content hashes, album ids and a short hash of each address). Messages media,
+chosen photos, connected-device imports and iCloud go to the first (primary)
+account only (chosen photos on iPhone and iPad differ, below). One keychain item per
 account: the app's service with the account's address as the account name; the
 single item from before (account name `gpmc`) moves to its account at launch.
 
@@ -302,6 +334,22 @@ Messages media, chosen photos, device imports and iCloud even when it is left
 out of photo backups: then its turn in a backup carries Messages media alone,
 and a pick or device import uploads only what was picked, never the selected
 albums. The choice is stored in `accounts.json` next to the shared selection.
+
+On iPhone and iPad, **Choose Photos** goes to the primary account and also to
+every account **Back up to** includes. Items hidden in Photos, and items the app
+is not allowed to see (outside a limited Photos selection), go to the primary
+account only. A run started by Choose Photos takes no albums. See
+[iOS/README.md](../iOS/README.md).
+
+**Android** keeps several accounts too, under **Settings > Google Photos**, with
+a shared queue, an **Include in backups** switch for each account (off for one
+added next to another), and a record of each item per account. It differs from
+the above: the accounts take turns on each staged batch rather than uploading
+side by side, there is no primary account and no one-off destination, and
+**Remove account** deletes that account's records as well as its credential;
+Replicate's record of what it paired is kept without album titles (content
+hashes, album ids and a short hash of each address).
+See [Several Google accounts](../Android/README.md#several-google-accounts).
 
 #### Several Google accounts on Windows
 
@@ -338,7 +386,9 @@ the other accounts.
   favourite marks would change. Nothing is changed by a preview.
 - **Replicate** then applies it, one account after the other, and reads each
   account again afterwards: the page shows what is still left to do and any
-  storage Google charged for the copies.
+  storage Google charged for the copies. It says nothing was charged only when
+  every copy was found again in a complete read; otherwise it says how many
+  have an unknown charge.
 - A copy is the original, downloaded from the reference and uploaded through
   the Original-quality path (see [Read this first](#read-this-first)); a photo
   is never copied inside Google. Downloads and uploads run side by side, each
@@ -367,9 +417,22 @@ the other accounts.
   your own photos.
 - An account left out of backups is not a target, and each target has its own
   switch, so you can try Replicate on one account first.
+- A preview is discarded when a backup or an import uploads or changes an
+  album after it, automatic ones included, and when an iCloud backup starts:
+  preview again. A run with nothing to upload leaves it.
 - Replicate does not start while a backup, an iCloud import or a Messages
   scan is running, and they do not start while it runs. Stop ends the run
   after the photo in hand, and the next preview continues from what is there.
+
+**Android** has Replicate too, in its own **Replicate** tab, with the same
+preview, confirmations and rules. There a target is every other account with
+**Include in backups** on, so an account added next to another is not one until
+you switch it on, and each target has its own **Replicate to this account**
+switch (on by default). The run goes on with the screen off, under a
+notification that names only the step and counts. Copies are downloaded to the
+phone and uploaded again, on any network. A reviewed plan is kept only while
+the app's process lives: if Android ends it, preview again. See
+[Replicate on Android](../Android/README.md#replicate).
 
 The bridge commands, the files and the planning rules are in
 [REPLICATE.md](REPLICATE.md).
@@ -753,7 +816,8 @@ shortcuts.
   from the trash (gpmc has no call for the first two); it lists what you
   would do by hand. It knows an album is shared only when it holds other
   people's photos.
-- Replicate has a page on Mac and Windows only; Android and iOS have none.
+- Replicate has a page on Mac, Windows and Android; iOS has none. The Windows
+  and Android ones have not been run on a device or against a real account.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded

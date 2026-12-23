@@ -34,8 +34,11 @@ Requests (every field not marked optional is required):
 
   An album may also carry "split_missing": true: a 404 then finds the keys
   Google no longer has instead of failing the whole call (see
-  _add_splitting_missing). "probe_media_keys", which apps before 0.6.0 sent,
-  is ignored: the bridge never sends a key its request is not adding.
+  _add_splitting_missing). With it, "retry_create": false (the Android app,
+  optional, default true) sends a create once: a 5xx after Google made the
+  album would otherwise make a second one. "probe_media_keys", which apps
+  before 0.6.0 sent, is ignored: the bridge never sends a key its request is
+  not adding.
 
 Events all carry "type" and "v" (PROTOCOL_VERSION): version, auth, progress,
 item, item_failed, album, missing_media, album_failed, done, stopped, fatal,
@@ -516,8 +519,9 @@ def _album(request: Event, required: bool) -> Event | None:
         return None
     if not isinstance(album, dict) or not (album.get("id") or album.get("name")):
         raise RequestError("`album` must carry an `id` or a `name`")
-    if not isinstance(album.get("split_missing", False), bool):
-        raise RequestError("`album.split_missing` must be a boolean")
+    for flag in ("split_missing", "retry_create"):
+        if not isinstance(album.get(flag, False), bool):
+            raise RequestError(f"`album.{flag}` must be a boolean")
     # probe_media_keys from an app before 0.6.0 is accepted and never read.
     return album
 
@@ -1027,12 +1031,13 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
 
     Returns the album's id (None when no key was left to create it with), the
     keys added and the keys Google no longer has. Only a request asking for
-    `split_missing` (the Mac app) looks for those; any other keeps the
-    behaviour the Windows and Android apps read the album event by, where
-    `album` means every key went in.
+    `split_missing` (the Mac and Android apps) looks for those; any other keeps
+    the behaviour the Windows app reads the album event by, where `album` means
+    every key went in.
 
-    `retry_create=False` (Replicate) lets a create fail on its first 5xx: Google
-    may have made the album before it answered, and a retry would make a second.
+    `retry_create=False` (Replicate and the Android app) lets a create fail on
+    its first 5xx: Google may have made the album before it answered, and a
+    retry would make a second.
     """
     call = _album_caller(stop)
     if not album.get("split_missing"):
@@ -1043,8 +1048,8 @@ def _add_to_album(client: Any, media_keys: list[str], album: Event,
             for start in range(0, len(media_keys), ALBUM_BATCH):
                 call(client.api.add_media_to_album, album_media_key=album["id"], media_keys=media_keys[start:start + ALBUM_BATCH])
             return album["id"], list(media_keys), []
-        # The Windows and Android apps' creation path, left as it was: only
-        # the Mac's (Api.create_album, below) is retried.
+        # The Windows app's creation path, left as it was: only the
+        # split_missing one (Api.create_album, below) is retried.
         # add_to_album splits past 20,000 items into "<name> 1", "<name> 2"...;
         # the first is the one the app remembers and appends to next time.
         return client.add_to_album(media_keys, album["name"], False)[0], list(media_keys), []
@@ -1124,9 +1129,10 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
         nonlocal album_id
         stop_between_calls()
         try:
-            # Retried like an append: a 5xx after Google made the album risks
-            # a second one either way, now or when the app tries next.
-            # Replicate passes retry_create=False and reconciles by title.
+            # Retried like an append for the Mac app: a 5xx after Google made
+            # the album risks a second one either way, now or when it tries
+            # next. Replicate (which reconciles by title) and the Android app
+            # (which asks the person) pass retry_create=False.
             album_id = create_call(client.api.create_album, album_name=album["name"], media_keys=keys)
         except Exception as error:
             if not refused(error):
@@ -1142,8 +1148,10 @@ def _add_splitting_missing(client: Any, media_keys: list[str], album: Event, sto
 
     try:
         # Creating through Api rather than Client.add_to_album lets a
-        # refused first batch be halved too; the Mac app never sends more
-        # than 500 keys, far below the 20,000 Client.add_to_album splits at.
+        # refused first batch be halved too. All batches go into the one
+        # album: the Mac app never sends more than 500 keys, and past the
+        # 20,000 Client.add_to_album splits at (the Android app can send
+        # more) is unmeasured.
         for start in range(0, len(media_keys), ALBUM_BATCH):
             batch = media_keys[start:start + ALBUM_BATCH]
             (append if album_id else create)(batch)
@@ -1203,7 +1211,8 @@ def _album_step(client: Any, media_keys: list[str], album: Event, emit: Emit, st
     """Run the album call and report what it did, even when it stops part-way,
     so the app never loses the id of an album this call made."""
     try:
-        album_id, added, missing = _add_to_album(client, media_keys, album, stop)
+        album_id, added, missing = _add_to_album(client, media_keys, album, stop,
+                                                 retry_create=album.get("retry_create", True))
     except AlbumIncomplete as partial:
         _report_album(emit, album, partial.album_id, partial.added, partial.missing)
         raise partial.cause from None

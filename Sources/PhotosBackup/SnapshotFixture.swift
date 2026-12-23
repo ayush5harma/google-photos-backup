@@ -445,8 +445,12 @@ enum SnapshotFixture {
         familyLeft.copy = 1; familyLeft.trash = 12; familyLeft.albumRemovals = 3; familyLeft.albumsHeldUntitled = 1
         var charge = ReplicateCharge()
         charge.found = 1_203
+        charge.copies = 1_203
+        charge.complete = true
         var workCharge = ReplicateCharge()
         workCharge.found = 25_214
+        workCharge.copies = 25_214
+        workCharge.complete = true
         let results = [
             family: ReplicateTargetResult(totals: familyTotals, left: familyLeft, charge: charge,
                                           failures: [ReplicateFailedItem(name: "IMG_4120.MOV", message: "Google could not process this file (400)")],

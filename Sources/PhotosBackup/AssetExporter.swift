@@ -3,6 +3,9 @@ import Foundation
 import Photos
 import PhotosBackupCore
 
+/// Core's, under the name the app and its tests have always used.
+typealias PickedFile = PhotosBackupCore.PickedFile
+
 struct ExportedAsset {
     let assetID: String
     let url: URL

@@ -348,8 +348,9 @@ struct ReplicateView: View {
                 .font(.callout).foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if plan.albumsUnlisted && (plan.summary.albumsCreate > 0 || plan.summary.albumsFill > 0) {
-            Text("The list of album titles could not be read.").font(.callout).foregroundStyle(.secondary)
+        ForEach(Self.unlistedAlbumLines(plan), id: \.self) { line in
+            Text(line).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         let create = plan.albumsToCreate
         let paired = plan.albumsPaired
@@ -357,9 +358,6 @@ struct ReplicateView: View {
         let held = plan.albumsHeldShared
         let untitled = plan.albumsHeldUntitled
         let unknown = plan.albumsHeldUnknown
-        if plan.albumsUnlisted && plan.summary.titleFills > 0 {
-            Text(Self.titleFillsUnlisted(plan.summary.titleFills)).font(.callout).foregroundStyle(.secondary)
-        }
         if !create.isEmpty || !paired.isEmpty || !byTitle.isEmpty || !held.isEmpty || !untitled.isEmpty || !unknown.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
@@ -379,16 +377,21 @@ struct ReplicateView: View {
                     titleFillsRow(account, byTitle)
                 }
                 if !held.isEmpty {
-                    Label(Self.heldSharedLine(held.count), systemImage: "person.2.slash")
-                        .font(.callout).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // With a list that is not whole, the counts above say it instead.
+                    if !plan.albumsUnlisted {
+                        Label(Self.heldSharedLine(held.count), systemImage: "person.2.slash")
+                            .font(.callout).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     AlbumDisclosure(title: "Left alone (\(held.count.formatted()))", albums: held, open: held.count <= Self.albumListOpenLimit)
                 }
                 if !untitled.isEmpty {
                     // Open: the titles are what the owner looks for in Google Photos to name or remove the album.
-                    Label(Self.heldUntitledNote, systemImage: "rectangle.stack.badge.minus")
-                        .font(.callout).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !plan.albumsUnlisted {
+                        Label(Self.heldUntitledNote, systemImage: "rectangle.stack.badge.minus")
+                            .font(.callout).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     AlbumDisclosure(title: "Not created (\(untitled.count.formatted()))", albums: untitled, open: untitled.count <= Self.albumListOpenLimit)
                 }
                 if !unknown.isEmpty {
@@ -429,6 +432,27 @@ struct ReplicateView: View {
     static let pairedAlbumsNote = "Replicate keeps adding to these albums. If you share one from this account later, Replicate stops adding to it at the next preview that reads it as shared and lists it as left alone. What was added before you shared it is shared with the rest of the album."
     static let leftOutDuringRun = "This account stopped being a target while the run was going (it was unticked, left out of backups or signed out), so it was not changed from then on. What was done before is counted above."
     static let sharedAlbumsSentence = "An album you have shared from this account shows whatever is added to it to the people it is shared with."
+
+    static let albumListUnreadable = "The list of album titles could not be read."
+
+    /// What is said when the album lists are not whole, from the plan's own
+    /// counts: the bridge holds what it held whether or not it can be listed.
+    static func unlistedAlbumLines(_ plan: ReplicateTargetPlan) -> [String] {
+        guard plan.albumsUnlisted else { return [] }
+        var lines = [albumListUnreadable]
+        let titles = plan.summary.titleFills
+        if titles > 0 { lines.append(titleFillsUnlisted(titles)) }
+        let shared = max(plan.summary.albumsHeldShared, plan.albumsHeldShared.count)
+        if shared > 0 { lines.append(heldSharedLine(shared)) }
+        let untitled = max(plan.summary.albumsHeldUntitled, plan.albumsHeldUntitled.count)
+        if untitled > 0 { lines.append(heldUntitledCount(untitled)) }
+        return lines
+    }
+
+    /// `heldUntitledNote` for a preview that cannot list the titles under it.
+    static func heldUntitledCount(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? " is" : "s are") not created on this account: an album without a title there already holds some of the same photos. Give that album a title in Google Photos, or remove it, and preview again."
+    }
 
     static func titleFillsUnlisted(_ count: Int) -> String {
         "\(count.formatted()) album\(count == 1 ? "" : "s") matched by title could not be listed, so nothing is added to \(count == 1 ? "it" : "them")."
@@ -524,17 +548,11 @@ struct ReplicateView: View {
                 HStack {
                     Label(account.title, systemImage: "person.crop.circle").font(.headline)
                     Spacer()
-                    Text(result.leftOutDuringRun ? "Left out" : result.left == nil ? "Done" : (result.left?.isEmpty == true ? "In line" : "Some work left"))
+                    Text(Self.resultHeading(result, phase: replicate.state.phase))
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 8) {
-                    row("Photos copied", totals.copied.formatted())
-                    if totals.existing > 0 { row("Already there", totals.existing.formatted()) }
-                    row("Failed", totals.failed.formatted())
-                    row("Albums created, filled", "\(totals.albumsCreated.formatted()), \(totals.albumsFilled.formatted())")
-                    if totals.albumsFailed > 0 { row("Albums that failed", totals.albumsFailed.formatted()) }
-                    row("Archive, favourites changed", "\((totals.archived + totals.unarchived).formatted()), \((totals.favourited + totals.unfavourited).formatted())")
-                    if result.removalsConfirmed || totals.trashed > 0 { row("Moved to the trash", totals.trashed.formatted()) }
+                    ForEach(Self.resultRows(result), id: \.label) { row($0.label, $0.value) }
                 }
                 if totals.removalsUnconfirmed > 0 {
                     Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them. They stay listed, and the next preview proposes them again until you confirm them.")
@@ -546,7 +564,7 @@ struct ReplicateView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if result.countsAreLowerBound {
-                    Text("Google asked the app to slow down or a step ended early, so these counts may be short. The check below, made by reading the account again, is what is true.")
+                    Text(Self.lowerBoundNote(result, phase: replicate.state.phase))
                         .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -590,7 +608,7 @@ struct ReplicateView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Divider()
-                storageLine(result.charge)
+                storageRows(result, phase: replicate.state.phase)
                 if let left = result.left {
                     Text(Self.leftReading(left))
                         .font(.callout).foregroundStyle(.secondary)
@@ -631,20 +649,120 @@ struct ReplicateView: View {
         }
     }
 
+    // MARK: - What a result may claim
+
+    private static func isRunning(_ phase: ReplicateRunState.Phase) -> Bool {
+        switch phase {
+        case .reading, .applying, .verifying: true
+        case .idle, .planned, .finished, .failed: false
+        }
+    }
+
+    /// Only a fresh read says how the account stands. Without one the run is
+    /// stopped, failed or still going: never "Done".
+    static func resultHeading(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> String {
+        if result.leftOutDuringRun { return "Left out" }
+        if let left = result.left { return left.isEmpty ? "In line" : "Some work left" }
+        switch phase {
+        case .failed(.stopped): return result.countsAreLowerBound ? "Stopped" : "Not checked"
+        case .failed: return result.countsAreLowerBound ? "Failed" : "Not checked"
+        default: return "Not checked yet"
+        }
+    }
+
+    struct ResultRow: Equatable {
+        var label: String
+        var value: String
+    }
+
+    /// The counts of one target. Trash, archive and favourite changes come
+    /// only in `replicate_done`, which a stopped or failed try never sends, so
+    /// a 0 there is a count that was not received.
+    static func resultRows(_ result: ReplicateTargetResult) -> [ResultRow] {
+        let totals = result.totals
+        let short = result.countsAreLowerBound
+        let count = result.countText
+        func pair(_ first: Int, _ second: Int) -> String {
+            short && first == 0 && second == 0 ? "not known" : "\(count(first)), \(count(second))"
+        }
+        var rows = [ResultRow(label: "Photos copied", value: count(totals.copied))]
+        if totals.existing > 0 { rows.append(ResultRow(label: "Already there", value: count(totals.existing))) }
+        rows.append(ResultRow(label: "Failed", value: count(totals.failed)))
+        rows.append(ResultRow(label: "Albums created, filled", value: pair(totals.albumsCreated, totals.albumsFilled)))
+        if totals.albumsFailed > 0 { rows.append(ResultRow(label: "Albums that failed", value: count(totals.albumsFailed))) }
+        rows.append(ResultRow(label: "Archive, favourites changed",
+                              value: pair(totals.archived + totals.unarchived, totals.favourited + totals.unfavourited)))
+        if result.removalsSent {
+            rows.append(ResultRow(label: "Moved to the trash", value: count(totals.trashed)))
+        }
+        return rows
+    }
+
+    static func lowerBoundNote(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> String {
+        let short = "Google asked the app to slow down or a step ended early, so these counts may be short."
+        if result.left != nil { return short + " The check below, made by reading the account again, is what is true." }
+        // An account left out during the run is not read again.
+        if isRunning(phase) && !result.leftOutDuringRun { return short + " The account is read again after the copies." }
+        return short + " The account was not read again, so nothing here is checked. Preview again to see what is left."
+    }
+
+    static let chargeNotChecked = "The account was not read again, so the charge of the copies is not known."
+    static let chargeNotCheckedYet = "The charge of the copies is checked when the account is read again."
+
+    static func storageLines(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> [StorageLine] {
+        guard result.left == nil else { return storageLines(result.charge, everyCopyReported: !result.countsAreLowerBound) }
+        // Left out before anything was sent to it: there are no copies to ask about.
+        if result.leftOutDuringRun && result.totals.copied == 0 && !result.countsAreLowerBound { return [] }
+        let coming = isRunning(phase) && !result.leftOutDuringRun
+        return [StorageLine(kind: .unknown, text: coming ? chargeNotCheckedYet : chargeNotChecked)]
+    }
+
+    struct StorageLine: Equatable {
+        enum Kind: Equatable { case free, charged, unknown }
+        var kind: Kind
+        var text: String
+    }
+
+    static let nothingCharged = "Nothing the copies added counts against this account's storage."
+    static let chargeUnread = "Storage charged for the copies could not be read."
+    static let chargeReadIncomplete = "The account was not read completely, so it is not known that no copy is charged."
+    static let chargeUnreported = "A step ended early, so there may be copies the app was not told about; their charge is not known."
+
+    static func copiesNotFoundLine(_ count: Int, of copies: Int) -> String {
+        "\(count.formatted()) of \(copies.formatted()) cop\(copies == 1 ? "y was" : "ies were") not found again, so \(count == 1 ? "its" : "their") charge is not known."
+    }
+
+    static func chargeUnreadableLine(_ count: Int, of copies: Int) -> String {
+        "The charge of \(count.formatted()) of \(copies.formatted()) cop\(copies == 1 ? "y" : "ies") could not be read, so it is not known."
+    }
+
+    /// What the page says about the copies' storage. The reassuring line is
+    /// ReplicateCharge's decision; anything short of it says what is not known.
+    static func storageLines(_ charge: ReplicateCharge?, everyCopyReported: Bool) -> [StorageLine] {
+        guard let charge else { return [StorageLine(kind: .unknown, text: chargeUnread)] }
+        if charge.confirmsNothingCharged(everyCopyReported: everyCopyReported) { return [StorageLine(kind: .free, text: nothingCharged)] }
+        var lines: [StorageLine] = []
+        if charge.items > 0 {
+            lines.append(StorageLine(kind: .charged, text: "\(charge.items.formatted()) copied item\(charge.items == 1 ? "" : "s") count against this account's storage: \(charge.bytes.byteString)."))
+        }
+        if charge.notFound > 0 { lines.append(StorageLine(kind: .unknown, text: copiesNotFoundLine(charge.notFound, of: charge.copies))) }
+        if charge.unreadable > 0 { lines.append(StorageLine(kind: .unknown, text: chargeUnreadableLine(charge.unreadable, of: charge.copies))) }
+        if !charge.complete && charge.notFound == 0 && charge.unreadable == 0 { lines.append(StorageLine(kind: .unknown, text: chargeReadIncomplete)) }
+        if !everyCopyReported { lines.append(StorageLine(kind: .unknown, text: chargeUnreported)) }
+        return lines
+    }
+
     @ViewBuilder
-    private func storageLine(_ charge: ReplicateCharge?) -> some View {
-        if let charge {
-            if charge.bytes == 0 {
-                Label("Nothing the copies added counts against this account's storage.", systemImage: "checkmark.seal")
-                    .foregroundStyle(.green)
-            } else {
-                Label("\(charge.items.formatted()) copied item\(charge.items == 1 ? "" : "s") count against this account's storage: \(charge.bytes.byteString).",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+    private func storageRows(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> some View {
+        ForEach(Array(Self.storageLines(result, phase: phase).enumerated()), id: \.offset) { _, line in
+            Group {
+                switch line.kind {
+                case .free: Label(line.text, systemImage: "checkmark.seal").foregroundStyle(.green)
+                case .charged: Label(line.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                case .unknown: Label(line.text, systemImage: "questionmark.circle").foregroundStyle(.secondary)
+                }
             }
-        } else {
-            Label("Storage charged for the copies could not be read.", systemImage: "questionmark.circle")
-                .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

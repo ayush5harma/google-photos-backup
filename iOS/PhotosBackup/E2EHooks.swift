@@ -2,6 +2,7 @@ import Foundation
 import PhotosBackupCore
 #if DEBUG
 import Photos
+import UIKit
 #endif
 
 extension AppEnvironment {
@@ -25,7 +26,15 @@ extension AppEnvironment {
 ///   fake accepts any) and skips the welcome guide.
 /// - PHOTOS_BACKUP_E2E_ALBUM=<name> makes that album from every photo in the
 ///   simulator's library if it is missing, and selects it.
+/// - PHOTOS_BACKUP_E2E_ALBUM_ADD=1 first adds to that album every photo not
+///   in it, as someone filling an album that is already in Google Photos.
 /// - PHOTOS_BACKUP_E2E_RUN=1 starts a backup once the above are done.
+/// - PHOTOS_BACKUP_E2E_HELD=add|skip answers every held album addition with
+///   what the banner's buttons call.
+/// - PHOTOS_BACKUP_E2E_PICK=<n> turns automatic backups off and runs Choose
+///   Photos on the n newest photos and one item PhotoKit cannot see, with a
+///   made-up file standing in for the picker's copy (the system picker itself
+///   cannot be driven by simctl).
 @MainActor
 enum E2EHooks {
     nonisolated static func value(_ name: String) -> String? {
@@ -38,7 +47,10 @@ enum E2EHooks {
         let email = value("PHOTOS_BACKUP_E2E_ACCOUNT")
         let album = value("PHOTOS_BACKUP_E2E_ALBUM")
         let run = value("PHOTOS_BACKUP_E2E_RUN") == "1"
-        guard email != nil || album != nil || run else { return false }
+        let held = value("PHOTOS_BACKUP_E2E_HELD")
+        let pick = value("PHOTOS_BACKUP_E2E_PICK").flatMap(Int.init)
+        guard email != nil || album != nil || run || held != nil || pick != nil else { return false }
+        if pick != nil { model.settings.automatic = false }
         if let email {
             let account = GoogleSignIn.Account(email: email, masterToken: "aas_et/e2e-synthetic-not-a-token")
             model.signInForTesting(credential: GoogleSignIn.credential(for: account, androidID: GoogleSignIn.newAndroidID()), email: email)
@@ -56,6 +68,7 @@ enum E2EHooks {
         if let album {
             do {
                 let id = try await ensureAlbum(named: album)
+                if value("PHOTOS_BACKUP_E2E_ALBUM_ADD") == "1" { try await fill(albumID: id) }
                 await model.reloadAlbums()
                 model.selectForTesting(albumID: id)
             } catch {
@@ -63,7 +76,49 @@ enum E2EHooks {
             }
         }
         if run { model.backUpNow(to: .chosen, trigger: .automation) }
+        if let held {
+            for notice in model.heldAlbumAdds {
+                if held == "add" { model.addHeldPhotos(notice) } else { model.skipHeldPhotos(notice) }
+            }
+        }
+        if let pick { await choose(newest: pick, in: model) }
         return true
+    }
+
+    private static func choose(newest count: Int, in model: AppModel) async {
+        let unseen = "e2e-unseen/L0/001"
+        var assetIDs: [String] = []
+        PHAsset.fetchAssets(with: PhotoLibrary.listing).enumerateObjects { asset, index, stop in
+            assetIDs.append(asset.localIdentifier)
+            if assetIDs.count == count { stop.pointee = true }
+        }
+        await model.backUpChosen(assetIDs + [unseen]) { id in
+            guard id == unseen else { return nil }
+            let folder = PickedFile.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("IMG_E2E_PICK.jpg")
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).jpegData(withCompressionQuality: 0.9) { context in
+                UIColor.magenta.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+            }
+            try image.write(to: url)
+            return url
+        }
+    }
+
+    private static func fill(albumID: String) async throws {
+        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumID], options: nil).firstObject else { return }
+        // Fetched before the change block (see ensureAlbum).
+        var members = Set<String>()
+        PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, _ in members.insert(asset.localIdentifier) }
+        var missing: [PHAsset] = []
+        PHAsset.fetchAssets(with: PhotoLibrary.listing).enumerateObjects { asset, _, _ in
+            if !members.contains(asset.localIdentifier) { missing.append(asset) }
+        }
+        guard !missing.isEmpty else { return }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCollectionChangeRequest(for: album)?.addAssets(missing as NSArray)
+        }
     }
 
     /// PHOTOS_BACKUP_E2E_BACKGROUND_TASK=1: hands BackgroundCoordinator's
