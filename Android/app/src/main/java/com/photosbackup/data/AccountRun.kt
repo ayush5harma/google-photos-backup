@@ -468,7 +468,7 @@ class AccountRun(
         val waits = behind.isNotEmpty() && behind.none { a -> items.any { it.id in selection && it.actionable(a.id) } }
         return when {
             targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->
-                "Selected media and albums are backed up."
+                store.state.value.doneNotice(targets)
             cancelled -> "Backup cancelled. Confirmed items are kept."
             waits && signIn.isEmpty() -> "Some photos wait for you. Confirmed items are kept."
             signIn.isNotEmpty() ->

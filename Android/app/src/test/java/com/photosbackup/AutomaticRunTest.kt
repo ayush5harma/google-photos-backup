@@ -278,6 +278,37 @@ class AutomaticRunTest {
     }
 
     @Test
+    fun aPhotoThatLeftThePhoneBeforeEveryAccountHadItIsNotCalledBackedUp() {
+        store.connect(auth(B))
+        store.include(B, true)
+        device.camera = listOf("1")
+        val first = go()
+        upload("1", A)
+        end(first, failed = true)
+
+        device.camera = listOf("2")
+        val second = go()
+        upload("2", A)
+        upload("2", B)
+
+        assertEquals(
+            "1 item is no longer on the phone and did not reach every account.",
+            end(second).notices.single().body,
+        )
+    }
+
+    @Test
+    fun aPhotoGoogleNoLongerHasIsNotCalledBackedUp() {
+        device.camera = listOf("1", "2")
+        val begun = go()
+        upload("1")
+        upload("2")
+        record("2") { it.copy(keyGone = true) }
+
+        assertEquals("1 photo is no longer in Google Photos.", end(begun).notices.single().body)
+    }
+
+    @Test
     fun aRunAndroidCutOffContinuesLaterAndNeverAtOnce() {
         device.camera = listOf("1", "2")
         val begun = go()

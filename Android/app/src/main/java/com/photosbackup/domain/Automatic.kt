@@ -170,6 +170,8 @@ data class RunReport(
     val finished: Boolean,
     /** What is left waits for the person, so no later run takes it up by itself. */
     val waits: Boolean = false,
+    /** [RunNotices.shortfall]: nothing is left to do, yet not everything is there. */
+    val shortfall: String? = null,
 )
 
 /** A notification's words. No address, album title or file name may reach one. */
@@ -211,7 +213,7 @@ object RunNotices {
 
     /** The Mac's and iPhone's RunNotification; null when there is nothing to report. */
     fun result(report: RunReport): Notice? {
-        val (uploaded, failed, finished, waits) = report
+        val (uploaded, failed, finished, waits, shortfall) = report
         if (uploaded <= 0 && failed <= 0) return null
         if (uploaded <= 0)
             return Notice(
@@ -222,12 +224,24 @@ object RunNotices {
             "$uploaded ${if (uploaded == 1) "photo" else "photos"} backed up",
             when {
                 failed > 0 -> "$failed couldn't be backed up. Open Activity to try again."
-                finished -> "Everything you selected is in Google Photos."
+                finished -> shortfall ?: "Everything you selected is in Google Photos."
                 waits -> "The rest waits for you in Photos Backup."
                 else -> "The rest continues with the next backup."
             },
         )
     }
+
+    /** Why "everything is in Google Photos" would not be true though no run has work left; counts only. */
+    fun shortfall(offPhone: Int, notInGoogle: Int): String? =
+        listOfNotNull(
+                if (offPhone == 0) null
+                else "$offPhone ${if (offPhone == 1) "item is" else "items are"} no longer on the phone " +
+                    "and did not reach every account.",
+                if (notInGoogle == 0) null
+                else "$notInGoogle ${if (notInGoogle == 1) "photo is" else "photos are"} no longer in Google Photos.",
+            )
+            .joinToString(" ")
+            .ifEmpty { null }
 
     /** For a report of failures alone, which every run would otherwise repeat (the iPhone's throttle). */
     fun mayRepeat(lastAt: Long, now: Long) = now - lastAt >= REPEAT_MILLIS || now < lastAt

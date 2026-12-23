@@ -137,6 +137,19 @@ class AccountRunTest {
     }
 
     @Test
+    fun aStartedBackupDoesNotCallWhatLeftThePhoneBackedUp() {
+        queue(item("old").with(A) { it.copy(key = "key-old") }.copy(gone = true), item("new"))
+        val run = run()
+
+        run.send(staged("new"))
+
+        assertEquals(
+            "1 item is no longer on the phone and did not reach every account. Confirmed items are kept.",
+            run.notice(cancelled = false),
+        )
+    }
+
+    @Test
     fun anAccountThatHasAnItemIsNotSentItAgain() {
         queue(item("one").with(A) { it.copy(key = "old-key") })
         run().send(staged("one"))

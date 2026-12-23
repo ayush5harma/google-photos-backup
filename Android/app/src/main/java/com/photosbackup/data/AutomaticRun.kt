@@ -183,7 +183,8 @@ class AutomaticRun(
 
         val notices = mutableListOf<Notice>()
         // Someone who stopped the run is watching it; failures still being retried are not news.
-        val result = RunNotices.result(RunReport(uploaded, failures, finished, waits))
+        val result =
+            RunNotices.result(RunReport(uploaded, failures, finished, waits, after.shortfall(after.included)))
         if (result != null && stop != RunStop.USER) {
             if (uploaded > 0) notices += result
             else if (!retry && RunNotices.mayRepeat(after.marks.failureNotifiedAt, now)) {

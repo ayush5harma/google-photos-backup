@@ -211,7 +211,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                                     "Android stopped the backup before it finished. Confirmed items are kept; the rest continues later. " +
                                         "For long uploads, keep the app open or set its battery use to Unrestricted."
                                 finished != null -> finished.notice(cancelled)
-                                s.items.none(s::isPending) -> "Selected media and albums are backed up."
+                                s.items.none(s::isPending) -> s.doneNotice(s.included)
                                 else -> "Ready to back up your remaining selection."
                             },
                     )

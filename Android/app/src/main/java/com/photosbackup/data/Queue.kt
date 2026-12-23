@@ -2,6 +2,7 @@ package com.photosbackup.data
 
 import com.photosbackup.domain.AutomaticSettings
 import com.photosbackup.domain.Policy
+import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.UploadParallelism
 import java.util.UUID
 import org.json.JSONArray
@@ -268,6 +269,17 @@ data class BackupState(
         next = next.withoutAlbum(account, folder)
         return if (other == null) next else next.withAlbum(FolderAlbum(account, folder, other))
     }
+
+    /** [RunNotices.shortfall] for [targets]. */
+    fun shortfall(targets: List<Account>): String? =
+        RunNotices.shortfall(
+            offPhone = items.count { item -> item.gone && targets.any { item.record(it.id).key.isBlank() } },
+            notInGoogle = items.count { item -> targets.any { item.record(it.id).keyGone } },
+        )
+
+    /** What the screen says when a started backup has nothing left to do. */
+    fun doneNotice(targets: List<Account>): String =
+        shortfall(targets)?.let { "$it Confirmed items are kept." } ?: "Selected media and albums are backed up."
 
     fun heldAlbums(): List<HeldAlbum> =
         included.flatMap { account ->
