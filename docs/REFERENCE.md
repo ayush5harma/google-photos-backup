@@ -306,7 +306,11 @@ storage. It differs from the Mac in these ways:
   cannot be rewritten it is deleted, and if it cannot be deleted either, the app
   says so. Snapshots and plans are deleted.
 - A confirmation covers only the plan its dialog listed, and Replicate refuses
-  a plan whose reference account is no longer the chosen one.
+  a plan whose reference account is no longer the chosen one. A backup, device
+  import or iCloud run started after a preview drops the plan.
+- The result says nothing was charged to storage only when every copy was found
+  in a complete read of the account. After a stop or a cut-short try, counts the
+  uploader did not report read as not known.
 - The page shows its own wording for a failed run, never the uploader's error
   text. Lines about an applied run go to **Activity**, with account addresses
   masked and no album titles or file names; a preview writes one only if it
