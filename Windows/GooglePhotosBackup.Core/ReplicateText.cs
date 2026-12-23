@@ -296,8 +296,8 @@ public static class ReplicateText
         _ => "Working"
     };
 
-    public static string Waiting(ReplicateHold hold) =>
-        $"Waiting until {hold.Until.ToLocalTime():T}, "
+    public static string Waiting(ReplicateHold hold, DateTimeOffset now) =>
+        $"Waiting {N(Math.Max(0, (int)Math.Ceiling((hold.Until - now).TotalSeconds)))} s, "
         + (hold.Threads > 0 ? $"then trying again with {hold.Threads} at a time" : "then reading again")
         + $" (retry {hold.Retry} of {hold.Of}).";
 

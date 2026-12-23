@@ -288,4 +288,14 @@ public sealed class ReplicateRulesTests : IDisposable
 
         Assert.Equal(new ReplicateCharge(Found: 2, Items: 1, Bytes: 4096), charge);
     }
+
+    [Fact]
+    public void AHoldSaysHowLongIsLeftAndNeverLessThanNothing()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 9, 0, 0, TimeSpan.Zero);
+        var hold = new ReplicateHold(now.AddSeconds(59.2), 1, 3, 2);
+        Assert.Equal("Waiting 60 s, then trying again with 2 at a time (retry 1 of 3).", ReplicateText.Waiting(hold, now));
+        Assert.Equal("Waiting 0 s, then reading again (retry 1 of 3).",
+            ReplicateText.Waiting(hold with { Threads = 0 }, now.AddSeconds(90)));
+    }
 }

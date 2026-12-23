@@ -147,8 +147,8 @@ public sealed class ReplicateCoordinator
         else Changed?.Invoke();
     }
 
-    /// <summary>An account is about to be removed: its ledgers go with it, since the pairing they record no longer
-    /// exists, and any plan on screen may name it. Call while the account is still listed.</summary>
+    /// <summary>An account was removed: its ledgers go with it, since the pairing they record no longer exists, and
+    /// any plan on screen may name it.</summary>
     public void ForgetAccount(string account)
     {
         if (IsRunning) return;
