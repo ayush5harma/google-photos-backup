@@ -149,6 +149,23 @@ public sealed class ReplicateCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task RemovingAnAccountKeepsItsPairingAndDeletesItsSnapshots()
+    {
+        _store.Prepare();
+        var path = _store.LedgerPath(Reference, First);
+        File.WriteAllText(path, """{"v":1,"albums":{"s":{"target":"t","title":"Private trip","members":[]}}}""");
+        await _replicate.PreviewAsync();
+        Assert.True(_store.HasRunFiles);
+        _host.List.RemoveAll(account => account.Id == First);
+
+        Assert.Equal(ReplicateLedgerFate.Kept, _replicate.ForgetAccount(First));
+
+        Assert.DoesNotContain("Private", File.ReadAllText(path));
+        Assert.False(_store.HasRunFiles);
+        Assert.Empty(Screen.Plans);
+    }
+
+    [Fact]
     public async Task ARemovalRunsOnlyForTheTargetItWasConfirmedFor()
     {
         _world.Plans[First] = Plan(trash: ["a", "b"]);
@@ -315,18 +332,18 @@ public sealed class ReplicateCoordinatorTests : IDisposable
     }
 
     [Fact]
-    public async Task ForgettingAnAccountDeletesOnlyItsLedgers()
+    public void ForgettingAnAccountTouchesOnlyItsLedgers()
     {
+        const string ledger = """{"v":1,"albums":{"s":{"target":"t","title":"Private trip","members":[]}}}""";
         _store.Prepare();
-        var kept = _store.LedgerPath(Reference, Second);
-        string[] gone = [_store.LedgerPath(Reference, First), _store.LedgerPath(First, Reference), _store.LedgerPath(Second, First)];
-        foreach (var path in gone.Append(kept)) File.WriteAllText(path, "{}");
+        var untouched = _store.LedgerPath(Reference, Second);
+        string[] its = [_store.LedgerPath(Reference, First), _store.LedgerPath(First, Reference), _store.LedgerPath(Second, First)];
+        foreach (var path in its.Append(untouched)) File.WriteAllText(path, ledger);
 
         _replicate.ForgetAccount(First);
-        await Task.CompletedTask;
 
-        Assert.All(gone, path => Assert.False(File.Exists(path)));
-        Assert.True(File.Exists(kept));
+        Assert.All(its, path => Assert.DoesNotContain("Private", File.ReadAllText(path)));
+        Assert.Equal(ledger, File.ReadAllText(untouched));
     }
 
     [Fact]

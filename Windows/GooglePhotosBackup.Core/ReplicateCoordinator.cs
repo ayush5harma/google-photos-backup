@@ -157,13 +157,14 @@ public sealed class ReplicateCoordinator
         Change(() => _notice = notice);
     }
 
-    /// <summary>An account was removed: its ledgers go with it, since the pairing they record no longer exists, and
-    /// any plan on screen may name it.</summary>
-    public void ForgetAccount(string account)
+    /// <summary>An account was removed: its ledgers lose their titles (<see cref="ReplicateStore.StripLedgers"/>),
+    /// and any plan on screen may name it, so the page starts over, which deletes its snapshots and plans.</summary>
+    public ReplicateLedgerFate ForgetAccount(string account)
     {
-        if (IsRunning) return;
-        _store.RemoveLedgers(account, _host.Accounts.Select(known => known.Id));
+        if (IsRunning) return ReplicateLedgerFate.None;
+        var fate = _store.StripLedgers(account, _host.Accounts.Select(known => known.Id));
         ResetPage();
+        return fate;
     }
 
     /// <summary>The sheet's confirming action. <paramref name="seen"/> is the plan the sheet listed: a confirmation

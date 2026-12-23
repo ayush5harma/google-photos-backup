@@ -60,7 +60,7 @@ An account you add next to another is not sent anything yet: turn on its **Inclu
 
 Media imported from a connected device and iCloud Photos go to the **primary** account only, the first one added, whether or not it is included. When the primary account is removed or another takes its place, device imports still waiting are dropped (import them again; the originals stay on the device) and iCloud Photos goes to the new primary. An earlier account that signs in again takes its old place, so it can become the primary again.
 
-**Remove** stops backups to the account and deletes its sign-in from this PC. Photos already in Google Photos stay there, and its backup history is kept for when you sign in again; Replicate's record of what it copied between that account and the others is deleted. Accounts cannot be changed while a backup or Replicate is running.
+**Remove** stops backups to the account and deletes its sign-in from this PC. Photos already in Google Photos stay there, and its backup history is kept for when you sign in again; Replicate's pairing record between that account and the others is kept without album titles (content hashes, album ids and a short hash of each address), so adding the account again does not create its albums a second time. Accounts cannot be changed while a backup or Replicate is running.
 
 ### Replicate
 
@@ -84,7 +84,7 @@ CI also verifies PE architecture, application version, provider imports, package
 
 ## Local data
 
-Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. `Replicate\` holds one record per reference and target pair of what Replicate copied, naming items by content hash, and, only while a run is in progress, account snapshots and plans that include file names and album titles. Deleting resume state can cause files to be reconsidered on the next run.
+Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. `Replicate\` holds one record per reference and target pair of what Replicate copied: content hashes, album ids and titles, and a short hash of each address; the titles are stripped when an account is removed. Account snapshots and plans, which include file names and album titles, are there only from Preview until the run ends. Deleting resume state can cause files to be reconsidered on the next run.
 
 An install from before several accounts keeps its account: at the first start its `credential.bin` is moved to the account's own file, and its resume state is already filed by account, so nothing is uploaded again. An older version of the app no longer finds that sign-in and asks for it again.
 

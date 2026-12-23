@@ -142,9 +142,7 @@ public sealed partial class MainWindow
                 + "iCloud Photos goes to whichever account you add next."
             : $"{next.Email} becomes the primary account: iCloud Photos goes to it from then on. Device imports waiting "
                 + "to be backed up are dropped; the originals stay on the device.";
-        if (_accounts.Accounts.Count > 1)
-            consequence += " Replicate's record of what it copied between this account and your others is deleted, so a "
-                + "later run proposes no removals for it and asks again before adding to albums of the same title.";
+        if (_accounts.Accounts.Count > 1) consequence += " " + ReplicateText.RemovalKeepsRecord;
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot, Title = $"Remove {email}?",
@@ -162,8 +160,9 @@ public sealed partial class MainWindow
             return;
         }
         _accountStatus.Remove(id);
-        _replicate?.ForgetAccount(id);
-        ShowNotice($"Removed {email}." + PrimaryChanged(before), InfoBarSeverity.Informational);
+        var record = ReplicateText.LedgerNotice(_replicate?.ForgetAccount(id) ?? ReplicateLedgerFate.None);
+        ShowNotice($"Removed {email}." + PrimaryChanged(before) + (record is null ? "" : " " + record),
+            record is null ? InfoBarSeverity.Informational : InfoBarSeverity.Warning);
         RefreshControls();
     }
 

@@ -55,6 +55,21 @@ public static class ReplicateText
         + "review them.";
     public const string Verifying = "Reading the account again to see what is left and what the copies cost in storage.";
     public const string Stopped = "Stopped. Preview again to continue where it left off.";
+    public const string RemovalKeepsRecord = "Replicate's pairing record between this account and your others is kept, "
+        + "without album titles: it holds content hashes and a short hash of each address. It is used again if you add "
+        + "this account back.";
+
+    /// <summary>What to add once an account is removed; null when the record stayed as promised or there was none.
+    /// </summary>
+    public static string? LedgerNotice(ReplicateLedgerFate fate) => fate switch
+    {
+        ReplicateLedgerFate.Deleted => "Replicate's pairing record could not be rewritten without album titles, so it "
+            + "was deleted. If you add this account back, Replicate can create a second album beside one it had filled.",
+        ReplicateLedgerFate.Failed => "Replicate's pairing record could not be rewritten or deleted, so it may still "
+            + "hold album titles. It is in the Replicate folder under %LOCALAPPDATA%\\GooglePhotosBackup.",
+        _ => null
+    };
+
     public const string BackupRanSincePreview = "A backup ran since the preview. Preview again.";
     public const string SlowDown = "Google asked the app to slow down";
 

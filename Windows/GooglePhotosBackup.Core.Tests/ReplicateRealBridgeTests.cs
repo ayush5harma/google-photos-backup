@@ -266,6 +266,60 @@ public sealed class ReplicateRealBridgeTests : IAsyncLifetime
         Assert.Equal(["z.jpg"], Names(Other));
     }
 
+    /// <summary>The pairing is what keeps a renamed or since-shared album from getting a second one, so it has to
+    /// survive the account being removed and added again, without its titles.</summary>
+    [Fact]
+    public async Task APairingWithItsTitlesStrippedStillFillsARenamedAlbumAndStillHoldsASharedOne()
+    {
+        await PreviewAsync();
+        await ApplyAsync();
+        var path = _store.LedgerPath(Reference, Target);
+        Assert.Contains("Trip", File.ReadAllText(path));
+
+        Assert.Equal(ReplicateLedgerFate.Kept, _replicate.ForgetAccount(Target));
+        var stripped = File.ReadAllText(path);
+        Assert.DoesNotContain("Trip", stripped);
+        Assert.DoesNotContain("title", stripped);
+
+        // Renamed on the target, and one photo short.
+        EditTargetAlbum("Trip", album =>
+        {
+            album["name"] = "Holiday";
+            album["media_keys"]!.AsArray().RemoveAt(0);
+        });
+        await PreviewAsync();
+        Assert.Empty(PlanOfTarget.AlbumsToCreate);
+        Assert.Equal(1, Assert.Single(PlanOfTarget.AlbumsPaired).Adds);
+        // Without the record the same account gets a second album, so the check above means something.
+        File.Delete(path);
+        await PreviewAsync();
+        Assert.Single(PlanOfTarget.AlbumsToCreate);
+        File.WriteAllText(path, stripped);
+
+        // The apply checks the plan against the same stripped record.
+        await PreviewAsync();
+        await ApplyAsync();
+        Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], AlbumNames(Target, "Holiday"));
+
+        // Somebody else's photo in it is how the fake marks a shared album.
+        _replicate.ForgetAccount(Target);
+        EditAccount(Target, account => account["only"] = new JsonObject
+        {
+            ["theirs"] = new JsonObject
+            {
+                ["sha1"] = new string('0', 40), ["name"] = "theirs.jpg", ["size"] = 1, ["time"] = 1, ["data"] = "eA=="
+            }
+        });
+        EditTargetAlbum("Holiday", album => album["only"] = new JsonArray("theirs"));
+        await PreviewAsync();
+        Assert.Empty(PlanOfTarget.AlbumsToCreate);
+        Assert.Single(PlanOfTarget.AlbumsHeldShared);
+    }
+
+    private void EditTargetAlbum(string name, Action<JsonObject> change) => EditAccount(Target, account =>
+        change(account["albums"]!.AsObject().Select(entry => entry.Value!.AsObject())
+            .Single(album => album["name"]!.GetValue<string>() == name)));
+
     // The fake's scenario and ledger.
 
     private void Given(params (string Key, JsonNode? Value)[] scenario)
