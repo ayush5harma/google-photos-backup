@@ -523,7 +523,7 @@ struct HeldAlbumBanners: View {
         }
     }
 
-    private func row(_ notice: AppModel.HeldAlbumNotice) -> some View {
+    private func row(_ notice: HeldAlbumNotice) -> some View {
         let photos = "\(notice.count.formatted()) photo\(notice.count == 1 ? "" : "s")"
         let account = notice.accountTitle.map { " in \($0)" } ?? ""
         return HStack(alignment: .center, spacing: 12) {

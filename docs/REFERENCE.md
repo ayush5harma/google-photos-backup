@@ -75,6 +75,10 @@ Apple Photos ──PhotoKit──▶ Photos Backup.app ──JSON over a pipe─
    Google Photos album of the same name. It is created by its first batch, and
    later batches and later runs append to it. Smart albums and All Photos only
    upload their items.
+   A Google album that existed before the run takes at most 25 new photos at
+   once by itself. More than that are backed up but wait to be added: **Add
+   Them** or **Skip**, per album and account, on the Mac's Overview and on the
+   iPhone and iPad Overview and Albums.
 5. **Record.** Media keys and album links go to the account's record in
    `~/Library/Application Support/io.github.ayush5harma.PhotosBackup/`
    (`state.json` for the first account, `state-<hash>.json` for each one added)
@@ -184,8 +188,9 @@ counts against its storage, and a link to its Google One storage page (Google
 does not tell the app an account's free space). **Remove** signs one account
 out and deletes its keychain item; the others are not touched and its record is
 kept for a later sign-in, as is Replicate's pairing record, without album titles
-(content hashes, album ids and a short hash of each address). Messages media, chosen photos, connected-device
-imports and iCloud go to the first (primary) account only. One keychain item per
+(content hashes, album ids and a short hash of each address). Messages media,
+chosen photos, connected-device imports and iCloud go to the first (primary)
+account only (chosen photos on iPhone and iPad differ, below). One keychain item per
 account: the app's service with the account's address as the account name; the
 single item from before (account name `gpmc`) moves to its account at launch.
 
@@ -210,6 +215,12 @@ Messages media, chosen photos, device imports and iCloud even when it is left
 out of photo backups: then its turn in a backup carries Messages media alone,
 and a pick or device import uploads only what was picked, never the selected
 albums. The choice is stored in `accounts.json` next to the shared selection.
+
+On iPhone and iPad, **Choose Photos** goes to the primary account and also to
+every account **Back up to** includes. Items hidden in Photos, and items the app
+is not allowed to see (outside a limited Photos selection), go to the primary
+account only. A run started by Choose Photos takes no albums. See
+[iOS/README.md](../iOS/README.md).
 
 ### Replicate
 
