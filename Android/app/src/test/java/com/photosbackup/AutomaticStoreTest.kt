@@ -2,6 +2,7 @@ package com.photosbackup
 
 import com.photosbackup.data.*
 import com.photosbackup.domain.AutomaticSettings
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -238,6 +239,23 @@ class AutomaticStoreTest {
 
         assertEquals(before, store.state.value.backupRuns)
         assertFalse(store.state.value.running)
+    }
+
+    @Test
+    fun aWriteToGoogleSaidWhileTheQueueIsBeingSavedIsNotLost() {
+        add("1")
+        val before = store.state.value.backupRuns
+        var upload: Thread? = null
+        // As when the staging thread saves a hash while the request thread confirms a file.
+        files.whileWriting = {
+            files.whileWriting = null
+            upload = thread { store.remoteWrite() }.also { it.join(300) }
+        }
+
+        store.update { it.copy(notice = "Preparing selected media…") }
+        upload!!.join()
+
+        assertEquals(before + 1, store.state.value.backupRuns)
     }
 
     @Test

@@ -189,8 +189,14 @@ class Store internal constructor(
      * A backup is about to change, or has changed, what an account holds, which makes a reviewed
      * Replicate plan stale. Not at the start of a run: one that only fails to read a file writes
      * nothing, and an automatic one may do that every hour.
+     *
+     * Under the lock [update] holds across its disk write: an update reads the state, writes the
+     * file and then puts its own copy back, which would drop a count added in between.
      */
-    fun remoteWrite() = state.update { it.copy(backupRuns = it.backupRuns + 1) }
+    @Synchronized
+    fun remoteWrite() {
+        state.value = state.value.copy(backupRuns = state.value.backupRuns + 1)
+    }
 
     /**
      * [beginRun] and [beginWork] in one step for a run nobody is watching, over what [accounts]

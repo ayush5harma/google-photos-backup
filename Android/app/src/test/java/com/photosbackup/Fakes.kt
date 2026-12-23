@@ -10,6 +10,8 @@ import javax.crypto.SecretKey
 class MemoryFiles {
     val bytes = HashMap<String, ByteArray>()
     val failing = HashSet<String>()
+    /** Runs inside a write, before the bytes land: for what another thread does meanwhile. */
+    var whileWriting: ((String) -> Unit)? = null
 
     fun names() = bytes.keys.toList()
 
@@ -19,6 +21,7 @@ class MemoryFiles {
 
             override fun write(bytes: ByteArray) {
                 if (name in failing) throw IOException("synthetic write failure")
+                whileWriting?.invoke(name)
                 this@MemoryFiles.bytes[name] = bytes.copyOf()
             }
 
