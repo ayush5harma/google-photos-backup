@@ -368,6 +368,24 @@ class AccountRunTest {
     }
 
     @Test
+    fun aRunAndroidCutOffSaysNotFinishedRatherThanCancelled() {
+        queue(item("one"), item("two"))
+        val run = run()
+        listOf("one", "two").forEach(run::preparing)
+        bridge.next[A] = { ids, emit ->
+            emit(confirmed(A, ids.first()))
+            cancellation.set(true)
+        }
+        run.send(staged("one", "two"))
+        run.finish(cancelled = true)
+
+        run.cutOff()
+
+        assertEquals("key-$A-one", row("one").record(A).key)
+        assertEquals("Not finished. It continues later.", row("two").record(A).status)
+    }
+
+    @Test
     fun nothingIsRecordedForARemovedAccount() {
         queue(item("one"))
         val generation = store.state.value.generation

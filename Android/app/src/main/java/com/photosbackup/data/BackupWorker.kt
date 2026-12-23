@@ -185,6 +185,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             ended = runStop(isStopped, isStopped && cancelledByPerson(), stoppedFor())
             val finished = run
             runCatching { finished?.finish(cancelled) }
+            if (ended != RunStop.NONE && ended != RunStop.USER) runCatching { finished?.cutOff() }
             if (ended == RunStop.FOREGROUND_TIME)
                 runCatching { store.mark { it.copy(foregroundRefusedAt = System.currentTimeMillis()) } }
             runCatching {
@@ -211,10 +212,11 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         return failed
     }
 
+    /** Cancelled, or replaced and so gone. Before Android 12 there is no stop reason to read. */
     private fun cancelledByPerson() =
         runCatching {
-                WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state ==
-                    WorkInfo.State.CANCELLED
+                val info = WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()
+                info == null || info.state == WorkInfo.State.CANCELLED
             }
             .getOrDefault(false)
 

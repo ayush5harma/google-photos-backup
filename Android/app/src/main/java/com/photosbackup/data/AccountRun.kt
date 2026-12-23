@@ -345,6 +345,19 @@ class AccountRun(
         }
     }
 
+    /** Android, not the person, ended the run: nothing left over was cancelled by anyone. */
+    fun cutOff() {
+        store.updateFor(generation) { s ->
+            s.copy(items = s.items.map { item ->
+                if (item.id !in selection) item
+                else item.copy(records = item.records.mapValues { (_, record) ->
+                    if (record.status != "Cancelled") record
+                    else record.copy(status = "Not finished. It continues later.")
+                })
+            })
+        }
+    }
+
     /** What the screen says once the run is over. */
     fun notice(cancelled: Boolean): String {
         val items = items()
