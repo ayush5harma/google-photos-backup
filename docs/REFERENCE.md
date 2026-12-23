@@ -150,19 +150,22 @@ album rules, upload settings and **Activity**.
 
 A run starts when the switch is turned on and when the app starts, every 30
 minutes, 20 seconds after photos or videos in a chosen folder stop changing, 30
-seconds after the PC wakes, when a blocking condition clears, after a sign-in,
-and after a folder is added or an account included. It never starts while
-something else is going on: a backup, a device import, an iCloud backup or
-reclaim, a sign-in or connection check, Replicate, an update being installed, or
-a question waiting on screen. It starts when that ends.
+seconds after the PC wakes, 10 seconds after a blocking condition has cleared and
+stayed clear, after a sign-in, and after a folder is added or an account
+included. It never starts while something else is going on: a backup, a device
+import, an iCloud backup or reclaim, a sign-in or connection check, Replicate, an
+update being installed, or a question waiting on screen. It starts when that
+ends.
 
 **The notification area.** While automatic backups are on, closing the window
 leaves the app running as an icon next to the clock. Its menu shows what it is
 doing and has **Back up now**, **Pause** or **Resume**, **Open** and **Quit**.
-**Pause** finishes the current batch and holds automatic runs until **Resume**
-or the app is started again. Starting the app a second time brings the window up
-instead of starting a second one. With the switch off, closing the window quits
-the app.
+**Pause** finishes the current batch and holds automatic runs until **Resume**,
+from the menu or the window, or until the app is started again. Starting the app
+a second time brings the window up instead of starting a second one. With the
+switch off, closing the window quits the app. Switching automatic backups off
+lets a backup that is uploading finish; one that is paused or waiting is
+cancelled.
 
 **Open at sign-in** (off by default, and off whenever automatic backups are)
 starts the app in the notification area when you sign in to Windows. It is an
@@ -171,11 +174,12 @@ and by the uninstaller. Turning the entry off under **Settings > Apps >
 Startup** or in Task Manager is recorded by Windows separately, so the switch in
 the app still shows on. A portable ZIP copy registers its own path.
 
-**Pause uploads when** holds automatic runs; a run already going finishes its
-current batch and waits. **Back Up Now** ignores these settings, and also lets a
-waiting automatic run go on. A run that is waiting is still a running backup:
-accounts, Replicate and iCloud stay locked until it goes on or you **Cancel**
-it.
+**Pause uploads when** holds automatic runs. A run that is already uploading
+finishes its current batch first, then waits. A run that is waiting is still a
+running backup: accounts, Replicate and iCloud stay locked until it goes on or
+you **Cancel** it. **Back Up Now** ignores these settings and lets a waiting run
+go on, and so does **Resume** while one of them holds it. Neither runs without a
+network.
 
 | Setting | Default | What Windows is asked |
 | --- | --- | --- |
@@ -184,28 +188,40 @@ it.
 | With battery saver on | on | Battery saver is on. |
 
 No network at all always holds. The page shows one reason, in this order:
-offline, metered, battery saver, battery.
+offline, metered, battery saver, battery. If Windows cannot say what the network
+is, it is treated as online and not metered.
 
 **Folders.** Folders on removable drives are not watched, because a watched
 folder cannot be ejected; the half-hourly run covers them, and network shares
-that send no change notices. A file another program is still writing is left for
-a later run. While a chosen folder is unavailable nothing is backed up, as with
-**Back Up Now**; you are told once and it is tried again. An automatic run reads
-a file again only if its size or modification time changed since the app
-started; **Back Up Now** reads every file.
+that send no change notices. Many USB hard disks report themselves as fixed
+drives, so they are watched; whether that keeps one from being ejected has not
+been measured. An unavailable folder is left out of automatic runs and the rest
+are backed up; you are told once. **Back Up Now** still refuses until it is back
+or removed. A device import stops being a chosen folder once the primary account
+has all of it. A file that is still being written, open in another program or not
+readable is left for a later run; after an hour of that it is counted among those
+that could not be backed up, and **Activity** says so. An automatic run reads a
+file again only if its size or modification time changed since the app started;
+**Back Up Now** reads every file.
 
 **Failures.** After a run that did not finish, or in which every upload failed,
 the next automatic run waits 1 minute, then 5, 15, 30, an hour and then two
-hours. A folder change does not shorten the wait; **Back Up Now** runs at once. An account whose sign-in Google refuses is left out of automatic runs, also
-after a restart, until you sign in to it again; the others carry on.
+hours. A folder change does not shorten the wait; **Back Up Now** runs at once.
+A file that fails is sent once more at the next run; after a second failure in a
+row it waits an hour, then six, then a day each time, for as long as the app
+runs. A changed file, and **Back Up Now**, send it at once. An account whose
+sign-in Google refuses is left out of automatic runs, also after a restart, and
+marked in **Settings**, until you sign in to it again; the others carry on.
 
 **Notifications** come from the icon, as Windows banners, for automatic runs
 only: how many photos were backed up, how many could not be, a sign-in that
-needs you, or why runs are stopping. They name no account, album or file.
-**When an automatic backup finishes** and **About problems that need you** turn
-them off. A kind of problem is said at most once an hour, and a count of failed
-items that repeats is said once. **Activity** lists an automatic run only when it uploaded, found or
-failed something.
+needs you, or why runs are stopping. They name no account, album or file, and say
+everything you selected is in Google Photos only when no folder, account or file
+was left out. **When an automatic backup finishes** and **About problems that
+need you** turn them off. A kind of problem is said at most once an hour, and a
+count of failed items that repeats is said once. **Activity** lists an automatic
+run only when it uploaded, found or failed something, and adds a line when which
+files are being left out changes.
 
 **Replicate and updates.** An automatic run drops a Replicate preview only when
 it is about to upload or change an album, so a run with nothing to do leaves
