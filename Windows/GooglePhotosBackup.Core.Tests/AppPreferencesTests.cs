@@ -17,4 +17,25 @@ public sealed class AppPreferencesTests
         Assert.Empty(preferences.ReplicateTargetsOff);
         Assert.Equal(5, preferences.Threads);
     }
+
+    /// <summary>Settings saved before automatic backups existed: they stay off, and so does start at sign-in.</summary>
+    [Fact]
+    public void AutomaticBackupsAreOffUntilSomeoneTurnsThemOn()
+    {
+        var preferences = JsonSerializer.Deserialize<AppPreferences>("""{"Folders":["a"]}""")!.Normalized();
+
+        Assert.False(preferences.AutomaticBackups);
+        Assert.False(preferences.StartAtSignIn);
+        Assert.True(preferences.NotifyWhenFinished);
+        Assert.True(preferences.NotifyAboutProblems);
+        Assert.Empty(preferences.AccountsNeedingSignIn);
+    }
+
+    [Fact]
+    public void ANullListOfAccountsNeedingSignInBecomesAnEmptyOne()
+    {
+        var preferences = JsonSerializer.Deserialize<AppPreferences>("""{"AccountsNeedingSignIn":null}""")!.Normalized();
+
+        Assert.Empty(preferences.AccountsNeedingSignIn);
+    }
 }
