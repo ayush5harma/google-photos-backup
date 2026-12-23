@@ -1,0 +1,168 @@
+package com.photosbackup
+
+import com.photosbackup.data.*
+import com.photosbackup.domain.AutomaticSettings
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val A = "a@example.com"
+private const val B = "b@example.com"
+
+class AutomaticStoreTest {
+    private val files = MemoryFiles()
+    private val key = softwareKey()
+    private val store = open().also { it.connect(auth(A)) }
+    private val camera = DeviceFolder("7", "Camera", 2)
+
+    /** A new one is what the next process start sees. */
+    private fun open() = Store(files::get, { key }, files::names)
+
+    private fun media(vararg ids: String) = ids.map { DeviceMedia("external:$it", "content://media/$it", "$it.jpg") }
+
+    private fun add(vararg ids: String) =
+        store.replaceFolderFor(store.state.value.generation, camera, media(*ids))
+
+    private fun refresh(vararg ids: String) =
+        store.replaceFolderFor(store.state.value.generation, camera, media(*ids), byPerson = false)
+
+    private fun confirm(account: String, id: String, album: String = "") =
+        store.updateRecords(store.state.value.generation, account, setOf("external:$id")) {
+            it.copy(status = "Backed up", key = "key-$id", albumId = album, membership = "Added")
+        }
+
+    private fun ids() = store.state.value.items.map { it.id.removePrefix("external:") }.sorted()
+
+    @Test
+    fun theSettingsAreOffAtFirstAndKept() {
+        assertEquals(AutomaticSettings(), store.state.value.automatic)
+        store.update { it.copy(automatic = it.automatic.copy(enabled = true, wifiOnly = false)) }
+        assertEquals(AutomaticSettings(enabled = true, wifiOnly = false), open().state.value.automatic)
+    }
+
+    @Test
+    fun aQueueFromBeforeWatchesTheFoldersItHolds() {
+        add("1")
+        val old = JSONObject(QueueCodec.encode(store.state.value))
+        listOf("automatic", "folders", "dismissed", "marks").forEach(old::remove)
+
+        val state = QueueCodec.decode(old.toString())
+
+        assertEquals(listOf(WatchedFolder("7", "Camera")), state.folders)
+        assertFalse(state.automatic.enabled)
+    }
+
+    @Test
+    fun aFolderIsWatchedOnceAddedAndNoLongerOnceStopped() {
+        add("1")
+        add("1", "2")
+        assertEquals(listOf(WatchedFolder("7", "Camera")), open().state.value.folders)
+
+        store.stopWatching("7")
+
+        assertTrue(open().state.value.folders.isEmpty())
+        assertEquals(listOf("1", "2"), ids())
+    }
+
+    @Test
+    fun whatThePersonRemovedStaysRemovedUntilTheyAddTheFolderAgain() {
+        add("1", "2")
+        store.removeItem("external:2")
+
+        refresh("1", "2", "3")
+        assertEquals(listOf("1", "3"), ids())
+
+        add("1", "2", "3")
+        assertEquals(listOf("1", "2", "3"), ids())
+        assertTrue(store.state.value.dismissed.isEmpty())
+    }
+
+    @Test
+    fun aRefreshKeepsWhatGoogleConfirmedEvenWhenItLeftThePhone() {
+        add("1", "2")
+        confirm(A, "1", "album-a")
+
+        refresh("3")
+
+        assertEquals(listOf("1", "3"), ids())
+        val kept = store.state.value.items.first { it.id == "external:1" }
+        assertEquals("album-a", kept.record(A).albumId)
+    }
+
+    @Test
+    fun aSignInGoogleRefusedIsRememberedUntilTheAccountSignsInAgain() {
+        store.signInRefused(store.state.value.generation, A)
+        assertTrue(open().state.value.account(A)!!.signInNeeded)
+
+        store.connect(auth(A, "again"))
+
+        assertFalse(store.state.value.account(A)!!.signInNeeded)
+    }
+
+    @Test
+    fun anAutomaticRunTakesTheAccountsAsAManualOneDoes() {
+        add("1", "2")
+        confirm(A, "1")
+        val before = store.state.value.backupRuns
+
+        val begun = store.beginAutomaticRun(listOf(A))!!
+
+        assertEquals(listOf("external:2"), begun.selection)
+        assertTrue(begun.running)
+        assertTrue(begun.working)
+        assertEquals(before + 1, begun.backupRuns)
+        assertNull("a manual start beside it", store.beginRun())
+        assertFalse("a queued manual worker waits", store.beginWork())
+        assertFalse(store.beginReplicate())
+        assertFalse(store.beginConnection())
+    }
+
+    @Test
+    fun anAutomaticRunDoesNotStartBesideAnythingElse() {
+        add("1")
+        assertTrue(store.beginConnection())
+        assertNull(store.beginAutomaticRun(listOf(A)))
+        store.endConnection()
+
+        assertTrue(store.beginReplicate())
+        assertNull(store.beginAutomaticRun(listOf(A)))
+        store.endReplicate()
+
+        store.beginRun()
+        assertNull(store.beginAutomaticRun(listOf(A)))
+    }
+
+    @Test
+    fun anEmptyAutomaticRunLeavesAReviewedReplicatePlanAlone() {
+        add("1")
+        confirm(A, "1")
+        val before = store.state.value.backupRuns
+
+        assertNull(store.beginAutomaticRun(listOf(A)))
+
+        assertEquals(before, store.state.value.backupRuns)
+        assertFalse(store.state.value.running)
+    }
+
+    @Test
+    fun anAlbumWaitingForReviewIsNotWorkForAnAutomaticRun() {
+        add("1")
+        store.updateRecords(store.state.value.generation, A, setOf("external:1")) {
+            it.copy(key = "key-1", albumCreation = "Attempted", membership = "Remote album creation needs review")
+        }
+        val item = store.state.value.items.single()
+        assertTrue(item.needsWork(A))
+        assertFalse(item.actionable(A))
+    }
+
+    @Test
+    fun onlyIncludedAccountsAreAskedOfAnAutomaticRun() {
+        store.connect(auth(B))
+        store.include(B, true)
+        store.signInRefused(store.state.value.generation, A)
+
+        assertEquals(listOf(B), store.state.value.automaticAccounts.map { it.id })
+        store.include(B, false)
+        assertTrue(store.state.value.automaticAccounts.isEmpty())
+    }
+}

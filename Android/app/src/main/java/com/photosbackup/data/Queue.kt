@@ -1,5 +1,6 @@
 package com.photosbackup.data
 
+import com.photosbackup.domain.AutomaticSettings
 import com.photosbackup.domain.Policy
 import com.photosbackup.domain.UploadParallelism
 import java.util.UUID
@@ -16,6 +17,21 @@ data class Account(
     val credential: String,
     /** "Include in backups". */
     val included: Boolean = true,
+    /** Google refused the sign-in: automatic backups leave the account out until it signs in again. */
+    val signInNeeded: Boolean = false,
+)
+
+/** A device folder the person added: automatic backups look in it for new items. */
+data class WatchedFolder(val id: String, val name: String)
+
+/** What automatic runs must remember between processes; times are epoch milliseconds, 0 for never. */
+data class AutomaticMarks(
+    /** A run began, or Android cut it off, and it has not ended in the ordinary way since. */
+    val interruptedAt: Long = 0,
+    /** Android ended a run at the end of its dataSync foreground service time. */
+    val foregroundSpentAt: Long = 0,
+    /** When failures alone were last notified. */
+    val failureNotifiedAt: Long = 0,
 )
 
 /** What one account has of one queued item. Never carried over to another account. */
@@ -53,6 +69,11 @@ data class MediaItem(
         record(account).let { it.key.isNotBlank() && albumName.isNotBlank() && it.membership != "Added" }
 
     fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
+
+    /** [needsWork] that a run can do by itself: an album waiting for the person's review is not. */
+    fun actionable(account: String) =
+        needsUpload(account) ||
+            (needsAlbum(account) && record(account).membership != "Remote album creation needs review")
 }
 
 /** The accounts and the one queue they share. */
@@ -81,11 +102,19 @@ data class BackupState(
     val quality: String = "original",
     /** UploadParallelism.AUTOMATIC, or exactly this many uploads at once (issue #59). */
     val parallelUploads: Int = UploadParallelism.AUTOMATIC,
+    val automatic: AutomaticSettings = AutomaticSettings(),
+    val folders: List<WatchedFolder> = emptyList(),
+    /** Items of a watched folder the person took off the list: a refresh does not bring them back. */
+    val dismissed: Set<String> = emptySet(),
+    val marks: AutomaticMarks = AutomaticMarks(),
     /** Changes with every account change, so work started before it is ignored. */
     val generation: String = UUID.randomUUID().toString(),
 ) {
     /** The accounts a backup goes to. */
     val included get() = accounts.filter { it.included }
+
+    /** The accounts an automatic backup goes to. */
+    val automaticAccounts get() = included.filterNot { it.signInNeeded }
 
     fun account(id: String) = accounts.firstOrNull { it.id == id }
 
@@ -104,7 +133,9 @@ data class BackupState(
     fun signedIn(email: String, credential: String): BackupState {
         val id = Policy.accountKey(email)
         if (account(id) != null)
-            return copy(accounts = accounts.map { if (it.id == id) it.copy(credential = credential) else it })
+            return copy(accounts = accounts.map {
+                if (it.id == id) it.copy(credential = credential, signInNeeded = false) else it
+            })
         return copy(accounts = accounts + Account(id, email, credential, included = accounts.isEmpty()))
     }
 
@@ -116,6 +147,47 @@ data class BackupState(
             replicateOff = replicateOff - id,
             items = items.map { it.copy(records = it.records - id) },
         )
+
+    /**
+     * The folder's currently accessible media takes the place of what was listed of it. Records
+     * stay with their items, so nothing confirmed is uploaded again, and an item Google confirmed
+     * stays listed after it leaves the phone: its record names the album the folder's next items
+     * join. [byPerson] is the folder being added by hand, which watches it and brings back what
+     * had been taken off the list.
+     */
+    fun withFolder(folder: DeviceFolder, media: List<DeviceMedia>, byPerson: Boolean): BackupState {
+        val offered = media.map { it.stableId }.toSet()
+        val stillDismissed = if (byPerson) dismissed - offered else dismissed
+        val old = items.filter { it.folderId == folder.id }.associateBy { it.uri }
+        val listed = media.filterNot { it.stableId in stillDismissed }.map { candidate ->
+            old[candidate.uri]?.copy(name = candidate.name)
+                ?: MediaItem(
+                    id = candidate.stableId,
+                    uri = candidate.uri,
+                    name = candidate.name,
+                    albumName = folder.name,
+                    folderId = folder.id,
+                )
+        }
+        val uris = listed.map { it.uri }.toSet()
+        val gone = old.values.filter { item -> item.uri !in uris && item.records.values.any { it.key.isNotBlank() } }
+        return copy(
+            items = items.filterNot { it.folderId == folder.id } + listed + gone,
+            dismissed = stillDismissed,
+            folders =
+                if (!byPerson || folders.any { it.id == folder.id }) folders
+                else folders + WatchedFolder(folder.id, folder.name),
+        )
+    }
+
+    /** Takes an item off the list, for good if its folder is watched. */
+    fun withoutItem(id: String): BackupState {
+        val item = items.firstOrNull { it.id == id } ?: return this
+        return copy(
+            items = items - item,
+            dismissed = if (folders.any { it.id == item.folderId }) dismissed + id else dismissed,
+        )
+    }
 
     fun including(id: String, included: Boolean) =
         copy(accounts = accounts.map { if (it.id == id) it.copy(included = included) else it })
@@ -139,6 +211,26 @@ object QueueCodec {
             .put("replicateReference", state.replicateReference)
             .put("replicateOff", JSONArray(state.replicateOff.toList()))
             .put(
+                "automatic",
+                JSONObject()
+                    .put("enabled", state.automatic.enabled)
+                    .put("wifiOnly", state.automatic.wifiOnly)
+                    .put("onlyWhileCharging", state.automatic.onlyWhileCharging)
+                    .put("notWhenBatteryLow", state.automatic.notWhenBatteryLow),
+            )
+            .put(
+                "folders",
+                JSONArray(state.folders.map { JSONObject().put("id", it.id).put("name", it.name) }),
+            )
+            .put("dismissed", JSONArray(state.dismissed.toList()))
+            .put(
+                "marks",
+                JSONObject()
+                    .put("interruptedAt", state.marks.interruptedAt)
+                    .put("foregroundSpentAt", state.marks.foregroundSpentAt)
+                    .put("failureNotifiedAt", state.marks.failureNotifiedAt),
+            )
+            .put(
                 "accounts",
                 JSONArray(state.accounts.map {
                     JSONObject()
@@ -146,6 +238,7 @@ object QueueCodec {
                         .put("email", it.email)
                         .put("credential", it.credential)
                         .put("included", it.included)
+                        .put("signInNeeded", it.signInNeeded)
                 }),
             )
             .put("items", JSONArray(state.items.map(::encode)))
@@ -195,6 +288,7 @@ object QueueCodec {
                         it.getString("email"),
                         it.getString("credential"),
                         it.getBoolean("included"),
+                        it.optBoolean("signInNeeded"),
                     )
                 }
             }
@@ -218,9 +312,33 @@ object QueueCodec {
                     records,
                 )
             }
+        // An older queue holds folders only as its items: each was added by hand.
+        val folders =
+            j.optJSONArray("folders")?.objects()?.map { WatchedFolder(it.getString("id"), it.getString("name")) }
+                ?: items.filter { it.folderId.isNotBlank() }
+                    .distinctBy { it.folderId }
+                    .map { WatchedFolder(it.folderId, it.albumName) }
+        val automatic = j.optJSONObject("automatic") ?: JSONObject()
+        val marks = j.optJSONObject("marks") ?: JSONObject()
+        val defaults = AutomaticSettings()
         return BackupState(
             accounts,
             items,
+            automatic =
+                AutomaticSettings(
+                    automatic.optBoolean("enabled", defaults.enabled),
+                    automatic.optBoolean("wifiOnly", defaults.wifiOnly),
+                    automatic.optBoolean("onlyWhileCharging", defaults.onlyWhileCharging),
+                    automatic.optBoolean("notWhenBatteryLow", defaults.notWhenBatteryLow),
+                ),
+            folders = folders,
+            dismissed = j.strings("dismissed").toSet(),
+            marks =
+                AutomaticMarks(
+                    marks.optLong("interruptedAt"),
+                    marks.optLong("foregroundSpentAt"),
+                    marks.optLong("failureNotifiedAt"),
+                ),
             quality = j.optString("quality", "original"),
             parallelUploads =
                 j.optInt("parallelUploads", UploadParallelism.AUTOMATIC)

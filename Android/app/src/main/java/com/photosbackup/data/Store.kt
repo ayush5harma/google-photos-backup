@@ -174,13 +174,50 @@ class Store internal constructor(
         state.value = state.value.copy(working = working)
     }
 
-    /** [working] for a backup; false while Replicate has the accounts, and the worker retries. */
+    /**
+     * [working] for a backup; false while Replicate or another backup worker has the accounts,
+     * and the worker retries.
+     */
     @Synchronized
     fun beginWork(): Boolean {
-        if (state.value.replicating) return false
+        if (state.value.replicating || state.value.working) return false
         state.value = state.value.copy(working = true, backupRuns = state.value.backupRuns + 1)
         return true
     }
+
+    /**
+     * [beginRun] and [beginWork] in one step for a run nobody is watching, over what [accounts]
+     * still lack. Null, with nothing changed, when anything else is using the accounts or there is
+     * nothing to do: only a run that will write makes a reviewed Replicate plan stale.
+     */
+    @Synchronized
+    fun beginAutomaticRun(accounts: List<String>): BackupState? {
+        val current = state.value
+        if (current.running || current.working || current.connecting || current.replicating) return null
+        val selection = current.items.filter { item -> accounts.any(item::actionable) }.map { it.id }
+        if (selection.isEmpty()) return null
+        update { it.copy(running = true, selection = selection, notice = "Preparing selected media…") }
+        state.value = state.value.copy(working = true, backupRuns = state.value.backupRuns + 1)
+        return state.value
+    }
+
+    /** Remembered so automatic runs leave the account alone until it signs in again. */
+    @Synchronized
+    fun signInRefused(generation: String, account: String) =
+        updateFor(generation) { s ->
+            s.copy(accounts = s.accounts.map { if (it.id == account) it.copy(signInNeeded = true) else it })
+        }
+
+    @Synchronized
+    fun mark(change: (AutomaticMarks) -> AutomaticMarks) {
+        val next = change(state.value.marks)
+        if (next != state.value.marks) update { it.copy(marks = next) }
+    }
+
+    fun removeItem(id: String) = update { it.withoutItem(id) }
+
+    fun stopWatching(folder: String) =
+        update { s -> s.copy(folders = s.folders.filterNot { it.id == folder }) }
 
     /** Takes the accounts for a Replicate run; false while anything else is using them. */
     @Synchronized
@@ -219,26 +256,21 @@ class Store internal constructor(
         }
     }
 
-    /** Replaces the queued view of a device folder with its currently accessible media.
-     * Existing confirmed keys and Google album ids survive refreshes, so refresh never reuploads.
-     */
-    fun replaceFolderFor(generation: String, folder: DeviceFolder, media: List<DeviceMedia>) {
+    /** [BackupState.withFolder], saying on screen what a folder added by hand now lists. */
+    fun replaceFolderFor(
+        generation: String,
+        folder: DeviceFolder,
+        media: List<DeviceMedia>,
+        byPerson: Boolean = true,
+    ) {
         updateFor(generation) { state ->
-            val old = state.items.filter { it.folderId == folder.id }.associateBy { it.uri }
-            val refreshed = media.map { candidate ->
-                old[candidate.uri]?.copy(name = candidate.name)
-                    ?: MediaItem(
-                        id = candidate.stableId,
-                        uri = candidate.uri,
-                        name = candidate.name,
-                        albumName = folder.name,
-                        folderId = folder.id,
-                    )
-            }
-            state.copy(
-                items = state.items.filterNot { it.folderId == folder.id } + refreshed,
-                notice = "${refreshed.size} currently accessible items in ${folder.name}. Review before backup.",
-            )
+            val next = state.withFolder(folder, media, byPerson)
+            if (!byPerson) next
+            else
+                next.copy(
+                    notice =
+                        "${media.size} currently accessible items in ${folder.name}. Review before backup."
+                )
         }
     }
 
