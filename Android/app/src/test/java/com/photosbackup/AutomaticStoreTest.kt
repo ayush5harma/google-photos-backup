@@ -154,6 +154,26 @@ class AutomaticStoreTest {
     }
 
     @Test
+    fun aPhotoThatLeftThePhoneIsNotWaitedForByAnAccountSwitchedOnLater() {
+        add("1", "2")
+        confirm(A, "1", "album-a")
+        store.connect(auth(B))
+        store.include(B, true)
+
+        refresh("2")
+
+        val gone = open().state.value.items.first { it.id == "external:1" }
+        assertFalse(gone.needsUpload(B))
+        assertFalse(gone.actionable(B))
+        assertFalse(gone.needsWork(B))
+        assertEquals("No longer in its folder on this phone", gone.status(B))
+        assertEquals("Backed up", gone.status(A))
+
+        refresh("1", "2")
+        assertTrue(store.state.value.items.first { it.id == "external:1" }.needsUpload(B))
+    }
+
+    @Test
     fun aSignInGoogleRefusedIsRememberedUntilTheAccountSignsInAgain() {
         store.signInRefused(store.state.value.generation, A)
         assertTrue(open().state.value.account(A)!!.signInNeeded)

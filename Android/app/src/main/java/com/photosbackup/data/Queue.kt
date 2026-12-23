@@ -57,6 +57,8 @@ data class MediaItem(
     val folderId: String = "",
     /** By account id. */
     val records: Map<String, ItemRecord> = emptyMap(),
+    /** Kept for what Google confirmed of it, but its folder no longer lists it: nothing to read. */
+    val gone: Boolean = false,
 ) {
     fun record(account: String) = records[account] ?: ItemRecord()
 
@@ -77,7 +79,12 @@ data class MediaItem(
                         .mapValues { (_, record) -> ItemRecord(record.status, record.key, record.progress) },
         )
 
-    fun needsUpload(account: String) = record(account).key.isBlank()
+    fun needsUpload(account: String) = !gone && record(account).key.isBlank()
+
+    /** What the screen says [account] has of this item. */
+    fun status(account: String) =
+        if (gone && record(account).key.isBlank()) "No longer in its folder on this phone"
+        else record(account).status
 
     fun needsAlbum(account: String) =
         record(account).let { it.key.isNotBlank() && albumName.isNotBlank() && it.membership != "Added" }
@@ -177,7 +184,7 @@ data class BackupState(
         val elsewhere = items.filter { it.folderId != folder.id }.associateBy { it.id }
         val listed = media.filterNot { it.stableId in stillDismissed }.map { candidate ->
             val row =
-                old[candidate.uri]?.copy(name = candidate.name)
+                old[candidate.uri]?.copy(name = candidate.name, gone = false)
                     ?: MediaItem(
                         id = candidate.stableId,
                         uri = candidate.uri,
@@ -188,7 +195,10 @@ data class BackupState(
             elsewhere[row.id]?.let(row::movedFrom) ?: row
         }
         val ids = listed.map { it.id }.toSet()
-        val gone = old.values.filter { item -> item.id !in ids && item.records.values.any { it.key.isNotBlank() } }
+        val gone =
+            old.values
+                .filter { item -> item.id !in ids && item.records.values.any { it.key.isNotBlank() } }
+                .map { it.copy(gone = true) }
         return copy(
             items = items.filterNot { it.folderId == folder.id || it.id in ids } + listed + gone,
             dismissed = stillDismissed,
@@ -283,6 +293,7 @@ object QueueCodec {
             .put("albumName", item.albumName)
             .put("sha256", item.sha256)
             .put("folderId", item.folderId)
+            .put("gone", item.gone)
             .put("records", records)
     }
 
@@ -328,6 +339,7 @@ object QueueCodec {
                     item.optString("sha256"),
                     item.optString("folderId"),
                     records,
+                    item.optBoolean("gone"),
                 )
             }
         // An older queue holds folders only as its items: each was added by hand.

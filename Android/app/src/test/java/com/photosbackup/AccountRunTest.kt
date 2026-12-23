@@ -311,6 +311,16 @@ class AccountRunTest {
     }
 
     @Test
+    fun aPhotoThatLeftThePhoneIsNotReadForAnotherAccount() {
+        queue(backedUp("old", "album-a").copy(gone = true), item("new", album = "Camera"))
+
+        val run = run()
+
+        assertEquals(listOf("new"), run.uploadQueue().map { it.id })
+        assertEquals(emptySet<String>(), run.wanting("old"))
+    }
+
+    @Test
     fun aFolderAlreadySplitOverTwoAlbumsAddsToTheOneHoldingMost() {
         store.include(B, false)
         queue(

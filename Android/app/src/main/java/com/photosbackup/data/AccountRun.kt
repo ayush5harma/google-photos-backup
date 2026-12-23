@@ -105,8 +105,10 @@ class AccountRun(
     fun uploadQueue(): List<MediaItem> = items().filter { it.id in selection && wanting(it.id).isNotEmpty() }
 
     /** The accounts still being sent to that lack the item. */
-    fun wanting(id: String): Set<String> =
-        lanes.filter { !it.refused && keyOf(it.account.id, id).isBlank() }.map { it.account.id }.toSet()
+    fun wanting(id: String): Set<String> {
+        val item = row(id) ?: return emptySet()
+        return lanes.filter { !it.refused && item.needsUpload(it.account.id) }.map { it.account.id }.toSet()
+    }
 
     /** The item is being copied out for the accounts that lack it. */
     fun preparing(id: String) {
@@ -135,7 +137,7 @@ class AccountRun(
 
     private fun send(lane: AccountLane, batch: List<StagedItem>) {
         val account = lane.account.id
-        val wanted = batch.filter { keyOf(account, it.item.id).isBlank() }
+        val wanted = batch.filter { row(it.item.id)?.needsUpload(account) == true }
         if (wanted.isEmpty()) return
         awaitHold(lane)
         if (stopping()) return

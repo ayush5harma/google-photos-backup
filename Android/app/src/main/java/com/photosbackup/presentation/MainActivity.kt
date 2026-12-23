@@ -693,7 +693,7 @@ private fun ColumnScope.RecordLines(
     val record = account?.let { item.record(it.id) } ?: ItemRecord()
     val prefix = if (named && account != null) "${account.email} · " else ""
     Text(
-        prefix + record.status,
+        prefix + (account?.let { item.status(it.id) } ?: record.status),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
