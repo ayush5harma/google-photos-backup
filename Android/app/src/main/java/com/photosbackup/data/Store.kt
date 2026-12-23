@@ -331,11 +331,14 @@ class Store internal constructor(
     fun albumAsked(generation: String, account: String, folder: String) =
         updateFor(generation) { it.withAlbum(FolderAlbum(account, folder)) }
 
-    /** Google put [ids] in the album [id], which is the folder's from now on. */
+    /**
+     * Google put [ids] in the album [id], which is the folder's from now on. A photo that has
+     * moved to another folder since it was asked for keeps nothing of the answer.
+     */
     fun albumAdded(generation: String, account: String, folder: String, id: String, ids: Set<String>) =
         updateFor(generation) { s ->
             s.withAlbum(FolderAlbum(account, folder, id))
-                .withRecords(account, ids) { it.copy(albumId = id, membership = "Added") }
+                .withRecords(account, s.stillIn(folder, ids)) { it.copy(albumId = id, membership = "Added") }
         }
 
     /** An album add said Google does not have these keys: see [ItemRecord.refusedByAlbum]. */
@@ -362,7 +365,7 @@ class Store internal constructor(
     /** Google does not have the album [id]: the folder waits for the person, with [ids]. */
     fun albumGone(generation: String, account: String, folder: String, id: String, ids: Set<String>) =
         updateFor(generation) { s ->
-            val next = s.withRecords(account, ids) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+            val next = s.withRecords(account, s.stillIn(folder, ids)) { it.copy(membership = ItemRecord.ALBUM_GONE) }
             if (s.album(account, folder)?.id != id) next else next.withAlbum(FolderAlbum(account, folder, id, gone = true))
         }
 

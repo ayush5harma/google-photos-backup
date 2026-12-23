@@ -260,6 +260,10 @@ data class BackupState(
     fun withoutAlbum(account: String, folder: String) =
         copy(albums = albums.filterNot { it.account == account && it.folder == folder })
 
+    /** Those of [ids] whose row is still under [folder]. */
+    fun stillIn(folder: String, ids: Set<String>) =
+        items.filter { it.id in ids && it.albumFolder == folder }.map { it.id }.toSet()
+
     fun withAlbum(album: FolderAlbum) =
         withoutAlbum(album.account, album.folder).let { it.copy(albums = it.albums + album) }
 

@@ -123,6 +123,8 @@ class AccountRun(
 
     private fun row(id: String) = items().firstOrNull { it.id == id }
 
+    private fun stillIn(folder: String, ids: Set<String>) = store.state.value.stillIn(folder, ids)
+
     private fun keyOf(account: String, id: String) = row(id)?.record(account)?.key.orEmpty()
 
     /**
@@ -381,7 +383,7 @@ class AccountRun(
             failed = true
             // What was heard before it died stands: only the rest is marked, and a creation
             // needs review only if no id came back.
-            val left = ids.filter { row(it)?.needsAlbum(account) == true }.toSet()
+            val left = stillIn(folder, ids).filter { row(it)?.needsAlbum(account) == true }.toSet()
             val said =
                 if (!listener.refusedCreate && store.state.value.album(account, folder)?.id?.isBlank() == true)
                     ItemRecord.CREATE_REVIEW
@@ -398,10 +400,10 @@ class AccountRun(
         }
         // Too many refused for the bridge to search: ask again with few enough that it can.
         if (listener.unsettled && !stopping()) {
-            val few = rows.take(AlbumListener.SEARCHED)
+            val few = rows.filter { row(it.id)?.albumFolder == folder }.take(AlbumListener.SEARCHED)
             addToAlbum(lane, folder, albumName, albumId, few)
             if (store.state.value.album(account, folder)?.gone == true)
-                store.updateRecords(generation, account, ids - few.map { it.id }.toSet()) {
+                store.updateRecords(generation, account, stillIn(folder, ids - few.map { it.id }.toSet())) {
                     it.copy(membership = ItemRecord.ALBUM_GONE)
                 }
         }
@@ -750,7 +752,7 @@ class AlbumListener(
     /** What was asked for and is neither in the album nor gone from Google. */
     private fun waiting(): Set<String> =
         store.state.value.items
-            .filter { it.id in keys && it.needsAlbum(account) }
+            .filter { it.id in keys && it.albumFolder == folder && it.needsAlbum(account) }
             .map { it.id }
             .toSet()
 

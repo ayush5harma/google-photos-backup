@@ -507,6 +507,68 @@ class AccountRunTest {
         assertEquals("album-of-$A", asked().getString("id"))
     }
 
+    /** The photo moves from Camera to Trip while Camera's album request is out. */
+    private fun movedMidRequest(vararg events: JSONObject) {
+        store.include(B, false)
+        camera("1")
+        confirmAll()
+        run().addMemberships()
+        camera("1", "2")
+        confirmAll()
+        bridge.albumScript = {
+            camera("1")
+            trip("2")
+            events.toList()
+        }
+        run(selection = setOf("external:2")).addMemberships()
+    }
+
+    private fun assertLeftForTrip() {
+        val moved = row("external:2")
+        assertEquals("Trip", moved.folderId)
+        assertEquals("" to "", moved.record(A).let { it.albumId to it.membership })
+        assertTrue(moved.actionable(A))
+    }
+
+    @Test
+    fun anAlbumsAnswerDoesNotFollowAPhotoIntoAnotherFolder() {
+        movedMidRequest(JSONObject().put("type", "album").put("album_id", "album-of-$A"))
+
+        assertLeftForTrip()
+        assertEquals("album-of-$A", album(folder = "Camera")!!.id)
+        assertNull(album(folder = "Trip"))
+    }
+
+    @Test
+    fun aRefusedAlbumDoesNotMarkAPhotoThatMovedOn() {
+        movedMidRequest(notFound)
+
+        assertLeftForTrip()
+    }
+
+    @Test
+    fun aFailedAlbumCallDoesNotMarkAPhotoThatMovedOn() {
+        movedMidRequest(refusal("503 Server Error: unavailable"))
+
+        assertLeftForTrip()
+    }
+
+    @Test
+    fun aDyingAlbumCallDoesNotMarkAPhotoThatMovedOn() {
+        bridge.albumDiesAfter = false
+        store.include(B, false)
+        camera("1")
+        confirmAll()
+        bridge.albumScript = {
+            camera()
+            trip("1")
+            error("synthetic")
+        }
+        run().addMemberships()
+
+        assertEquals("", row("external:1").record(A).membership)
+    }
+
     @Test
     fun aRemovedAccountsFolderAlbumsGoWithIt() {
         camera("1")
