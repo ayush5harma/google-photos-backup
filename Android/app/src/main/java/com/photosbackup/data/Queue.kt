@@ -125,6 +125,12 @@ data class MediaItem(
     val confirmed get() = records.values.any { it.key.isNotBlank() }
 
     /**
+     * Whether the row outlives its folder's listing of it: Google confirmed it, or an album's
+     * refusal of it is on record, which a move to a folder listed later must not lose.
+     */
+    val remembered get() = confirmed || records.values.any { it.lost > 0 }
+
+    /**
      * Kept for what Google confirmed, under an id no file has: MediaStore reuses its numbers,
      * so this row's may name another file by now.
      */
@@ -442,9 +448,9 @@ data class BackupState(
             items.filterNot { it.id in used }.mapNotNull {
                 when {
                     // Its number now names another file.
-                    it.id in taken -> if (it.confirmed) it.retired() else null
+                    it.id in taken -> if (it.remembered) it.retired() else null
                     it.folderId != folder.id -> it
-                    it.confirmed -> it.copy(gone = true, was = "")
+                    it.remembered -> it.copy(gone = true, was = "")
                     else -> null
                 }
             }

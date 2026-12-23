@@ -8,6 +8,7 @@ import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunReport
 import com.photosbackup.domain.RunStop
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The phone as an automatic run sees it. */
 interface AutomaticDevice {
@@ -35,6 +36,17 @@ fun runStop(stopped: Boolean, cancelled: Boolean, reason: Int): RunStop =
             RunStop.CONDITIONS
         else -> RunStop.SYSTEM
     }
+
+/**
+ * What a worker does as Android stops it: the request may still be out, and the process may end
+ * before it returns. Before Android 12 there is no [reason] to tell a person's stop from the
+ * system's, and the worker does not call this.
+ */
+fun onRunStopped(run: AccountRun?, cancellation: AtomicBoolean, reason: Int) {
+    cancellation.set(true)
+    val why = runStop(stopped = true, cancelled = false, reason)
+    if (why == RunStop.SYSTEM || why == RunStop.FOREGROUND_TIME) run?.deferInFlight()
+}
 
 /**
  * What surrounds one automatic run: whether it may start, what it takes, and what it leaves

@@ -51,13 +51,10 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
     private val bridgeSessions = HashMap<String, PyObject>()
 
     override fun onStopped() {
-        cancellation.set(true)
         // Saved now as well as after the request returns, which the process may not live to
         // see. Only Android 12 and later say here why the work was stopped.
-        if (Build.VERSION.SDK_INT >= 31 &&
-            runStop(true, false, stopReason).let { it == RunStop.SYSTEM || it == RunStop.FOREGROUND_TIME }
-        )
-            runCatching { current?.deferInFlight() }
+        if (Build.VERSION.SDK_INT >= 31) runCatching { onRunStopped(current, cancellation, stopReason) }
+        cancellation.set(true)
         super.onStopped()
     }
 

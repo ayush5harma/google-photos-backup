@@ -1,6 +1,7 @@
 package com.photosbackup
 
 import com.photosbackup.data.*
+import androidx.work.WorkInfo
 import com.photosbackup.domain.RunStop
 import java.io.File
 import java.net.URLDecoder
@@ -567,6 +568,46 @@ class AccountRunTest {
         run().addMemberships()
 
         assertEquals("", row("external:1").record(A).membership)
+    }
+
+    @Test
+    fun aCreationTheOldBuildNeverHeardBackAboutIsNotRepeated() {
+        oldQueue(
+            oldRow("asked", "", "Creating remote album", "Attempted"),
+            oldRow("later", "", "", ""),
+        )
+        assertEquals(FolderAlbum(A, "external:Camera"), album())
+
+        run().addMemberships()
+
+        assertTrue("no second album by that name", bridge.albums.isEmpty())
+        assertEquals(ItemRecord.CREATE_REVIEW, row("later").record(A).membership)
+    }
+
+    /** A photo an album refused once, or for good, then moved to another watched folder. */
+    private fun movedAfterRefusal(change: (ItemRecord) -> ItemRecord): ItemRecord {
+        store.include(B, false)
+        camera("1")
+        store.updateRecords(store.state.value.generation, A, setOf("external:1"), change)
+        camera()
+        trip("1")
+        return row("external:1").also { assertEquals("Trip", it.folderId) }.record(A)
+    }
+
+    @Test
+    fun aPhotoWaitingToUploadAgainStillSkipsTheHashCheckAfterItMoves() {
+        val record = movedAfterRefusal { it.copy(lost = 1, force = true) }
+
+        assertEquals(1 to true, record.lost to record.force)
+    }
+
+    @Test
+    fun aPhotoSetAsideStaysSetAsideAfterItMoves() {
+        val record = movedAfterRefusal { it.copy(key = "key-1", lost = 2, notAccepted = true) }
+
+        assertTrue(record.notAccepted)
+        assertEquals(2, record.lost)
+        assertEquals(ItemRecord.NOT_ACCEPTED, record.membership)
     }
 
     @Test
@@ -1391,6 +1432,34 @@ class AccountRunTest {
     private fun uploading(id: String) =
         JSONObject().put("type", "progress").put("id", id).put("phase", "uploading")
             .put("bytes_completed", 5).put("bytes_total", 900)
+
+    /** The stop reaches the worker while a video is going up: what was saved by then. */
+    private fun stoppedByAndroid(reason: Int): Int {
+        store.include(B, false)
+        queue(item("video"), item("small"))
+        val run = run()
+        ids().forEach(run::preparing)
+        var savedMidRequest = -1
+        bridge.next[A] = { _, emit ->
+            emit(uploading("video"))
+            onRunStopped(run, cancellation, reason)
+            savedMidRequest = saved("video").interrupted
+        }
+        run.send(staged("video", "small"))
+        return savedMidRequest
+    }
+
+    @Test
+    fun androidStoppingARunCancelsItAndSetsBackWhatWasUploading() {
+        assertEquals(1, stoppedByAndroid(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        assertTrue(cancellation.get())
+    }
+
+    @Test
+    fun aStopThePersonAskedForSetsNothingBack() {
+        assertEquals(0, stoppedByAndroid(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
+        assertTrue(cancellation.get())
+    }
 
     @Test
     fun whatIsUploadingIsSetBackAsSoonAsAndroidSaysStopBeforeTheRequestReturns() {
