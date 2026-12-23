@@ -376,7 +376,9 @@ class MainActivity : ComponentActivity() {
                                 "Your selected items and confirmed backups will appear here.",
                             )
                         }
-                    items(state.items, key = { it.id }) { MediaRow(it, state.accounts, false, {}, {}) }
+                    items(state.items, key = { it.id }) {
+                        MediaRow(it, state.accounts, false, {}) { account -> albumRecovery = account to it }
+                    }
                 }
                 if (tab == 2) {
                     item {
@@ -720,7 +722,7 @@ private fun ColumnScope.RecordLines(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    if (account != null && record.albumNeedsReview && item.folderId.isNotBlank())
+    if (account != null && record.albumNeedsReview && item.albumName.isNotBlank())
         TextButton(onClick = { onRecoverAlbum(account) }) { Text("Review & retry album") }
     if (record.status == "Uploading")
         LinearProgressIndicator(
