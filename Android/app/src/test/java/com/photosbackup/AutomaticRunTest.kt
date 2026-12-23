@@ -195,6 +195,25 @@ class AutomaticRunTest {
     }
 
     @Test
+    fun aDeadAlbumIsAnnouncedOnceForItsFolderAndNothingIsPromisedForLater() {
+        fun refused(id: String) =
+            record(id) { it.copy(key = "key-$id", status = "Backed up", membership = ItemRecord.ALBUM_GONE) }
+        device.camera = listOf("1")
+        val first = go()
+        refused("1")
+
+        val notices = end(first, failed = true).notices
+
+        assertEquals("The rest waits for you in Photos Backup.", notices.first().body)
+        assertTrue(RunNotices.ALBUM_REVIEW in notices)
+
+        device.camera = listOf("1", "2")
+        val second = go()
+        refused("2")
+        assertFalse(RunNotices.ALBUM_REVIEW in end(second, failed = true).notices)
+    }
+
+    @Test
     fun aRunAndroidCutOffContinuesLaterAndNeverAtOnce() {
         device.camera = listOf("1", "2")
         val begun = go()

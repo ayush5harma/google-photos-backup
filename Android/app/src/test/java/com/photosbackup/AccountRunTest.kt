@@ -19,6 +19,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
     val albums = mutableListOf<Pair<String, JSONObject>>()
     /** What an account's next upload does instead of confirming every item. */
     val next = HashMap<String, (List<String>, (JSONObject) -> Unit) -> Unit>()
+    /** Google's answer to an album call, in place of success. */
+    var albumAnswer: JSONObject? = null
 
     override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
         val request = JSONObject(payload)
@@ -37,7 +39,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
         // android_bridge answers a cancelled request without calling Google or saying anything.
         if (cancellation.get()) return
         albums += account to JSONObject(payload)
-        listener.event(JSONObject().put("type", "album").put("album_id", "album-of-$account").toString())
+        val answer = albumAnswer ?: JSONObject().put("type", "album").put("album_id", "album-of-$account")
+        listener.event(answer.toString())
     }
 }
 
@@ -392,6 +395,59 @@ class AccountRunTest {
         assertEquals("album-holiday", albums[0].getString("id"))
         assertFalse("a folder with no album yet gets its own", albums[1].has("id"))
         assertEquals("Scans", albums[1].getString("name"))
+    }
+
+    private fun refusal(message: String) =
+        JSONObject().put("type", "fatal").put("kind", "internal").put("message", message)
+
+    private val notFound = refusal("404 Client Error: Not Found for url: https://photosdata-pa.googleapis.com/x")
+
+    @Test
+    fun aStoredAlbumGoogleNoLongerHasWaitsForThePersonInsteadOfFailingForEver() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+        bridge.albumAnswer = notFound
+
+        run().addMemberships()
+
+        assertEquals(ItemRecord.ALBUM_GONE, row("new").record(A).membership)
+        assertFalse(row("new").actionable(A))
+        assertEquals("the old one stays as it was", "Added", row("old").record(A).membership)
+
+        store.update { it.copy(items = it.items + backedUp("later", "")) }
+        run().addMemberships()
+
+        assertEquals("the dead id is not asked again", 1, bridge.albums.size)
+        assertEquals(ItemRecord.ALBUM_GONE, row("later").record(A).membership)
+    }
+
+    @Test
+    fun anyOtherAlbumFailureIsRetried() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+        for (answer in listOf(refusal("503 Server Error: unavailable"), refusal("404 retries").put("kind", "network"))) {
+            bridge.albumAnswer = answer
+            run().addMemberships()
+            assertEquals("Album retry needed", row("new").record(A).membership)
+        }
+    }
+
+    @Test
+    fun reviewAndRetryForgetsTheDeadAlbumAndMakesANewOne() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+        bridge.albumAnswer = notFound
+        run().addMemberships()
+
+        assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
+        bridge.albumAnswer = null
+        run().addMemberships()
+
+        val request = bridge.albums.last().second
+        assertEquals("Camera", request.getJSONObject("album").getString("name"))
+        assertEquals("[\"key-new\"]", request.getJSONArray("media_keys").toString())
+        assertEquals("" to "Added", row("old").record(A).let { it.albumId to it.membership })
+        assertEquals("album-of-$A", row("new").record(A).albumId)
     }
 
     @Test

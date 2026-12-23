@@ -280,12 +280,24 @@ class Store internal constructor(
     fun confirmAlbumCreateRetry(account: String, folderId: String): Boolean {
         var changed = false
         update { state ->
+            val folder = state.items.filter { it.folderId == folderId }
+            val gone = folder.any { it.record(account).membership == ItemRecord.ALBUM_GONE }
             val next = state.items.map { item ->
                 val record = item.record(account)
-                if (item.folderId == folderId && record.albumId.isBlank() && record.albumCreation == "Attempted") {
-                    changed = true
-                    item.with(account) { it.copy(albumCreation = "User confirmed retry", membership = "Pending album") }
-                } else item
+                when {
+                    item.folderId != folderId -> item
+                    // The album is not there: forget its id. What was in it is not sent again.
+                    gone && record.albumId.isNotBlank() -> {
+                        changed = true
+                        item.with(account) { it.copy(albumId = "", membership = "Added", albumCreation = "") }
+                    }
+                    record.albumId.isBlank() && (gone || record.albumCreation == "Attempted") &&
+                        (record.albumCreation == "Attempted" || record.membership == ItemRecord.ALBUM_GONE) -> {
+                        changed = true
+                        item.with(account) { it.copy(albumCreation = "User confirmed retry", membership = "Pending album") }
+                    }
+                    else -> item
+                }
             }
             if (changed)
                 state.copy(

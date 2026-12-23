@@ -137,11 +137,12 @@ class AutomaticRun(
                 }
             }
         val refused = accounts.any { after.account(it)?.signInNeeded == true }
+        // Once per folder: later photos of one already waiting are not news.
         val review =
             selected.any { item ->
-                accounts.any {
-                    item.record(it).membership == ALBUM_REVIEW &&
-                        earlier[item.id]?.record(it)?.membership != ALBUM_REVIEW
+                accounts.any { account ->
+                    item.record(account).albumNeedsReview &&
+                        begun.state.items.none { it.folderId == item.folderId && it.record(account).albumNeedsReview }
                 }
             }
         val left = after.automaticAccounts.filter { it.id in accounts }
@@ -149,10 +150,11 @@ class AutomaticRun(
             failed && stop == RunStop.NONE && AutomaticPolicy.retryFailure(attempt) &&
                 selected.any { item -> left.any { item.actionable(it.id) } }
         val finished = after.items.none { item -> after.included.any { item.needsWork(it.id) } }
+        val waits = !finished && after.items.none { item -> after.automaticAccounts.any { item.actionable(it.id) } }
 
         val notices = mutableListOf<Notice>()
         // Someone who stopped the run is watching it; failures still being retried are not news.
-        val result = RunNotices.result(RunReport(uploaded, failures, finished))
+        val result = RunNotices.result(RunReport(uploaded, failures, finished, waits))
         if (result != null && stop != RunStop.USER) {
             if (uploaded > 0) notices += result
             else if (!retry && RunNotices.mayRepeat(after.marks.failureNotifiedAt, now)) {
@@ -163,9 +165,5 @@ class AutomaticRun(
         if (refused) notices += RunNotices.SIGN_IN
         if (review) notices += RunNotices.ALBUM_REVIEW
         return Finish(notices, retry)
-    }
-
-    private companion object {
-        const val ALBUM_REVIEW = "Remote album creation needs review"
     }
 }

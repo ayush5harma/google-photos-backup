@@ -611,7 +611,9 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Retry album creation?") },
                 text = {
                     Text(
-                        "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
+                        if (item.record(account.id).membership == ItemRecord.ALBUM_GONE)
+                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Check there first: if the album still exists, retrying makes a second one with the same name. Photos that were in the old album are not added again."
+                        else "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 },
@@ -703,7 +705,7 @@ private fun ColumnScope.RecordLines(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    if (account != null && record.membership == "Remote album creation needs review" && item.folderId.isNotBlank())
+    if (account != null && record.albumNeedsReview && item.folderId.isNotBlank())
         TextButton(onClick = { onRecoverAlbum(account) }) { Text("Review & retry album") }
     if (record.status == "Uploading")
         LinearProgressIndicator(

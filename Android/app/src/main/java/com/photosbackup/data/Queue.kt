@@ -44,7 +44,16 @@ data class ItemRecord(
     val membership: String = "",
     /** A name-based create may have reached Google before Android crashed. Never retry it blindly. */
     val albumCreation: String = "",
-)
+) {
+    /** The album waits for the person: no run acts on it by itself. */
+    val albumNeedsReview get() = membership == CREATE_REVIEW || membership == ALBUM_GONE
+
+    companion object {
+        const val CREATE_REVIEW = "Remote album creation needs review"
+        /** Google answered 404 to an add by id: the album was deleted, or a photo sent was. */
+        const val ALBUM_GONE = "Album not found, needs review"
+    }
+}
 
 data class MediaItem(
     val id: String,
@@ -100,8 +109,7 @@ data class MediaItem(
 
     /** [needsWork] that a run can do by itself: an album waiting for the person's review is not. */
     fun actionable(account: String) =
-        needsUpload(account) ||
-            (needsAlbum(account) && record(account).membership != "Remote album creation needs review")
+        needsUpload(account) || (needsAlbum(account) && !record(account).albumNeedsReview)
 }
 
 /** The accounts and the one queue they share. */

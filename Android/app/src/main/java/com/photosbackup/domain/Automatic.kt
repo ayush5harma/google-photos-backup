@@ -145,7 +145,13 @@ enum class RunStop {
 }
 
 /** What an automatic run did: distinct items, never names. */
-data class RunReport(val uploaded: Int, val failed: Int, val finished: Boolean)
+data class RunReport(
+    val uploaded: Int,
+    val failed: Int,
+    val finished: Boolean,
+    /** What is left waits for the person, so no later run takes it up by itself. */
+    val waits: Boolean = false,
+)
 
 /** A notification's words. No address, album title or file name may reach one. */
 data class Notice(val title: String, val body: String)
@@ -173,7 +179,7 @@ object RunNotices {
 
     /** The Mac's and iPhone's RunNotification; null when there is nothing to report. */
     fun result(report: RunReport): Notice? {
-        val (uploaded, failed, finished) = report
+        val (uploaded, failed, finished, waits) = report
         if (uploaded <= 0 && failed <= 0) return null
         if (uploaded <= 0)
             return Notice(
@@ -185,6 +191,7 @@ object RunNotices {
             when {
                 failed > 0 -> "$failed couldn't be backed up. Open Activity to try again."
                 finished -> "Everything you selected is in Google Photos."
+                waits -> "The rest waits for you in Photos Backup."
                 else -> "The rest continues with the next backup."
             },
         )
