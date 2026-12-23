@@ -408,7 +408,7 @@ class AccountRun(
                 }
         }
         if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
-            notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")
+            notice("${whose}Google Photos refused to add to the album $albumName. Look for it there, then review it in Activity.")
         if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
         if (ids.any { row(it)?.record(account)?.membership == "Added" }) lane.accepted = true
         if (listener.refused) refuse(lane)

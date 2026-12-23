@@ -87,8 +87,8 @@ data class ItemRecord(
 
     companion object {
         const val CREATE_REVIEW = "Remote album creation needs review"
-        /** Google answered 404 to adding to the folder's album: it was deleted. */
-        const val ALBUM_GONE = "Album not found, needs review"
+        /** Google answered 404 to adding to the folder's album: most likely it was deleted. */
+        const val ALBUM_GONE = "Google Photos refused the album, needs review"
         const val NOT_ACCEPTED = "Google Photos did not accept this photo into the album"
         const val UPLOADS_AGAIN = "Uploads again with the next backup"
         const val FORGETS = 2
@@ -289,6 +289,17 @@ data class BackupState(
         val other = mostHeld(next.items.filter { it.albumFolder == folder }.map { it.record(account).albumId })
         next = next.withoutAlbum(account, folder)
         return if (other == null) next else next.withAlbum(FolderAlbum(account, folder, other))
+    }
+
+    /**
+     * "Try the same album again": a refusal can be passing, or about a photo and not the album,
+     * and a new one would then be a second of the same name. Null when nothing was refused.
+     */
+    fun retryingSameAlbum(account: String, folder: String): BackupState? {
+        val album = album(account, folder)?.takeIf { it.gone } ?: return null
+        val asked =
+            items.filter { it.albumFolder == folder && it.record(account).albumNeedsReview }.map { it.id }.toSet()
+        return withAlbum(album.copy(gone = false)).withRecords(account, asked) { it.copy(membership = "Pending album") }
     }
 
     /** [RunNotices.shortfall] for [targets]. */

@@ -1066,6 +1066,37 @@ class AccountRunTest {
     }
 
     @Test
+    fun aRefusedAlbumCanBeTriedAgainAsItIs() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+        // As the bridge ends a request whose check of the refused photo was not answered.
+        bridge.albumEvents = listOf(notFound)
+        run().addMemberships()
+
+        assertTrue(store.tryAlbumAgain(A, "external:Camera"))
+        assertTrue(row("new").actionable(A))
+        bridge.albumEvents = null
+        run().addMemberships()
+
+        assertEquals("album-a", asked().getString("id"))
+        assertFalse(asked().has("name"))
+        assertEquals("album-a" to "Added", row("new").record(A).let { it.albumId to it.membership })
+        assertEquals("the old one is untouched", "album-a", row("old").record(A).albumId)
+        assertFalse(album()!!.gone)
+    }
+
+    @Test
+    fun onlyARefusedAlbumCanBeTriedAgainAsItIs() {
+        store.include(B, false)
+        queue(backedUp("new", ""))
+        bridge.albumThrows = true
+        run().addMemberships()
+
+        assertFalse("there is no album id to try", store.tryAlbumAgain(A, "external:Camera"))
+        assertEquals(ItemRecord.CREATE_REVIEW, row("new").record(A).membership)
+    }
+
+    @Test
     fun retryingAGoneAlbumOfASplitFolderTakesTheOtherOneNotAThird() {
         store.include(B, false)
         queue(backedUp("a", "album-main"), backedUp("b", "album-main"), backedUp("c", "album-other"), backedUp("new", ""))

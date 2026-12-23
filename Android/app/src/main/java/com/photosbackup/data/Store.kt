@@ -327,6 +327,20 @@ class Store internal constructor(
         return changed
     }
 
+    /**
+     * The person looked in Google Photos and the album is there: the same id is asked again.
+     * False when the folder has no refused album.
+     */
+    fun tryAlbumAgain(account: String, folder: String): Boolean {
+        var changed = false
+        update { state ->
+            val next = state.retryingSameAlbum(account, folder) ?: return@update state
+            changed = true
+            next.copy(notice = "The next backup tries the same album again.")
+        }
+        return changed
+    }
+
     /** Saved before a create by name, so that one Google never answered is not repeated blindly. */
     fun albumAsked(generation: String, account: String, folder: String) =
         updateFor(generation) { it.withAlbum(FolderAlbum(account, folder)) }

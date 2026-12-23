@@ -627,24 +627,34 @@ class MainActivity : ComponentActivity() {
             )
         }
         albumRecovery?.let { (account, item) ->
+            val refused = state.album(account.id, item.albumFolder)?.gone == true
+            fun makeNew() {
+                store.confirmAlbumCreateRetry(account.id, item.albumFolder)
+                albumRecovery = null
+            }
             AlertDialog(
                 onDismissRequest = { albumRecovery = null },
-                title = { Text("Retry album creation?") },
+                title = { Text(if (refused) "Check this album first" else "Retry album creation?") },
                 text = {
                     Text(
-                        if (state.album(account.id, item.albumFolder)?.gone == true)
-                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Check there first: if the album still exists, retrying can make a second one with the same name. Retrying uses another album this folder already has there, or else creates one. Photos that were in the old album are not added again."
+                        if (refused)
+                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Look for it there first. If it still exists, try the same album again. Make a new album only if it does not, or you may end up with two of this name: that uses another album this folder already has there, or else creates one, and photos that were in the old album are not added again."
                         else "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        store.confirmAlbumCreateRetry(account.id, item.albumFolder)
-                        albumRecovery = null
-                    }) { Text("Retry") }
+                    if (refused)
+                        TextButton(onClick = {
+                            store.tryAlbumAgain(account.id, item.albumFolder)
+                            albumRecovery = null
+                        }) { Text("Try the same album again") }
+                    else TextButton(onClick = ::makeNew) { Text("Retry") }
                 },
-                dismissButton = { TextButton(onClick = { albumRecovery = null }) { Text("Cancel") } },
+                dismissButton = {
+                    if (refused) TextButton(onClick = ::makeNew) { Text("Make a new album") }
+                    TextButton(onClick = { albumRecovery = null }) { Text("Cancel") }
+                },
             )
         }
     }
