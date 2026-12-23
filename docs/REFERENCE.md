@@ -173,7 +173,9 @@ the app still shows on. A portable ZIP copy registers its own path.
 
 **Pause uploads when** holds automatic runs; a run already going finishes its
 current batch and waits. **Back Up Now** ignores these settings, and also lets a
-waiting automatic run go on.
+waiting automatic run go on. A run that is waiting is still a running backup:
+accounts, Replicate and iCloud stay locked until it goes on or you **Cancel**
+it.
 
 | Setting | Default | What Windows is asked |
 | --- | --- | --- |
