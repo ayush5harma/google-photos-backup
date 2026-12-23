@@ -28,9 +28,11 @@ struct BridgeRuntime {
 
 /// Says that a helper is about to be asked to write to a Google account, so
 /// a Replicate plan made before it is dropped. Said where a request leaves the
-/// app, which every write passes: `BridgeChild.send` for gpmc (each
-/// BridgeProcess and BridgeSession request) and `ICloudSource.send` for the
-/// iCloud helper. A new way to upload cannot go round either.
+/// app, and every write by the Mac app passes here today: `BridgeChild.send`
+/// for gpmc (each BridgeProcess and BridgeSession request) and
+/// `ICloudSource.send` for the iCloud helper. The native client in Core, which
+/// only the iOS app uses, goes round both: using it here would need its own
+/// announcement.
 @MainActor
 enum AccountWrites {
     static let starting = Notification.Name("PhotosBackup.accountWriteStarting")
