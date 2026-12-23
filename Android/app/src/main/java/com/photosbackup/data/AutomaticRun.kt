@@ -1,0 +1,165 @@
+package com.photosbackup.data
+
+import androidx.work.WorkInfo
+import com.photosbackup.domain.AppActivity
+import com.photosbackup.domain.AutomaticPolicy
+import com.photosbackup.domain.DeviceConditions
+import com.photosbackup.domain.Notice
+import com.photosbackup.domain.RunNotices
+import com.photosbackup.domain.RunReport
+import com.photosbackup.domain.RunStop
+
+/** The phone as an automatic run sees it. */
+interface AutomaticDevice {
+    fun conditions(): DeviceConditions
+
+    /** An update is downloading or installing. */
+    fun updating(): Boolean
+
+    /** What the folder holds now; null when Android gives no access to photos and videos. */
+    fun media(folder: WatchedFolder): List<DeviceMedia>?
+}
+
+/** [stopped] and [cancelled] are the worker's own; [reason] is WorkManager's stop reason. */
+fun runStop(stopped: Boolean, cancelled: Boolean, reason: Int): RunStop =
+    when {
+        cancelled -> RunStop.USER
+        !stopped -> RunStop.NONE
+        reason == WorkInfo.STOP_REASON_CANCELLED_BY_APP -> RunStop.USER
+        reason == WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> RunStop.FOREGROUND_TIME
+        reason in
+            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW..WorkInfo.STOP_REASON_CONSTRAINT_STORAGE_NOT_LOW ->
+            RunStop.CONDITIONS
+        else -> RunStop.SYSTEM
+    }
+
+/**
+ * What surrounds one automatic run: whether it may start, what it takes, and what it leaves
+ * behind. The upload itself is BackupWorker's, the same for a manual backup.
+ */
+class AutomaticRun(
+    private val store: Store,
+    private val device: AutomaticDevice,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    sealed interface Start {
+        /** The accounts are taken: [state] holds the frozen selection. */
+        data class Go(val state: BackupState, val accounts: List<Account>) : Start
+
+        /** Nothing was begun. [retry] asks WorkManager to back off and try again. */
+        data class Skip(val retry: Boolean) : Start
+    }
+
+    data class Finish(val notices: List<Notice>, val retry: Boolean)
+
+    fun start(attempt: Int): Start {
+        val before = store.state.value
+        val gate =
+            AutomaticPolicy.gate(
+                before.automatic,
+                AppActivity(
+                    backingUp = before.running,
+                    working = before.working,
+                    signingIn = before.connecting,
+                    replicating = before.replicating,
+                    updating = device.updating(),
+                ),
+                device.conditions(),
+                before.marks.interruptedAt,
+                clock(),
+            )
+        when (gate) {
+            AutomaticPolicy.Gate.Open -> Unit
+            AutomaticPolicy.Gate.Busy,
+            is AutomaticPolicy.Gate.Waiting -> return Start.Skip(AutomaticPolicy.retryBusy(attempt))
+            AutomaticPolicy.Gate.Off,
+            AutomaticPolicy.Gate.CutOffRecently -> return Start.Skip(false)
+        }
+        if (before.automaticAccounts.isEmpty()) return Start.Skip(false)
+        look(before)
+        val accounts = store.state.value.automaticAccounts
+        val waiting = store.state.value.items.any { item -> accounts.any { item.actionable(it.id) } }
+        if (!waiting) return Start.Skip(false)
+        val begun =
+            store.beginAutomaticRun(accounts.map { it.id })
+                ?: return Start.Skip(AutomaticPolicy.retryBusy(attempt))
+        store.mark { it.copy(interruptedAt = clock()) }
+        return Start.Go(begun, accounts)
+    }
+
+    /** Lists what is new in the watched folders. A folder that cannot be read keeps its list. */
+    private fun look(state: BackupState) {
+        for (folder in state.folders) {
+            val media = runCatching { device.media(folder) }.getOrNull() ?: continue
+            store.replaceFolderFor(
+                state.generation,
+                DeviceFolder(folder.id, folder.name, media.size),
+                media,
+                byPerson = false,
+            )
+        }
+    }
+
+    /** Called once the worker has let go of the accounts. */
+    fun finish(begun: Start.Go, failed: Boolean, stop: RunStop, attempt: Int): Finish {
+        val now = clock()
+        store.mark {
+            when (stop) {
+                RunStop.SYSTEM -> it.copy(interruptedAt = now)
+                RunStop.FOREGROUND_TIME -> it.copy(interruptedAt = now, foregroundSpentAt = now)
+                else -> it.copy(interruptedAt = 0)
+            }
+        }
+        val after = store.state.value
+        val accounts = begun.accounts.map { it.id }
+        val selection = begun.state.selection.toSet()
+        val earlier = begun.state.items.associateBy { it.id }
+        val selected = after.items.filter { it.id in selection }
+        val uploaded =
+            selected.count { item ->
+                accounts.any {
+                    val record = item.record(it)
+                    record.status == "Backed up" && earlier[item.id]?.record(it)?.key.isNullOrBlank()
+                }
+            }
+        val failures =
+            selected.count { item ->
+                accounts.any {
+                    val record = item.record(it)
+                    record.key.isBlank() &&
+                        (record.status.startsWith("Upload failed") || record.status.startsWith("Could not upload"))
+                }
+            }
+        val refused = accounts.any { after.account(it)?.signInNeeded == true }
+        val review =
+            selected.any { item ->
+                accounts.any {
+                    item.record(it).membership == ALBUM_REVIEW &&
+                        earlier[item.id]?.record(it)?.membership != ALBUM_REVIEW
+                }
+            }
+        val left = after.automaticAccounts.filter { it.id in accounts }
+        val retry =
+            failed && stop == RunStop.NONE && AutomaticPolicy.retryFailure(attempt) &&
+                selected.any { item -> left.any { item.actionable(it.id) } }
+        val finished = after.items.none { item -> after.included.any { item.needsWork(it.id) } }
+
+        val notices = mutableListOf<Notice>()
+        // Someone who stopped the run is watching it; failures still being retried are not news.
+        val result = RunNotices.result(RunReport(uploaded, failures, finished))
+        if (result != null && stop != RunStop.USER) {
+            if (uploaded > 0) notices += result
+            else if (!retry && RunNotices.mayRepeat(after.marks.failureNotifiedAt, now)) {
+                notices += result
+                store.mark { it.copy(failureNotifiedAt = now) }
+            }
+        }
+        if (refused) notices += RunNotices.SIGN_IN
+        if (review) notices += RunNotices.ALBUM_REVIEW
+        return Finish(notices, retry)
+    }
+
+    private companion object {
+        const val ALBUM_REVIEW = "Remote album creation needs review"
+    }
+}

@@ -131,6 +131,19 @@ object AutomaticPolicy {
         }
 }
 
+/** How a run ended, as far as the next one cares. */
+enum class RunStop {
+    NONE,
+    /** Cancelled by the person, or by a change they made. */
+    USER,
+    /** A condition it waits for stopped holding: it continues when that returns. */
+    CONDITIONS,
+    /** Android cut it off: it is not finished and continues another time. */
+    SYSTEM,
+    /** The day's dataSync foreground service time ran out. */
+    FOREGROUND_TIME,
+}
+
 /** What an automatic run did: distinct items, never names. */
 data class RunReport(val uploaded: Int, val failed: Int, val finished: Boolean)
 

@@ -1,0 +1,253 @@
+package com.photosbackup
+
+import androidx.work.WorkInfo
+import com.photosbackup.data.*
+import com.photosbackup.domain.DeviceConditions
+import com.photosbackup.domain.RunNotices
+import com.photosbackup.domain.RunStop
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val A = "a@example.com"
+private const val B = "b@example.com"
+private const val MINUTE = 60_000L
+
+private class FakeDevice : AutomaticDevice {
+    var network = DeviceConditions(online = true, metered = false, charging = false, batteryLow = false)
+    var updating = false
+    /** Null when Android gives no access to the library. */
+    var camera: List<String>? = emptyList()
+    var queries = 0
+
+    override fun conditions() = network
+
+    override fun updating() = updating
+
+    override fun media(folder: WatchedFolder): List<DeviceMedia>? {
+        queries++
+        return camera?.map { DeviceMedia("external:$it", "content://media/$it", "$it.jpg") }
+    }
+}
+
+class AutomaticRunTest {
+    private val files = MemoryFiles()
+    private val store = softwareKey().let { key -> Store(files::get, { key }, files::names) }
+    private val device = FakeDevice()
+    private var now = 1_000_000_000L
+    private val automatic = AutomaticRun(store, device) { now }
+
+    init {
+        store.connect(auth(A))
+        store.update { it.copy(automatic = it.automatic.copy(enabled = true)) }
+        store.replaceFolderFor(store.state.value.generation, DeviceFolder("7", "Camera", 0), emptyList())
+    }
+
+    private fun go(attempt: Int = 0) = automatic.start(attempt) as AutomaticRun.Start.Go
+
+    private fun record(id: String, account: String = A, change: (ItemRecord) -> ItemRecord) =
+        store.updateRecords(store.state.value.generation, account, setOf("external:$id"), change)
+
+    /** Confirmed, and in the folder's album. */
+    private fun upload(id: String, account: String = A) =
+        record(id, account) { it.copy(key = "key-$id", status = "Backed up", membership = "Added") }
+
+    private fun failUpload(id: String) =
+        record(id) { it.copy(status = "Upload failed. Check connection or reconnect.") }
+
+    /** As the worker leaves the store when it is done. */
+    private fun end(
+        begun: AutomaticRun.Start.Go,
+        failed: Boolean = false,
+        stop: RunStop = RunStop.NONE,
+        attempt: Int = 0,
+    ): AutomaticRun.Finish {
+        store.update { it.copy(running = false) }
+        store.working(false)
+        return automatic.finish(begun, failed, stop, attempt)
+    }
+
+    @Test
+    fun switchedOffItLooksAtNothing() {
+        store.update { it.copy(automatic = it.automatic.copy(enabled = false)) }
+        device.camera = listOf("1")
+
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(0))
+        assertEquals(0, device.queries)
+    }
+
+    @Test
+    fun newPhotosInAWatchedFolderAreRunWithTheAccountsOfAManualBackup() {
+        store.connect(auth(B))
+        device.camera = listOf("1", "2")
+
+        val begun = go()
+
+        assertEquals("B was never switched on", listOf(A), begun.accounts.map { it.id })
+        assertEquals(listOf("external:1", "external:2"), begun.state.selection)
+        assertTrue(store.state.value.working)
+    }
+
+    @Test
+    fun withNothingNewNoRunBeginsAndNoReplicatePlanGoesStale() {
+        device.camera = listOf("1")
+        go().also { upload("1") }.let { end(it) }
+        val runs = store.state.value.backupRuns
+
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(0))
+        assertEquals(runs, store.state.value.backupRuns)
+    }
+
+    @Test
+    fun itDoesNotStartOrLookWhileAnythingElseIsBusy() {
+        device.camera = listOf("1")
+        assertTrue(store.beginReplicate())
+        assertEquals(AutomaticRun.Start.Skip(retry = true), automatic.start(0))
+        store.endReplicate()
+
+        device.updating = true
+        assertEquals(AutomaticRun.Start.Skip(retry = true), automatic.start(0))
+        assertEquals("after enough tries the next trigger takes over", AutomaticRun.Start.Skip(false), automatic.start(9))
+        assertEquals(0, device.queries)
+    }
+
+    @Test
+    fun itWaitsWhileACondtionHolds() {
+        device.camera = listOf("1")
+        device.network = device.network.copy(metered = true)
+
+        assertEquals(AutomaticRun.Start.Skip(retry = true), automatic.start(0))
+        assertFalse(store.state.value.running)
+    }
+
+    @Test
+    fun withoutLibraryAccessWhatIsAlreadyListedStillGoes() {
+        device.camera = listOf("1")
+        go().let { end(it) }
+        device.camera = null
+
+        assertEquals(listOf("external:1"), go().state.selection)
+    }
+
+    @Test
+    fun anAccountWaitingToSignInIsNotAsked() {
+        device.camera = listOf("1")
+        store.signInRefused(store.state.value.generation, A)
+
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(0))
+    }
+
+    @Test
+    fun theReportCountsItemsAndFailuresBackOffBeforeTheyAreLeft() {
+        device.camera = listOf("1", "2")
+        val first = go()
+        upload("1")
+        failUpload("2")
+
+        val finish = end(first, failed = true)
+
+        assertTrue(finish.retry)
+        assertEquals(
+            "1 couldn't be backed up. Open Activity to try again.",
+            finish.notices.single().body,
+        )
+        assertFalse(end(go(), failed = true, attempt = 2).retry)
+    }
+
+    @Test
+    fun failuresAloneAreAnnouncedOnceTheRetriesAreSpentAndOnceAnHour() {
+        device.camera = listOf("1")
+        fun failingRun(attempt: Int): List<String> {
+            val begun = go()
+            failUpload("1")
+            return end(begun, failed = true, attempt = attempt).notices.map { it.title }
+        }
+
+        assertEquals(emptyList<String>(), failingRun(attempt = 0))
+        assertEquals(listOf("1 item couldn't be backed up"), failingRun(attempt = 2))
+        now += 10 * MINUTE
+        assertEquals(emptyList<String>(), failingRun(attempt = 2))
+        now += 60 * MINUTE
+        assertEquals(listOf("1 item couldn't be backed up"), failingRun(attempt = 2))
+    }
+
+    @Test
+    fun aRefusedSignInAsksForThePersonAndIsNotRetried() {
+        device.camera = listOf("1")
+        val begun = go()
+        store.signInRefused(store.state.value.generation, A)
+
+        val finish = end(begun, failed = true)
+
+        assertEquals(listOf(RunNotices.SIGN_IN), finish.notices)
+        assertFalse(finish.retry)
+    }
+
+    @Test
+    fun anAlbumLeftForReviewAsksForThePersonOnce() {
+        device.camera = listOf("1")
+        val begun = go()
+        record("1") {
+            it.copy(key = "key-1", status = "Backed up", albumCreation = "Attempted", membership = "Remote album creation needs review")
+        }
+
+        assertTrue(RunNotices.ALBUM_REVIEW in end(begun, failed = true).notices)
+        assertEquals("nothing left that a run can do", AutomaticRun.Start.Skip(false), automatic.start(0))
+    }
+
+    @Test
+    fun aRunAndroidCutOffContinuesLaterAndNeverAtOnce() {
+        device.camera = listOf("1", "2")
+        val begun = go()
+        upload("1")
+
+        val finish = end(begun, failed = true, stop = RunStop.SYSTEM)
+
+        assertFalse(finish.retry)
+        assertEquals("The rest continues with the next backup.", finish.notices.single().body)
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(1))
+        now += 15 * MINUTE
+        assertEquals(listOf("external:2"), go().state.selection)
+    }
+
+    @Test
+    fun aRunAConditionStoppedContinuesAsSoonAsItClears() {
+        device.camera = listOf("1")
+        end(go(), stop = RunStop.CONDITIONS)
+
+        go()
+    }
+
+    @Test
+    fun aProcessThatDiedMidRunIsNotRestartedAtOnce() {
+        device.camera = listOf("1")
+        go()
+        // The process ends without finish(): the queue keeps the mark, not the locks.
+        store.update { it.copy(running = false) }
+        store.working(false)
+
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(1))
+    }
+
+    @Test
+    fun spentForegroundTimeIsRemembered() {
+        device.camera = listOf("1")
+        end(go(), stop = RunStop.FOREGROUND_TIME)
+
+        assertEquals(now, store.state.value.marks.foregroundSpentAt)
+    }
+
+    @Test
+    fun whatStoppedAWorkerIsReadFromWorkManager() {
+        fun stop(reason: Int, stopped: Boolean = true, cancelled: Boolean = false) =
+            runStop(stopped, cancelled, reason)
+        assertEquals(RunStop.NONE, stop(WorkInfo.STOP_REASON_NOT_STOPPED, stopped = false))
+        assertEquals(RunStop.USER, stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP, cancelled = true))
+        assertEquals(RunStop.CONDITIONS, stop(WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))
+        assertEquals(RunStop.CONDITIONS, stop(WorkInfo.STOP_REASON_CONSTRAINT_CHARGING))
+        assertEquals(RunStop.FOREGROUND_TIME, stop(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        assertEquals(RunStop.SYSTEM, stop(WorkInfo.STOP_REASON_QUOTA))
+        assertEquals(RunStop.SYSTEM, stop(WorkInfo.STOP_REASON_TIMEOUT))
+        // Before Android 12 there is no reason to read.
+        assertEquals(RunStop.SYSTEM, stop(WorkInfo.STOP_REASON_UNKNOWN))
+    }
+}
