@@ -239,7 +239,7 @@ class ReplicateProtocolTest {
     fun theChargeCountsOnlyCopiedItemsTheTargetHoldsNow() {
         val snapshot = """{"items":{"a":{"q":4096},"b":{"q":0},"c":{"q":10}}}"""
         assertEquals(
-            ReplicateCharge(found = 2, items = 1, bytes = 4096),
+            ReplicateCharge(found = 2, items = 1, bytes = 4096, copied = 3),
             ReplicateCharge.of(snapshot, setOf("a", "b", "gone")),
         )
     }

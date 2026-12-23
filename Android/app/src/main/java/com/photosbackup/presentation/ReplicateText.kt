@@ -155,10 +155,23 @@ object ReplicateText {
     fun storage(charge: ReplicateCharge?, size: (Long) -> String) =
         when {
             charge == null -> "Storage charged for the copies could not be read."
+            // A copy the fresh read lacks has no charge to report, and no charge is not zero.
+            charge.found < charge.copied -> partlyRead(charge, size)
             charge.bytes == 0L -> "Nothing the copies added counts against this account's storage."
             else ->
                 "${count(charge.items, "copied item")} ${one(charge.items, "counts", "count")} against this account's storage: ${size(charge.bytes)}."
         }
+
+    private fun partlyRead(charge: ReplicateCharge, size: (Long) -> String): String {
+        if (charge.found == 0)
+            return "None of the ${count(charge.copied, "copied item")} was found when the account was read again, so what they are charged is not known."
+        val found =
+            "${number(charge.found)} of ${count(charge.copied, "copied item")} ${one(charge.found, "was", "were")} found when the account was read again. "
+        return found +
+            if (charge.bytes == 0L) "Those add nothing to this account's storage; the rest are not known."
+            else
+                "${number(charge.items)} of those ${one(charge.items, "counts", "count")} against this account's storage: ${size(charge.bytes)}. The rest are not known."
+    }
 
     data class Note(val text: String, val warning: Boolean)
 

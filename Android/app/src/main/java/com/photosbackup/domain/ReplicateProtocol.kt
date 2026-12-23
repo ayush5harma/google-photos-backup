@@ -482,6 +482,8 @@ data class ReplicateCharge(
     /** Of those, items with charged bytes. */
     val items: Int = 0,
     val bytes: Long = 0,
+    /** The items the run copied: what [found] is out of. */
+    val copied: Int = 0,
 ) {
     companion object {
         fun of(snapshot: String, copied: Set<String>): ReplicateCharge {
@@ -498,7 +500,7 @@ data class ReplicateCharge(
                     bytes += q
                 }
             }
-            return ReplicateCharge(found, charged, bytes)
+            return ReplicateCharge(found, charged, bytes, copied.size)
         }
     }
 }

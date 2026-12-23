@@ -198,7 +198,7 @@ class ReplicateControllerTest {
         val result = screen.results.getValue(dst)
         assertEquals(2, result.totals.copied)
         assertEquals(1, result.left?.copy)
-        assertEquals(ReplicateCharge(found = 2, items = 1, bytes = 2048), result.charge)
+        assertEquals(ReplicateCharge(found = 2, items = 1, bytes = 2048, copied = 2), result.charge)
         assertFalse(result.countsAreLowerBound)
         assertEquals(listOf(files.ledger(ref, dst).name), files.directory.list()!!.toList())
         assertFalse(store.state.value.replicating)

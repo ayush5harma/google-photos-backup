@@ -459,7 +459,8 @@ private fun ResultPanel(email: String, result: TargetResult) {
             .forEach { if (it.warning) Warning(it.text) else Quiet(it.text) }
         HorizontalDivider()
         val charged = result.charge
-        if (charged != null && charged.bytes == 0L) Text(ReplicateText.storage(charged, size))
+        if (charged != null && charged.bytes == 0L && charged.found >= charged.copied)
+            Text(ReplicateText.storage(charged, size))
         else Warning(ReplicateText.storage(charged, size))
         result.left?.let { Quiet(ReplicateText.leftReading(it)) }
         if (result.failedAlbums.isNotEmpty())

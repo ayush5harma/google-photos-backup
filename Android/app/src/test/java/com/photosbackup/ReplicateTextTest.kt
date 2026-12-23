@@ -43,6 +43,25 @@ class ReplicateTextTest {
     }
 
     @Test
+    fun copiesNotFoundAgainAreNeverStatedAsFree() {
+        val size: (Long) -> String = { "$it B" }
+        assertEquals(
+            "None of the 3 copied items was found when the account was read again, so what they are charged is not known.",
+            ReplicateText.storage(ReplicateCharge(copied = 3), size),
+        )
+        assertEquals(
+            "2 of 3 copied items were found when the account was read again. " +
+                "Those add nothing to this account's storage; the rest are not known.",
+            ReplicateText.storage(ReplicateCharge(found = 2, copied = 3), size),
+        )
+        assertEquals(
+            "2 of 3 copied items were found when the account was read again. " +
+                "1 of those counts against this account's storage: 10 B. The rest are not known.",
+            ReplicateText.storage(ReplicateCharge(found = 2, items = 1, bytes = 10, copied = 3), size),
+        )
+    }
+
+    @Test
     fun theStorageLineIsNeverZeroWhenUnread() {
         val size: (Long) -> String = { "$it B" }
         assertEquals("Storage charged for the copies could not be read.", ReplicateText.storage(null, size))
