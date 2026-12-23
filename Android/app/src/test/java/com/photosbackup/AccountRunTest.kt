@@ -287,6 +287,38 @@ class AccountRunTest {
         }
     }
 
+    /** A folder's items that already have the account's key, in the album [albumId] or none. */
+    private fun backedUp(id: String, albumId: String) =
+        item(id, album = "Camera").with(A) {
+            it.copy(key = "key-$id", albumId = albumId, membership = if (albumId.isBlank()) "" else "Added")
+        }
+
+    @Test
+    fun aNewItemOfAMirroredFolderJoinsItsAlbumInsteadOfMakingAnother() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("new", ""))
+
+        run().addMemberships()
+
+        val album = bridge.albums.single().second.getJSONObject("album")
+        assertEquals("album-a", album.getString("id"))
+        assertFalse(album.has("name"))
+        assertEquals("Added", row("new").record(A).membership)
+    }
+
+    @Test
+    fun aFolderAlreadySplitOverTwoAlbumsAddsToTheOneHoldingMost() {
+        store.include(B, false)
+        queue(
+            backedUp("a", "album-old"), backedUp("b", "album-main"), backedUp("c", "album-main"),
+            backedUp("new", ""),
+        )
+
+        run().addMemberships()
+
+        assertEquals("album-main", bridge.albums.single().second.getJSONObject("album").getString("id"))
+    }
+
     @Test
     fun anInterruptedAlbumCreationHoldsOnlyItsOwnAccount() {
         queue(

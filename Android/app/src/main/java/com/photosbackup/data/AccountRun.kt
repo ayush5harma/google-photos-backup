@@ -281,12 +281,15 @@ class AccountRun(
                 failed = true
                 continue
             }
+            // Items added by an earlier run are not in [grouped], but their album is the
+            // folder's: asking by name again would make a second album of that title.
+            val albumId = priorIds.singleOrNull() ?: albumOfFolder(account, sourceFolderId)
             val album = JSONObject().apply {
-                if (priorIds.singleOrNull() != null) put("id", priorIds.single()) else put("name", albumName)
+                if (albumId != null) put("id", albumId) else put("name", albumName)
             }
             // This must reach durable storage before a name-based Google call. If the
             // process dies before Google returns an ID, retrying could make a duplicate.
-            if (priorIds.isEmpty()) store.updateRecords(generation, account, folder) {
+            if (albumId == null) store.updateRecords(generation, account, folder) {
                 it.copy(albumCreation = "Attempted", membership = "Creating remote album")
             }
             store.updateRecords(generation, account, ids) { it.copy(membership = "Adding to album") }
@@ -303,13 +306,24 @@ class AccountRun(
             } catch (e: Exception) {
                 failed = true
                 store.updateRecords(generation, account, ids) {
-                    it.copy(membership = if (priorIds.isEmpty()) "Remote album creation needs review" else "Album retry needed")
+                    it.copy(membership = if (albumId == null) "Remote album creation needs review" else "Album retry needed")
                 }
             }
             if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
             if (listener.refused) refuse(lane)
         }
     }
+
+    /** The album most of the folder's items are in; a folder split by an earlier build has several. */
+    private fun albumOfFolder(account: String, folderId: String): String? =
+        items()
+            .filter { it.folderId == folderId }
+            .map { it.record(account).albumId }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
 
     /** Nothing may be left looking as if it were still on its way. */
     fun finish(cancelled: Boolean) {
