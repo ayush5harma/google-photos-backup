@@ -375,6 +375,10 @@ public sealed partial class MainWindow : Window
         if (_activity.Count == 0) _activity.Add("No backup runs yet.");
     }
 
+    /// <summary>A pause from the tray with no run going holds automatic backups, and the window can lift it too.
+    /// </summary>
+    private bool CanResume => _runCancellation is not null ? _paused : _scheduler?.Status.UserPaused == true;
+
     private void RefreshControls()
     {
         var busy = _runCancellation is not null || _icloudRunCancellation is not null;
@@ -385,7 +389,7 @@ public sealed partial class MainWindow : Window
         StartButton.IsEnabled = (_automaticRun && _paused) || (connected && _folders.Count > 0 && !busy && !_connecting
             && _signInWindow is null && !ReplicateRunning && (!noneIncluded || _folders.Any(IsDeviceImport)));
         PauseButton.IsEnabled = _runCancellation is not null && !_paused;
-        ResumeButton.IsEnabled = _runCancellation is not null && _paused;
+        ResumeButton.IsEnabled = CanResume;
         CancelButton.IsEnabled = _runCancellation is not null;
         AddFolderButton.IsEnabled = !busy;
         RemoveFolderButton.IsEnabled = !busy;

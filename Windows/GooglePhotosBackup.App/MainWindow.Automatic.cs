@@ -263,6 +263,7 @@ public sealed partial class MainWindow : IAutomaticHost
         var detail = AutomaticText.Detail(status);
         var text = detail.Length == 0 ? headline : $"{headline}. {detail}";
         AutomaticStatusText.Text = text;
+        ResumeButton.IsEnabled = CanResume;
         AutomaticOverviewText.Visibility = status.Enabled ? Visibility.Visible : Visibility.Collapsed;
         AutomaticOverviewText.Text = "Automatic backups: " + text;
         StartAtSignInToggle.IsEnabled = status.Enabled;

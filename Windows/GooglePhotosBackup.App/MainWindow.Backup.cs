@@ -216,8 +216,9 @@ public sealed partial class MainWindow
 
     private void Resume_Click(object sender, RoutedEventArgs args)
     {
-        if (_backup is null) return;
         if (_automaticRun) { _scheduler?.ResumeFromWindow(); return; }
+        // A pause from the tray holds automatic backups too, during a manual run or with none.
+        _scheduler?.Resume();
         ResumeBackup();
     }
 
