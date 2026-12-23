@@ -99,12 +99,18 @@ quiet), when the app is opened, and after you switch it on, change a condition,
 add a folder or sign in. It sends what is listed on the Backup tab and new items
 in the added device folders to the included accounts.
 
+New items in a watched folder go into its Google Photos album, including for
+anyone that album is shared with. More than 25 at once into an album that
+already exists wait for **Add Them** or **Skip**, as on the Mac. An album
+Google no longer has waits for **Review & retry album**.
+
 It waits for an unmetered network (**Wi-Fi only**, on by default), for power
 (**Only while charging**, off) and for a battery that is not low (on). It does
 not start while a backup, a sign-in, an update or Replicate is busy. Android ends
 a background run after about ten minutes unless the app's battery use is
 **Unrestricted** or the app is on screen, and limits foreground uploads on
-Android 15 and later; an interrupted run continues later. See
+Android 15 and later; an interrupted run continues later, with what was
+uploading then at the end of the queue. See
 [Automatic backups on Android](../Android/README.md#automatic-backups). Not yet
 run on a device.
 

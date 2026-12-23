@@ -50,7 +50,7 @@ The shared provider replaces the earlier iCloud-to-Google-Photos pipeline, using
 
 ## Automatic backups on Android
 
-1. Connect your account and add the folders to keep backed up with **Device folders** on the Backup tab.
+1. Connect your account and add the folders to keep backed up with **Device folders** on the Backup tab. New items in such a folder go into its Google Photos album, including for anyone you share that album with.
 2. In **Settings > Automatic backups**, switch on **Back up automatically** and allow notifications when Android asks.
 3. Choose the conditions. **Wi-Fi only** and **Pause when the battery is low** start on.
 4. For long backups in the background, choose **Open app settings** in the same card and set battery use to **Unrestricted**. Without it Android ends each run after about ten minutes and the rest continues later.

@@ -77,7 +77,7 @@ The iOS app is new. It passes its end-to-end test in the iOS Simulator against a
 - **Windows:** the folders you choose, with an optional album per folder; iCloud Photos; import from connected phones and cameras; pause, resume and stop.
 - **Android:** photos and videos you pick with Android's photo picker, or device folders mirrored as albums; opt-in automatic backups that look for new items in those folders and can wait for Wi-Fi and charging (not yet run on a device).
 - **iPhone and iPad:** your Photos library or chosen albums, mirrored as Google Photos albums; several Google accounts at once; automatic backups when iOS gives the app time, which can wait for Wi-Fi and charging; a started backup keeps going in the background on iOS 26 and later.
-- **Albums are safe:** photos you remove from a Google album are never put back, and the Mac app waits for you when more than 25 would be added to an existing one.
+- **Albums are safe:** photos you remove from a Google album are never put back, and the Mac app, like Android's automatic backups, waits for you when more than 25 would be added to an existing one.
 
 Not supported yet: Live Photos upload as their still image only, shared albums are skipped on the Mac, Windows has no scheduled backups, and iCloud may not work with Advanced Data Protection. The [reference](docs/REFERENCE.md#not-done-yet) has the full list.
 
