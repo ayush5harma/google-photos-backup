@@ -801,6 +801,21 @@ class AccountRunTest {
         assertEquals("[\"key-new\"]", bridge.albums.last().second.getJSONArray("media_keys").toString())
     }
 
+    @Test
+    fun retryingOneFoldersAlbumLeavesEveryOtherRecordAlone() {
+        queue(
+            backedUp("new", ""),
+            backedUp("t", "album-trip").copy(albumName = "Trip", folderId = "external:Trip"),
+        )
+        val camera = FolderAlbum(A, "external:Camera", "album-a", gone = true)
+        val forB = FolderAlbum(B, "external:Camera", "album-b", gone = true)
+        store.update { it.copy(albums = it.albums + camera + forB) }
+
+        assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
+
+        assertEquals(setOf(FolderAlbum(A, "external:Trip", "album-trip"), forB), store.state.value.albums.toSet())
+    }
+
     /** A mirrored folder with [count] uploaded photos that are not in its album yet. */
     private fun waiting(count: Int) {
         store.include(B, false)
