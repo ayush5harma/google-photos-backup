@@ -215,7 +215,8 @@ a shared queue, an **Include in backups** switch for each account (off for one
 added next to another), and a record of each item per account. It differs from
 the above: the accounts take turns on each staged batch rather than uploading
 side by side, there is no primary account and no one-off destination, and
-**Remove account** deletes that account's records as well as its credential.
+**Remove account** deletes that account's records and Replicate history as well
+as its credential.
 See [Several Google accounts](../Android/README.md#several-google-accounts).
 
 ### Replicate
@@ -266,6 +267,16 @@ the other accounts.
 - Replicate does not start while a backup, an iCloud import or a Messages
   scan is running, and they do not start while it runs. Stop ends the run
   after the photo in hand, and the next preview continues from what is there.
+
+**Android** has Replicate too, in its own **Replicate** tab, with the same
+preview, confirmations and rules. There a target is every other account with
+**Include in backups** on, so an account added next to another is not one until
+you switch it on, and each target has its own **Replicate to this account**
+switch (on by default). The run goes on with the screen off, under a
+notification that names only the step and counts. Copies are downloaded to the
+phone and uploaded again, on any network. A reviewed plan is kept only while
+the app's process lives: if Android ends it, preview again. See
+[Replicate on Android](../Android/README.md#replicate).
 
 The bridge commands, the files and the planning rules are in
 [REPLICATE.md](REPLICATE.md).
@@ -608,7 +619,8 @@ shortcuts.
   from the trash (gpmc has no call for the first two); it lists what you
   would do by hand. It knows an album is shared only when it holds other
   people's photos.
-- Replicate is in the Mac app only.
+- Replicate is in the Mac and Android apps only. The Android one has not been
+  run on a device or against a real account.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded

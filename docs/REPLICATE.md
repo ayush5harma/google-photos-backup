@@ -509,8 +509,27 @@ command.
 - Files live under `Application Support/<bundle id>/Replicate/`: snapshots and
   plans for the length of a run, one ledger per reference and target pair.
 
+### On Android
+
+The Android app sends the same three commands in process (`android_bridge.replicate`,
+one client per request) from a foreground worker, and follows the rules above.
+What differs:
+
+- A target is every other account with **Include in backups** on; Android has no
+  storage check, and an account added next to another starts off.
+- The reviewed plan is held in memory and in the app's private files. A new
+  process deletes the files, so nothing can apply a plan it never showed.
+- Stopping and Google's 429 need the adapter's help, since there is no child
+  process to end and Python logging is off: it ends uploads at their next
+  progress report, raises the 429 gpmc would only have logged, and returns only
+  when the request's threads have ended.
+- Accounts and switches are locked for the length of a run, so no target is left
+  out part way.
+- Snapshots, plans and ledgers are under `noBackupFilesDir/replicate`, downloads
+  in the cache directory. Removing an account deletes its ledgers.
+
 ## Not in this version
 
 - Taking an item out of an album on a target.
 - Restoring something from a target's trash.
-- Windows, Android and iOS screens (the bridge commands are shared).
+- Windows and iOS screens (the bridge commands are shared).
