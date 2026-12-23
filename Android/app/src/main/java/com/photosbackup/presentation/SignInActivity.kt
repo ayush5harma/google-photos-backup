@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
+import com.photosbackup.data.AutomaticSchedule
 import com.photosbackup.data.GoogleAuth
 import com.photosbackup.data.Store
 import com.photosbackup.domain.Policy
@@ -25,6 +26,7 @@ class SignInActivity : ComponentActivity() {
     private var web: WebView? = null
     private var checking = false
     private var ownsConnection = false
+    private var signedIn = false
     private var message by
         mutableStateOf("Sign in on Google's page. Your password stays with Google.")
     private var job: Job? = null
@@ -142,6 +144,7 @@ class SignInActivity : ComponentActivity() {
                     }
                 val store = Store.get(this@SignInActivity)
                 val account = store.connect(auth)
+                signedIn = true
                 val expected = intent.getStringExtra(EXPECTED_EMAIL)
                 // Google's page lets any account sign in; the address decides which one this was.
                 if (expected != null && account.id != Policy.accountKey(expected))
@@ -161,6 +164,8 @@ class SignInActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (ownsConnection) Store.get(this).endConnection()
+        // Only now: a run does not start while a sign-in holds the accounts.
+        if (signedIn) AutomaticSchedule.triggerLater(this, fromPerson = true)
         job?.cancel()
         web?.apply {
             stopLoading()

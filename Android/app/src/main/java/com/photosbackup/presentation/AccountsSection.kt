@@ -15,6 +15,9 @@ import com.photosbackup.data.BackupState
 /** "person@example.com · 3 to back up", or why nothing goes to the account. */
 internal fun accountLine(state: BackupState, account: Account): String {
     if (!account.included) return "Not included in backups"
+    if (account.signInNeeded)
+        return if (state.automatic.enabled) "Sign in again. Automatic backups skip this account until then."
+        else "Sign in again"
     val waiting = state.items.count { it.needsWork(account.id) }
     return when {
         waiting > 0 -> "$waiting to back up"

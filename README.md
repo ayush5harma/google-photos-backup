@@ -49,7 +49,7 @@ Start with a small backup, then check the result in Google Photos (quality and s
 1. Download the APK on your phone and open it. If Android asks, allow your browser or file manager to install apps.
 2. Tap **Connect Google Photos** and sign in.
 3. Tap **Select media** to pick photos and videos, or **Device folders** to back up whole folders.
-4. Tap **Start backup**. Nothing uploads until you start it.
+4. Tap **Start backup**. Nothing uploads until you start it, unless you switch on **Settings > Automatic backups** (not in the 0.6.4 APK).
 
 ### iPhone and iPad
 
@@ -75,9 +75,9 @@ The iOS app is new. It passes its end-to-end test in the iOS Simulator against a
 - **Mac:** your Photos library or chosen albums, recreated as Google Photos albums with the same names; several Google accounts at once; photos and videos from Messages and an optional readable archive of your conversations; iCloud Photos; connected iPhones and cameras; automatic backups; a menu bar panel; `photosbackup://` links for Shortcuts.
 - **Mac and Android, Replicate:** pick one Google account as the reference and the app brings your other signed-in accounts in line with it: the same photos, albums, archive and favourites, copied at Original quality. It previews first and removes nothing without your confirmation. The Mac one has run against real accounts with one reference and two targets (December 2026); the Android one has not been run on a device yet. See [docs/REPLICATE.md](docs/REPLICATE.md) for what is not measured yet.
 - **Windows:** the folders you choose, with an optional album per folder; iCloud Photos; import from connected phones and cameras; pause, resume and stop.
-- **Android:** photos and videos you pick with Android's photo picker, or device folders mirrored as albums.
+- **Android:** photos and videos you pick with Android's photo picker, or device folders mirrored as albums; opt-in automatic backups that look for new items in those folders and can wait for Wi-Fi and charging (not yet run on a device).
 - **iPhone and iPad:** your Photos library or chosen albums, mirrored as Google Photos albums; several Google accounts at once; automatic backups when iOS gives the app time, which can wait for Wi-Fi and charging; a started backup keeps going in the background on iOS 26 and later.
-- **Albums are safe:** photos you remove from a Google album are never put back, and the Mac app waits for you when more than 25 would be added to an existing one.
+- **Albums are safe:** photos you remove from a Google album are never put back, and the Mac app, like Android's automatic backups, waits for you when more than 25 would be added to an existing one.
 
 Not supported yet: Live Photos upload as their still image only, shared albums are skipped on the Mac, Windows has no scheduled backups, and iCloud may not work with Advanced Data Protection. The [reference](docs/REFERENCE.md#not-done-yet) has the full list.
 

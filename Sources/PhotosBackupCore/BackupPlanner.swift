@@ -93,6 +93,18 @@ public struct HeldAlbumAdds: Equatable, Sendable, Identifiable {
     }
 }
 
+/// One account's held photos for one album: a row the owner answers with
+/// "Add Them" (BackupState.approveAlbumAdds) or "Skip" (skipAlbumAdds).
+public struct HeldAlbumNotice: Identifiable, Equatable, Sendable {
+    public let account: String
+    /// The account's address, when there are several to tell apart.
+    public let accountTitle: String?
+    public let held: HeldAlbumAdds
+
+    public var id: String { account + "\u{1F}" + held.albumID }
+    public var count: Int { held.assetIDs.count }
+}
+
 public enum BackupPlanner {
     /// Google Photos takes at most 500 media keys per add-to-album call.
     public static let albumBatchSize = 500
@@ -299,6 +311,23 @@ public enum BackupPlanner {
             guard album.kind == .user, state.selectedAlbumIDs.contains(album.id) else { return nil }
             let held = admission(album, state: state, addsThisRun: albumAddsThisRun[album.id] ?? 0).held
             return held.isEmpty ? nil : HeldAlbumAdds(albumID: album.id, title: album.title, assetIDs: held)
+        }
+    }
+
+    /// Every account's held photos, in account order. Empty while albums are
+    /// not mirrored.
+    /// - Parameters:
+    ///   - selection: the shared selection; a record's own copy may be stale.
+    ///   - record: an account's record, nil when it has none.
+    public static func heldAlbumNotices(albums: [AlbumSnapshot], accounts: [BackupAccount], selection: Set<String>,
+                                        mirrorAlbums: Bool, record: (String) -> BackupState?) -> [HeldAlbumNotice] {
+        guard mirrorAlbums else { return [] }
+        return accounts.flatMap { account -> [HeldAlbumNotice] in
+            guard var state = record(account.id) else { return [] }
+            state.selectedAlbumIDs = selection
+            return heldAlbumAdds(albums: albums, state: state).map {
+                HeldAlbumNotice(account: account.id, accountTitle: accounts.count > 1 ? account.title : nil, held: $0)
+            }
         }
     }
 

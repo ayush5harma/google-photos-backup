@@ -6,15 +6,27 @@ import UserNotifications
 /// that finished (Core's RunNotification decides whether it is worth one,
 /// and never for a run someone started and is watching), and problems that
 /// need the person, at most one per kind an hour (ProblemThrottle). The
-/// Mac's Notifier without its window routing.
+/// Mac's Notifier; only a held album's notification goes to a place of its
+/// own.
 @MainActor
-final class Notifier {
+final class Notifier: NSObject {
+    /// Where a tap on a notification goes.
+    var onOpen: ((AppTab) -> Void)?
+    nonisolated private static let tabKey = "tab"
     private var throttle = ProblemThrottle()
+    /// Held albums count their hour apart: another photo problem must not
+    /// swallow a question that waits for an answer.
+    private var holdThrottle = ProblemThrottle()
     private var allowed = false
     private let enabled: Bool
 
     init(enabled: Bool) {
         self.enabled = enabled
+    }
+
+    func activate() {
+        guard enabled else { return }
+        UNUserNotificationCenter.current().delegate = self
     }
 
     func refresh() async {
@@ -40,11 +52,17 @@ final class Notifier {
         post(id: "problem-\(category.rawValue)", title: Self.title(for: category), body: message)
     }
 
-    private func post(id: String, title: String, body: String) {
+    func heldAlbumAdds(_ message: String, settings: BackupSettings) {
+        guard settings.notifyAboutProblems, allowed, holdThrottle.allows(.photos) else { return }
+        post(id: "held-albums", title: "Photos are waiting for your answer", body: message, opens: .overview)
+    }
+
+    private func post(id: String, title: String, body: String, opens tab: AppTab? = nil) {
         guard enabled, allowed else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
+        if let tab { content.userInfo = [Self.tabKey: tab.rawValue] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
@@ -56,5 +74,16 @@ final class Notifier {
         case .network: "Can't reach Google Photos"
         case .app, .messages, .archive, .replicate: "Photos Backup needs attention"
         }
+    }
+}
+
+extension Notifier: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let raw = response.notification.request.content.userInfo[Self.tabKey] as? String
+        if let tab = raw.flatMap(AppTab.init(rawValue:)) {
+            Task { @MainActor in self.onOpen?(tab) }
+        }
+        completionHandler()
     }
 }

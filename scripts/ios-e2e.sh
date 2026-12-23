@@ -6,7 +6,7 @@
 #
 # It creates a throwaway iPhone simulator (deleted at the end), adds six
 # generated photos and a short video, grants Photos access, installs the
-# Debug build and runs three scenarios, each asserted from the fake's
+# Debug build and runs these scenarios, each asserted from the fake's
 # GET /_state and its request log, and from the app's own files in the
 # simulator container:
 #
@@ -21,7 +21,13 @@
 #      completes when that run ends;
 #   3. fresh app and fresh fake with --fail-batch --rate-limit-first 2:
 #      everything still ends committed (single commits after the refused
-#      batch, Google's holds waited out).
+#      batch, Google's holds waited out);
+#   4. held album additions: a fresh app backs the album up, then 27 photos
+#      are added to it: they are uploaded but held out of the Google album
+#      until answered. Skip leaves them out for good; 26 more are held again
+#      and Add Them puts them in;
+#   5. Choose Photos on a fresh app with automatic backups off: two library
+#      photos and one item PhotoKit cannot see go up, with no album.
 #
 # Nothing reaches Google: the fake binds 127.0.0.1, and the account is a
 # synthetic credential built by the app's own GoogleSignIn.credential.
@@ -129,11 +135,22 @@ stop_server() {
   SERVER_PID=""
 }
 
+# What the next launch asks of the app's hooks (see E2EHooks.swift); an
+# empty value is no request.
+HOOK_ALBUM="$ALBUM"
+HOOK_RUN=1
+HOOK_ALBUM_ADD=""
+HOOK_HELD=""
+HOOK_PICK=""
+
 launch() {
   SIMCTL_CHILD_PHOTOS_BACKUP_GOOGLE_ENDPOINT="http://127.0.0.1:$PORT" \
   SIMCTL_CHILD_PHOTOS_BACKUP_E2E_ACCOUNT="$EMAIL" \
-  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_ALBUM="$ALBUM" \
-  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_RUN=1 \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_ALBUM="$HOOK_ALBUM" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_RUN="$HOOK_RUN" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_ALBUM_ADD="$HOOK_ALBUM_ADD" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_HELD="$HOOK_HELD" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_PICK="$HOOK_PICK" \
   SIMCTL_CHILD_PHOTOS_BACKUP_TAB=activity \
     xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" >/dev/null
 }
@@ -217,9 +234,44 @@ PY
 }
 
 check() {
-  curl -fsS "http://127.0.0.1:$PORT/_state" > "$WORK/state-$1.json"
-  python3 -I "$ROOT/scripts/tests/ios_e2e_check.py" --scenario "$1" --at-least "$EXPECTED" --album "$ALBUM" \
-    --server-state "$WORK/state-$1.json" --server-log "$WORK/$2.jsonl" --support "$(support_dir)"
+  local scenario="$1" log="$2"
+  shift 2
+  curl -fsS "http://127.0.0.1:$PORT/_state" > "$WORK/state-$scenario.json"
+  python3 -I "$ROOT/scripts/tests/ios_e2e_check.py" --scenario "$scenario" --at-least "$EXPECTED" --album "$ALBUM" \
+    --server-state "$WORK/state-$scenario.json" --server-log "$WORK/$log.jsonl" --support "$(support_dir)" "$@"
+}
+
+# Waits until a check passes, then prints it; for states that no count of
+# runs marks (an answer to a hold may start no run, or join one).
+wait_for_check() {
+  local waited=0
+  while [ "$waited" -lt "$RUN_TIMEOUT" ] && ! check "$@" >/dev/null 2>&1; do
+    sleep 2
+    waited=$((waited + 2))
+  done
+  check "$@"
+}
+
+# `count` more distinct photos; `from` keeps one call's apart from another's
+# (the width differs, so no two are the same bytes).
+add_photos() {
+  local from="$1" count="$2" index
+  local folder="$WORK/more-$from"
+  mkdir -p "$folder"
+  for index in $(seq "$from" $((from + count - 1))); do
+    ffmpeg -loglevel error -y -f lavfi -i "color=c=gray:s=$((200 + 2 * index))x150" -frames:v 1 "$folder/more-$index.jpg"
+  done
+  xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+  xcrun simctl addmedia "$UDID" "$folder"/*.jpg
+}
+
+# A fresh app, Keychain and fake Google.
+fresh() {
+  xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+  xcrun simctl uninstall "$UDID" "$BUNDLE_ID"
+  xcrun simctl keychain "$UDID" reset
+  install_app
+  start_server "$@"
 }
 
 # 1. The first run.
@@ -258,5 +310,49 @@ start_server third --fail-batch --rate-limit-first 2
 launch_with_photos
 wait_for_runs 1
 check third third
+stop_server
+
+# 4. Held album additions, and both answers. The library holds what the runs
+# above used; the album is missing the background scenario's photo.
+fresh albums
+launch_with_photos
+wait_for_runs 1
+total="$(curl -fsS "http://127.0.0.1:$PORT/_state" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)["library"]))')"
+linked=$((total - 1))
+
+add_photos 0 26
+HOOK_ALBUM_ADD=1
+launch_with_photos
+wait_for_check albums albums --library $((total + 26)) --in-album "$linked" --held 27 --skipped 0
+
+HOOK_ALBUM_ADD=""
+HOOK_RUN=""
+HOOK_HELD=skip
+launch_with_photos
+wait_for_check albums albums --library $((total + 26)) --in-album "$linked" --held 0 --skipped 27
+
+add_photos 26 26
+HOOK_ALBUM_ADD=1
+HOOK_RUN=1
+HOOK_HELD=""
+launch_with_photos
+wait_for_check albums albums --library $((total + 52)) --in-album "$linked" --held 26 --skipped 27
+
+HOOK_ALBUM_ADD=""
+HOOK_RUN=""
+HOOK_HELD=add
+launch_with_photos
+wait_for_check albums albums --library $((total + 52)) --in-album $((linked + 26)) --held 0 --skipped 27
+stop_server
+
+# 5. Choose Photos, with nothing else allowed to start a run.
+HOOK_ALBUM=""
+HOOK_HELD=""
+HOOK_PICK=2
+fresh picked
+launch_with_photos
+wait_for_runs 1
+sleep 2
+check picked picked
 stop_server
 say "all scenarios passed; Activity screenshot: $WORK/activity-after-first-run.png"
