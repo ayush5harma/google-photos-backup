@@ -306,6 +306,23 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertEqual(ReplicateView.storageLines(charge, everyCopyReported: true).map(\.kind), [.charged])
     }
 
+    func testOnlyAFreshReadGivesAResultAVerdict() {
+        var result = ReplicateTargetResult()
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .applying), "Not checked yet")
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .applying).map(\.text), [ReplicateView.chargeNotCheckedYet])
+        // Copied whole, then the run stopped while another account was being checked.
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .failed(.stopped)), "Not checked")
+        XCTAssertEqual(ReplicateView.resultRows(result).first?.value, "0", "a 0 the bridge reported is a count")
+        result.left = ReplicatePlanSummary()
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .finished), "In line")
+        XCTAssertTrue(ReplicateView.lowerBoundNote(result, phase: .finished).contains("The check below"))
+
+        var leftOut = ReplicateTargetResult()
+        leftOut.leftOutDuringRun = true
+        XCTAssertEqual(ReplicateView.resultHeading(leftOut, phase: .finished), "Left out")
+        XCTAssertEqual(ReplicateView.storageLines(leftOut, phase: .finished), [], "nothing was sent to it")
+    }
+
     func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
         XCTAssertEqual(ReplicateView.unreadableLine(5), "5 could not be read and are left alone")
         XCTAssertEqual(ReplicateView.unreadableLine(1), "1 could not be read and is left alone")

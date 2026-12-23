@@ -481,6 +481,41 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertFalse(plan.albumsUnlisted)
     }
 
+    /// Stop during the apply: the bridge never sends `replicate_done`, so nothing
+    /// is known of the trash, the archive or the favourites, and nothing was checked.
+    func testAStoppedRunIsNotCalledDoneAndShowsNoBareZeros() async throws {
+        bridge.holdApply = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.replicate()
+        for _ in 0..<400 where !bridge.requests.contains(where: { $0.command == "replicate-apply" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        controller.stop()
+        await controller.waitUntilIdle()
+        let result = try XCTUnwrap(controller.results[first.id])
+        let phase = controller.state.phase
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: phase), "Stopped")
+        let rows = ReplicateView.resultRows(result)
+        XCTAssertEqual(rows.map(\.label), ["Photos copied", "Failed", "Albums created, filled", "Archive, favourites changed", "Moved to the trash"])
+        XCTAssertEqual(Set(rows.map(\.value)), ["not known"])
+        XCTAssertTrue(ReplicateView.lowerBoundNote(result, phase: phase).hasSuffix("Preview again to see what is left."))
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: phase).map(\.text), [ReplicateView.chargeNotChecked])
+    }
+
+    func testAFailedRunSaysWhatItKnowsAsAtLeast() async throws {
+        bridge.applyFatal = (.network, "offline")
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let result = try XCTUnwrap(controller.results[first.id])
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: controller.state.phase), "Failed")
+        XCTAssertEqual(ReplicateView.resultRows(result).first, ReplicateView.ResultRow(label: "Photos copied", value: "at least 1"))
+        XCTAssertFalse(ReplicateView.resultRows(result).contains { $0.value.hasPrefix("0") })
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()

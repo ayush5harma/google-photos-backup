@@ -543,17 +543,11 @@ struct ReplicateView: View {
                 HStack {
                     Label(account.title, systemImage: "person.crop.circle").font(.headline)
                     Spacer()
-                    Text(result.leftOutDuringRun ? "Left out" : result.left == nil ? "Done" : (result.left?.isEmpty == true ? "In line" : "Some work left"))
+                    Text(Self.resultHeading(result, phase: replicate.state.phase))
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 8) {
-                    row("Photos copied", totals.copied.formatted())
-                    if totals.existing > 0 { row("Already there", totals.existing.formatted()) }
-                    row("Failed", totals.failed.formatted())
-                    row("Albums created, filled", "\(totals.albumsCreated.formatted()), \(totals.albumsFilled.formatted())")
-                    if totals.albumsFailed > 0 { row("Albums that failed", totals.albumsFailed.formatted()) }
-                    row("Archive, favourites changed", "\((totals.archived + totals.unarchived).formatted()), \((totals.favourited + totals.unfavourited).formatted())")
-                    if result.removalsConfirmed || totals.trashed > 0 { row("Moved to the trash", totals.trashed.formatted()) }
+                    ForEach(Self.resultRows(result), id: \.label) { row($0.label, $0.value) }
                 }
                 if totals.removalsUnconfirmed > 0 {
                     Text("\(totals.removalsUnconfirmed.formatted()) planned removals were left alone, as you did not confirm them. They stay listed, and the next preview proposes them again until you confirm them.")
@@ -565,7 +559,7 @@ struct ReplicateView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if result.countsAreLowerBound {
-                    Text("Google asked the app to slow down or a step ended early, so these counts may be short. The check below, made by reading the account again, is what is true.")
+                    Text(Self.lowerBoundNote(result, phase: replicate.state.phase))
                         .font(.callout).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -609,7 +603,7 @@ struct ReplicateView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Divider()
-                storageLines(result)
+                storageRows(result, phase: replicate.state.phase)
                 if let left = result.left {
                     Text(Self.leftReading(left))
                         .font(.callout).foregroundStyle(.secondary)
@@ -650,6 +644,78 @@ struct ReplicateView: View {
         }
     }
 
+    // MARK: - What a result may claim
+
+    private static func isRunning(_ phase: ReplicateRunState.Phase) -> Bool {
+        switch phase {
+        case .reading, .applying, .verifying: true
+        case .idle, .planned, .finished, .failed: false
+        }
+    }
+
+    /// Only a fresh read says how the account stands. Without one the run is
+    /// stopped, failed or still going: never "Done".
+    static func resultHeading(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> String {
+        if result.leftOutDuringRun { return "Left out" }
+        if let left = result.left { return left.isEmpty ? "In line" : "Some work left" }
+        switch phase {
+        case .failed(.stopped): return result.countsAreLowerBound ? "Stopped" : "Not checked"
+        case .failed: return result.countsAreLowerBound ? "Failed" : "Not checked"
+        default: return "Not checked yet"
+        }
+    }
+
+    struct ResultRow: Equatable {
+        var label: String
+        var value: String
+    }
+
+    /// The counts of one target. Trash, archive and favourite changes come
+    /// only in `replicate_done`, which a stopped or failed try never sends, so
+    /// a 0 there is a count that was not received.
+    static func resultRows(_ result: ReplicateTargetResult) -> [ResultRow] {
+        let totals = result.totals
+        let short = result.countsAreLowerBound
+        func count(_ value: Int) -> String {
+            guard short else { return value.formatted() }
+            return value > 0 ? "at least \(value.formatted())" : "not known"
+        }
+        func pair(_ first: Int, _ second: Int) -> String {
+            short && first == 0 && second == 0 ? "not known" : "\(count(first)), \(count(second))"
+        }
+        var rows = [ResultRow(label: "Photos copied", value: count(totals.copied))]
+        if totals.existing > 0 { rows.append(ResultRow(label: "Already there", value: count(totals.existing))) }
+        rows.append(ResultRow(label: "Failed", value: count(totals.failed)))
+        rows.append(ResultRow(label: "Albums created, filled", value: pair(totals.albumsCreated, totals.albumsFilled)))
+        if totals.albumsFailed > 0 { rows.append(ResultRow(label: "Albums that failed", value: count(totals.albumsFailed))) }
+        rows.append(ResultRow(label: "Archive, favourites changed",
+                              value: pair(totals.archived + totals.unarchived, totals.favourited + totals.unfavourited)))
+        // A confirmation that lapsed on a retry had been sent with the first try.
+        if result.removalsConfirmed || totals.trashed > 0 || (short && result.confirmationLapsed) {
+            rows.append(ResultRow(label: "Moved to the trash", value: count(totals.trashed)))
+        }
+        return rows
+    }
+
+    static func lowerBoundNote(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> String {
+        let short = "Google asked the app to slow down or a step ended early, so these counts may be short."
+        if result.left != nil { return short + " The check below, made by reading the account again, is what is true." }
+        // An account left out during the run is not read again.
+        if isRunning(phase) && !result.leftOutDuringRun { return short + " The account is read again after the copies." }
+        return short + " The account was not read again, so nothing here is checked. Preview again to see what is left."
+    }
+
+    static let chargeNotChecked = "The account was not read again, so the charge of the copies is not known."
+    static let chargeNotCheckedYet = "The charge of the copies is checked when the account is read again."
+
+    static func storageLines(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> [StorageLine] {
+        guard result.left == nil else { return storageLines(result.charge, everyCopyReported: !result.countsAreLowerBound) }
+        // Left out before anything was sent to it: there are no copies to ask about.
+        if result.leftOutDuringRun && result.totals.copied == 0 && !result.countsAreLowerBound { return [] }
+        let coming = isRunning(phase) && !result.leftOutDuringRun
+        return [StorageLine(kind: .unknown, text: coming ? chargeNotCheckedYet : chargeNotChecked)]
+    }
+
     struct StorageLine: Equatable {
         enum Kind: Equatable { case free, charged, unknown }
         var kind: Kind
@@ -686,8 +752,8 @@ struct ReplicateView: View {
     }
 
     @ViewBuilder
-    private func storageLines(_ result: ReplicateTargetResult) -> some View {
-        ForEach(Array(Self.storageLines(result.charge, everyCopyReported: !result.countsAreLowerBound).enumerated()), id: \.offset) { _, line in
+    private func storageRows(_ result: ReplicateTargetResult, phase: ReplicateRunState.Phase) -> some View {
+        ForEach(Array(Self.storageLines(result, phase: phase).enumerated()), id: \.offset) { _, line in
             Group {
                 switch line.kind {
                 case .free: Label(line.text, systemImage: "checkmark.seal").foregroundStyle(.green)

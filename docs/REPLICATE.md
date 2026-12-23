@@ -505,6 +505,10 @@ command.
   nothing only when every copy was reported by the run, found again in a read
   that was whole, and read as 0 bytes; otherwise it says how many were not
   found again, or could not be read, and that their charge is not known.
+- After a Stop, a failure or a rate-limit hold, a try ends without
+  `replicate_done`: its counts are shown as "at least N" or "not known" (the
+  trash, archive and favourite counts come only in that event), and an account
+  that was not read again is marked stopped, failed or not checked, never done.
 - Replicate and a backup never run at the same time.
 - `threads` is the number chosen in Settings; on Automatic it is the width a
   backup ramps up to, so both directions are used in full from the start.
