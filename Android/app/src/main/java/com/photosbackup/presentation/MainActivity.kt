@@ -99,6 +99,10 @@ class MainActivity : ComponentActivity() {
                 .observeAsStateCompat()
         val backingUp = state.running || work?.any { !it.state.isFinished } == true
         val busy = backingUp || state.working || state.connecting || validating
+        val replicate = remember { Replicate.controller(this) }
+        val replicating by replicate.screen.collectAsStateWithLifecycle()
+        // A plan made before an account was added, removed or signed in again is not shown.
+        LaunchedEffect(state.generation) { withContext(Dispatchers.IO) { replicate.dropStale() } }
         fun signIn(expected: Account? = null) {
             startActivity(
                 Intent(this@MainActivity, SignInActivity::class.java)
@@ -117,6 +121,15 @@ class MainActivity : ComponentActivity() {
                         .onFailure { store.update { state -> state.copy(notice = "Could not read accessible device folders.") } }
                 }
             }
+        }
+        /** A run's progress is its notification once the app is left. */
+        fun askToNotify() {
+            if (
+                Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+            )
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val libraryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFolders() }
         val picker =
@@ -152,6 +165,7 @@ class MainActivity : ComponentActivity() {
                     listOf(
                             "Backup" to Icons.Rounded.CloudUpload,
                             "Activity" to Icons.Rounded.History,
+                            "Replicate" to Icons.Rounded.SyncAlt,
                             "Settings" to Icons.Rounded.Settings,
                         )
                         .forEachIndexed { i, (label, icon) ->
@@ -186,6 +200,7 @@ class MainActivity : ComponentActivity() {
                                 listOf(
                                     "Your moments, preserved.",
                                     "Backup activity",
+                                    "Match your accounts",
                                     "Your preferences",
                                 )[tab],
                                 style = MaterialTheme.typography.headlineSmall,
@@ -277,15 +292,7 @@ class MainActivity : ComponentActivity() {
                                 libraryPermission.launch(permissions)
                             },
                             onStart = {
-                                if (
-                                    Build.VERSION.SDK_INT >= 33 &&
-                                        checkSelfPermission(
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                )
-                                    notificationPermission.launch(
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    )
+                                askToNotify()
                                 BackupWorker.start(this@MainActivity)
                             },
                         )
@@ -297,6 +304,8 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.replicating)
+                        item { Text("Replicate is running. A backup can start when it ends.") }
                     if (backingUp)
                         item { BackupProgress { BackupWorker.cancel(this@MainActivity) } }
                     if (state.notice.isNotBlank())
@@ -340,6 +349,25 @@ class MainActivity : ComponentActivity() {
                     items(state.items, key = { it.id }) { MediaRow(it, state.accounts, false, {}, {}) }
                 }
                 if (tab == 2) {
+                    item {
+                        ReplicateSection(
+                            state = state,
+                            screen = replicating,
+                            controller = replicate,
+                            busy = backingUp || state.connecting || validating || (state.working && !state.replicating),
+                            onPreview = {
+                                askToNotify()
+                                ReplicateWorker.preview(this@MainActivity)
+                            },
+                            onReplicate = {
+                                askToNotify()
+                                ReplicateWorker.apply(this@MainActivity)
+                            },
+                            onSettings = { tab = 3 },
+                        )
+                    }
+                }
+                if (tab == 3) {
                     item {
                         SettingsCard("Google Photos") {
                             AccountsSettings(
@@ -506,7 +534,7 @@ class MainActivity : ComponentActivity() {
                                 "Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                             )
-                            UpdateSection(backingUp)
+                            UpdateSection(backingUp, state.replicating)
                         }
                     }
                     if (state.notice.isNotBlank()) item { Text(state.notice) }

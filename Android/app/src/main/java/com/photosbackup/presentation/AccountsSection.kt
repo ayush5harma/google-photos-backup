@@ -54,7 +54,7 @@ internal fun ColumnScope.AccountsSettings(
             title = { Text("Remove this account?") },
             text = {
                 Text(
-                    "${account.email}: its sign-in and its backup history on this phone are deleted. Photos already in Google Photos stay there, and your selection and other accounts are not touched. Adding it again checks each item with Google instead of sending it twice, but creates new albums for device folders.",
+                    "${account.email}: its sign-in, its backup history and its Replicate history on this phone are deleted. Photos already in Google Photos stay there, and your selection and other accounts are not touched. Adding it again checks each item with Google instead of sending it twice, but creates new albums for device folders.",
                 )
             },
             confirmButton = {
