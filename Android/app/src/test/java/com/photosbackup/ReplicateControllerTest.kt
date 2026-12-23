@@ -21,6 +21,7 @@ private class ScriptedReplicateBridge : ReplicateBridge {
     var copies = listOf("k1")
     /** A count the plan claims that its file does not list. */
     var extraTrashCount = 0
+    var archive = 0
     var snapshot: (((String) -> Unit) -> Int)? = null
     var apply: ((JSONObject, (String) -> Unit) -> Int)? = null
     private var plans = 0
@@ -70,6 +71,7 @@ private class ScriptedReplicateBridge : ReplicateBridge {
                     JSONObject()
                         .put("copy", copies.size)
                         .put("trash", removals.size + extraTrashCount)
+                        .put("archive", archive)
                         .put("albums_fill", titles.size)
                         .put("title_fills", titles.size),
                 )
@@ -251,6 +253,70 @@ class ReplicateControllerTest {
         assertEquals(listOf(false), shownWhileHeld)
         assertEquals(1, screen.results.getValue(dst).totals.copied)
         assertTrue(screen.results.getValue(dst).countsAreLowerBound)
+    }
+
+    @Test
+    fun aStoppedApplyDoesNotStateTheCountsItNeverHeard() {
+        signIn()
+        bridge.trash = { listOf("gone") }
+        bridge.archive = 1
+        bridge.apply = { _, emit ->
+            emit("""{"type":"stopped"}""")
+            5
+        }
+        preview()
+        controller.confirmRemovals(dst)
+        replicate()
+
+        val result = screen.results.getValue(dst)
+        assertTrue(result.trashUnknown)
+        assertTrue(result.flagsUnknown)
+    }
+
+    @Test
+    fun aStoppedApplyThatCouldNotHaveTrashedSaysNothingOfTheTrash() {
+        signIn()
+        bridge.trash = { listOf("gone") }
+        bridge.apply = { _, _ -> 5 }
+        preview()
+        replicate()
+
+        val result = screen.results.getValue(dst)
+        assertFalse("removals were not confirmed", result.trashUnknown)
+        assertFalse("the plan changes no flag", result.flagsUnknown)
+    }
+
+    @Test
+    fun aRefusedApplyChangedNothingSoItsCountsAreKnown() {
+        signIn()
+        bridge.trash = { listOf("gone") }
+        bridge.archive = 1
+        bridge.apply = { _, emit ->
+            emit("""{"type":"fatal","kind":"request","message":"taken_at differs"}""")
+            4
+        }
+        preview()
+        controller.confirmRemovals(dst)
+        replicate()
+
+        val result = screen.results.getValue(dst)
+        assertFalse(result.trashUnknown)
+        assertFalse(result.flagsUnknown)
+    }
+
+    @Test
+    fun aHeldTryThatMayHaveTrashedStaysUnknownAfterTheNextSucceeds() {
+        signIn()
+        var tries = 0
+        bridge.trash = { plan -> if (plan == 1) listOf("seen") else listOf("unseen") }
+        bridge.apply = { _, emit -> if (++tries == 1) bridge.limited(emit) else bridge.applied(emit) }
+        preview()
+        controller.confirmRemovals(dst)
+        replicate()
+
+        val result = screen.results.getValue(dst)
+        assertFalse(result.removalsConfirmed)
+        assertTrue("the first try may have trashed a batch before the 429", result.trashUnknown)
     }
 
     @Test

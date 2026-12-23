@@ -47,6 +47,12 @@ data class TargetResult(
     val titleFillsLapsed: Boolean = false,
     /** A try ended without `replicate_done`, so some counts may be short. */
     val countsAreLowerBound: Boolean = false,
+    /**
+     * Only `replicate_done` counts trashed items and changed flags: a try that
+     * ended without it may have done either, unheard.
+     */
+    val trashUnknown: Boolean = false,
+    val flagsUnknown: Boolean = false,
 )
 
 data class RateHold(val seconds: Long, val retry: Int, val of: Int, val threads: Int)
@@ -150,7 +156,8 @@ class ReplicateController(
 
     private enum class Kind { OK, STOPPED, RATE_LIMITED, FAILED }
 
-    private class Outcome(val kind: Kind, val message: String? = null)
+    /** [untouched]: the request was never sent, or refused before it changed anything. */
+    private class Outcome(val kind: Kind, val message: String? = null, val untouched: Boolean = false)
 
     /** Ends a run: the message for the screen, null when the owner stopped it. */
     private class Ended(val notice: String?) : Exception()
@@ -445,12 +452,21 @@ class ReplicateController(
         // What the tries that ended in a hold did, so a retry adds instead of replacing.
         var carried = ReplicateTotals()
         var lowerBound = false
+        var trashUnknown = false
+        var flagsUnknown = false
         var result = TargetResult()
         var attempt = ReplicateTotals()
         var done: ReplicateTotals? = null
 
         fun record(rest: ReplicateTotals) =
-            showResult(party.id) { result.copy(totals = carried + rest, countsAreLowerBound = lowerBound) }
+            showResult(party.id) {
+                result.copy(
+                    totals = carried + rest,
+                    countsAreLowerBound = lowerBound,
+                    trashUnknown = trashUnknown,
+                    flagsUnknown = flagsUnknown,
+                )
+            }
 
         val meter = ReplicateRateMeter()
         show { it.copy(applying = ApplyProgress(party.id, index + 1, job.targets.size, threads = width)) }
@@ -535,7 +551,13 @@ class ReplicateController(
                     }
                 }
             // A try that ended any other way is counted from what it reported as it went.
-            if (done == null) lowerBound = true
+            if (done == null) {
+                lowerBound = true
+                if (!outcome.untouched) {
+                    if (confirm) trashUnknown = true
+                    if (plan.summary.archive + plan.summary.favourite > 0) flagsUnknown = true
+                }
+            }
             if (outcome.kind != Kind.RATE_LIMITED || retries >= ReplicateRules.RATE_LIMIT_RETRIES) {
                 record(done ?: attempt)
                 when {
@@ -661,7 +683,7 @@ class ReplicateController(
         onEvent: (ReplicateEvent) -> Unit,
     ): Outcome {
         // A Stop between requests finds nothing in flight: the next one must not start.
-        if (job.cancellation.get()) return Outcome(Kind.STOPPED)
+        if (job.cancellation.get()) return Outcome(Kind.STOPPED, untouched = true)
         var fatal: String? = null
         var stopped = false
         val code =
@@ -694,7 +716,11 @@ class ReplicateController(
             kind == "rate_limit" -> Outcome(Kind.RATE_LIMITED)
             // The bridge refuses a plan that does not belong to the files and accounts given.
             kind == "request" && apply ->
-                Outcome(Kind.FAILED, "This plan no longer matches the accounts it was made for, so nothing was changed. Preview again.")
+                Outcome(
+                    Kind.FAILED,
+                    "This plan no longer matches the accounts it was made for, so nothing was changed. Preview again.",
+                    untouched = true,
+                )
             kind != null -> Outcome(Kind.FAILED, describe(kind))
             code != 0 -> Outcome(Kind.FAILED, "The uploader ended unexpectedly (exit $code).")
             else -> Outcome(Kind.OK)

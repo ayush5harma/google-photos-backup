@@ -79,6 +79,16 @@ class ReplicateTextTest {
     }
 
     @Test
+    fun aCountTheRunCannotVouchForIsNeverShownAlone() {
+        assertEquals("0", ReplicateText.trashed(0, unknown = false))
+        assertEquals("Unknown", ReplicateText.trashed(0, unknown = true))
+        assertEquals("At least 3", ReplicateText.trashed(3, unknown = true))
+        assertEquals("0, 2", ReplicateText.flagsChanged(0, 2, unknown = false))
+        assertEquals("Unknown", ReplicateText.flagsChanged(0, 0, unknown = true))
+        assertEquals("At least 1, 0", ReplicateText.flagsChanged(1, 0, unknown = true))
+    }
+
+    @Test
     fun theConfirmingButtonsSayHowManyAndWhere() {
         assertEquals("Move 1 item to the trash on a@x.com", ReplicateText.confirmRemovals(1, "a@x.com"))
         assertEquals("Move 12 items to the trash on a@x.com", ReplicateText.confirmRemovals(12, "a@x.com"))

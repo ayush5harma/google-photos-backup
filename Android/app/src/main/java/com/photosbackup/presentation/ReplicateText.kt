@@ -46,6 +46,23 @@ object ReplicateText {
 
     fun number(value: Int) = number(value.toLong())
 
+    /** What was moved to the trash; a count only the unsent result would have held is not a zero. */
+    fun trashed(value: Int, unknown: Boolean) =
+        when {
+            !unknown -> number(value)
+            value == 0 -> "Unknown"
+            else -> "At least ${number(value)}"
+        }
+
+    fun flagsChanged(archive: Int, favourite: Int, unknown: Boolean): String {
+        val both = "${number(archive)}, ${number(favourite)}"
+        return when {
+            !unknown -> both
+            archive == 0 && favourite == 0 -> "Unknown"
+            else -> "At least $both"
+        }
+    }
+
     /** "1 album", "2 albums". */
     fun count(value: Int, noun: String) = "${number(value)} $noun${if (value == 1) "" else "s"}"
 

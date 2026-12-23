@@ -446,10 +446,14 @@ private fun ResultPanel(email: String, result: TargetResult) {
         if (totals.albumsFailed > 0) Figure("Albums that failed", ReplicateText.number(totals.albumsFailed))
         Figure(
             "Archive, favourites changed",
-            "${ReplicateText.number(totals.archived + totals.unarchived)}, ${ReplicateText.number(totals.favourited + totals.unfavourited)}",
+            ReplicateText.flagsChanged(
+                totals.archived + totals.unarchived,
+                totals.favourited + totals.unfavourited,
+                result.flagsUnknown,
+            ),
         )
-        if (result.removalsConfirmed || totals.trashed > 0)
-            Figure("Moved to the trash", ReplicateText.number(totals.trashed))
+        if (result.removalsConfirmed || result.trashUnknown || totals.trashed > 0)
+            Figure("Moved to the trash", ReplicateText.trashed(totals.trashed, result.trashUnknown))
         ReplicateText.resultNotes(totals, result.confirmationLapsed, result.titleFillsLapsed, result.countsAreLowerBound)
             .forEach { if (it.warning) Warning(it.text) else Quiet(it.text) }
         HorizontalDivider()
