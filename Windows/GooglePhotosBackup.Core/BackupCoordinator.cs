@@ -21,7 +21,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly Func<string, CancellationToken, Task<(string Hash, long Size)>> _fingerprint =
         fingerprint ?? FingerprintAsync;
-    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".tif", ".tiff", ".bmp", ".avif",
         ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".3gp"
