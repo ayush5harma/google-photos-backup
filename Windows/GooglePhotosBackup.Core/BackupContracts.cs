@@ -14,6 +14,10 @@ public sealed record BackupOptions(
     /// <summary>The smallest Settings offers: under 5 the parallel uploads sit idle at every batch's end.</summary>
     public const int MinimumChosenBatchSize = 5;
     public const int MaximumBatchSize = 100;
+
+    /// <summary>Which files the scan may take; null takes every one. A run nobody is watching leaves out a file that
+    /// is still being written.</summary>
+    public Func<string, bool>? Ready { get; init; }
 }
 
 /// <param name="BytesPerSecond">Upload speed over the last half minute, once there is one.</param>

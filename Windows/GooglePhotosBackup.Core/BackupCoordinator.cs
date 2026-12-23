@@ -34,6 +34,10 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
 
     public event Action<BackupProgress>? ProgressChanged;
 
+    /// <summary>A request that changes the account is about to be sent. A run with nothing to send never raises it.
+    /// </summary>
+    public event Action? Writing;
+
     public void Pause()
     {
         lock (_gate) _resume ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -99,7 +103,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
             var statePath = Path.Combine(stateDirectory, "state-" + accountKey + ".json");
             var state = Load(statePath, accountKey);
             Emit(new BackupProgress("Scanning", 0, 0, 0));
-            var candidates = await Task.Run(() => ScanAsync(options.Folders, linked.Token), linked.Token).ConfigureAwait(false);
+            var candidates = await Task.Run(() => ScanAsync(options.Folders, options.Ready, linked.Token), linked.Token).ConfigureAwait(false);
             var todo = candidates.Where(item => !state.Files.TryGetValue(item.Key, out var record)
                 || record.Fingerprint != item.Fingerprint || string.IsNullOrEmpty(record.MediaKey)).ToList();
             var completed = 0;
@@ -137,6 +141,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     long? lastAnswerAt = null;
                     var request = UploadRequest(authData, options.Quality, parallelism.Current,
                         remaining.Select(item => (item.Key, item.Path)));
+                    Writing?.Invoke();
                     var code = await ExecuteBridgeAsync(request, message =>
                     {
                         var type = Text(message, "type");
@@ -252,6 +257,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                         : new JsonObject { ["id"] = album.AlbumId, ["name"] = batch[0].RootNames[root] }
                 };
                 var confirmed = false;
+                Writing?.Invoke();
                 var code = await ExecuteBridgeAsync(request, message =>
                 {
                     if (Text(message, "type") != "album" || string.IsNullOrEmpty(Text(message, "album_id"))) return;
@@ -273,7 +279,8 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         return failed;
     }
 
-    private async Task<List<Candidate>> ScanAsync(IReadOnlyList<string> roots, CancellationToken ct)
+    private async Task<List<Candidate>> ScanAsync(IReadOnlyList<string> roots, Func<string, bool>? ready,
+        CancellationToken ct)
     {
         var found = new Dictionary<string, Candidate>(PathComparer);
         foreach (var input in roots)
@@ -315,6 +322,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     { throw ScanUnavailable(); }
                     if (!found.TryGetValue(path, out var candidate))
                     {
+                        if (ready is not null && !ready(path)) continue;
                         (string Hash, long Size) file;
                         try { file = await _fingerprint(path, ct).ConfigureAwait(false); }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)

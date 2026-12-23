@@ -25,6 +25,10 @@ public sealed class MultiAccountBackup(
 
     public event Action<AccountProgress>? ProgressChanged;
 
+    /// <summary>One of the accounts is about to be changed; see <see cref="BackupCoordinator.Writing"/>. Any thread.
+    /// </summary>
+    public event Action? Writing;
+
     public void Pause()
     {
         lock (_gate)
@@ -84,6 +88,7 @@ public sealed class MultiAccountBackup(
             bridge = createBridge();
             coordinator = new BackupCoordinator(bridge, stateDirectory, timeProvider, hash);
             coordinator.ProgressChanged += progress => ProgressChanged?.Invoke(new AccountProgress(turn.AccountId, progress));
+            coordinator.Writing += () => Writing?.Invoke();
             lock (_gate)
             {
                 _running.Add(coordinator);
