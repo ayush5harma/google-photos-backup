@@ -13,6 +13,26 @@ class RunPlan(
 ) {
     companion object {
         /**
+         * What the worker of a started backup does before it reads anything: lists the folders
+         * a numbering anew left unread, then takes what was chosen, or all that is pending when
+         * those ids may name nothing. Records the run, or null when there is nothing to send.
+         */
+        fun prepare(store: Store, phone: AutomaticRun, generation: String, chosen: Set<String>?): RunPlan? {
+            val relisted = runCatching { phone.relist() }.getOrDefault(false)
+            val state = store.state.value
+            val selection =
+                if (relisted)
+                    state.items.filter { item -> state.included.any { item.needsWork(it.id) } }.map { it.id }.toSet()
+                else chosen ?: state.selection.toSet()
+            val plan = manual(state, selection)
+            if (plan == null || state.generation != generation) return null
+            store.updateFor(generation) {
+                it.copy(running = true, selection = selection.toList(), notice = "Preparing selected media…")
+            }
+            return plan
+        }
+
+        /**
          * The run of a backup the person started, with no limit on album adds; null when
          * nothing is left of [selection].
          */

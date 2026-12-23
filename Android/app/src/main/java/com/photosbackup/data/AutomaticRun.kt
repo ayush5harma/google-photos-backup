@@ -81,7 +81,7 @@ class AutomaticRun(
             AutomaticPolicy.Gate.CutOffRecently -> return Start.Skip(false)
         }
         if (before.automaticAccounts.isEmpty()) return Start.Skip(false)
-        look(before)
+        look()
         val accounts = store.state.value.automaticAccounts
         val waiting = store.state.value.items.any { item -> accounts.any { item.actionable(it.id) } }
         if (!waiting) return Start.Skip(false)
@@ -94,22 +94,43 @@ class AutomaticRun(
     }
 
     /**
-     * A backup reads its rows by their uris: when Android has numbered its library anew, the
-     * watched folders are listed first. True when it did, and the ids listed before are gone.
+     * A backup reads its rows by their uris: rows waiting since MediaStore numbered its files
+     * anew are listed first. True when there were any, and ids chosen before may name nothing.
      */
-    fun relistIfRenumbered(): Boolean {
+    fun relist(): Boolean {
+        noteVersion()
         val state = store.state.value
-        val version = device.mediaVersion()
-        if (state.mediaVersion.isEmpty() || version.isEmpty() || version == state.mediaVersion) return false
-        store.updateFor(state.generation) { it.withMediaVersion(version) }
-        look(store.state.value)
-        return true
+        val waiting = waiting(state)
+        list(state, waiting)
+        return waiting.isNotEmpty()
     }
 
-    /** Lists what is new in the watched folders. A folder that cannot be read keeps its list. */
-    private fun look(state: BackupState) {
+    /** Lists what is new in the watched folders, and any other that has rows waiting. */
+    private fun look() {
+        noteVersion()
+        val state = store.state.value
+        list(state, state.folders + waiting(state).filter { w -> state.folders.none { it.id == w.id } })
+    }
+
+    /** Saved before any folder is read, so that rows of one that cannot be are not read either. */
+    private fun noteVersion() {
+        val state = store.state.value
         val version = device.mediaVersion()
-        for (folder in state.folders) {
+        if (version.isNotEmpty() && version != state.mediaVersion)
+            store.updateFor(state.generation) { it.withMediaVersion(version) }
+    }
+
+    /** The folders with rows that cannot be read until they are listed. */
+    private fun waiting(state: BackupState) =
+        state.items
+            .filter { it.was.isNotEmpty() }
+            .map { WatchedFolder(it.folderId, it.albumName) }
+            .distinctBy { it.id }
+
+    /** A folder that cannot be read keeps its list; one no longer watched gets nothing new. */
+    private fun list(state: BackupState, folders: List<WatchedFolder>) {
+        val version = device.mediaVersion()
+        for (folder in folders) {
             val media = runCatching { device.media(folder) }.getOrNull() ?: continue
             store.replaceFolderFor(
                 state.generation,
@@ -117,6 +138,7 @@ class AutomaticRun(
                 media,
                 byPerson = false,
                 version = version,
+                knownOnly = state.folders.none { it.id == folder.id },
             )
         }
     }

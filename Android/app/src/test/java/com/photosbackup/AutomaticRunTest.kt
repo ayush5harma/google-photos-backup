@@ -22,6 +22,8 @@ private class FakeDevice : AutomaticDevice {
     var camera: List<String>? = emptyList()
     var queries = 0
     var version = "v1"
+    /** What a folder of its own holds, by folder id; null when it cannot be read. */
+    val folders = HashMap<String, List<DeviceMedia>?>()
 
     override fun conditions() = network
 
@@ -31,6 +33,7 @@ private class FakeDevice : AutomaticDevice {
 
     override fun media(folder: WatchedFolder): List<DeviceMedia>? {
         queries++
+        if (folder.id in folders) return folders[folder.id]
         return camera?.map { DeviceMedia("external:$it", "content://media/$it", "$it.jpg") }
     }
 }
@@ -381,16 +384,166 @@ class AutomaticRunTest {
     fun aBackupStartedAfterTheLibraryWasRenumberedListsItsFoldersFirst() {
         device.camera = listOf("1")
         go().let { upload("1"); end(it) }
-        assertFalse(automatic.relistIfRenumbered())
+        assertFalse(automatic.relist())
         val queries = device.queries
 
         device.version = "v2"
         device.camera = listOf("2")
 
-        assertTrue(automatic.relistIfRenumbered())
+        assertTrue(automatic.relist())
         assertEquals(queries + 1, device.queries)
         assertEquals("v2", store.state.value.mediaVersion)
         assertEquals("content://media/2", store.state.value.items.single { it.uri.isNotEmpty() }.uri)
+    }
+
+    private fun photo(number: Int, name: String) =
+        DeviceMedia("external:$number", "content://media/$number", name, 100L + name.length)
+
+    private fun watch(folder: String, vararg media: DeviceMedia) {
+        device.folders[folder] = media.toList()
+        store.replaceFolderFor(
+            store.state.value.generation, DeviceFolder(folder, folder, media.size), media.toList(),
+            version = device.version,
+        )
+    }
+
+    /** MediaStore numbers its library anew: the same files under other numbers. */
+    private fun renumber() {
+        device.version = "v2"
+        for ((folder, media) in device.folders.toMap()) {
+            device.folders[folder] =
+                media?.map { photo(it.stableId.substringAfter(':').toInt() + 100, it.name) }
+        }
+    }
+
+    private fun prepared(): RunPlan? {
+        val begun = store.beginRun()!!
+        return RunPlan.prepare(store, automatic, begun.generation, chosen = null)
+    }
+
+    private fun names(ids: Set<String>) =
+        store.state.value.items.filter { it.id in ids }.map { it.name }.sorted()
+
+    private fun threePending() {
+        store.update { it.copy(automatic = it.automatic.copy(enabled = false)) }
+        watch("trip", photo(1, "a.jpg"), photo(2, "b.jpg"))
+        watch("work", photo(3, "c.jpg"))
+    }
+
+    @Test
+    fun aFolderAddedAfterARenumberDoesNotDropTheOthersPendingPhotos() {
+        threePending()
+        renumber()
+
+        watch("scans", photo(4, "d.jpg"))
+
+        assertEquals("nothing is deleted", 4, store.state.value.items.size)
+        val plan = prepared()!!
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg", "d.jpg"), names(plan.selection))
+        assertEquals(
+            listOf("content://media/101", "content://media/102", "content://media/103", "content://media/4"),
+            store.state.value.items.map { it.uri }.sorted(),
+        )
+    }
+
+    @Test
+    fun aFolderThatCannotBeReadKeepsItsPhotosUntilItCan() {
+        threePending()
+        renumber()
+        val trip = device.folders["trip"]
+        device.folders["trip"] = null
+
+        val plan = prepared()!!
+
+        assertEquals(listOf("c.jpg"), names(plan.selection))
+        val waiting = store.state.value.items.filter { it.folderId == "trip" }
+        assertEquals(2, waiting.size)
+        assertTrue("an old number is not read", waiting.all { it.uri.isEmpty() && !it.needsUpload(A) })
+        assertEquals("Waiting for its folder to be read again", waiting.first().status(A))
+        assertTrue(
+            store.state.value.doneNotice(store.state.value.included)
+                .startsWith("2 items wait for their folder to be read again."),
+        )
+        assertTrue("the next start tries the folder", store.state.value.isPending(waiting.first()))
+        assertEquals(
+            listOf("a.jpg", "b.jpg"),
+            QueueCodec.decode(QueueCodec.encode(store.state.value)).items
+                .filter { it.waitsForListing(A) }.map { it.name }.sorted(),
+        )
+
+        store.working(false)
+        store.update { it.copy(running = false) }
+        device.folders["trip"] = trip
+
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(prepared()!!.selection))
+    }
+
+    @Test
+    fun aBackupOfNothingButAnUnreadableFolderDoesNotSayItIsDone() {
+        store.update { it.copy(automatic = it.automatic.copy(enabled = false)) }
+        watch("trip", photo(1, "a.jpg"))
+        renumber()
+        device.folders["trip"] = null
+
+        assertNull(prepared())
+        assertTrue(store.state.value.doneNotice(store.state.value.included).startsWith("1 item waits"))
+    }
+
+    @Test
+    fun aRenumberSeenWithAutomaticBackupsOffIsStillCaughtBeforeABackup() {
+        threePending()
+        renumber()
+
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(prepared()!!.selection))
+        assertEquals("v2", store.state.value.mediaVersion)
+        assertTrue(store.state.value.items.all { it.uri.startsWith("content://media/10") })
+    }
+
+    @Test
+    fun aFolderNoLongerWatchedIsListedForWhatItHadAndGetsNothingNew() {
+        threePending()
+        store.stopWatching("trip")
+        renumber()
+        device.folders["trip"] = device.folders["trip"]!! + photo(200, "new.jpg")
+
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(prepared()!!.selection))
+        assertTrue(store.state.value.items.none { it.name == "new.jpg" })
+        assertEquals(listOf("work", "7"), store.state.value.folders.map { it.id }.sortedByDescending { it })
+    }
+
+    @Test
+    fun aPhotoRemovedWhileItsFolderWaitedStaysRemoved() {
+        threePending()
+        renumber()
+        store.replaceFolderFor(
+            store.state.value.generation, DeviceFolder("work", "work", 1), device.folders["work"]!!,
+            version = device.version,
+        )
+        store.removeItem(store.state.value.items.single { it.name == "a.jpg" }.id)
+
+        assertEquals(listOf("b.jpg", "c.jpg"), names(prepared()!!.selection))
+        assertTrue(store.state.value.items.none { it.name == "a.jpg" })
+    }
+
+    @Test
+    fun anUnreadFoldersAlbumAddsStillGoOut() {
+        threePending()
+        store.updateRecords(store.state.value.generation, A, setOf("external:1")) { it.copy(key = "key-1") }
+        renumber()
+        device.folders["trip"] = null
+
+        assertEquals(listOf("a.jpg", "c.jpg"), names(prepared()!!.selection))
+    }
+
+    @Test
+    fun aListedFolderDropsWhatIsNoLongerThereAfterARenumber() {
+        threePending()
+        renumber()
+        device.folders["trip"] = device.folders["trip"]!!.take(1)
+
+        prepared()
+
+        assertEquals(listOf("a.jpg", "c.jpg"), store.state.value.items.map { it.name }.sorted())
     }
 
     @Test

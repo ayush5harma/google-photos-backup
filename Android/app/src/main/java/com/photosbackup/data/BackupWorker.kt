@@ -129,22 +129,11 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         val failed =
             backUp(generation) {
                 enterForeground()
-                val renumbered =
-                    runCatching { AutomaticRun(store, PhoneDevice(applicationContext)).relistIfRenumbered() }
-                        .getOrDefault(false)
-                val state = store.state.value
                 // Work queued by an earlier build, and the instrumented tests, pass the ids as input.
-                val chosen =
-                    inputData.getStringArray("selection")?.toSet() ?: state.selection.toSet()
-                // After a relist the ids chosen at the start name nothing: all that is pending goes.
-                val selection =
-                    if (renumbered) state.items.filter(state::isPending).map { it.id }.toSet() else chosen
-                val plan = RunPlan.manual(state, selection)
-                if (plan == null || state.generation != generation) return@backUp null
-                store.updateFor(generation) {
-                    it.copy(running = true, selection = selection.toList(), notice = "Preparing selected media…")
-                }
-                plan
+                RunPlan.prepare(
+                    store, AutomaticRun(store, PhoneDevice(applicationContext)), generation,
+                    chosen = inputData.getStringArray("selection")?.toSet(),
+                )
             }
         return if (failed) Result.failure() else Result.success()
     }
@@ -211,7 +200,9 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                                     "Android stopped the backup before it finished. Confirmed items are kept; the rest continues later. " +
                                         "For long uploads, keep the app open or set its battery use to Unrestricted."
                                 finished != null -> finished.notice(cancelled)
-                                s.items.none(s::isPending) -> s.doneNotice(s.included)
+                                // A folder still unread is in the notice, not left to look unfinished.
+                                s.items.none { item -> s.included.any { item.needsWork(it.id) } } ->
+                                    s.doneNotice(s.included)
                                 else -> "Ready to back up your remaining selection."
                             },
                     )

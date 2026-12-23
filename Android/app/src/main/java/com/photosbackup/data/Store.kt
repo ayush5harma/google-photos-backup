@@ -302,9 +302,11 @@ class Store internal constructor(
         byPerson: Boolean = true,
         /** [DeviceLibrary.version] as the folder was listed. */
         version: String = "",
+        /** See [BackupState.withFolder]. */
+        knownOnly: Boolean = false,
     ) {
         updateFor(generation) { state ->
-            val next = state.withMediaVersion(version).withFolder(folder, media, byPerson)
+            val next = state.withMediaVersion(version).withFolder(folder, media, byPerson, knownOnly)
             if (!byPerson) next
             else {
                 val then =

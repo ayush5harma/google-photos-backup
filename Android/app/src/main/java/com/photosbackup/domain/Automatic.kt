@@ -232,8 +232,10 @@ object RunNotices {
     }
 
     /** Why "everything is in Google Photos" would not be true though no run has work left; counts only. */
-    fun shortfall(offPhone: Int, notAccepted: Int): String? =
+    fun shortfall(offPhone: Int, notAccepted: Int, unread: Int): String? =
         listOfNotNull(
+                if (unread == 0) null
+                else "$unread ${if (unread == 1) "item waits for its" else "items wait for their"} folder to be read again.",
                 if (offPhone == 0) null
                 else "$offPhone ${if (offPhone == 1) "item is" else "items are"} no longer on the phone " +
                     "and did not reach every account.",

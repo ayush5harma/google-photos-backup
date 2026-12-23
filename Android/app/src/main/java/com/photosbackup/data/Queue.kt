@@ -115,6 +115,11 @@ data class MediaItem(
     val interrupted: Int = 0,
     /** MediaStore's size when last listed; 0 where it was never read. */
     val size: Long = 0,
+    /**
+     * The number it had before MediaStore numbered its files anew. Set until its folder is
+     * listed again: until then it has no uri, since the old number may name another file.
+     */
+    val was: String = "",
 ) {
     /** Google confirmed it for some account. */
     val confirmed get() = records.values.any { it.key.isNotBlank() }
@@ -123,7 +128,7 @@ data class MediaItem(
      * Kept for what Google confirmed, under an id no file has: MediaStore reuses its numbers,
      * so this row's may name another file by now.
      */
-    fun retired() = copy(id = "retired:${UUID.randomUUID()}", uri = "", gone = true)
+    fun retired() = copy(id = "retired:${UUID.randomUUID()}", uri = "", gone = true, was = "")
 
     fun record(account: String) = records[account] ?: ItemRecord()
 
@@ -156,12 +161,16 @@ data class MediaItem(
                         },
         )
 
-    fun needsUpload(account: String) = !gone && record(account).key.isBlank()
+    fun needsUpload(account: String) = !gone && was.isEmpty() && record(account).key.isBlank()
+
+    /** It has to go up to [account] once its folder has been listed again. */
+    fun waitsForListing(account: String) = !gone && was.isNotEmpty() && record(account).key.isBlank()
 
     /** What the screen says [account] has of this item. */
     fun status(account: String) =
         when {
             gone && record(account).key.isBlank() -> "No longer in its folder on this phone"
+            waitsForListing(account) -> "Waiting for its folder to be read again"
             record(account).notAccepted -> ItemRecord.NOT_ACCEPTED
             else -> record(account).status
         }
@@ -307,6 +316,7 @@ data class BackupState(
         RunNotices.shortfall(
             offPhone = items.count { item -> item.gone && targets.any { item.record(it.id).key.isBlank() } },
             notAccepted = items.count { item -> targets.any { item.record(it.id).notAccepted } },
+            unread = items.count { item -> targets.any { item.waitsForListing(it.id) } },
         )
 
     /** What the screen says when a started backup has nothing left to do. */
@@ -324,7 +334,7 @@ data class BackupState(
     /** Whether a backup still has something to do for [item]. With no account to ask, it does. */
     fun isPending(item: MediaItem): Boolean {
         val targets = included.ifEmpty { accounts }
-        return targets.isEmpty() || targets.any { item.needsWork(it.id) }
+        return targets.isEmpty() || targets.any { item.needsWork(it.id) || item.waitsForListing(it.id) }
     }
 
     /**
@@ -353,20 +363,20 @@ data class BackupState(
         )
 
     /**
-     * A new version string means MediaStore may have numbered its files anew: no row of a folder
-     * can be read or matched by its number until its folder is listed again, which finds it by
-     * name and size.
+     * A new version string means MediaStore may have numbered its files anew. Nothing is
+     * deleted: each row with a number waits, unread, until its own folder is listed again.
      */
     fun withMediaVersion(version: String): BackupState {
         if (version.isEmpty() || version == mediaVersion) return this
         if (mediaVersion.isEmpty()) return copy(mediaVersion = version)
         return copy(
             mediaVersion = version,
-            items = items.mapNotNull {
+            items = items.map {
                 when {
-                    it.folderId.isBlank() -> it
-                    it.confirmed -> it.retired()
-                    else -> null
+                    it.folderId.isBlank() || it.uri.isEmpty() -> it
+                    // Nothing is left to list it in; only its number has to go.
+                    it.gone -> it.retired()
+                    else -> it.copy(id = "renumbered:${UUID.randomUUID()}", uri = "", was = it.id)
                 }
             },
             dismissed = dismissed.map { it.copy(id = "") }.toSet(),
@@ -377,18 +387,27 @@ data class BackupState(
      * The folder's currently accessible media takes the place of what was listed of it. Records
      * stay with their files, so nothing confirmed is uploaded again, and an item Google confirmed
      * stays listed after it leaves the phone. [byPerson] is the folder being added by hand, which
-     * watches it and brings back what had been taken off the list.
+     * watches it and brings back what had been taken off the list. [knownOnly] takes no new file:
+     * the folder is listed for what it already had.
      */
-    fun withFolder(folder: DeviceFolder, media: List<DeviceMedia>, byPerson: Boolean): BackupState {
+    fun withFolder(
+        folder: DeviceFolder,
+        media: List<DeviceMedia>,
+        byPerson: Boolean,
+        knownOnly: Boolean = false,
+    ): BackupState {
         val stillDismissed =
             if (!byPerson) dismissed
             else dismissed.filterNot { gone -> media.any { gone.hides(folder.id, it) } }.toSet()
+        val shown = media.filterNot { candidate -> stillDismissed.any { it.hides(folder.id, candidate) } }
         val byId = items.associateBy { it.id }
-        val retired = items.filter { it.folderId == folder.id && it.uri.isEmpty() }.toMutableList()
+        fun known(candidate: DeviceMedia) =
+            byId[candidate.stableId]?.takeIf { sameNumber(it.id, it.name, it.size, candidate) }
+        val claimed = claims(folder.id, shown.filter { known(it) == null })
         /** Rows this listing took over, by the id they had. */
         val used = mutableSetOf<String>()
         val listed =
-            media.filterNot { candidate -> stillDismissed.any { it.hides(folder.id, candidate) } }.map { candidate ->
+            shown.mapNotNull { candidate ->
                 val fresh =
                     MediaItem(
                         id = candidate.stableId,
@@ -398,20 +417,24 @@ data class BackupState(
                         folderId = folder.id,
                         size = candidate.size,
                     )
-                val known = byId[candidate.stableId]?.takeIf { sameNumber(it.id, it.name, it.size, candidate) }
-                if (known != null) {
-                    used += known.id
-                    // A photo moved between folders keeps its number: it has one row, under where it is now.
-                    if (known.folderId != folder.id) fresh.movedFrom(known)
-                    else known.copy(uri = candidate.uri, name = candidate.name, size = candidate.size, gone = false)
-                } else {
-                    val old = retired.firstOrNull { sameContent(it.name, it.size, candidate) }
-                    if (old == null) fresh
-                    else {
-                        retired.remove(old)
-                        used += old.id
-                        old.copy(id = candidate.stableId, uri = candidate.uri, gone = false)
+                val known = known(candidate)
+                val old = claimed[candidate.stableId]
+                when {
+                    known != null -> {
+                        used += known.id
+                        // A photo moved between folders keeps its number: it has one row, under where it is now.
+                        if (known.folderId != folder.id) fresh.movedFrom(known)
+                        else known.copy(uri = candidate.uri, name = candidate.name, size = candidate.size, gone = false)
                     }
+                    old != null -> {
+                        used += old.id
+                        old.copy(
+                            id = candidate.stableId, uri = candidate.uri, name = candidate.name,
+                            size = candidate.size, gone = false, was = "",
+                        )
+                    }
+                    knownOnly -> null
+                    else -> fresh
                 }
             }
         val taken = listed.map { it.id }.toSet()
@@ -421,7 +444,7 @@ data class BackupState(
                     // Its number now names another file.
                     it.id in taken -> if (it.confirmed) it.retired() else null
                     it.folderId != folder.id -> it
-                    it.confirmed -> it.copy(gone = true)
+                    it.confirmed -> it.copy(gone = true, was = "")
                     else -> null
                 }
             }
@@ -435,6 +458,30 @@ data class BackupState(
         )
     }
 
+    /**
+     * Rows of [folder] that no number names any more (retired, or waiting since MediaStore
+     * numbered its files anew), by the file in [media] each one is. Name and size must both
+     * agree: a number that may have been given to another file proves nothing with only one of
+     * them, and a file wrongly taken for a confirmed one is never uploaded. A renamed or edited
+     * one is listed as new, where its bytes' hash still finds the earlier upload.
+     */
+    private fun claims(folder: String, media: List<DeviceMedia>): Map<String, MediaItem> {
+        val free = items.filter { it.folderId == folder && it.uri.isEmpty() }.toMutableList()
+        val claimed = HashMap<String, MediaItem>()
+        fun claim(matches: (MediaItem, DeviceMedia) -> Boolean) {
+            for (candidate in media) {
+                if (candidate.stableId in claimed) continue
+                val row = free.firstOrNull { matches(it, candidate) } ?: continue
+                free.remove(row)
+                claimed[candidate.stableId] = row
+            }
+        }
+        // Among equals, the one that had this number.
+        claim { row, it -> row.was == it.stableId && sameContent(row.name, row.size, it) }
+        claim { row, it -> sameContent(row.name, row.size, it) }
+        return claimed
+    }
+
     /** Takes an item off the list, for good if its folder is watched. */
     fun withoutItem(id: String): BackupState {
         val item = items.firstOrNull { it.id == id } ?: return this
@@ -442,7 +489,8 @@ data class BackupState(
             items = items - item,
             dismissed =
                 if (folders.none { it.id == item.folderId }) dismissed
-                else dismissed + Dismissed(id, item.folderId, item.name, item.size),
+                // A row with no uri has no number of its own: the file is told by name and size.
+                else dismissed + Dismissed(if (item.uri.isEmpty()) "" else id, item.folderId, item.name, item.size),
         )
     }
 
@@ -541,6 +589,7 @@ object QueueCodec {
             .put("gone", item.gone)
             .put("interrupted", item.interrupted)
             .put("size", item.size)
+            .put("was", item.was)
             .put("records", records)
     }
 
@@ -596,6 +645,7 @@ object QueueCodec {
                     item.optBoolean("gone"),
                     item.optInt("interrupted"),
                     item.optLong("size"),
+                    item.optString("was"),
                 )
             }
         // An older queue holds folders only as its items: each was added by hand.
