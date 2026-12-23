@@ -36,15 +36,71 @@ public struct ReplicateStore: Sendable {
         return directory.appendingPathComponent("ledger-\(name).json")
     }
 
-    /// An account was removed: the ledgers it shared with each other account,
-    /// as reference and as target. A ledger is named by a hash of the pair, so
-    /// the pairs are enumerated rather than found by name.
-    public func removeLedgers(of account: String, among others: [String]) {
+    /// What became of the ledgers of a removed account that did not stay.
+    public struct LedgerStrip: Equatable, Sendable {
+        /// Could not be read or rewritten, so deleted rather than left with titles.
+        public var deleted = 0
+        /// Neither rewritten nor deleted: album titles may still be in these.
+        public var stuck = 0
+    }
+
+    /// An account was removed. The ledgers it shared with each other account,
+    /// as reference and as target, are kept for when it is added again,
+    /// without their album titles. Without one, the next plan creates a second
+    /// album beside a paired album that has since been renamed or shared
+    /// (measured with the planner, 2026-12-23). The titles are the one thing
+    /// in a ledger that says what the owner has: the rest is content hashes,
+    /// album ids and hashed account ids. A ledger is named by a hash of the
+    /// pair, so the pairs are enumerated rather than found by name.
+    @discardableResult
+    public func stripLedgers(of account: String, among others: [String]) -> LedgerStrip {
+        stripLedgers(of: account, among: others, write: Self.replace)
+    }
+
+    func stripLedgers(of account: String, among others: [String], write: (Data, URL) throws -> Void) -> LedgerStrip {
         let files = FileManager.default
+        var result = LedgerStrip()
         for other in others where other != account {
             for url in [ledgerURL(reference: account, target: other), ledgerURL(reference: other, target: account)] {
-                try? files.removeItem(at: url)
+                // A write the bridge did not finish leaves a temp file beside
+                // the ledger, named after it, titles and all.
+                for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+                where name.hasPrefix(url.lastPathComponent + ".") && name.hasSuffix(".tmp") {
+                    let leftover = directory.appendingPathComponent(name)
+                    if (try? files.removeItem(at: leftover)) == nil { result.stuck += 1 }
+                }
+                guard files.fileExists(atPath: url.path) else { continue }
+                do {
+                    try write(Self.withoutTitles(Data(contentsOf: url)), url)
+                } catch {
+                    if (try? files.removeItem(at: url)) == nil { result.stuck += 1 } else { result.deleted += 1 }
+                }
             }
+        }
+        return result
+    }
+
+    /// A shape this cannot vouch for throws, so no title slips through unseen.
+    private static func withoutTitles(_ data: Data) throws -> Data {
+        guard var ledger = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let albums = ledger["albums"] as? [String: [String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+        // The planner reads a record's "target" and "members" and takes a
+        // missing title as empty.
+        ledger["albums"] = albums.mapValues { record in record.filter { $0.key != "title" } }
+        return try JSONSerialization.data(withJSONObject: ledger)
+    }
+
+    /// Owner-only from the start, then a rename over the old file.
+    private static func replace(_ data: Data, at url: URL) throws {
+        let files = FileManager.default
+        let temporary = url.appendingPathExtension("\(UUID().uuidString).tmp")
+        guard files.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        // rename(2), not replaceItemAt, which gives the new file the old one's mode (measured by the store test).
+        guard rename(temporary.path, url.path) == 0 else {
+            try? files.removeItem(at: temporary)
+            throw CocoaError(.fileWriteUnknown)
         }
     }
 

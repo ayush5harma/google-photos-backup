@@ -13,15 +13,78 @@ import Testing
         (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue ?? -1
     }
 
-    @Test func removingAnAccountDeletesItsLedgersAsReferenceAndAsTargetAndNoOthers() throws {
+    private static let ledger = #"{"v":1,"written_at":"2026-12-23T00:00:00Z","source_account":"0123456789abcdef","target_account":"fedcba9876543210","library":["d1","d2"],"albums":{"s1":{"target":"t1","title":"Summer in Jibhi","members":["d1"]},"s2":{"target":"t2","title":"Family","members":[]}}}"#
+
+    private func object(_ url: URL) throws -> NSDictionary {
+        try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary)
+    }
+
+    @Test func removingAnAccountKeepsItsLedgersWithoutTitlesAndTouchesNoOthers() throws {
         let (store, support) = try makeStore()
         defer { try? FileManager.default.removeItem(at: support) }
         try store.prepare()
         let pairs = [("a", "b"), ("b", "a"), ("a", "c"), ("c", "a"), ("b", "c")]
-        for (reference, target) in pairs { try Data("{}".utf8).write(to: store.ledgerURL(reference: reference, target: target)) }
-        store.removeLedgers(of: "a", among: ["a", "b", "c"])
-        let alive = pairs.filter { FileManager.default.fileExists(atPath: store.ledgerURL(reference: $0.0, target: $0.1).path) }
-        #expect(alive.map { "\($0.0)\($0.1)" } == ["bc"], "only the pair that does not involve the account stays")
+        for (reference, target) in pairs { try Data(Self.ledger.utf8).write(to: store.ledgerURL(reference: reference, target: target)) }
+        #expect(store.stripLedgers(of: "a", among: ["a", "b", "c"]) == ReplicateStore.LedgerStrip())
+
+        let expected = try #require(try JSONSerialization.jsonObject(with: Data(Self.ledger
+            .replacingOccurrences(of: #""title":"Summer in Jibhi","#, with: "")
+            .replacingOccurrences(of: #""title":"Family","#, with: "").utf8)) as? NSDictionary)
+        for (reference, target) in pairs.dropLast() {
+            let url = store.ledgerURL(reference: reference, target: target)
+            #expect(try object(url) == expected, "only the titles go")
+            #expect(try mode(url) == 0o600)
+        }
+        #expect(try Data(contentsOf: store.ledgerURL(reference: "b", target: "c")) == Data(Self.ledger.utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).filter { $0.hasSuffix(".tmp") }.isEmpty)
+    }
+
+    @Test(arguments: ["not json Jibhi", #"{"v":1}"#, #"{"albums":[{"title":"Jibhi"}]}"#, #"{"albums":{"s1":"Jibhi"}}"#, #"["Jibhi"]"#])
+    func aLedgerThatCannotBeReadIsDeleted(_ contents: String) throws {
+        let (store, support) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: support) }
+        try store.prepare()
+        let url = store.ledgerURL(reference: "a", target: "b")
+        try Data(contents.utf8).write(to: url)
+        #expect(store.stripLedgers(of: "a", among: ["b"]) == ReplicateStore.LedgerStrip(deleted: 1, stuck: 0))
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func aLedgerThatCannotBeRewrittenIsDeleted() throws {
+        let (store, support) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: support) }
+        try store.prepare()
+        let url = store.ledgerURL(reference: "a", target: "b")
+        try Data(Self.ledger.utf8).write(to: url)
+        let result = store.stripLedgers(of: "a", among: ["b"]) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        #expect(result == ReplicateStore.LedgerStrip(deleted: 1, stuck: 0))
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func aLedgerThatCanBeNeitherRewrittenNorDeletedIsReported() throws {
+        let (store, support) = try makeStore()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: store.directory.path)
+            try? FileManager.default.removeItem(at: support)
+        }
+        try store.prepare()
+        try Data(Self.ledger.utf8).write(to: store.ledgerURL(reference: "a", target: "b"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: store.directory.path)
+        #expect(store.stripLedgers(of: "a", among: ["b"]) == ReplicateStore.LedgerStrip(deleted: 0, stuck: 1))
+    }
+
+    @Test func aHalfWrittenLedgerBesideItGoesToo() throws {
+        let (store, support) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: support) }
+        try store.prepare()
+        let url = store.ledgerURL(reference: "a", target: "b")
+        // The bridge's temp name: the ledger's, a random part, ".tmp".
+        let leftover = url.appendingPathExtension("k3j9xq.tmp")
+        let other = store.ledgerURL(reference: "b", target: "c").appendingPathExtension("zz.tmp")
+        for file in [leftover, other] { try Data(Self.ledger.utf8).write(to: file) }
+        store.stripLedgers(of: "a", among: ["b", "c"])
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
     }
 
     @Test func livesInAFolderNamedReplicateUnderSupport() throws {

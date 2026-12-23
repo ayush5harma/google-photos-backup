@@ -486,7 +486,10 @@ command.
   a sheet that lists the titles. An album whose record says it is shared is
   not in either group: it is listed as left alone, and so is a paired album
   whose record has come to say so since. The sheet tells the owner not to
-  confirm if they know one of the listed albums is shared.
+  confirm if they know one of the listed albums is shared. A list that cannot
+  be decoded, or that does not match any of the plan's counts (create, fill,
+  title fills, and both held counts), is reported as unreadable: title fills
+  cannot be confirmed, and the held counts are still shown from the plan.
 - **Targets.** An account left out of backups is not a target, and every
   target has its own switch, so Replicate can be tried on one account.
 - **Held back.** The page says when no removals are proposed because the
@@ -498,8 +501,21 @@ command.
   additive. Album removals are shown as "do by hand".
 - **Replicate** applies each target's plan (`replicate-apply`), then reads the
   target again and plans once more: what is left, and the storage charged for
-  the copied items, are the result shown.
-- Replicate and a backup never run at the same time.
+  the copied items, are the result shown. The page says the copies cost
+  nothing only when every copy was reported by the run, found again in a read
+  that was whole, and read as 0 bytes; otherwise it says how many were not
+  found again, or could not be read, and that their charge is not known.
+- After a Stop, a failure or a rate-limit hold, a try ends without
+  `replicate_done`: its counts are shown as "at least N" or "not known" (the
+  trash, archive and favourite counts come only in that event), and an account
+  that was not read again is marked stopped, failed or not checked, never done.
+- Replicate and a backup never run at the same time. The first write to an
+  account after a preview, by a backup, device import or Messages upload (an
+  `upload` or `add-to-album` request) or by an iCloud backup (when it is handed
+  to its helper, whose uploads the app cannot see coming), discards the plan
+  ("A backup ran since the preview. Preview again."): `replicate-apply` checks
+  a plan only against the snapshot files it was made from. A run that writes
+  nothing leaves the plan.
 - `threads` is the number chosen in Settings; on Automatic it is the width a
   backup ramps up to, so both directions are used in full from the start.
 - A rate limit follows the backup's rule: wait the back-off, read and plan
@@ -508,6 +524,14 @@ command.
   new list is within the list they confirmed.
 - Files live under `Application Support/<bundle id>/Replicate/`: snapshots and
   plans for the length of a run, one ledger per reference and target pair.
+  Removing an account deletes its plans and snapshots and keeps the ledgers it
+  is in, rewritten without the album titles (content hashes, album ids and a
+  short hash of each address are what is left), so that adding it again fills
+  the paired albums rather than creating second ones beside an album renamed or
+  shared since. A ledger that cannot be rewritten is deleted. The kept ledger
+  also keeps its `library` list, so the first plan after the account is added
+  back can propose trashing an item the reference dropped while it was away
+  (still only once the removals are confirmed).
 
 ## Not in this version
 

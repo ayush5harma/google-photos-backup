@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 import PhotosBackupCore
@@ -142,6 +143,17 @@ struct ReplicateTargetResult: Equatable {
     /// "Back up to", the choice of accounts changed, signed out): it was not
     /// touched from then on, and what was done before is counted above.
     var leftOutDuringRun = false
+
+    /// A count as it may be said, on the card and in the timeline: one that
+    /// may be short is never a bare number, and a bare 0 least of all.
+    func countText(_ value: Int) -> String {
+        guard countsAreLowerBound else { return value.formatted() }
+        return value > 0 ? "at least \(value.formatted())" : "not known"
+    }
+
+    /// Some try was sent with removals (a confirmation that lapsed on a retry
+    /// had gone with the first), so there is a trash count to speak of.
+    var removalsSent: Bool { removalsConfirmed || confirmationLapsed || totals.trashed > 0 }
 }
 
 /// Google asked the app to slow down: the run waits, then reads the target
@@ -219,6 +231,8 @@ final class ReplicateController {
     /// Rate-limit holds one target may sit through before the run fails.
     static let rateLimitRetries = 3
 
+    @ObservationIgnored private var accountWrites: AnyCancellable?
+
     /// `now` and `sleep` are the clock a rate-limit hold waits on; a test moves
     /// them instead of waiting a minute.
     init(host: any ReplicateHost, store: ReplicateStore, bridge: any ReplicateBridge, now: @escaping () -> Date = Date.init,
@@ -228,6 +242,10 @@ final class ReplicateController {
         self.bridge = bridge
         self.now = now
         self.sleep = sleep
+        // Posted on the main actor by the code about to write, and delivered
+        // before it does.
+        accountWrites = NotificationCenter.default.publisher(for: AccountWrites.starting)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.accountWriteStarting() } }
     }
 
     // MARK: - What the page reads
@@ -313,6 +331,17 @@ final class ReplicateController {
         notice = nil
         state.reset()
         store.finishRun()
+    }
+
+    /// A backup, an import or a Messages upload is about to change an account
+    /// (`AccountWrites`), and `replicate-apply` compares a plan only with the
+    /// snapshot files it was made from: a plan kept past such a write can
+    /// create a second album of a title the run just made. A run that finds
+    /// nothing to write says nothing, so it leaves a review alone.
+    func accountWriteStarting() {
+        guard state.phase == .planned else { return }
+        discardPlan()
+        notice = "A backup ran since the preview. Preview again."
     }
 
     // MARK: - Preview
@@ -470,6 +499,9 @@ final class ReplicateController {
     private func runApply(_ job: Job, confirmations: [String: Bool], titleConfirmations: [String: Bool], threads: Int) async {
         host.log(.replicate, "Replicate started: reference \(job.reference.mask), \(job.targets.count) target\(job.targets.count == 1 ? "" : "s"), \(threads) at a time", problem: false)
         var copied: [String: Set<String>] = [:]
+        // Copies `replicate_done` counts and no `replicate_item` named: their
+        // charge cannot be looked up, so they are never read as free.
+        var unnamed: [String: Int] = [:]
         for (offset, party) in job.targets.enumerated() {
             if stopRequested { return end(.stopped) }
             // Settings can change while a run goes: a target that is no longer one
@@ -566,6 +598,7 @@ final class ReplicateController {
                         break
                     }
                 }
+                unnamed[party.id, default: 0] += max(0, (done?.copied ?? 0) - attempt.copied)
                 // A bridge sends `replicate_done` only when it finishes; a try that
                 // ended any other way is counted from what it reported as it went.
                 if done == nil { lowerBound = true }
@@ -615,9 +648,7 @@ final class ReplicateController {
             // An apply that exits 0 without its result is not a success: what it did is not known.
             if let failure = failure(of: outcome, needing: done ?? (nothingLeft ? ReplicateTotals() : nil)) { return end(failure) }
             let t = result.totals
-            host.log(.replicate, "Replicate to \(party.mask): copied \(t.copied), \(t.failed) failed, \(t.albumsCreated) albums created, \(t.trashed) moved to the trash"
-                + (t.albumsFailed > 0 ? ", \(t.albumsFailed) album\(t.albumsFailed == 1 ? "" : "s") failed" : ""),
-                     problem: false)
+            host.log(.replicate, "Replicate to \(party.mask): \(Self.timelineCounts(result))", problem: false)
         }
 
         // Read each target again and plan once more: what is left, and the
@@ -627,18 +658,32 @@ final class ReplicateController {
             if stopRequested { return end(.stopped) }
             applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, verifying: true)
             guard let again = await readAndPlan(job, party) else { return }
-            let charge = await Self.readCharge(store.snapshotURL(account: party.id), copied: copied[party.id] ?? [])
+            var charge = await Self.readCharge(store.snapshotURL(account: party.id), copied: copied[party.id] ?? [])
+            charge?.copies += unnamed[party.id] ?? 0
             if stopRequested { return end(.stopped) }
             results[party.id]?.left = again.plan.summary
             results[party.id]?.charge = charge
             if let charge {
-                host.log(.replicate, "Replicate to \(party.mask): \(charge.found) copied items found again, \(charge.items) charged to storage", problem: false)
+                host.log(.replicate, "Replicate to \(party.mask): \(charge.found) of \(charge.copies) copied items found again, \(charge.items) charged to storage", problem: false)
             }
         }
         applying = nil
         state.finish()
         store.finishRun()
         host.log(.replicate, "Replicate finished", problem: false)
+    }
+
+    /// The timeline is the lasting record, so after a try that ended early it
+    /// must not write as 0 a removal or a failure it was never told about.
+    private static func timelineCounts(_ result: ReplicateTargetResult) -> String {
+        let t = result.totals
+        guard result.countsAreLowerBound else {
+            return "copied \(t.copied), \(t.failed) failed, \(t.albumsCreated) albums created, \(t.trashed) moved to the trash"
+                + (t.albumsFailed > 0 ? ", \(t.albumsFailed) album\(t.albumsFailed == 1 ? "" : "s") failed" : "")
+        }
+        return "copied: \(result.countText(t.copied)); failed: \(result.countText(t.failed)); albums created: \(result.countText(t.albumsCreated))"
+            + "; moved to the trash: \(result.removalsSent ? result.countText(t.trashed) : "0")"
+            + (t.albumsFailed > 0 ? "; albums failed: \(result.countText(t.albumsFailed))" : "")
     }
 
     /// Read again at each target's turn and before each retry, since Settings
@@ -709,7 +754,16 @@ final class ReplicateController {
         // confirm a list that is shorter than what the plan counts: a list that does
         // not match its count is treated as unreadable, so it is never confirmable.
         if plan.summary.trash != plan.removals.trash.count { plan.removalsUnlisted = true }
-        if plan.summary.titleFills != plan.albumsTitleMatched.count || plan.summary.albumsCreate != plan.albumsToCreate.count {
+        // Every count that has a list: a plan of fills and holds alone would
+        // otherwise lose the whole list without a word, and the bridge still
+        // holds what it held. `albums_held_shared` leaves out an album that
+        // would have received nothing.
+        if file?.albumsUnreadable == true
+            || plan.summary.titleFills != plan.albumsTitleMatched.count
+            || plan.summary.albumsCreate != plan.albumsToCreate.count
+            || plan.summary.albumsFill != plan.albumsToFill.count
+            || plan.summary.albumsHeldShared != plan.albumsHeldShared.filter({ $0.wouldAdd > 0 }).count
+            || plan.summary.albumsHeldUntitled != plan.albumsHeldUntitled.count {
             plan.albumsUnlisted = true
         }
         return plan
@@ -737,10 +791,23 @@ final class ReplicateController {
         bridge.terminate()
     }
 
-    /// An account was removed: its ledgers (kept for the next run of a pair) go
-    /// with it, since the pairing they record no longer exists.
+    /// An account was removed: its pairing records are kept without album
+    /// titles for when it is added again, and the files of a plan on screen,
+    /// which hold titles and names, are deleted with the plan.
     func forget(account id: String) {
-        store.removeLedgers(of: id, among: host.replicateAccounts.map(\.id))
+        let ledgers = store.stripLedgers(of: id, among: host.replicateAccounts.map(\.id))
+        if state.phase == .planned {
+            discardPlan()
+            notice = "An account was removed since the preview. Preview again."
+        } else {
+            store.finishRun()
+        }
+        if ledgers.deleted > 0 {
+            host.log(.replicate, "A Replicate pairing record could not be rewritten without album titles, so it was deleted", problem: true)
+        }
+        if ledgers.stuck > 0 {
+            host.log(.replicate, "A Replicate file could not be rewritten or deleted, and may still hold album titles", problem: true)
+        }
     }
 
     /// Files a run left behind (a quit or crash between Preview and
