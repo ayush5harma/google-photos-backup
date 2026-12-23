@@ -602,6 +602,16 @@ class AutomaticRunTest {
     }
 
     @Test
+    fun anAutomaticRunAlsoListsAFolderNoLongerWatchedThatHasPhotosWaiting() {
+        threePending()
+        store.update { it.copy(automatic = it.automatic.copy(enabled = true)) }
+        store.stopWatching("trip")
+        renumber()
+
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(go().state.selection.toSet()))
+    }
+
+    @Test
     fun aRunAConditionStoppedContinuesAsSoonAsItClears() {
         device.camera = listOf("1")
         end(go(), stop = RunStop.CONDITIONS)

@@ -295,6 +295,31 @@ class AutomaticStoreTest {
     }
 
     @Test
+    fun afterARenumberAFileOfTheSameNameButAnotherSizeStartsFromNothing() {
+        list(camera, file("5", "IMG_1.jpg", 100))
+        confirm(A, "5")
+
+        list(camera, file("9", "IMG_1.jpg", 300), version = "v2")
+
+        assertTrue(row("IMG_1.jpg").needsUpload(A))
+        assertEquals("key-5", store.state.value.items.single { it.gone }.record(A).key)
+    }
+
+    @Test
+    fun ofTwoCopiesEachKeepsWhatItHadWhereItKeptItsNumber() {
+        list(camera, file("1", "copy.jpg", 100), file("2", "copy.jpg", 100))
+        confirm(A, "1")
+        confirm(A, "2")
+
+        list(camera, file("2", "copy.jpg", 100), file("1", "copy.jpg", 100), version = "v2")
+
+        assertEquals(
+            listOf("external:2" to "key-2", "external:1" to "key-1"),
+            store.state.value.items.map { it.id to it.record(A).key },
+        )
+    }
+
+    @Test
     fun theFirstVersionSeenChangesNothingAndIsKept() {
         add("1")
         confirm(A, "1")

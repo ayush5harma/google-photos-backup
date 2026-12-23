@@ -1095,6 +1095,31 @@ class AccountRunTest {
     }
 
     @Test
+    fun aPhotoThatMovedOnIsNeitherAskedForAgainNorMarkedWithTheOldFoldersAlbum() {
+        waiting(100)
+        var asked = 0
+        bridge.albumScript = {
+            // The first of the small request's photos, and one past it, move while the large one is out.
+            if (asked++ == 0) store.update { state ->
+                state.copy(items = state.items.map { row ->
+                    if (row.id !in listOf("n0", "n99")) row
+                    else row.copy(folderId = "external:Trip", albumName = "Trip")
+                        .with(A) { it.copy(membership = "") }
+                })
+            }
+            listOf(notFound)
+        }
+
+        run().addMemberships()
+
+        val small = requested(bridge.albums.last().second)
+        assertEquals(16, small.size)
+        assertFalse("key-n0" in small)
+        assertEquals("" to "", row("n0").record(A).membership to row("n99").record(A).membership)
+        assertEquals(ItemRecord.ALBUM_GONE, row("n98").record(A).membership)
+    }
+
+    @Test
     fun aDeletedAlbumStays404ToTheSmallRequestAndEveryWaitingPhotoSaysSo() {
         waiting(100)
         bridge.albumEvents = listOf(notFound)
