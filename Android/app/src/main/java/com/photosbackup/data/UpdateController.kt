@@ -55,6 +55,7 @@ sealed interface UpdateUi {
  */
 object UpdateController {
     const val BACKUP_RUNNING = "Wait for the backup to finish, or stop it, then update."
+    const val REPLICATE_RUNNING = "Wait for Replicate to finish, or stop it, then update."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow<UpdateUi>(UpdateUi.Idle)
@@ -88,7 +89,7 @@ object UpdateController {
     private fun updatesDir(context: Context) = File(context.cacheDir, "updates")
 
     /** The backup started while the update downloaded: drop the file and say why. */
-    fun refuse(context: Context) = finish(context.applicationContext, BACKUP_RUNNING)
+    fun refuse(context: Context, reason: String) = finish(context.applicationContext, reason)
 
     @Synchronized
     fun check(context: Context) {

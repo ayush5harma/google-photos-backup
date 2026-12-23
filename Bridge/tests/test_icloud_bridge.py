@@ -247,6 +247,37 @@ class ICloudBridgeTests(unittest.TestCase):
         self.assertEqual(icloud_bridge.with_frame_id(Provider)()._get_auth_headers()["X-Apple-Frame-Id"],
                          "provider-value")
 
+    def _refusing_provider(self, failures):
+        class Provider:
+            calls = 0
+
+            def _authenticate_srp(self, password):
+                Provider.calls += 1
+                if failures:
+                    raise failures.pop(0)
+
+        return Provider
+
+    def test_a_first_sign_in_step_apple_refuses_once_is_sent_again(self):
+        # The pinned provider reads "salt" from Apple's answer first; a refusal has none.
+        provider = self._refusing_provider([KeyError("salt")])
+        icloud_bridge.with_frame_id(provider)()._authenticate_srp("private-password")
+        self.assertEqual(provider.calls, 2)
+
+    def test_a_refusal_that_keeps_coming_ends_the_sign_in(self):
+        provider = self._refusing_provider([KeyError("salt") for _ in range(10)])
+        with self.assertRaises(KeyError):
+            icloud_bridge.with_frame_id(provider)()._authenticate_srp("private-password")
+        self.assertEqual(provider.calls, icloud_bridge.SIGN_IN_INIT_ATTEMPTS)
+
+    def test_only_the_refused_first_step_is_sent_again(self):
+        # Anything after the first step may already have spent a password attempt.
+        for failure in (KeyError("c"), RuntimeError("salt"), ValueError()):
+            provider = self._refusing_provider([failure])
+            with self.assertRaises(type(failure)):
+                icloud_bridge.with_frame_id(provider)()._authenticate_srp("private-password")
+            self.assertEqual(provider.calls, 1)
+
     def test_make_service_signs_in_through_the_frame_id_wrapper(self):
         # The provider as a stand-in package: the real one signs in to Apple on construction.
         class PyiCloudService:
@@ -275,6 +306,20 @@ class ICloudBridgeTests(unittest.TestCase):
         sms = types.ModuleType("pyicloud_ipd.sms")
         icloud_bridge.sms_frame_id(sms)
         self.assertFalse(hasattr(sms, "_oauth_headers"))
+
+    def test_a_refusal_by_apple_says_to_wait_and_keeps_details_out(self):
+        class PyiCloudServiceUnavailableException(Exception):
+            pass
+
+        for failure in (PyiCloudServiceUnavailableException("private account and server details"), KeyError("salt")):
+            def refuse(*args, failure=failure):
+                raise failure
+
+            self.events.clear()
+            self.assertEqual(self.request("sign-in", refuse, password="private-password"), 3)
+            self.assertEqual(self.events[-1]["kind"], "apple_refused")
+            self.assertIn("Wait a few minutes", self.events[-1]["message"])
+            self.assertNotIn("private", str(self.events))
 
     def test_photo_library_indexing_reports_retry_later(self):
         class PyiCloudServiceNotActivatedException(Exception):

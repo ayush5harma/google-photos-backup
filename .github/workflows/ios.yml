@@ -79,7 +79,8 @@ jobs:
   e2e:
     # The app backs up real simulator photos to the fake Google in Tests/E2E:
     # a first run into an album, a second that uploads nothing new, a
-    # background-task launch, and a run against refused batches and 429s.
+    # background-task launch, a run against refused batches and 429s, held
+    # album additions answered both ways, and a one-off Choose Photos upload.
     # Not on release tags: the release's own build job covers packaging.
     name: iOS end to end (simulator, fake Google)
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}

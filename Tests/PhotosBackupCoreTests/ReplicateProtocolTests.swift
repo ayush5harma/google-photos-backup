@@ -434,6 +434,16 @@ private extension BridgeEvent {
         #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .title)
     }
 
+    @Test func anAlbumListThatCannotBeDecodedIsNotTheSameAsNoAlbums() throws {
+        for json in [#"{"albums":null}"#, #"{"albums":[5]}"#, #"{"albums":{}}"#] {
+            let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+            #expect(file.albums.isEmpty && file.albumsUnreadable, "\(json)")
+        }
+        for json in [#"{"albums":[]}"#, #"{"summary":{}}"#] {
+            #expect(try !JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albumsUnreadable, "\(json)")
+        }
+    }
+
     @Test func aPlanFileWithoutAlbumsStillReads() throws {
         let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(#"{"summary":{"copy":1}}"#.utf8))
         #expect(file.albums.isEmpty)
@@ -454,8 +464,44 @@ private extension BridgeEvent {
         let json = #"{"v":1,"complete":true,"items":{"a":{"k":"k1","n":"A","s":1,"t":0,"a":0,"f":0,"x":0,"q":0},"b":{"k":"k2","q":4096},"c":{"k":"k3","q":10},"d":{"k":"k4"}},"albums":{}}"#
         let file = try JSONDecoder().decode(ReplicateSnapshotFile.self, from: Data(json.utf8))
         let charge = file.charged(for: ["a", "b", "d", "missing"])
+        #expect(charge.copies == 4)
         #expect(charge.found == 3)
+        #expect(charge.notFound == 1)
+        #expect(charge.unreadable == 1, "d has no charge in the read: unknown, not zero")
         #expect(charge.items == 1)
         #expect(charge.bytes == 4096)
+    }
+
+    private func charge(_ json: String, for keys: Set<String>) throws -> ReplicateCharge {
+        try JSONDecoder().decode(ReplicateSnapshotFile.self, from: Data(json.utf8)).charged(for: keys)
+    }
+
+    @Test func nothingChargedIsSaidOnlyWhenEveryCopyWasReadAgainAndCostsNothing() throws {
+        let whole = #"{"complete":true,"items":{"a":{"q":0},"b":{"q":0}}}"#
+        #expect(try charge(whole, for: ["a", "b"]).confirmsNothingCharged(everyCopyReported: true))
+        #expect(try charge(whole, for: []).confirmsNothingCharged(everyCopyReported: true))
+        // A try that ended early may have made copies it never reported.
+        #expect(try !charge(whole, for: ["a", "b"]).confirmsNothingCharged(everyCopyReported: false))
+    }
+
+    @Test func aCopyTheReadDoesNotShowIsNotFreeOfCharge() throws {
+        let empty = try charge(#"{"complete":true,"items":{}}"#, for: ["a", "b"])
+        #expect(empty.copies == 2 && empty.notFound == 2)
+        #expect(!empty.confirmsNothingCharged(everyCopyReported: true))
+    }
+
+    @Test func anIncompleteReadOrOneThatDoesNotSayItIsCompleteConfirmsNothing() throws {
+        for json in [#"{"complete":false,"items":{"a":{"q":0}}}"#, #"{"items":{"a":{"q":0}}}"#] {
+            let found = try charge(json, for: ["a"])
+            #expect(found.found == 1 && !found.complete)
+            #expect(!found.confirmsNothingCharged(everyCopyReported: true))
+        }
+    }
+
+    @Test func aRowTheBridgeCouldNotReadHasNoKnownCharge() throws {
+        // What replicate.py files for an unreadable row: the defaults, q among them, marked "u".
+        let row = try charge(#"{"complete":true,"items":{"a":{"q":0,"u":1},"b":{"q":-1}}}"#, for: ["a", "b"])
+        #expect(row.unreadable == 2 && row.bytes == 0)
+        #expect(!row.confirmsNothingCharged(everyCopyReported: true))
     }
 }

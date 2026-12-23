@@ -249,9 +249,10 @@ class AccountStoreTest {
         assertTrue(account.included)
         val (done, waiting) = state.items
         assertEquals(
-            ItemRecord("Backed up", "google-key", 1f, "google-album", "Added", "Acknowledged"),
+            ItemRecord("Backed up", "google-key", 1f, "google-album", "Added"),
             done.record(first),
         )
+        assertEquals(listOf(FolderAlbum(first, "external:camera", "google-album")), state.albums)
         assertEquals("Camera", done.albumName)
         assertEquals("hash-done", done.sha256)
         assertEquals("external:camera", done.folderId)

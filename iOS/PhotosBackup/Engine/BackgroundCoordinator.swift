@@ -124,7 +124,9 @@ final class BackgroundCoordinator: BackupRunObserver {
             return task.setTaskCompleted(success: false)
         }
         processingTask = task
-        if !model.status.isActive { model.backgroundRun() }
+        // A run of picks takes no albums: the backup this task is for is
+        // queued behind it.
+        if !model.status.isActive || model.engine.takesOnlyPicks { model.backgroundRun() }
         guard !model.status.isActive else { return }
         guard model.conditions.network == nil else { return completeProcessingTask(success: true) }
         // A cold launch reaches here before the path monitor has spoken, and
@@ -177,11 +179,13 @@ final class BackgroundCoordinator: BackupRunObserver {
         }
     }
 
-    func runEnded() {
+    func runEnded(anotherFollows: Bool) {
         personStarted = false
         updateIdleTimer()
         if #available(iOS 26, *), let session = continued as? ContinuedRun { session.finish() }
         continued = nil
+        // The background time stays for the run that starts next.
+        if anotherFollows { return }
         completeProcessingTask(success: true)
         endBackgroundTask()
     }

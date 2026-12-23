@@ -64,6 +64,10 @@ object Policy {
         return lowered.substringBeforeLast('@').replace(".", "") + "@gmail.com"
     }
 
+    /** The bridge's answer to an add by id whose album Google does not have: an HTTP 404. */
+    fun albumNotFound(kind: String, message: String) =
+        kind !in setOf("auth", "network", "rate_limit") && Regex("\\b404 Client Error\\b").containsMatchIn(message)
+
     fun confirmed(eventType: String, mediaKey: String) =
         eventType == "item" && mediaKey.isNotBlank()
 }

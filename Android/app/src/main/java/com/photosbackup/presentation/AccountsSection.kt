@@ -15,6 +15,9 @@ import com.photosbackup.data.BackupState
 /** "person@example.com · 3 to back up", or why nothing goes to the account. */
 internal fun accountLine(state: BackupState, account: Account): String {
     if (!account.included) return "Not included in backups"
+    if (account.signInNeeded)
+        return if (state.automatic.enabled) "Sign in again. Automatic backups skip this account until then."
+        else "Sign in again"
     val waiting = state.items.count { it.needsWork(account.id) }
     return when {
         waiting > 0 -> "$waiting to back up"
@@ -54,7 +57,7 @@ internal fun ColumnScope.AccountsSettings(
             title = { Text("Remove this account?") },
             text = {
                 Text(
-                    "${account.email}: its sign-in and its backup history on this phone are deleted. Photos already in Google Photos stay there, and your selection and other accounts are not touched. Adding it again checks each item with Google instead of sending it twice, but creates new albums for device folders.",
+                    "${account.email}: its sign-in and its backup history on this phone are deleted. Replicate keeps its record of what it paired, without album titles, for if you add it again: content hashes, album ids and a short hash of each address. A record whose titles cannot be removed is deleted instead. Photos already in Google Photos stay there, and your selection and other accounts are not touched. Adding it again checks each item with Google instead of sending it twice, but creates new albums for device folders.",
                 )
             },
             confirmButton = {
