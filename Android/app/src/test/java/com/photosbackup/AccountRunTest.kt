@@ -777,11 +777,39 @@ class AccountRunTest {
         store.include(B, false)
         queue(backedUp("new", ""))
         // android_bridge returns at once for a cancelled request, without an event.
-        bridge.albumEvents = emptyList()
+        bridge.albumScript = {
+            cancellation.set(true)
+            emptyList()
+        }
 
         run().addMemberships()
 
+        cancellation.set(false)
+        bridge.albumScript = null
         assertCreatedNextRun()
+    }
+
+    @Test
+    fun aCreateAnsweredWithoutAWordStaysWithThePerson() {
+        // gpmc_bridge says nothing when create_album answers with a blank id: the album
+        // may well exist.
+        creating()
+
+        assertEquals(FolderAlbum(A, "external:Camera"), album())
+        bridge.albumEvents = null
+        run().addMemberships()
+        assertEquals("not asked by name again", 1, bridge.albums.size)
+    }
+
+    @Test
+    fun aCreateThatRefusedOnlySomePhotosAndNamedNoAlbumStaysWithThePerson() {
+        store.include(B, false)
+        queue(backedUp("dead", ""), backedUp("new", ""))
+        bridge.albumEvents = listOf(missing("key-dead"))
+
+        run().addMemberships()
+
+        assertEquals(FolderAlbum(A, "external:Camera"), album())
     }
 
     @Test

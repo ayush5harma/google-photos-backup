@@ -392,10 +392,12 @@ class AccountRun(
                 else "Album retry needed"
             store.updateRecords(generation, account, left) { it.copy(membership = said) }
         }
-        // No album was made, so the next run may ask by name again. A request that returns
-        // without saying otherwise was stopped before its create, or had it refused: the
-        // bridge sends a create once and acts on a stop only between calls.
-        if (albumId == null && !listener.mayHaveMade && (returned || listener.refusedCreate)) {
+        // Only an answer that says no album was made lets the next run ask by name again;
+        // silence does not, since a create Google answered with a blank id says nothing
+        // either. A stop is safe: the bridge sends a create once and acts on a stop only
+        // between calls, and android_bridge answers a cancelled request with no event.
+        val none = listener.refusedCreate || (returned && (listener.sawNoneMade || stopping()))
+        if (albumId == null && !listener.mayHaveMade && none) {
             store.nothingCreated(generation, account, folder)
             val unsent = ids.filter { row(it)?.record(account)?.membership == "Creating remote album" }.toSet()
             store.updateRecords(generation, account, unsent) { it.copy(membership = "Pending album") }
@@ -701,6 +703,11 @@ class AlbumListener(
 
     private var added = false
     private var missing = false
+    private var stopped = false
+    private val refusedKeys = mutableSetOf<String>()
+
+    /** The request was stopped, or every photo in it was refused: there is no album. */
+    val sawNoneMade get() = stopped || refusedKeys.containsAll(keys.values)
 
     @Suppress("unused")
     fun event(raw: String) {
@@ -708,8 +715,11 @@ class AlbumListener(
         when (event.optString("type")) {
             "missing_media" -> {
                 missing = true
-                refusedKeys(mediaKeys(event).orEmpty())
+                val named = mediaKeys(event).orEmpty()
+                refusedKeys += named
+                refuseKeys(named)
             }
+            "stopped" -> stopped = true
             "album" -> confirmed(event)
             "album_failed" -> failed(event)
             "fatal" -> {
@@ -720,7 +730,7 @@ class AlbumListener(
         }
     }
 
-    private fun refusedKeys(refused: Set<String>) {
+    private fun refuseKeys(refused: Set<String>) {
         // The row may not know yet that its file has gone. Asked outside the store's lock,
         // since it opens each file.
         val unopened =
