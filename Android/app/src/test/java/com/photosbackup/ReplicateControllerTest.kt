@@ -465,6 +465,16 @@ class ReplicateControllerTest {
     }
 
     @Test
+    fun aPreviewThatCannotStartGivesTheAccountsBack() {
+        signIn()
+        controller.setTarget(dst, false)
+
+        assertNull(controller.beginPreview())
+        assertEquals(ReplicateEligibility.Blocked.ALL_SWITCHED_OFF.text, screen.notice)
+        assertFalse(store.state.value.working)
+    }
+
+    @Test
     fun aSwitchedOffTargetIsNeitherReadNorApplied() {
         signIn("third@example.com")
         controller.setTarget(dst, false)

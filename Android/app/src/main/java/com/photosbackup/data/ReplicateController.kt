@@ -1,7 +1,6 @@
 package com.photosbackup.data
 
 import com.photosbackup.domain.PlanFile
-import com.photosbackup.domain.PlanSkipped
 import com.photosbackup.domain.PlanSummary
 import com.photosbackup.domain.ReplicateCharge
 import com.photosbackup.domain.ReplicateEligibility
@@ -37,7 +36,6 @@ data class TargetResult(
     val totals: ReplicateTotals = ReplicateTotals(),
     /** What a fresh read and plan still find to do. */
     val left: PlanSummary? = null,
-    val skipped: PlanSkipped = PlanSkipped(),
     /** What the target charges for the items this run copied; null if unread. */
     val charge: ReplicateCharge? = null,
     val failures: List<FailedCopy> = emptyList(),
@@ -230,25 +228,45 @@ class ReplicateController(
     @Synchronized
     fun beginPreview(): String? {
         if (job != null) return null
-        val state = store.state.value
-        val eligibility = eligibility(state)
-        eligibility.blocked?.let { return refuse(it.text) }
-        val reference = party(state, eligibility.reference!!) ?: return refuse(SIGN_IN_AGAIN)
-        val targets = eligibility.targets.mapNotNull { party(state, it) }
-        if (targets.isEmpty()) return refuse(ReplicateEligibility.Blocked.NO_TARGET.text)
+        return taking {
+            val state = store.state.value
+            val eligibility = eligibility(state)
+            eligibility.blocked?.let { return@taking refuse(it.text) }
+            val reference = party(state, eligibility.reference!!) ?: return@taking refuse(SIGN_IN_AGAIN)
+            val targets = eligibility.targets.mapNotNull { party(state, it) }
+            if (targets.isEmpty()) return@taking refuse(ReplicateEligibility.Blocked.NO_TARGET.text)
+            val next = Job(UUID.randomUUID().toString(), apply = false, reference, targets)
+            job = next
+            plannedFor = state.generation
+            show { ReplicateScreen(run = ReplicateRunState().beginReading()!!) }
+            next.token
+        }
+    }
+
+    /**
+     * The accounts first, then what [begin] reads of them, so none can change in between. They
+     * are given back when [begin] makes no job.
+     */
+    private fun taking(begin: () -> String?): String? {
         if (!store.beginReplicate()) return refuse(BUSY_NOTICE)
-        val next = Job(UUID.randomUUID().toString(), apply = false, reference, targets)
-        job = next
-        plannedFor = state.generation
-        show { ReplicateScreen(run = it.run.beginReading() ?: ReplicateRunState().beginReading()!!) }
-        return next.token
+        var token: String? = null
+        try {
+            token = begin()
+            return token
+        } finally {
+            if (token == null) store.endReplicate()
+        }
     }
 
     /** Takes the accounts to apply the plan on screen, with what has been confirmed. */
     @Synchronized
     fun beginApply(): String? {
+        if (job != null || _screen.value.run.phase != ReplicatePhase.PLANNED) return null
+        return taking { applyJob() }
+    }
+
+    private fun applyJob(): String? {
         val screen = _screen.value
-        if (job != null || screen.run.phase != ReplicatePhase.PLANNED) return null
         val state = store.state.value
         if (plannedFor != state.generation) {
             discardPlan()
@@ -259,7 +277,6 @@ class ReplicateController(
         val targets =
             eligibility.targets.filter { screen.plans[it]?.hasWork == true }.mapNotNull { party(state, it) }
         if (targets.isEmpty()) return null
-        if (!store.beginReplicate()) return refuse(BUSY_NOTICE)
         val ids = targets.map { it.id }
         val next =
             Job(
@@ -403,7 +420,7 @@ class ReplicateController(
                     null
                 }
             checkStop(job)
-            showResult(party.id) { it.copy(left = again.summary, skipped = again.skipped, charge = charge) }
+            showResult(party.id) { it.copy(left = again.summary, charge = charge) }
         }
         plannedFor = null
         files.finishRun()
