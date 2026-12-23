@@ -528,7 +528,12 @@ What differs:
 - Accounts and switches are locked for the length of a run, so no target is left
   out part way.
 - Snapshots, plans and ledgers are under `noBackupFilesDir/replicate`, downloads
-  in the cache directory. Removing an account deletes its ledgers.
+  in the cache directory.
+- Removing an account keeps its ledgers with every `albums.*.title` removed, so
+  adding it again pairs as before: without a ledger, a target album renamed or
+  shared since would be planned a second time. What remains is content hashes,
+  album ids and a short hash of each address. A ledger that cannot be rewritten
+  is deleted.
 
 ## Not in this version
 

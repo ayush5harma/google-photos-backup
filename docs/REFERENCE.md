@@ -215,8 +215,9 @@ a shared queue, an **Include in backups** switch for each account (off for one
 added next to another), and a record of each item per account. It differs from
 the above: the accounts take turns on each staged batch rather than uploading
 side by side, there is no primary account and no one-off destination, and
-**Remove account** deletes that account's records and Replicate history as well
-as its credential.
+**Remove account** deletes that account's records as well as its credential;
+Replicate's record of what it paired is kept without album titles (content
+hashes, album ids and a short hash of each address).
 See [Several Google accounts](../Android/README.md#several-google-accounts).
 
 ### Replicate
