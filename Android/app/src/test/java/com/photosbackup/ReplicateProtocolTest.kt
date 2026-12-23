@@ -187,24 +187,52 @@ class ReplicateProtocolTest {
     @Test
     fun aListThatDisagreesWithThePlansCountIsNeverConfirmable() {
         val file = PlanFile.parse(planFile)
-        val agreeing = TargetPlan.of(planEvent(PlanSummary(trash = 1, titleFills = 3, albumsCreate = 1)), file)
+        val counts =
+            PlanSummary(
+                trash = 1, titleFills = 3, albumsCreate = 1, albumsFill = 4,
+                albumsHeldShared = 1, albumsHeldUntitled = 1,
+            )
+        val agreeing = TargetPlan.of(planEvent(counts), file)
         assertFalse(agreeing.removalsUnlisted)
         assertFalse(agreeing.albumsUnlisted)
         assertEquals(1, agreeing.removalCount)
         assertEquals(setOf("t3", "t4", "t5"), agreeing.titleMatchedIds)
         assertTrue("the file's alarm counts too", agreeing.alarm)
 
-        val short = TargetPlan.of(planEvent(PlanSummary(trash = 2, titleFills = 4, albumsCreate = 1)), file)
+        val short = TargetPlan.of(planEvent(counts.copy(trash = 2, titleFills = 4)), file)
         assertTrue(short.removalsUnlisted)
         assertTrue(short.albumsUnlisted)
         assertEquals(0, short.removalCount)
 
-        val uncreated = TargetPlan.of(planEvent(PlanSummary(trash = 1, titleFills = 3, albumsCreate = 2)), file)
+        val uncreated = TargetPlan.of(planEvent(counts.copy(albumsCreate = 2)), file)
         assertTrue("an album to be made is missing from the list", uncreated.albumsUnlisted)
         assertFalse(uncreated.removalsUnlisted)
 
         val unread = TargetPlan.of(planEvent(PlanSummary()), null)
         assertTrue(unread.removalsUnlisted && unread.albumsUnlisted)
+    }
+
+    @Test
+    fun oneUnreadableAlbumEntryIsSaidWhateverThePlanHolds() {
+        // The entry that cannot be read empties the list, the held ones with it.
+        val broken = PlanFile.parse("""{"albums":[{"add":["a"],"target":5,"matched":{}},7]}""")
+        assertTrue(broken.albums.isEmpty())
+        listOf(
+                PlanSummary(albumsHeldShared = 1),
+                PlanSummary(albumsHeldUntitled = 2),
+                PlanSummary(albumsFill = 1),
+            )
+            .forEach { summary ->
+                val plan = TargetPlan.of(planEvent(summary), broken)
+                assertTrue("$summary", plan.albumsUnlisted && plan.titlesUnread)
+            }
+
+        val held = TargetPlan.of(planEvent(PlanSummary(albumsHeldShared = 1, albumsHeldUntitled = 2)), broken)
+        assertEquals("the hold is still shown", 1, held.heldSharedCount)
+        assertTrue(held.holdsUntitled)
+
+        val nothing = TargetPlan.of(planEvent(PlanSummary()), PlanFile.parse("{}"))
+        assertFalse(nothing.albumsUnlisted || nothing.titlesUnread || nothing.holdsUntitled)
     }
 
     @Test

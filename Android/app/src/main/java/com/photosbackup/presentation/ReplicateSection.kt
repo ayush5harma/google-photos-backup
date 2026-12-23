@@ -337,7 +337,7 @@ private fun AlbumNotes(
     onReview: () -> Unit,
 ) {
     plan.held.albumCreate?.let { Warning(ReplicateText.albumCreateHeld(it)) }
-    if (plan.albumsUnlisted && (plan.summary.albumsCreate > 0 || plan.summary.albumsFill > 0))
+    if (plan.titlesUnread)
         Quiet("The list of album titles could not be read.")
     if (plan.albumsUnlisted && plan.summary.titleFills > 0)
         Quiet(ReplicateText.titleFillsUnlisted(plan.summary.titleFills))
@@ -347,7 +347,8 @@ private fun AlbumNotes(
     val shared = plan.albumsHeld(AlbumHold.TARGET_SHARED)
     val untitled = plan.albumsHeld(AlbumHold.TARGET_UNTITLED)
     val unknown = plan.albumsHeld(AlbumHold.OTHER)
-    if (create.isEmpty() && paired.isEmpty() && byTitle.isEmpty() && shared.isEmpty() && untitled.isEmpty() && unknown.isEmpty())
+    val sharedCount = plan.heldSharedCount
+    if (create.isEmpty() && paired.isEmpty() && byTitle.isEmpty() && sharedCount == 0 && !plan.holdsUntitled && unknown.isEmpty())
         return
     HorizontalDivider()
     if (create.isNotEmpty()) AlbumList("Albums to create", create, open = false)
@@ -369,13 +370,13 @@ private fun AlbumNotes(
             OutlinedButton(onClick = onReview, enabled = planned && !plan.albumsUnlisted) { Text("Review albums…") }
         }
     }
-    if (shared.isNotEmpty()) {
-        Warning(ReplicateText.heldShared(shared.size))
-        AlbumList("Left alone", shared)
+    if (sharedCount > 0) {
+        Warning(ReplicateText.heldShared(sharedCount))
+        if (shared.isNotEmpty()) AlbumList("Left alone", shared)
     }
-    if (untitled.isNotEmpty()) {
+    if (plan.holdsUntitled) {
         Warning(ReplicateText.HELD_UNTITLED)
-        AlbumList("Not created", untitled)
+        if (untitled.isNotEmpty()) AlbumList("Not created", untitled)
     }
     if (unknown.isNotEmpty()) {
         Warning(ReplicateText.heldUnknown(unknown.size))

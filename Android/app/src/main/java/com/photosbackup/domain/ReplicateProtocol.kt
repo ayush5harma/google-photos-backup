@@ -417,6 +417,19 @@ data class TargetPlan(
 
     fun albumsHeld(reason: AlbumHold) = albums.filter { it.held == reason }
 
+    /** With the list unread, the plan's own counts still say what is held: a hold is never hidden. */
+    val heldSharedCount
+        get() = maxOf(albumsHeld(AlbumHold.TARGET_SHARED).size, summary.albumsHeldShared)
+
+    val holdsUntitled
+        get() = albumsHeld(AlbumHold.TARGET_UNTITLED).isNotEmpty() || summary.albumsHeldUntitled > 0
+
+    /** The list is unread and the plan has albums it should have named. */
+    val titlesUnread
+        get() =
+            albumsUnlisted &&
+                summary.albumsCreate + summary.albumsFill + summary.albumsHeldShared + summary.albumsHeldUntitled > 0
+
     /** What a confirmation covers: ids, never titles, since two albums may share one. */
     val titleMatchedIds
         get() = albumsTitleMatched.mapNotNull { it.target }.toSet()
@@ -446,10 +459,17 @@ data class TargetPlan(
                 )
             return made.copy(
                 removalsUnlisted = file == null || plan.summary.trash != made.removals.trash.size,
+                // Every count the plan states about albums, so that one unreadable entry, which
+                // empties the list, is noticed whatever the plan holds. Counted as the bridge
+                // counts them: a shared hold only when it would have added something.
                 albumsUnlisted =
                     file == null ||
                         plan.summary.titleFills != made.albumsTitleMatched.size ||
-                        plan.summary.albumsCreate != made.albumsToCreate.size,
+                        plan.summary.albumsCreate != made.albumsToCreate.size ||
+                        plan.summary.albumsFill != made.albums.count { it.target != null && it.adds > 0 } ||
+                        plan.summary.albumsHeldShared !=
+                            made.albumsHeld(AlbumHold.TARGET_SHARED).count { it.wouldAdd > 0 } ||
+                        plan.summary.albumsHeldUntitled != made.albumsHeld(AlbumHold.TARGET_UNTITLED).size,
             )
         }
     }
