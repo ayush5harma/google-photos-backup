@@ -48,6 +48,16 @@ Type: filesandordirs; Name: "{app}\runtime"
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+; "Open at sign-in" is written by the app (StartupRegistration.ValueName); the
+; uninstaller takes it back out. Nothing is written at install.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "GooglePhotosBackup"; Flags: uninsdeletevalue dontcreatekey
+
+[UninstallRun]
+; With automatic backups on, the app may be in the notification area holding its
+; files: ask it to quit, and wait, before removing them.
+Filename: "{app}\GooglePhotosBackup.exe"; Parameters: "--quit"; RunOnceId: "QuitApp"; Flags: skipifdoesntexist
+
 [Icons]
 Name: "{group}\Google Photos Backup"; Filename: "{app}\GooglePhotosBackup.exe"
 

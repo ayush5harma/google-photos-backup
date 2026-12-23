@@ -134,6 +134,14 @@ try {
             if ($UIReport.accountsPageRendered -ne $true) { throw 'The Google accounts settings failed their native UI check.' }
             if ($UIReport.replicatePageRendered -ne $true) { throw 'The Replicate page failed its native UI check.' }
             if ($UIReport.stopSignalDelivered -ne $true) { throw 'Replicate''s Stop signal did not reach a bundled Python process.' }
+            $Automatic = $UIReport.automatic
+            if ($Automatic.SettingsRendered -ne $true) { throw 'The automatic backup settings failed their native UI check.' }
+            if ($Automatic.PowerAndWindowHooked -ne $true) { throw 'Windows refused the power or window message registrations.' }
+            if ($Automatic.StartupRoundTrip -ne $true) { throw 'The sign-in entry could not be written and removed.' }
+            # A runner without a taskbar cannot hold an icon; the report says which was measured.
+            if ($Automatic.TaskbarPresent -eq $true -and $Automatic.TrayIconAdded -ne $true) {
+                throw 'The notification area icon was not added although there is a taskbar.'
+            }
             if ($UIReport.versionText -ne "Version $ReleaseVersion") {
                 throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
             }
@@ -153,6 +161,8 @@ try {
             $Report.appearanceIcons = 'passed: decoded light and dark assets after changing the window theme'
             $Report.navigationPane = 'passed: icons rendered without labels in compact mode; labels returned when reopened'
             $Report.encryptedCredentialRoundTrip = $true
+            $Report.automaticBackups = "passed: settings rendered, power and window messages registered, sign-in entry written and removed; " +
+                "taskbar present: $($Automatic.TaskbarPresent), tray icon added: $($Automatic.TrayIconAdded); conditions read: $($Automatic.Conditions)"
             $Report.versionShown = $UIReport.versionText
             $Report.uiSmoke = 'passed: constructed MainWindow and exited without authentication or network access'
         } finally { $Process.Dispose() }
