@@ -76,7 +76,7 @@ struct AccountSettingsTab: View {
         .confirmationDialog("Remove \(removing?.title ?? "this account")?", isPresented: presented($removing), presenting: removing) { account in
             Button("Remove", role: .destructive) { Task { await model.removeAccount(account.id) } }
         } message: { _ in
-            Text("Backups to this account stop and its sign-in is removed from your keychain. Your other accounts are not touched. Photos already in this Google account stay there, and its backup history is kept for when you sign in again.")
+            Text("Backups to this account stop and its sign-in is removed from your keychain. Your other accounts are not touched. Photos already in this Google account stay there, and its backup history is kept for when you sign in again, as is Replicate's pairing record, without album titles.")
         }
         .confirmationDialog("Re-check \(rechecking?.title ?? "this account")'s backups?", isPresented: presented($rechecking), presenting: rechecking) { account in
             Button("Re-check") { model.resetHistory(of: account.id) }

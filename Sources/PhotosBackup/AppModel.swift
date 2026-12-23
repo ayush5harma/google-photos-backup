@@ -1202,7 +1202,7 @@ final class AppModel {
             return
         }
         syncActiveRecord()
-        // Its Replicate ledgers go with it, read from the accounts as they are now.
+        // Replicate keeps its pairing records without album titles, found from the accounts as they are now.
         replicate.forget(account: id)
         accountLibrary.remove(id)
         saveIndex()

@@ -245,6 +245,10 @@ def session_directory(state: Path, account: str) -> Iterator[Path]:
             shutil.rmtree(cookie_dir, ignore_errors=True)
 
 
+# One first step and up to three repeats; see _authenticate_srp in with_frame_id.
+SIGN_IN_INIT_ATTEMPTS = 4
+
+
 def with_frame_id(provider: type) -> type:
     """The provider's service class, sending X-Apple-Frame-Id when signing in.
 
@@ -267,6 +271,23 @@ def with_frame_id(provider: type) -> type:
             if state is not None:
                 headers.setdefault("X-Apple-Frame-Id", state)
             return headers
+
+        def _authenticate_srp(self, password: str) -> None:
+            # 2026-12-23: Apple answers some first steps (signin/init) with 400
+            # and code -900007 and no salt; the pinned provider then fails on
+            # the missing key, which reached the user as the generic failure.
+            # Measured with one account name and a new session each time: 5 of
+            # 8 first steps refused, in no order. Upstream sends the step once
+            # more with a new key and the scnt the refusal carried, as a
+            # browser does (icloudpd #1499); the provider's session keeps that
+            # scnt. Only this step is repeated: it carries no password proof,
+            # while anything later may have spent a password attempt.
+            for attempt in range(1, SIGN_IN_INIT_ATTEMPTS + 1):
+                try:
+                    return super()._authenticate_srp(password)
+                except KeyError as error:
+                    if error.args != ("salt",) or attempt == SIGN_IN_INIT_ATTEMPTS:
+                        raise
 
     return Service
 
@@ -403,6 +424,12 @@ def _auth_command(request: dict[str, Any], state: Path, emit: Callable[[dict[str
         response = _auth_event(status, account, service)
     emit(response)
     return 0
+
+
+def _apple_refused(error: BaseException) -> bool:
+    """A 503 from Apple, or a first sign-in step still refused after its repeats."""
+    return type(error).__name__ == "PyiCloudServiceUnavailableException" or \
+        (isinstance(error, KeyError) and error.args == ("salt",))
 
 
 def _is_auth_error(error: Exception) -> bool:
@@ -1382,6 +1409,13 @@ def run(request: Any, emit: Callable[[dict[str, Any]], None],
             # 2026-10-15: The live Apple check returned CheckIndexingState
             # before FINISHED; the library can become available on a retry.
             emit(event("fatal", kind="icloud_unavailable", message="iCloud Photos is still preparing the library or web access is unavailable. Try again later."))
+            return 3
+        if _apple_refused(error):
+            # 2026-12-23: both refusals were measured from one connection in
+            # one hour: -900007 on 5 of 8 first steps, then 503 on every step
+            # after about twenty in a few minutes. Neither is the user's
+            # password, so the apps say to wait instead of "check your account".
+            emit(event("fatal", kind="apple_refused", message="Apple is refusing requests from this app right now. Wait a few minutes and try again."))
             return 3
         kind = "auth" if _is_auth_error(error) or isinstance(error, GoogleAuthError) else "network" if _is_network_error(error) else "internal"
         # 2026-10-15: HTTP exceptions can include account data and headers;

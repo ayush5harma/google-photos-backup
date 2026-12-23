@@ -187,9 +187,10 @@ selected items it lacks and roughly how large they are, whether the quality
 counts against its storage, and a link to its Google One storage page (Google
 does not tell the app an account's free space). **Remove** signs one account
 out and deletes its keychain item; the others are not touched and its record is
-kept for a later sign-in. Messages media, chosen photos, connected-device
-imports and iCloud go to the first (primary) account only (chosen photos on
-iPhone and iPad differ, below). One keychain item per
+kept for a later sign-in, as is Replicate's pairing record, without album titles
+(content hashes, album ids and a short hash of each address). Messages media,
+chosen photos, connected-device imports and iCloud go to the first (primary)
+account only (chosen photos on iPhone and iPad differ, below). One keychain item per
 account: the app's service with the account's address as the account name; the
 single item from before (account name `gpmc`) moves to its account at launch.
 
@@ -237,7 +238,9 @@ the other accounts.
   favourite marks would change. Nothing is changed by a preview.
 - **Replicate** then applies it, one account after the other, and reads each
   account again afterwards: the page shows what is still left to do and any
-  storage Google charged for the copies.
+  storage Google charged for the copies. It says nothing was charged only when
+  every copy was found again in a complete read; otherwise it says how many
+  have an unknown charge.
 - A copy is the original, downloaded from the reference and uploaded through
   the Original-quality path (see [Read this first](#read-this-first)); a photo
   is never copied inside Google. Downloads and uploads run side by side, each
@@ -266,6 +269,9 @@ the other accounts.
   your own photos.
 - An account left out of backups is not a target, and each target has its own
   switch, so you can try Replicate on one account first.
+- A preview is discarded when a backup or an import uploads or changes an
+  album after it, automatic ones included, and when an iCloud backup starts:
+  preview again. A run with nothing to upload leaves it.
 - Replicate does not start while a backup, an iCloud import or a Messages
   scan is running, and they do not start while it runs. Stop ends the run
   after the photo in hand, and the next preview continues from what is there.

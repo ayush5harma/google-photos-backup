@@ -258,11 +258,22 @@ final class ICloudSource {
         }
         process = child
         defer { process = nil }
-        do { try input.fileHandleForWriting.write(contentsOf: request.encoded()) }
+        do { try Self.send(request, to: input.fileHandleForWriting) }
         catch { if child.isRunning { child.terminate() } }
         try? input.fileHandleForWriting.close()
         for await event in events { receive(event) }
         return await Task.detached { child.waitUntilExit(); return child.terminationStatus }.value
+    }
+
+    /// Hands the helper its request. Its uploads happen inside that process,
+    /// out of the app's sight, so a backup is announced as a write here.
+    /// Static so a test reaches it without an AppModel.
+    static func send(_ request: ICloudRequest, to input: FileHandle) throws {
+        switch request.command {
+        case .backup: AccountWrites.announce()
+        case .status, .signIn, .sendCode, .verify2FA, .reclaimStatus, .reclaimPreview, .reclaim: break
+        }
+        try input.write(contentsOf: request.encoded())
     }
 
     private func receive(_ event: ICloudEvent) {
@@ -324,6 +335,7 @@ final class ICloudSource {
             case "unsupported_2sa": "Legacy Apple two-step verification is not supported. Use an account with two-factor authentication, or back up through the Mac Photos library."
             case "network": "The network interrupted this backup. Try again when connected."
             case "icloud_unavailable": "iCloud Photos is unavailable or still indexing. Check Photos on iCloud.com and web access, then retry when the library is ready."
+            case "apple_refused": "Apple is refusing requests from this app right now. Wait a few minutes, then try again."
             default: "The iCloud source could not finish. Check the account and try again."
             }
         case .unknown: break
