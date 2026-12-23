@@ -25,6 +25,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
     var albumEvents: List<JSONObject>? = null
     /** The album call dies without an answer. */
     var albumThrows = false
+    /** What the bridge says depends on the request. */
+    var albumScript: ((JSONObject) -> List<JSONObject>)? = null
     /** The album call dies after [albumEvents] were heard. */
     var albumDiesAfter = false
 
@@ -47,7 +49,7 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
         albums += account to JSONObject(payload)
         check(!albumThrows) { "synthetic" }
         val request = JSONObject(payload)
-        val events = albumEvents
+        val events = albumScript?.invoke(request) ?: albumEvents
             ?: listOf(
                 JSONObject().put("type", "album")
                     .put("album_id", request.getJSONObject("album").optString("id").ifBlank { "album-of-$account" })
@@ -724,6 +726,40 @@ class AccountRunTest {
         assertEquals(ItemRecord.ALBUM_GONE, row("other").record(A).membership)
         assertTrue("a retry does not bring the dead one back", store.confirmAlbumCreateRetry(A, "external:Camera"))
         assertFalse(row("dead").needsAlbum(A))
+    }
+
+    private fun requested(request: JSONObject) =
+        request.getJSONArray("media_keys").let { a -> (0 until a.length()).map(a::getString) }
+
+    @Test
+    fun aLargeRequestsBare404IsAskedAgainSmallBeforeTheAlbumIsCalledGone() {
+        waiting(100)
+        // As the bridge answers when very many photos were deleted from Google Photos: it gives
+        // up searching and passes the 404 on. A small request is searched to the end.
+        bridge.albumScript = { request ->
+            val keys = requested(request)
+            if (keys.size > 16) listOf(notFound)
+            else listOf(missing(*keys.toTypedArray()), albumEvent("album-a"))
+        }
+
+        run().addMemberships()
+
+        assertEquals(listOf(100, 16), bridge.albums.map { requested(it.second).size })
+        assertFalse(album()!!.gone)
+        assertEquals(16, store.state.value.items.count { it.record(A).keyGone })
+        assertEquals("Album retry needed", row("n99").record(A).membership)
+    }
+
+    @Test
+    fun aDeletedAlbumStays404ToTheSmallRequestAndEveryWaitingPhotoSaysSo() {
+        waiting(100)
+        bridge.albumEvents = listOf(notFound)
+
+        run().addMemberships()
+
+        assertEquals(listOf(100, 16), bridge.albums.map { requested(it.second).size })
+        assertTrue(album()!!.gone)
+        assertEquals(100, store.state.value.items.count { it.record(A).membership == ItemRecord.ALBUM_GONE })
     }
 
     @Test

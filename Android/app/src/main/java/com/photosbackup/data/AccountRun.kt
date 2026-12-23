@@ -380,6 +380,15 @@ class AccountRun(
                 else "Album retry needed"
             store.updateRecords(generation, account, left) { it.copy(membership = said) }
         }
+        // Too many refused for the bridge to search: ask again with few enough that it can.
+        if (listener.unsettled && !stopping()) {
+            val few = rows.take(AlbumListener.SEARCHED)
+            addToAlbum(lane, folder, albumName, albumId, few)
+            if (store.state.value.album(account, folder)?.gone == true)
+                store.updateRecords(generation, account, ids - few.map { it.id }.toSet()) {
+                    it.copy(membership = ItemRecord.ALBUM_GONE)
+                }
+        }
         if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
             notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")
         if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
@@ -651,6 +660,10 @@ class AlbumListener(
     var rateLimited = false
         private set
 
+    /** A bare 404 to more photos than the bridge looks up one by one: it says nothing yet. */
+    var unsettled = false
+        private set
+
     private var added = false
     private var missing = false
 
@@ -686,13 +699,16 @@ class AlbumListener(
 
     /**
      * The album is gone only when a request by its id ends in a 404 with nothing added to it and
-     * no photo found dead. A dead photo answers 404 too, and the bridge reads back only so many
-     * of them, so one that found any is tried again without them first.
+     * no photo found dead. A dead photo answers 404 too. The bridge reads back only
+     * [SEARCHED] refused photos and stops searching after 128 refusals (probed: 100 dead photos
+     * on a live album end in a bare 404), so a request that found any is tried again without
+     * them, and a larger one first asks about that many.
      */
     private fun failed(event: JSONObject) {
         val notFound = Policy.albumNotFound(event.optString("kind"), event.optString("message"))
-        if (albumId != null && notFound && !added && !missing)
-            store.albumGone(generation, account, folder, albumId, waiting())
+        val bare = albumId != null && notFound && !added && !missing
+        unsettled = bare && keys.values.distinct().size > SEARCHED
+        if (bare && !unsettled) store.albumGone(generation, account, folder, albumId!!, waiting())
         else retryLater()
     }
 
@@ -708,4 +724,9 @@ class AlbumListener(
 
     private fun mediaKeys(event: JSONObject): Set<String>? =
         event.optJSONArray("media_keys")?.let { a -> (0 until a.length()).map(a::getString).toSet() }
+
+    companion object {
+        /** gpmc_bridge's ALBUM_READ_BUDGET. */
+        const val SEARCHED = 16
+    }
 }
