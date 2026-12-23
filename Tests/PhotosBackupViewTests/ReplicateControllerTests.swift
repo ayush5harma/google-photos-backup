@@ -468,7 +468,7 @@ final class ReplicateControllerTests: XCTestCase {
         controller.preview()
         await controller.waitUntilIdle()
         XCTAssertEqual(ReplicateView.unlistedAlbumLines(try XCTUnwrap(controller.plans[first.id])),
-                       [ReplicateView.albumListUnreadable, ReplicateView.heldSharedLine(2), ReplicateView.heldUntitledResult(1)])
+                       [ReplicateView.albumListUnreadable, ReplicateView.heldSharedLine(2), ReplicateView.heldUntitledCount(1)])
     }
 
     /// The bridge does not count a shared album that would have received

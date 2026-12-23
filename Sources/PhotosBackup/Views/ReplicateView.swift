@@ -445,8 +445,13 @@ struct ReplicateView: View {
         let shared = max(plan.summary.albumsHeldShared, plan.albumsHeldShared.count)
         if shared > 0 { lines.append(heldSharedLine(shared)) }
         let untitled = max(plan.summary.albumsHeldUntitled, plan.albumsHeldUntitled.count)
-        if untitled > 0 { lines.append(heldUntitledResult(untitled)) }
+        if untitled > 0 { lines.append(heldUntitledCount(untitled)) }
         return lines
+    }
+
+    /// `heldUntitledNote` for a preview that cannot list the titles under it.
+    static func heldUntitledCount(_ count: Int) -> String {
+        "\(count.formatted()) album\(count == 1 ? " is" : "s are") not created on this account: an album without a title there already holds some of the same photos. Give that album a title in Google Photos, or remove it, and preview again."
     }
 
     static func titleFillsUnlisted(_ count: Int) -> String {
