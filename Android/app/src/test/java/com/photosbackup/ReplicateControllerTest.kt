@@ -19,8 +19,12 @@ private class ScriptedReplicateBridge : ReplicateBridge {
     var trash: (Int) -> List<String> = { emptyList() }
     var titleMatched: (Int) -> List<String> = { emptyList() }
     var copies = listOf("k1")
-    /** A count the plan claims that its file does not list. */
-    var extraTrashCount = 0
+    /** Counts a plan claims that its file does not list, by the number of the plan. */
+    var extraTrash: (Int) -> Int = { 0 }
+    var extraCreates: (Int) -> Int = { 0 }
+    /** What a snapshot writes, by the number of the read. */
+    var written: (Int) -> String = { """{"items":{"k1":{"q":0},"k2":{"q":2048}}}""" }
+    private var reads = 0
     var archive = 0
     var snapshot: (((String) -> Unit) -> Int)? = null
     var apply: ((JSONObject, (String) -> Unit) -> Int)? = null
@@ -41,7 +45,7 @@ private class ScriptedReplicateBridge : ReplicateBridge {
     fun applies() = requests.filter { it.getString("command") == "replicate-apply" }
 
     private fun read(body: JSONObject, onEvent: (String) -> Unit): Int {
-        File(body.getString("out")).writeText("""{"items":{"k1":{"q":0},"k2":{"q":2048}}}""")
+        File(body.getString("out")).writeText(written(++reads))
         onEvent("""{"type":"snapshot","items":2,"complete":true}""")
         return 0
     }
@@ -70,7 +74,8 @@ private class ScriptedReplicateBridge : ReplicateBridge {
                     "summary",
                     JSONObject()
                         .put("copy", copies.size)
-                        .put("trash", removals.size + extraTrashCount)
+                        .put("trash", removals.size + extraTrash(number))
+                        .put("albums_create", extraCreates(number))
                         .put("archive", archive)
                         .put("albums_fill", titles.size)
                         .put("title_fills", titles.size),
@@ -203,7 +208,7 @@ class ReplicateControllerTest {
     fun aRemovalListThatCannotBeReadWholeIsNeverConfirmed() {
         signIn()
         bridge.trash = { listOf("gone") }
-        bridge.extraTrashCount = 1
+        bridge.extraTrash = { 1 }
         preview()
         assertTrue(screen.plans.getValue(dst).removalsUnlisted)
 
@@ -317,6 +322,97 @@ class ReplicateControllerTest {
         val result = screen.results.getValue(dst)
         assertFalse(result.removalsConfirmed)
         assertTrue("the first try may have trashed a batch before the 429", result.trashUnknown)
+    }
+
+    /** A rate-limited first try, then whatever the second plan allows. */
+    private fun replanOnce() {
+        var tries = 0
+        bridge.apply = { _, emit -> if (++tries == 1) bridge.limited(emit) else bridge.applied(emit) }
+    }
+
+    @Test
+    fun aNewRemovalListThatCannotBeReadWholeLosesTheConfirmation() {
+        signIn()
+        // Nothing unseen in what can be read; the plan only claims more than it lists.
+        bridge.trash = { listOf("seen") }
+        bridge.extraTrash = { plan -> if (plan == 1) 0 else 1 }
+        replanOnce()
+        preview()
+        controller.confirmRemovals(dst)
+        replicate()
+
+        assertFalse(bridge.applies()[1].getBoolean("confirm_removals"))
+        assertTrue(screen.results.getValue(dst).confirmationLapsed)
+    }
+
+    @Test
+    fun aNewTitleListThatCannotBeReadWholeLosesTheConfirmation() {
+        signIn()
+        bridge.titleMatched = { listOf("seen") }
+        bridge.extraCreates = { plan -> if (plan == 1) 0 else 1 }
+        replanOnce()
+        preview()
+        controller.confirmTitleFills(dst)
+        replicate()
+
+        assertFalse(bridge.applies()[1].getBoolean("allow_title_fills"))
+        assertTrue(screen.results.getValue(dst).titleFillsLapsed)
+    }
+
+    @Test
+    fun titleFillsThatCannotBeListedAreNeverConfirmed() {
+        signIn()
+        bridge.titleMatched = { listOf("album") }
+        bridge.extraCreates = { 1 }
+        preview()
+        assertTrue(screen.plans.getValue(dst).albumsUnlisted)
+
+        controller.confirmTitleFills(dst)
+        assertFalse(screen.run.confirmsTitleFills(dst))
+        replicate()
+
+        assertFalse(bridge.applies().single().getBoolean("allow_title_fills"))
+    }
+
+    @Test
+    fun aChargeThatCannotBeReadIsNotReportedAsZero() {
+        signIn()
+        // The third read is the one that checks the target after the apply.
+        val whole = bridge.written
+        bridge.written = { read -> if (read == 3) "{" else whole(read) }
+        preview()
+        replicate()
+
+        assertEquals(ReplicatePhase.FINISHED, screen.run.phase)
+        assertNull(screen.results.getValue(dst).charge)
+    }
+
+    @Test
+    fun anAccountChangeDropsThePlanOnScreen() {
+        signIn()
+        preview()
+        store.connect(auth("third@example.com", "another-secret"))
+
+        controller.dropStale()
+
+        assertTrue(screen.plans.isEmpty())
+        assertEquals(ReplicatePhase.IDLE, screen.run.phase)
+        assertEquals(ReplicateController.ACCOUNTS_CHANGED_NOTICE, screen.notice)
+        assertFalse(files.plan(dst).exists() || files.snapshot(ref).exists())
+    }
+
+    @Test
+    fun workThatCouldNotBeScheduledGivesTheAccountsBack() {
+        signIn()
+        val token = controller.beginPreview()!!
+
+        controller.abandon(token)
+
+        assertFalse(store.state.value.replicating || store.state.value.working)
+        assertEquals("Replicate could not be scheduled. Please try again.", screen.notice)
+        assertEquals(ReplicatePhase.FAILED, screen.run.phase)
+        assertFalse("nothing is left to run", controller.run(token))
+        assertNotNull(controller.beginPreview())
     }
 
     private fun runABackup() {

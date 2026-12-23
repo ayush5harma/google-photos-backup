@@ -199,6 +199,10 @@ class ReplicateProtocolTest {
         assertTrue(short.albumsUnlisted)
         assertEquals(0, short.removalCount)
 
+        val uncreated = TargetPlan.of(planEvent(PlanSummary(trash = 1, titleFills = 3, albumsCreate = 2)), file)
+        assertTrue("an album to be made is missing from the list", uncreated.albumsUnlisted)
+        assertFalse(uncreated.removalsUnlisted)
+
         val unread = TargetPlan.of(planEvent(PlanSummary()), null)
         assertTrue(unread.removalsUnlisted && unread.albumsUnlisted)
     }
