@@ -68,6 +68,8 @@ class AccountRun(
     val accounts: List<Account> = store.state.value.included,
     /** Nobody is watching: a bulk add to an album that exists waits for them. */
     private val automatic: Boolean = false,
+    /** Whether the file a row names still opens: asked before its upload is forgotten. */
+    private val readable: (MediaItem) -> Boolean = { true },
 ) {
     @Volatile var failed = false
         private set
@@ -364,7 +366,7 @@ class AccountRun(
             it.copy(membership = if (albumId == null) "Creating remote album" else "Adding to album")
         }
         val keys = rows.associate { it.id to it.record(account).key }
-        val listener = AlbumListener(store, account, keys, generation, folder, albumId)
+        val listener = AlbumListener(store, account, keys, generation, folder, albumId, readable)
         writing()
         var returned = false
         try {
@@ -678,6 +680,7 @@ class AlbumListener(
     private val folder: String,
     /** The stored album the request names; null for a create by name. */
     private val albumId: String? = null,
+    private val readable: (MediaItem) -> Boolean = { true },
 ) {
     var refused = false
         private set
@@ -705,7 +708,7 @@ class AlbumListener(
         when (event.optString("type")) {
             "missing_media" -> {
                 missing = true
-                store.keysRefused(generation, account, mediaKeys(event).orEmpty())
+                refusedKeys(mediaKeys(event).orEmpty())
             }
             "album" -> confirmed(event)
             "album_failed" -> failed(event)
@@ -715,6 +718,18 @@ class AlbumListener(
                 failed(event)
             }
         }
+    }
+
+    private fun refusedKeys(refused: Set<String>) {
+        // The row may not know yet that its file has gone. Asked outside the store's lock,
+        // since it opens each file.
+        val unopened =
+            store.state.value.items
+                .filter { it.needsAlbum(account) && it.record(account).key in refused }
+                .filterNot { runCatching { readable(it) }.getOrDefault(false) }
+                .map { it.id }
+                .toSet()
+        store.keysRefused(generation, account, refused, unopened)
     }
 
     private fun confirmed(event: JSONObject) {

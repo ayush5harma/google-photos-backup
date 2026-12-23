@@ -161,6 +161,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                         stopped = { isStopped },
                         metered = applicationContext::activeNetworkMetered,
                         onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
+                        readable = ::opens,
                     )
                 run = started
                 current = started
@@ -209,6 +210,9 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         }
         return failed
     }
+
+    private fun opens(item: MediaItem) =
+        applicationContext.contentResolver.openFileDescriptor(item.uri.toUri(), "r")?.use { true } == true
 
     /** Cancelled, or replaced and so gone. Before Android 12 there is no stop reason to read. */
     private fun cancelledByPerson() =

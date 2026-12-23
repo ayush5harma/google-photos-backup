@@ -271,7 +271,7 @@ class AutomaticRunTest {
         val run =
             plan.accountRun(
                 store, store.state.value.generation, bridge, AtomicBoolean(false),
-                stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+                stopped = { false }, metered = { false }, onProgress = { _, _ -> }, readable = { true },
             )
         run.addMemberships()
 
@@ -365,7 +365,7 @@ class AutomaticRunTest {
         fun accountRun(plan: RunPlan) =
             plan.accountRun(
                 store, store.state.value.generation, bridge, cancellation,
-                stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+                stopped = { false }, metered = { false }, onProgress = { _, _ -> }, readable = { true },
             )
         val run = accountRun(begun.plan)
         run.send(run.uploadQueue().map { StagedItem(it, File(it.name), 10, "hash-${it.id}") })

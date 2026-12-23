@@ -358,11 +358,16 @@ class Store internal constructor(
         }
 
     /** An album add said Google does not have these keys: see [ItemRecord.refusedByAlbum]. */
-    fun keysRefused(generation: String, account: String, keys: Set<String>) =
+    fun keysRefused(generation: String, account: String, keys: Set<String>, unopened: Set<String>) =
         updateFor(generation) { s ->
             s.copy(items = s.items.map { item ->
                 if (!item.needsAlbum(account) || item.record(account).key !in keys) item
-                else item.with(account) { it.refusedByAlbum(canSend = !item.gone) }
+                else {
+                    // Without a file to send, forgetting the key would lose all that says
+                    // Google ever had the photo.
+                    val canSend = !item.gone && item.was.isEmpty() && item.id !in unopened
+                    item.with(account) { it.refusedByAlbum(canSend) }
+                }
             })
         }
 

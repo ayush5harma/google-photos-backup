@@ -73,6 +73,8 @@ class AccountRunTest {
     private val bridge = FakeBridge { now }
     private var metered = false
     private var cancelDuringPause = false
+    /** Items whose uri no longer opens. */
+    private var unreadable = emptySet<String>()
 
     init {
         store.connect(auth(A))
@@ -114,6 +116,7 @@ class AccountRunTest {
             },
             accounts = accounts,
             automatic = automatic,
+            readable = { it.id !in unreadable },
         )
 
     private fun staged(vararg ids: String) =
@@ -944,6 +947,32 @@ class AccountRunTest {
     }
 
     @Test
+    fun aRefusedPhotoWhoseFileNoLongerOpensKeepsItsKey() {
+        store.include(B, false)
+        // Deleted from the phone since its folder was last listed: the row does not know.
+        queue(backedUp("old", "album-a"), backedUp("deleted", ""))
+        unreadable = setOf("deleted")
+        albumRefuses("key-deleted")
+
+        run().addMemberships()
+
+        assertEquals("key-deleted", row("deleted").record(A).key)
+        assertEquals(notAccepted, row("deleted").status(A))
+    }
+
+    @Test
+    fun aRefusedPhotoWaitingForItsFolderKeepsItsKey() {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), backedUp("unread", "").copy(uri = "", was = "external:9"))
+        albumRefuses("key-unread")
+
+        run().addMemberships()
+
+        assertEquals("key-unread", row("unread").record(A).key)
+        assertEquals(notAccepted, row("unread").status(A))
+    }
+
+    @Test
     fun theUploadCountAndTheForcedFlagAreSaved() {
         store.include(B, false)
         queue(backedUp("old", "album-a"), backedUp("dead", ""))
@@ -1271,7 +1300,7 @@ class AccountRunTest {
         val plan = RunPlan.manual(state, state.items.map { it.id }.toSet())!!
         plan.accountRun(
             store, state.generation, bridge, cancellation,
-            stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+            stopped = { false }, metered = { false }, onProgress = { _, _ -> }, readable = { true },
         ).addMemberships()
 
         assertEquals(30, sent())

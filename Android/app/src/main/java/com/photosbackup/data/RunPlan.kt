@@ -52,6 +52,7 @@ class RunPlan(
         stopped: () -> Boolean,
         metered: () -> Boolean,
         onProgress: (Account, ConcurrentHashMap<String, Float>) -> Unit,
+        readable: (MediaItem) -> Boolean,
     ) =
         AccountRun(
             store, generation, selection, bridge, cancellation,
@@ -60,5 +61,6 @@ class RunPlan(
             onProgress = onProgress,
             accounts = accounts,
             automatic = automatic,
+            readable = readable,
         )
 }
