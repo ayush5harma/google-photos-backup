@@ -75,6 +75,7 @@
                         <TextBlock x:Name="ProgressText" Text="No backup running" Opacity="0.75"
                                    TextWrapping="Wrap" />
                         <StackPanel x:Name="AccountProgressList" Spacing="4" />
+                        <TextBlock x:Name="AutomaticOverviewText" Visibility="Collapsed" TextWrapping="Wrap" Opacity="0.75" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="StartButton" Content="Back Up Now" Click="Start_Click"
                                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.Name="Start backup" />
@@ -290,6 +291,29 @@
                                    ValidationMode="InvalidInputOverwritten" ValueChanged="BatchSize_ValueChanged"
                                    AutomationProperties.Name="Items per batch" />
                         <TextBlock x:Name="ParallelUploadsNote" TextWrapping="Wrap" Opacity="0.75" />
+                    </StackPanel>
+                    <StackPanel x:Name="AutomaticSection" Spacing="10">
+                        <TextBlock Text="AUTOMATIC BACKUPS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <ToggleSwitch x:Name="AutomaticToggle" Header="Back up automatically" Toggled="Automatic_Toggled" />
+                        <TextBlock x:Name="AutomaticStatusText" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Text="While on, chosen folders back up when they change, after your PC wakes and every 30 minutes, and closing the window keeps the app running in the notification area, next to the clock. Back Up Now always works."
+                                   TextWrapping="Wrap" Opacity="0.75" />
+                        <ToggleSwitch x:Name="StartAtSignInToggle" Header="Open at sign-in" IsEnabled="False"
+                                      Toggled="StartAtSignIn_Toggled" />
+                        <TextBlock Text="Pause uploads when" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <ToggleSwitch x:Name="PauseMeteredToggle" Header="On a metered network, like a phone hotspot"
+                                      Toggled="Conditions_Toggled" />
+                        <ToggleSwitch x:Name="PauseBatteryToggle" Header="On battery power" Toggled="Conditions_Toggled" />
+                        <ToggleSwitch x:Name="PauseSaverToggle" Header="With battery saver on" Toggled="Conditions_Toggled" />
+                        <TextBlock x:Name="ConditionsSummaryText" TextWrapping="Wrap" />
+                        <TextBlock Text="Automatic backups wait while one of these holds and continue by themselves when it clears. Back Up Now runs anyway."
+                                   TextWrapping="Wrap" Opacity="0.75" />
+                        <TextBlock Text="Notifications" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <ToggleSwitch x:Name="NotifyFinishedToggle" Header="When an automatic backup finishes"
+                                      Toggled="Notifications_Toggled" />
+                        <ToggleSwitch x:Name="NotifyProblemsToggle" Header="About problems that need you"
+                                      Toggled="Notifications_Toggled" />
                     </StackPanel>
                     <StackPanel Spacing="10">
                         <TextBlock Text="ABOUT" Style="{ThemeResource CaptionTextBlockStyle}" />

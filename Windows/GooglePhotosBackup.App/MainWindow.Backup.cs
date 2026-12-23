@@ -11,11 +11,13 @@ public sealed partial class MainWindow
 
     private async void Start_Click(object sender, RoutedEventArgs args)
     {
+        // An automatic run that is waiting or paused goes on: "Back Up Now runs anyway".
+        if (_automaticRun && _runCancellation is not null) { _scheduler?.BackUpNow(); return; }
         if (_store is null || _accounts is null || _runCancellation is not null || _icloudRunCancellation is not null
             || ReplicateRunning || _folders.Count == 0) return;
         if (_folders.Any(folder => !Directory.Exists(folder)))
         {
-            ShowNotice("A selected folder is unavailable. Reconnect its drive or remove it before backing up.", InfoBarSeverity.Warning);
+            ShowNotice(AutomaticNotices.FolderUnavailableMessage, InfoBarSeverity.Warning);
             return;
         }
         var turns = _accounts.Turns([.. _folders], IsDeviceImport);
@@ -25,20 +27,38 @@ public sealed partial class MainWindow
                 InfoBarSeverity.Warning);
             return;
         }
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var results = await RunBackupAsync(turns, cancellation, automatic: false);
+            _scheduler?.ManualRunFinished(results);
+        }
+        catch (Exception) { ShowRunFailed(navigate: true); }
+    }
+
+    /// <summary>The one folder backup, manual or automatic, so every rule of a run holds for both.</summary>
+    private async Task<IReadOnlyList<AccountResult>> RunBackupAsync(IReadOnlyList<AccountTurn> turns,
+        CancellationTokenSource cancellation, bool automatic)
+    {
         var emails = turns.ToDictionary(turn => turn.AccountId, turn => turn.Email);
-        var primary = _accounts.Primary?.Id;
+        var primary = _accounts!.Primary?.Id;
         var several = _accounts.Accounts.Count > 1;
         var started = DateTimeOffset.Now;
-        DiscardReplicatePlan();
+        // A run someone started drops the Replicate preview as it starts; an automatic one only if it goes on to
+        // change an account (see Writing below), so a run that finds nothing leaves a review alone.
+        if (!automatic) DiscardReplicatePlan();
         _hasRunAttempt = true;
         var generation = ++_runGeneration;
-        _runCancellation = new CancellationTokenSource();
+        _runCancellation = cancellation;
+        _automaticRun = automatic;
         _paused = false;
         var latest = new Dictionary<string, BackupProgress>(StringComparer.Ordinal);
         try
         {
             // One bridge per account for the whole run (issue #58); Cancel kills them, the end of the run closes them.
-            _backup = new MultiAccountBackup(CreateSessionBridge, _store.StateDirectory);
+            _backup = new MultiAccountBackup(CreateSessionBridge, _store!.StateDirectory,
+                fingerprint: automatic ? _fingerprints.FingerprintAsync : null);
+            if (automatic) _backup.Writing += () => DispatcherQueue.TryEnqueue(DiscardReplicatePlan);
             _backup.ProgressChanged += update => DispatcherQueue.TryEnqueue(() =>
             {
                 if (generation != _runGeneration) return;
@@ -49,29 +69,41 @@ public sealed partial class MainWindow
             StatusText.Text = "Preparing backup";
             ShowAccountLines(turns.Count > 1 ? turns.Select(turn => $"{turn.Email} · preparing") : []);
             var options = new BackupOptions([.. _folders], _preferences.Quality, _preferences.MirrorFolders,
-                _preferences.Threads, _preferences.ThreadsAutomatic, _preferences.BatchSize);
-            var results = await _backup.RunAsync(turns, options, _runCancellation.Token);
+                _preferences.Threads, _preferences.ThreadsAutomatic, _preferences.BatchSize)
+            {
+                // A device import's copy is complete once it is there, and must be taken before it is cleared below.
+                Ready = automatic ? path => IsDeviceImport(path) || FileReadiness.NotBeingWritten(path) : null
+            };
+            var results = await _backup.RunAsync(turns, options, cancellation.Token);
             // Anything still queued from the run is older than what follows.
             _runGeneration++;
             // Only the primary takes device imports, so their copies go once it has them all.
             if (results.Any(result => result.AccountId == primary && result.Summary is { Canceled: false, Failed: 0 }))
                 new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
-            ShowRunResults(results, emails, several);
-            RecordRun(started, results);
-        }
-        catch (Exception)
-        {
-            StatusText.Text = "Backup could not finish";
-            ShowNotice("Backup could not finish. Check folder access, the Google account, and the bundled uploader.", InfoBarSeverity.Error);
+            ShowRunResults(results, emails, several, navigate: !automatic);
+            // An automatic run comes every half hour: only one that did or met something is history.
+            RecordRun(started, automatic ? results.Where(WorthRecording).ToList() : results);
+            return results;
         }
         finally
         {
             _runGeneration++;
             _backup = null;
-            _runCancellation.Dispose();
             _runCancellation = null;
+            _automaticRun = false;
+            _paused = false;
             RefreshControls();
         }
+    }
+
+    private static bool WorthRecording(AccountResult result) => result.Error is not null
+        || result.Summary is { Canceled: true } or { Uploaded: > 0 } or { Existing: > 0 } or { Failed: > 0 };
+
+    private void ShowRunFailed(bool navigate)
+    {
+        StatusText.Text = "Backup could not finish";
+        ShowNotice("Backup could not finish. Check folder access, the Google account, and the bundled uploader.",
+            InfoBarSeverity.Error, navigate);
     }
 
     private void ShowRunProgress(IReadOnlyList<AccountTurn> turns, IReadOnlyDictionary<string, BackupProgress> latest,
@@ -107,7 +139,8 @@ public sealed partial class MainWindow
         return text;
     }
 
-    private void ShowRunResults(IReadOnlyList<AccountResult> results, IReadOnlyDictionary<string, string> emails, bool several)
+    private void ShowRunResults(IReadOnlyList<AccountResult> results, IReadOnlyDictionary<string, string> emails, bool several,
+        bool navigate)
     {
         var errors = results.Where(result => result.Error is not null).ToList();
         var summaries = results.Select(result => result.Summary).OfType<BackupSummary>().ToList();
@@ -133,17 +166,18 @@ public sealed partial class MainWindow
             if (MultiAccountBackup.StatusAfter(result) is { } status) _accountStatus[result.AccountId] = status;
         if (errors.Count > 0)
             ShowNotice(string.Join(Environment.NewLine, errors.Select(result => $"{emails[result.AccountId]}: {result.Error}")),
-                InfoBarSeverity.Error);
+                InfoBarSeverity.Error, navigate);
     }
 
     private void RecordRun(DateTimeOffset started, IReadOnlyList<AccountResult> results)
     {
+        if (results.Count == 0) return;
         _history.InsertRange(0, results.Select(result => new RunRecord(started, result.Summary?.Uploaded ?? 0,
             result.Summary?.Existing ?? 0, result.Summary?.Failed ?? 0, result.Summary?.Canceled ?? false,
             AccountStore.Reference(result.AccountId), result.Error)));
         try { _store!.SaveHistory(_history); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { ShowNotice("The backup completed, but its history could not be saved.", InfoBarSeverity.Warning); }
+        { ShowNotice("The backup completed, but its history could not be saved.", InfoBarSeverity.Warning, navigate: false); }
         RefreshHistory();
     }
 
@@ -157,13 +191,28 @@ public sealed partial class MainWindow
     private void Pause_Click(object sender, RoutedEventArgs args)
     {
         if (_backup is null) return;
+        // The scheduler holds an automatic run, so a condition that clears does not resume it.
+        if (_automaticRun) { _scheduler?.Pause(); return; }
+        HoldBackup();
+    }
+
+    private void Resume_Click(object sender, RoutedEventArgs args)
+    {
+        if (_backup is null) return;
+        if (_automaticRun) { _scheduler?.BackUpNow(); return; }
+        ResumeBackup();
+    }
+
+    private void HoldBackup()
+    {
+        if (_backup is null) return;
         _backup.Pause();
         _paused = true;
         StatusText.Text = "Paused after the current uploads";
         RefreshControls();
     }
 
-    private void Resume_Click(object sender, RoutedEventArgs args)
+    private void ResumeBackup()
     {
         if (_backup is null) return;
         _backup.Resume();
@@ -174,7 +223,8 @@ public sealed partial class MainWindow
 
     private void Cancel_Click(object sender, RoutedEventArgs args)
     {
-        _runCancellation?.Cancel();
+        if (_automaticRun) _scheduler?.Cancel();
+        else _runCancellation?.Cancel();
         StatusText.Text = "Stopping backup";
         CancelButton.IsEnabled = false;
     }

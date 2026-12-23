@@ -99,9 +99,10 @@ public sealed partial class MainWindow : Window
         MirrorFoldersToggle.IsOn = _preferences.MirrorFolders;
         _loadingSettings = false;
         ShowUploadSettings(_preferences);
-        Closed += (_, _) => { CloseReplicate(); _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); };
+        Closed += (_, _) => { CloseReplicate(); _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); CloseAutomatic(); };
         InitializeICloud();
         InitializeReplicate();
+        InitializeAutomatic();
         RefreshControls();
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
@@ -158,7 +159,8 @@ public sealed partial class MainWindow : Window
 
     private async void StageDeviceMedia_Click(object sender, RoutedEventArgs args)
     {
-        if (_store is null || _runCancellation is not null) return;
+        if (_store is null) return;
+        if (_runCancellation is not null) { ShowDeviceNotice("A backup is running. Add the media when it ends.", InfoBarSeverity.Informational); return; }
         var selected = DeviceMediaList.SelectedItems.Cast<DeviceMediaItem>().ToArray();
         if (selected.Length == 0) { ShowDeviceNotice("Select one or more media files first.", InfoBarSeverity.Informational); return; }
         DiscardReplicatePlan();
@@ -173,6 +175,7 @@ public sealed partial class MainWindow : Window
             foreach (var folder in files.Select(file => Path.GetDirectoryName(file.Path)!).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!_folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
             SavePreferences(); RefreshControls();
+            _scheduler?.Request(AutomaticTrigger.FolderChange);
             var destination = _accounts?.Accounts.Count > 1
                 ? $" They go to {_accounts.Primary!.Email}, the primary account, only." : "";
             ShowDeviceNotice($"{files.Count} file(s) added. Start backup from Overview when ready; originals stay on the device.{destination}",
@@ -180,7 +183,7 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) { ShowDeviceNotice("Device import canceled. Incomplete copies were removed.", InfoBarSeverity.Warning); }
         catch (Exception) { ShowDeviceNotice("Media was not added. Keep the device connected and unlocked, then retry.", InfoBarSeverity.Error); }
-        finally { StageDeviceMediaButton.IsEnabled = true; _stagingDeviceMedia = false; }
+        finally { StageDeviceMediaButton.IsEnabled = true; _stagingDeviceMedia = false; _scheduler?.Idle(); }
     }
 
     private void ShowDeviceNotice(string message, InfoBarSeverity severity)
@@ -221,6 +224,7 @@ public sealed partial class MainWindow : Window
             _folders.Add(path);
             SavePreferences();
             RefreshControls();
+            _scheduler?.Request(AutomaticTrigger.FolderChange);
         }
         catch (Exception)
         {
@@ -334,6 +338,7 @@ public sealed partial class MainWindow : Window
     {
         if (_store is null) return;
         _preferences.Folders = [.. _folders];
+        WatchFolders();
         try { _store.SavePreferences(_preferences); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { ShowNotice("Settings could not be saved. Check disk space and try again.", InfoBarSeverity.Error); }
@@ -365,8 +370,8 @@ public sealed partial class MainWindow : Window
         var noneIncluded = connected && _accounts!.Included.Count == 0;
         RefreshAccounts();
         // With no account included, a run still takes waiting device imports to the primary.
-        StartButton.IsEnabled = connected && _folders.Count > 0 && !busy && !_connecting && _signInWindow is null
-            && !ReplicateRunning && (!noneIncluded || _folders.Any(IsDeviceImport));
+        StartButton.IsEnabled = (_automaticRun && _paused) || (connected && _folders.Count > 0 && !busy && !_connecting
+            && _signInWindow is null && !ReplicateRunning && (!noneIncluded || _folders.Any(IsDeviceImport)));
         PauseButton.IsEnabled = _runCancellation is not null && !_paused;
         ResumeButton.IsEnabled = _runCancellation is not null && _paused;
         CancelButton.IsEnabled = _runCancellation is not null;
@@ -385,6 +390,7 @@ public sealed partial class MainWindow : Window
                 : _folders.Count == 0 ? "Choose a folder to get started." : "Ready to back up";
         RefreshICloudControls();
         RefreshReplicate();
+        ShowAutomatic();
     }
 
     /// <summary>One request, one bridge process: a credential check needs nothing kept.</summary>
@@ -412,12 +418,14 @@ public sealed partial class MainWindow : Window
         return (python, script);
     }
 
-    private void ShowNotice(string message, InfoBarSeverity severity)
+    /// <param name="navigate">False for what an automatic run says: it must not move someone off the page they are
+    /// on.</param>
+    private void ShowNotice(string message, InfoBarSeverity severity, bool navigate = true)
     {
         NoticeBar.Message = message;
         NoticeBar.Severity = severity;
         NoticeBar.IsOpen = true;
-        Navigation.SelectedItem = Navigation.MenuItems[0];
+        if (navigate) Navigation.SelectedItem = Navigation.MenuItems[0];
     }
 
     public async Task SaveScreenshotAsync(string path)

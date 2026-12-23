@@ -382,6 +382,8 @@ public sealed partial class MainWindow
         ICloudResumeButton.IsEnabled = _icloudSignedIn && hasGoogle && free && _icloudPaused;
         if (!hasGoogle && _icloudSignedIn)
             ICloudBackupStatus.Text = "Connect Google Photos in Overview to start the backup.";
+        // Every job that ends comes through here, so this is where a waiting automatic run may start.
+        _scheduler?.Idle();
     }
 
     private ICloudCoordinator GetICloudCoordinator()
