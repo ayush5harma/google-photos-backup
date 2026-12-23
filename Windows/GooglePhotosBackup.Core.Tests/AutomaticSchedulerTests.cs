@@ -31,7 +31,7 @@ public sealed class AutomaticSchedulerTests
     {
         _scheduler.Configure(enabled: false, new AppPreferences().ConditionFlags);
 
-        _scheduler.Request(AutomaticTrigger.Launch);
+        _scheduler.Request(AutomaticTrigger.Timer);
         _scheduler.FolderChanged();
         _scheduler.Woke();
         Advance(TimeSpan.FromHours(2));
@@ -51,6 +51,17 @@ public sealed class AutomaticSchedulerTests
         Advance(TimeSpan.FromMinutes(1));
 
         Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.Timer], _host.Runs);
+    }
+
+    [Fact]
+    public void TurningItOnWithOtherConditionsStartsOneRun()
+    {
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions(BatterySaver: true));
+
+        _scheduler.Configure(true, new ConditionFlags(true, false, PauseOnBatterySaver: false));
+        _host.Complete();
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn], _host.Runs);
     }
 
     [Fact]

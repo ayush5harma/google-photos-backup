@@ -1,6 +1,6 @@
 namespace GooglePhotosBackup.Core;
 
-public enum AutomaticTrigger { Launch, SwitchedOn, Timer, FolderChange, Wake, ConditionsCleared, SignedIn, Resumed }
+public enum AutomaticTrigger { SwitchedOn, Timer, FolderChange, Wake, ConditionsCleared, SignedIn, Resumed }
 
 /// <summary>What the app does for the scheduler. Every member is used from the scheduler's thread.</summary>
 public interface IAutomaticHost
@@ -24,7 +24,7 @@ public sealed record AutomaticStatus(bool Enabled, bool Running, bool UserPaused
     DateTimeOffset? RetryAt, bool NeedsSignIn);
 
 /// <summary>
-/// Decides when an automatic backup runs: the Mac's triggers (launch, every half hour, a change in what is backed up,
+/// Decides when an automatic backup runs: the Mac's triggers (launch or switching them on, every half hour, a change in what is backed up,
 /// after waking, when a condition clears, after sign-in), one run at a time, never while the app is busy with anything
 /// else, not while conditions hold, and with a growing wait after failures.
 /// <para>One thread owns it: call it there. Timers come back to it through <c>post</c>; only
@@ -83,7 +83,9 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         var turnedOn = enabled && !_enabled;
         var turnedOff = !enabled && _enabled;
         _enabled = enabled;
-        Reconsider(() => _flags = flags);
+        // Switching on asks for its own run below; a condition cleared by the same change would ask for a second.
+        if (turnedOn) _flags = flags;
+        else Reconsider(() => _flags = flags);
         if (turnedOn)
         {
             _interval = time.CreateTimer(_ => post(() => Request(AutomaticTrigger.Timer)), null, Interval, Interval);
