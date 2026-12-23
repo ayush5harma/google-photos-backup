@@ -507,12 +507,14 @@ public sealed partial class MainWindow
                 Copy = 120, CopyBytes = 1_800_000_000, AlbumsCreate = 1, AlbumsFill = 1, AlbumAdds = 30, Archive = 2,
                 Favourite = 5, Trash = 2, TitleFills = 1
             },
-            Albums =
-            [
-                new ReplicatePlanAlbum("Sample trip", true, 24, null, ReplicateAlbumMatch.New),
-                new ReplicatePlanAlbum("Sample family", false, 6, "album", ReplicateAlbumMatch.Title)
-            ],
-            Removals = new ReplicateRemovals([new("a", "IMG_1001.jpg"), new("b", "IMG_1002.jpg")], [], false)
+            // Arrays by name: a collection expression here draws CsWinRT1032 on the Windows build.
+            Albums = new ReplicatePlanAlbum[]
+            {
+                new("Sample trip", true, 24, null, ReplicateAlbumMatch.New),
+                new("Sample family", false, 6, "album", ReplicateAlbumMatch.Title)
+            },
+            Removals = new ReplicateRemovals(new ReplicateTrashEntry[] { new("a", "IMG_1001.jpg"), new("b", "IMG_1002.jpg") },
+                Array.Empty<ReplicateAlbumRemoval>(), false)
         };
         var reads = ImmutableDictionary<string, SnapshotReport>.Empty
             .Add(reference.Id, new SnapshotReport(Items: 1_240, Albums: 8, Complete: true))
@@ -536,7 +538,7 @@ public sealed partial class MainWindow
                 Totals = new ReplicateTotals { Copied = 119, Failed = 1, AlbumsCreated = 1, AlbumsFilled = 1, RemovalsUnconfirmed = 2 },
                 Left = new ReplicatePlanSummary { Copy = 1, Trash = 2 },
                 Charge = new ReplicateCharge(119, 0, 0),
-                Failures = [new("IMG_2001.mov", "copy failed")]
+                Failures = new ReplicateFailedItem[] { new("IMG_2001.mov", "copy failed") }
             }),
             CanReplicate = false
         };
