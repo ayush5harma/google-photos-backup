@@ -49,9 +49,11 @@ class ReplicateCase(unittest.TestCase):
 
     def apply_request(self):
         source, target = self.src.snapshot(), self.dst.snapshot()
+        written = pathlib.Path(self.path("ledger.json"))
+        ledger = json.loads(written.read_text()) if written.exists() else None
         pathlib.Path(self.path("source.json")).write_text(json.dumps(source))
         pathlib.Path(self.path("target.json")).write_text(json.dumps(target))
-        plan = replicate.plan_replicate(source, target, None, {name: True for name in replicate.SCOPES})
+        plan = replicate.plan_replicate(source, target, ledger, {name: True for name in replicate.SCOPES})
         pathlib.Path(self.path("plan.json")).write_text(json.dumps(plan))
         return {"command": "replicate-apply", "auth_data": self.dst.auth, "source_auth_data": self.src.auth,
                 "plan": self.path("plan.json"), "source": self.path("source.json"), "target": self.path("target.json"),
@@ -172,6 +174,50 @@ class ReplicateCase(unittest.TestCase):
         code = self.request(self.apply_request(), Listener(), cancellation)
         self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
         self.assertEqual([thread.name for thread in threading.enumerate() if thread.name.startswith("replicate-")], [])
+
+    def test_a_cancel_during_the_last_removal_confirmation_trashes_nothing(self):
+        # Cancel is SIGTERM on the Mac: the bridge sees it at its next check,
+        # not at the next event, which progress throttling can leave unsent.
+        gone = [self.src.add_item(f"{n}.jpg") for n in range(3)]
+        self.assertEqual(self.request(self.apply_request(), Listener()), 0)
+        for key in gone:
+            del self.src.items[key]
+        cancellation = Cancellation()
+        asked = []
+        ask = self.source.api.find_remote_media_by_hash
+
+        def confirm(sha1_hash):
+            asked.append(sha1_hash)
+            if len(asked) == len(gone):
+                cancellation.value = True
+            return ask(sha1_hash)
+        self.source.api.find_remote_media_by_hash = confirm
+        listener = Listener()
+        code = self.request({**self.apply_request(), "confirm_removals": True}, listener, cancellation)
+        self.assertEqual(len(asked), len(gone))
+        self.assertEqual([detail for name, detail in self.target.calls if name == "trash"], [])
+        self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
+        self.assertEqual(listener.events[-1]["type"], "stopped")
+
+    def test_a_cancel_during_an_album_fill_adds_no_further_batch(self):
+        keys = [self.src.add_item(f"{n}.jpg") for n in range(4000)]
+        for key in keys:
+            self.dst.items[key] = dict(self.src.items[key], k=f"d-{key}")
+        self.src.add_album("Trip", keys)
+        cancellation = Cancellation()
+
+        def cancel(count, title):
+            cancellation.value = True
+        self.target.on_album = cancel
+        listener = Listener()
+        code = self.request(self.apply_request(), listener, cancellation)
+        calls = [name for name, detail in self.target.calls if name in ("create_album", "add_media_to_album")]
+        self.assertEqual(calls, ["create_album"])
+        self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
+        self.assertEqual(listener.events[-1]["type"], "stopped")
+        # The album that was made is still recorded, so the next run fills it instead of making another.
+        recorded = json.loads(pathlib.Path(self.path("ledger.json")).read_text())["albums"]
+        self.assertEqual([album["target"] for album in recorded.values()], list(self.dst.albums))
 
 
 if __name__ == "__main__":

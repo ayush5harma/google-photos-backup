@@ -7,8 +7,37 @@ import gpmc_bridge as bridge
 logging.disable(logging.CRITICAL)
 
 
+class _CancelSignal(bridge.StopSignal):
+    """The app's Cancel stands for SIGTERM, which the bridge sees at once.
+    `requested` reads the flag itself, so a check before the next trash or
+    album batch does not wait for an event: progress events are throttled, and
+    a pending Cancel used to let those batches through. request() keeps its
+    own record of having raised, so that reading the flag cannot make it think
+    it already has."""
+
+    def __init__(self, cancellation):
+        self._cancellation = cancellation
+        self._raised = False
+        super().__init__()
+
+    @property
+    def requested(self):
+        return self._raised or self._cancellation.get()
+
+    @requested.setter
+    def requested(self, value):
+        self._raised = value
+
+    def request(self):
+        if self._raised:
+            return
+        self._raised = True
+        if not self._critical:
+            raise bridge.StopRequested
+
+
 def _run(payload, listener, cancellation, **factory):
-    stop = bridge.StopSignal()
+    stop = _CancelSignal(cancellation)
     stopped = threading.Event()
     request_thread = threading.current_thread()
     def emit(event):
@@ -24,7 +53,9 @@ def _run(payload, listener, cancellation, **factory):
             raise bridge.StopRequested
         # Confirmations are persisted before observing cancellation.
         listener.event(json.dumps(event))
-        if cancellation.get():
+        # "stopped" answers a stop one of the bridge's own checks saw first;
+        # raising on it would throw the stop out of bridge.run.
+        if cancellation.get() and event["type"] != "stopped":
             try:
                 stop.request()
             except bridge.StopRequested:
