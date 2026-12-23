@@ -374,6 +374,27 @@ class AccountRunTest {
     }
 
     @Test
+    fun eachFolderAddsToItsOwnAlbumNeverAnothers() {
+        store.include(B, false)
+        fun inFolder(folder: String, id: String, albumId: String) =
+            backedUp(id, albumId).copy(albumName = folder, folderId = "external:$folder")
+        queue(
+            inFolder("Camera", "c1", "album-camera"),
+            inFolder("Camera", "c2", "album-camera"),
+            inFolder("Holiday", "h1", "album-holiday"),
+            inFolder("Holiday", "h-new", ""),
+            inFolder("Scans", "s-new", ""),
+        )
+
+        run().addMemberships()
+
+        val albums = bridge.albums.map { it.second.getJSONObject("album") }
+        assertEquals("album-holiday", albums[0].getString("id"))
+        assertFalse("a folder with no album yet gets its own", albums[1].has("id"))
+        assertEquals("Scans", albums[1].getString("name"))
+    }
+
+    @Test
     fun anInterruptedAlbumCreationHoldsOnlyItsOwnAccount() {
         queue(
             item("one", album = "Camera")
