@@ -71,6 +71,8 @@ data class BackupState(
     val connecting: Boolean = false,
     /** A Replicate run holds [working] too, so neither a backup nor an account change starts. */
     val replicating: Boolean = false,
+    /** Backups begun since the process started: a Replicate plan read before one is stale. */
+    val backupRuns: Int = 0,
     /** The account Replicate follows; empty means the first. */
     val replicateReference: String = "",
     /** Accounts whose "Replicate to this account" switch is off. */

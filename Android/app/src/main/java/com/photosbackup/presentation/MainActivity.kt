@@ -101,8 +101,8 @@ class MainActivity : ComponentActivity() {
         val busy = backingUp || state.working || state.connecting || validating
         val replicate = remember { Replicate.controller(this) }
         val replicating by replicate.screen.collectAsStateWithLifecycle()
-        // A plan made before an account was added, removed or signed in again is not shown.
-        LaunchedEffect(state.generation) { withContext(Dispatchers.IO) { replicate.dropStale() } }
+        // A plan made before an account change or a backup is not shown.
+        LaunchedEffect(state.generation, state.backupRuns) { withContext(Dispatchers.IO) { replicate.dropStale() } }
         fun signIn(expected: Account? = null) {
             startActivity(
                 Intent(this@MainActivity, SignInActivity::class.java)

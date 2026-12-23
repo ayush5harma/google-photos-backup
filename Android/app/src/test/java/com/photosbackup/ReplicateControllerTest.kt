@@ -319,6 +319,41 @@ class ReplicateControllerTest {
         assertTrue("the first try may have trashed a batch before the 429", result.trashUnknown)
     }
 
+    private fun runABackup() {
+        assertTrue(store.beginWork())
+        store.working(false)
+    }
+
+    @Test
+    fun aPlanMadeBeforeABackupIsNotApplied() {
+        signIn()
+        preview()
+        // The backup may have made an album the plan would make a second time.
+        runABackup()
+
+        assertNull(controller.beginApply())
+
+        assertTrue(bridge.applies().isEmpty())
+        assertEquals(ReplicateController.BACKUP_RAN_NOTICE, screen.notice)
+        assertTrue(screen.plans.isEmpty())
+        assertFalse(files.plan(dst).exists())
+        assertFalse(store.state.value.replicating)
+    }
+
+    @Test
+    fun aBackupDropsThePlanOnScreenAndSaysWhy() {
+        signIn()
+        preview()
+        controller.dropStale()
+        assertEquals("nothing changed yet", ReplicatePhase.PLANNED, screen.run.phase)
+
+        runABackup()
+        controller.dropStale()
+
+        assertTrue(screen.plans.isEmpty())
+        assertEquals(ReplicateController.BACKUP_RAN_NOTICE, screen.notice)
+    }
+
     @Test
     fun aNewPlanThatListsUnseenRemovalsLosesTheConfirmation() {
         signIn()

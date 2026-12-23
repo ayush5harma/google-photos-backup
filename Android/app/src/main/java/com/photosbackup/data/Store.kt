@@ -178,7 +178,7 @@ class Store internal constructor(
     @Synchronized
     fun beginWork(): Boolean {
         if (state.value.replicating) return false
-        working(true)
+        state.value = state.value.copy(working = true, backupRuns = state.value.backupRuns + 1)
         return true
     }
 

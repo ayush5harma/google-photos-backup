@@ -166,8 +166,11 @@ class ReplicateController(
     val screen: StateFlow<ReplicateScreen> = _screen
 
     private var job: Job? = null
-    /** The account generation the plan on screen was made for. */
-    private var plannedFor: String? = null
+    /**
+     * The account generation and backup count the plan on screen was made for. A backup uploads
+     * and makes albums, so applying a plan read before one could make an album a second time.
+     */
+    private var plannedFor: Pair<String, Int>? = null
     private val events = Any()
 
     private fun show(change: (ReplicateScreen) -> ReplicateScreen) = _screen.update(change)
@@ -220,7 +223,20 @@ class ReplicateController(
     /** A plan made before an account change describes accounts that are no longer these. */
     @Synchronized
     fun dropStale() {
-        if (job == null && plannedFor != null && plannedFor != store.state.value.generation) discardPlan()
+        if (job != null) return
+        val reason = staleness(store.state.value) ?: return
+        discardPlan()
+        show { it.copy(notice = reason) }
+    }
+
+    /** Why the plan made for [plannedFor] no longer holds; null when it does or there is none. */
+    private fun staleness(state: BackupState): String? {
+        val (generation, backups) = plannedFor ?: return null
+        return when {
+            generation != state.generation -> ACCOUNTS_CHANGED_NOTICE
+            backups != state.backupRuns -> BACKUP_RAN_NOTICE
+            else -> null
+        }
     }
 
     private fun discardPlan() {
@@ -244,7 +260,7 @@ class ReplicateController(
             if (targets.isEmpty()) return@taking refuse(ReplicateEligibility.Blocked.NO_TARGET.text)
             val next = Job(UUID.randomUUID().toString(), apply = false, reference, targets)
             job = next
-            plannedFor = state.generation
+            plannedFor = state.generation to state.backupRuns
             show { ReplicateScreen(run = ReplicateRunState().beginReading()!!) }
             next.token
         }
@@ -275,9 +291,11 @@ class ReplicateController(
     private fun applyJob(): String? {
         val screen = _screen.value
         val state = store.state.value
-        if (plannedFor != state.generation) {
+        // With no record of what the plan was made for, it is not applied.
+        val stale = if (plannedFor == null) ACCOUNTS_CHANGED_NOTICE else staleness(state)
+        if (stale != null) {
             discardPlan()
-            return refuse("Accounts changed since the preview. Preview again.")
+            return refuse(stale)
         }
         val eligibility = eligibility(state)
         val reference = eligibility.reference?.let { party(state, it) } ?: return refuse(SIGN_IN_AGAIN)
@@ -747,6 +765,8 @@ class ReplicateController(
         private const val STOPPED_NOTICE = "Stopped. Preview again to continue where it left off."
         private const val NO_RESULT_NOTICE =
             "The uploader ended without a result, so what it did is not known. Preview again to see what is left."
+        const val ACCOUNTS_CHANGED_NOTICE = "Accounts changed since the preview. Preview again."
+        const val BACKUP_RAN_NOTICE = "A backup ran since the preview. Preview again."
         const val BUSY_NOTICE = "A backup or an account change is running. Replicate can start when it ends."
         const val RATE_LIMITED_NOTICE =
             "Google kept asking the app to slow down, so Replicate stopped. Preview again later; it continues where it left off."
