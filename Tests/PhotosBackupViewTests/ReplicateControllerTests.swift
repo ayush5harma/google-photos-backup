@@ -547,6 +547,33 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertNil(controller.notice)
     }
 
+    /// The first try ends in a 429 after the confirmed removals were sent, and
+    /// the new plan finds nothing left: no `replicate_done` ever arrives.
+    private func targetLineAfterARateLimit(confirmRemovals: Bool) async throws -> String {
+        controller = controller(clock: FakeClock())
+        bridge.applyFatal = (.rateLimit, "429")
+        bridge.applyFatalTimes = 1
+        let snapshot = store.snapshotURL(account: first.id).path
+        bridge.afterFatal = { [bridge] in bridge?.applied.insert(snapshot) }
+        controller.preview()
+        await controller.waitUntilIdle()
+        if confirmRemovals { controller.confirmRemovals(for: first.id) }
+        controller.replicate()
+        await controller.waitUntilIdle()
+        return try XCTUnwrap(host.logged.map(\.message).first { $0.contains(": copied") })
+    }
+
+    /// The timeline is the lasting record: it must not deny a removal it was never told about.
+    func testTheTimelineNeverWritesAZeroItWasNotTold() async throws {
+        let line = try await targetLineAfterARateLimit(confirmRemovals: true)
+        XCTAssertTrue(line.hasSuffix(": copied: at least 1; failed: not known; albums created: not known; moved to the trash: not known"), line)
+    }
+
+    func testTheTimelineSaysNoRemovalWhenNoneWasSent() async throws {
+        let line = try await targetLineAfterARateLimit(confirmRemovals: false)
+        XCTAssertTrue(line.hasSuffix("; moved to the trash: 0"), line)
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()
@@ -1473,7 +1500,8 @@ final class StubBridge: ReplicateBridge {
     private let accountNames: [String: String]
     var accountNamesForTest: [String: String] { accountNames }
     private var held: CheckedContinuation<Void, Never>?
-    private var applied: Set<String> = []
+    /// Targets whose apply finished; a test may add one to make its next plan find nothing.
+    var applied: Set<String> = []
 
     init(store: ReplicateStore, accountNames: [String: String]) {
         self.store = store

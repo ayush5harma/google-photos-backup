@@ -142,6 +142,17 @@ struct ReplicateTargetResult: Equatable {
     /// "Back up to", the choice of accounts changed, signed out): it was not
     /// touched from then on, and what was done before is counted above.
     var leftOutDuringRun = false
+
+    /// A count as it may be said, on the card and in the timeline: one that
+    /// may be short is never a bare number, and a bare 0 least of all.
+    func countText(_ value: Int) -> String {
+        guard countsAreLowerBound else { return value.formatted() }
+        return value > 0 ? "at least \(value.formatted())" : "not known"
+    }
+
+    /// Some try was sent with removals (a confirmation that lapsed on a retry
+    /// had gone with the first), so there is a trash count to speak of.
+    var removalsSent: Bool { removalsConfirmed || confirmationLapsed || totals.trashed > 0 }
 }
 
 /// Google asked the app to slow down: the run waits, then reads the target
@@ -629,9 +640,7 @@ final class ReplicateController {
             // An apply that exits 0 without its result is not a success: what it did is not known.
             if let failure = failure(of: outcome, needing: done ?? (nothingLeft ? ReplicateTotals() : nil)) { return end(failure) }
             let t = result.totals
-            host.log(.replicate, "Replicate to \(party.mask): copied \(t.copied), \(t.failed) failed, \(t.albumsCreated) albums created, \(t.trashed) moved to the trash"
-                + (t.albumsFailed > 0 ? ", \(t.albumsFailed) album\(t.albumsFailed == 1 ? "" : "s") failed" : ""),
-                     problem: false)
+            host.log(.replicate, "Replicate to \(party.mask): \(Self.timelineCounts(result))", problem: false)
         }
 
         // Read each target again and plan once more: what is left, and the
@@ -654,6 +663,19 @@ final class ReplicateController {
         state.finish()
         store.finishRun()
         host.log(.replicate, "Replicate finished", problem: false)
+    }
+
+    /// The timeline is the lasting record, so after a try that ended early it
+    /// must not write as 0 a removal or a failure it was never told about.
+    private static func timelineCounts(_ result: ReplicateTargetResult) -> String {
+        let t = result.totals
+        guard result.countsAreLowerBound else {
+            return "copied \(t.copied), \(t.failed) failed, \(t.albumsCreated) albums created, \(t.trashed) moved to the trash"
+                + (t.albumsFailed > 0 ? ", \(t.albumsFailed) album\(t.albumsFailed == 1 ? "" : "s") failed" : "")
+        }
+        return "copied: \(result.countText(t.copied)); failed: \(result.countText(t.failed)); albums created: \(result.countText(t.albumsCreated))"
+            + "; moved to the trash: \(result.removalsSent ? result.countText(t.trashed) : "0")"
+            + (t.albumsFailed > 0 ? "; albums failed: \(result.countText(t.albumsFailed))" : "")
     }
 
     /// Read again at each target's turn and before each retry, since Settings
@@ -766,7 +788,11 @@ final class ReplicateController {
     /// which hold titles and names, are deleted with the plan.
     func forget(account id: String) {
         let ledgers = store.stripLedgers(of: id, among: host.replicateAccounts.map(\.id))
-        if state.phase == .planned { discardPlan() } else { store.finishRun() }
+        if state.phase == .planned {
+            discardPlan()
+        } else {
+            store.finishRun()
+        }
         if ledgers.deleted > 0 {
             host.log(.replicate, "A Replicate pairing record could not be rewritten without album titles, so it was deleted", problem: true)
         }

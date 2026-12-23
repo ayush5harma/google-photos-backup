@@ -681,10 +681,7 @@ struct ReplicateView: View {
     static func resultRows(_ result: ReplicateTargetResult) -> [ResultRow] {
         let totals = result.totals
         let short = result.countsAreLowerBound
-        func count(_ value: Int) -> String {
-            guard short else { return value.formatted() }
-            return value > 0 ? "at least \(value.formatted())" : "not known"
-        }
+        let count = result.countText
         func pair(_ first: Int, _ second: Int) -> String {
             short && first == 0 && second == 0 ? "not known" : "\(count(first)), \(count(second))"
         }
@@ -695,8 +692,7 @@ struct ReplicateView: View {
         if totals.albumsFailed > 0 { rows.append(ResultRow(label: "Albums that failed", value: count(totals.albumsFailed))) }
         rows.append(ResultRow(label: "Archive, favourites changed",
                               value: pair(totals.archived + totals.unarchived, totals.favourited + totals.unfavourited)))
-        // A confirmation that lapsed on a retry had been sent with the first try.
-        if result.removalsConfirmed || totals.trashed > 0 || (short && result.confirmationLapsed) {
+        if result.removalsSent {
             rows.append(ResultRow(label: "Moved to the trash", value: count(totals.trashed)))
         }
         return rows
