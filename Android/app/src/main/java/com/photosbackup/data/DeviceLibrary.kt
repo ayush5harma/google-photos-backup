@@ -45,11 +45,14 @@ class DeviceLibrary(private val context: Context) {
             .sortedBy { it.name.lowercase() }
     }
 
+    /** Throws when MediaStore gives no answer: an empty list would read as an emptied folder. */
     fun media(folder: DeviceFolder): List<DeviceMedia> {
         val selection = "$visualSelection AND ${MediaStore.Files.FileColumns.BUCKET_ID} = ?"
         val args = visualArgs + folder.id
         return buildList {
-            resolver.query(collection, projection, selection, args, "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC")?.use { cursor ->
+            val answer =
+                resolver.query(collection, projection, selection, args, "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC")
+            checkNotNull(answer) { "MediaStore gave no answer" }.use { cursor ->
                 val id = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val name = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
                 val size = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)

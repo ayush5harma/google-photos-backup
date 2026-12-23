@@ -402,6 +402,13 @@ data class BackupState(
         byPerson: Boolean,
         knownOnly: Boolean = false,
     ): BackupState {
+        val watched =
+            if (!byPerson || folders.any { it.id == folder.id }) folders
+            else folders + WatchedFolder(folder.id, folder.name)
+        // Nothing at all from a folder with rows still waiting is a library not yet refilled
+        // after its renumbering, not an emptied folder: it stays unread.
+        if (media.isEmpty() && items.any { it.folderId == folder.id && it.was.isNotEmpty() })
+            return copy(folders = watched)
         val stillDismissed =
             if (!byPerson) dismissed
             else dismissed.filterNot { gone -> media.any { gone.hides(folder.id, it) } }.toSet()
@@ -450,7 +457,8 @@ data class BackupState(
                     // Its number now names another file.
                     it.id in taken -> if (it.remembered) it.retired() else null
                     it.folderId != folder.id -> it
-                    it.remembered -> it.copy(gone = true, was = "")
+                    // A row still waiting is kept too: the listing may be a partial one.
+                    it.remembered || it.was.isNotEmpty() -> it.copy(gone = true, was = "")
                     else -> null
                 }
             }
@@ -458,9 +466,7 @@ data class BackupState(
         return copy(
             items = elsewhere + listed + here,
             dismissed = stillDismissed,
-            folders =
-                if (!byPerson || folders.any { it.id == folder.id }) folders
-                else folders + WatchedFolder(folder.id, folder.name),
+            folders = watched,
         )
     }
 

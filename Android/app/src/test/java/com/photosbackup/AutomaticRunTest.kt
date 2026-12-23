@@ -535,15 +535,70 @@ class AutomaticRunTest {
         assertEquals(listOf("a.jpg", "c.jpg"), names(prepared()!!.selection))
     }
 
+    private fun item(name: String) = store.state.value.items.single { it.name == name }
+
+    private fun notice() = store.state.value.doneNotice(store.state.value.included)
+
+    private fun addAgain(folder: String, media: List<DeviceMedia>) =
+        store.replaceFolderFor(
+            store.state.value.generation, DeviceFolder(folder, folder, media.size), media, version = device.version,
+        )
+
+    /** MediaStore is often refilling after a renumber: what a listing misses is not forgotten. */
     @Test
-    fun aListedFolderDropsWhatIsNoLongerThereAfterARenumber() {
+    fun aListingThatMissesAPendingPhotoAfterARenumberKeepsItsRow() {
         threePending()
         renumber()
-        device.folders["trip"] = device.folders["trip"]!!.take(1)
+        val whole = device.folders["trip"]!!
+        device.folders["trip"] = whole.take(1)
+
+        assertEquals(listOf("a.jpg", "c.jpg"), names(prepared()!!.selection))
+
+        assertEquals("No longer in its folder on this phone", item("b.jpg").status(A))
+        assertTrue(notice().contains("1 item is no longer on the phone"))
+        addAgain("trip", whole)
+        assertTrue("adding the folder again finds it", item("b.jpg").needsUpload(A))
+    }
+
+    @Test
+    fun anEmptyListingOfAFolderWithWaitingPhotosIsNotAListing() {
+        threePending()
+        renumber()
+        val whole = device.folders["trip"]!!
+        device.folders["trip"] = emptyList()
+
+        assertEquals(listOf("c.jpg"), names(prepared()!!.selection))
+
+        assertTrue(item("a.jpg").waitsForListing(A) && item("b.jpg").waitsForListing(A))
+        assertTrue(notice().startsWith("2 items wait for their folder to be read again."))
+        store.update { it.copy(running = false) }
+        device.folders["trip"] = whole
+        assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), names(prepared()!!.selection))
+    }
+
+    @Test
+    fun anEmptyListingOfAnAddedFolderStillWatchesIt() {
+        threePending()
+        store.stopWatching("trip")
+        renumber()
+
+        addAgain("trip", emptyList())
+
+        assertTrue(store.state.value.folders.any { it.id == "trip" })
+        assertTrue(item("a.jpg").waitsForListing(A))
+    }
+
+    @Test
+    fun aFileRenamedDuringARenumberInAFolderNoLongerWatchedDoesNotJustVanish() {
+        threePending()
+        store.stopWatching("trip")
+        renumber()
+        device.folders["trip"] = listOf(device.folders["trip"]!!.first(), photo(202, "beach.jpg"))
 
         prepared()
 
-        assertEquals(listOf("a.jpg", "c.jpg"), store.state.value.items.map { it.name }.sorted())
+        assertEquals("No longer in its folder on this phone", item("b.jpg").status(A))
+        assertTrue(store.state.value.items.none { it.name == "beach.jpg" })
     }
 
     @Test
