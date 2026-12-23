@@ -1,6 +1,7 @@
 package com.photosbackup
 
 import com.photosbackup.data.*
+import com.photosbackup.domain.RunStop
 import java.io.File
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -627,7 +628,7 @@ class AccountRunTest {
         run.send(staged("one", "two"))
         run.finish(cancelled = true)
 
-        run.cutOff(defer = true)
+        run.cutOff(RunStop.SYSTEM)
 
         assertEquals("key-$A-one", row("one").record(A).key)
         assertEquals("Not finished. It continues later.", row("two").record(A).status)
@@ -681,14 +682,75 @@ class AccountRunTest {
         run.send(sized("video", "small", "other"))
         run.finish(cancelled = true)
 
-        run.cutOff(defer = true)
+        run.cutOff(RunStop.SYSTEM)
 
-        assertEquals(listOf("small", "other", "video"), ids())
-        assertEquals(listOf(0, 0, 1), store.state.value.items.map { it.interrupted })
+        assertEquals(listOf("other", "video"), run().uploadQueue().map { it.id })
+        assertEquals(1, row("video").interrupted)
         cancellation.set(false)
         run().send(sized("other", "video"))
         assertEquals("behind the rest, though it is the largest", listOf("other", "video"), bridge.uploads.last().ids)
-        assertEquals(1, QueueCodec.decode(QueueCodec.encode(store.state.value)).items.last().interrupted)
+        assertEquals(1, saved("video").interrupted)
+    }
+
+    private fun saved(id: String) =
+        QueueCodec.decode(String(files.bytes.getValue("queue.json"))).items.first { it.id == id }
+
+    private fun uploading(id: String) =
+        JSONObject().put("type", "progress").put("id", id).put("phase", "uploading")
+            .put("bytes_completed", 5).put("bytes_total", 900)
+
+    @Test
+    fun whatIsUploadingIsSetBackAsSoonAsAndroidSaysStopBeforeTheRequestReturns() {
+        store.include(B, false)
+        queue(item("video"), item("small"))
+        val run = run()
+        ids().forEach(run::preparing)
+        var savedMidRequest = 0
+        bridge.next[A] = { _, emit ->
+            emit(uploading("video"))
+            run.deferInFlight()
+            savedMidRequest = saved("video").interrupted
+            cancellation.set(true)
+        }
+        run.send(staged("video", "small"))
+        run.finish(cancelled = true)
+
+        run.cutOff(RunStop.SYSTEM)
+
+        assertEquals("the process may not live to see the request return", 1, savedMidRequest)
+        assertEquals("set back once, not once more", listOf(1, 0), listOf("video", "small").map { row(it).interrupted })
+    }
+
+    @Test
+    fun aConditionThatLapsedSetsNothingBack() {
+        store.include(B, false)
+        queue(item("video"), item("small"))
+        val run = run()
+        ids().forEach(run::preparing)
+        bridge.next[A] = { _, emit ->
+            emit(uploading("video"))
+            cancellation.set(true)
+        }
+        run.send(staged("video", "small"))
+        run.finish(cancelled = true)
+
+        run.cutOff(RunStop.CONDITIONS)
+
+        assertEquals(0, row("video").interrupted)
+        assertEquals("Not finished. It continues later.", row("video").record(A).status)
+    }
+
+    @Test
+    fun aRunThePersonStoppedStaysCancelled() {
+        store.include(B, false)
+        queue(item("one"))
+        val run = run()
+        run.preparing("one")
+        run.finish(cancelled = true)
+
+        run.cutOff(RunStop.USER)
+
+        assertEquals("Cancelled", row("one").record(A).status)
     }
 
     private fun ids() = store.state.value.items.map { it.id }

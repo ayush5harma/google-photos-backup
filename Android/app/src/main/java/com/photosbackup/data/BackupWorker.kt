@@ -34,6 +34,8 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
     protected val store = Store.get(applicationContext)
     private var generation = inputData.getString("generation") ?: ""
     private var inForeground = false
+    /** The run the stop callback reaches, from another thread. */
+    @Volatile private var current: AccountRun? = null
     /** How the run ended, for what comes after it. */
     protected var ended = RunStop.NONE
         private set
@@ -50,6 +52,12 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
 
     override fun onStopped() {
         cancellation.set(true)
+        // Saved now as well as after the request returns, which the process may not live to
+        // see. Only Android 12 and later say here why the work was stopped.
+        if (Build.VERSION.SDK_INT >= 31 &&
+            runStop(true, false, stopReason).let { it == RunStop.SYSTEM || it == RunStop.FOREGROUND_TIME }
+        )
+            runCatching { current?.deferInFlight() }
         super.onStopped()
     }
 
@@ -157,17 +165,18 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         try {
             plan()?.let { planned ->
                 selected = planned.selection
-                val current =
+                val started =
                     planned.accountRun(
                         store, generation, bridge, cancellation,
                         stopped = { isStopped },
                         metered = applicationContext::activeNetworkMetered,
                         onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
                     )
-                run = current
-                uploadAll(current)
-                current.addMemberships()
-                failed = current.failed
+                run = started
+                current = started
+                uploadAll(started)
+                started.addMemberships()
+                failed = started.failed
             }
         } catch (e: ExecutionException) {
             broke = true
@@ -181,9 +190,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             ended = runStop(isStopped, isStopped && cancelledByPerson(), stoppedFor())
             val finished = run
             runCatching { finished?.finish(cancelled) }
-            if (ended != RunStop.NONE && ended != RunStop.USER)
-                // A condition that lapsed says nothing about how long a file takes.
-                runCatching { finished?.cutOff(defer = ended != RunStop.CONDITIONS) }
+            runCatching { finished?.cutOff(ended) }
             if (ended == RunStop.FOREGROUND_TIME)
                 runCatching { store.mark { it.copy(foregroundRefusedAt = System.currentTimeMillis()) } }
             runCatching {

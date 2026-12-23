@@ -6,6 +6,7 @@ import com.photosbackup.domain.DeviceConditions
 import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunStop
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
@@ -304,6 +305,41 @@ class AutomaticRunTest {
         end(through)
         device.camera = listOf("1", "2")
         assertEquals(listOf(RunNotices.CUT_OFF), cutOff())
+    }
+
+    @Test
+    fun whatWasCutOffStaysBehindTheRestAfterTheFolderIsListedAgain() {
+        device.camera = listOf("video", "1", "2")
+        val begun = go()
+        val cancellation = AtomicBoolean(false)
+        val bridge =
+            object : RunBridge {
+                override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
+                    listener.event(
+                        """{"type":"progress","id":"external:video","phase":"uploading","bytes_completed":5,"bytes_total":900}""",
+                    )
+                    cancellation.set(true)
+                }
+
+                override fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean) =
+                    error("nothing is confirmed")
+            }
+        fun accountRun(plan: RunPlan) =
+            plan.accountRun(
+                store, store.state.value.generation, bridge, cancellation,
+                stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+            )
+        val run = accountRun(begun.plan)
+        run.send(run.uploadQueue().map { StagedItem(it, File(it.name), 10, "hash-${it.id}") })
+        run.finish(cancelled = true)
+        run.cutOff(RunStop.SYSTEM)
+        end(begun, failed = true, stop = RunStop.SYSTEM)
+
+        now += 15 * MINUTE
+        cancellation.set(false)
+        val next = accountRun(go().plan)
+
+        assertEquals(listOf("external:1", "external:2", "external:video"), next.uploadQueue().map { it.id })
     }
 
     @Test

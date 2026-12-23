@@ -2,6 +2,7 @@ package com.photosbackup.data
 
 import com.photosbackup.domain.ALBUM_ADD_LIMIT
 import com.photosbackup.domain.Policy
+import com.photosbackup.domain.RunStop
 import com.photosbackup.domain.StagingWindow
 import com.photosbackup.domain.ThroughputMeter
 import com.photosbackup.domain.UploadFailure
@@ -83,6 +84,12 @@ class AccountRun(
     /** What was uploading when a request ended with the run stopping. */
     private val inFlight = mutableSetOf<String>()
 
+    /** The upload request that is out: its account and what it has heard. */
+    @Volatile private var sending: Pair<String, EventListener>? = null
+
+    /** Set back already by this run, whichever of the stop and the request's return came first. */
+    private val deferred = mutableSetOf<String>()
+
     /** Accounts whose credential could not be read. */
     private val unreadable = mutableListOf<Account>()
     private val lanes =
@@ -118,8 +125,13 @@ class AccountRun(
 
     private fun keyOf(account: String, id: String) = row(id)?.record(account)?.key.orEmpty()
 
-    /** The selected items some account lacks, each once: each is staged once. */
-    fun uploadQueue(): List<MediaItem> = items().filter { it.id in selection && wanting(it.id).isNotEmpty() }
+    /**
+     * The selected items some account lacks, each once: each is staged once. What Android cut a
+     * run off on comes last. Ordered here, not in the queue: a folder's next listing puts its
+     * rows back in MediaStore's order.
+     */
+    fun uploadQueue(): List<MediaItem> =
+        items().filter { it.id in selection && wanting(it.id).isNotEmpty() }.sortedBy { it.interrupted }
 
     /** The accounts still being sent to that lack the item. */
     fun wanting(id: String): Set<String> {
@@ -200,6 +212,7 @@ class AccountRun(
                 onWrite = ::writing,
             )
         val sentAt = System.nanoTime()
+        sending = account to listener
         try {
             bridge.upload(account, request.toString(), listener, cancellation)
         } catch (e: Exception) {
@@ -210,7 +223,8 @@ class AccountRun(
         } finally {
             // Threads the bridge abandoned on a stop can still report; nothing may land later.
             listener.close()
-            if (stopping()) inFlight += listener.started.filter { keyOf(account, it).isBlank() }
+            if (stopping()) inFlight += unconfirmed(account, listener)
+            sending = null
         }
         for ((follower, lead) in followers) {
             val key = keyOf(account, lead.item.id)
@@ -402,13 +416,38 @@ class AccountRun(
         }
     }
 
+    private fun unconfirmed(account: String, listener: EventListener) =
+        listener.started.filter { keyOf(account, it).isBlank() }
+
     /**
-     * Android, not the person, ended the run: nothing left over was cancelled by anyone. With
-     * [defer], what was uploading goes to the end of the queue: a file too long for one
-     * background run would otherwise be first again, start from nothing again, and keep
-     * everything behind it waiting.
+     * Android is stopping the run while a request is out, and may end the process before the
+     * request returns: what is uploading is set back now.
      */
-    fun cutOff(defer: Boolean) {
+    fun deferInFlight() {
+        val (account, listener) = sending ?: return
+        defer(unconfirmed(account, listener))
+    }
+
+    /**
+     * Sends these to the end of the queue: a file too long for one background run would
+     * otherwise be first again, start from nothing again, and keep everything behind it waiting.
+     */
+    @Synchronized
+    private fun defer(ids: Collection<String>) {
+        val late = ids.filter(deferred::add).toSet()
+        if (late.isEmpty()) return
+        store.updateFor(generation) { s ->
+            s.copy(items = s.items.map { if (it.id in late) it.copy(interrupted = it.interrupted + 1) else it })
+        }
+    }
+
+    /**
+     * After [finish]. When Android, not the person, ended the run, nothing left over was
+     * cancelled by anyone. A condition that lapsed says nothing about how long a file takes, so
+     * it sets nothing back.
+     */
+    fun cutOff(ended: RunStop) {
+        if (ended == RunStop.NONE || ended == RunStop.USER) return
         store.updateFor(generation) { s ->
             val items = s.items.map { item ->
                 if (item.id !in selection) item
@@ -417,9 +456,9 @@ class AccountRun(
                     else record.copy(status = "Not finished. It continues later.")
                 })
             }
-            val (late, rest) = items.partition { defer && it.id in inFlight }
-            s.copy(items = rest + late.map { it.copy(interrupted = it.interrupted + 1) }.sortedBy { it.interrupted })
+            s.copy(items = items)
         }
+        if (ended != RunStop.CONDITIONS) defer(inFlight)
     }
 
     /** What the screen says once the run is over. */
