@@ -12,6 +12,20 @@ public sealed class AutomaticNotices(TimeProvider time)
     private readonly Dictionary<Problem, DateTimeOffset> _said = [];
     private int _failuresSaid;
 
+    public const string FolderUnavailableMessage =
+        "A selected folder is unavailable. Reconnect its drive or remove it before backing up.";
+    private bool _folderSaid;
+
+    /// <summary>An automatic run refused for a folder that is not there, as a manual one is; null once said.</summary>
+    public Notice? FolderUnavailable(bool aboutProblems)
+    {
+        if (!aboutProblems || _folderSaid) return null;
+        _folderSaid = true;
+        return new Notice("Photos backup stopped", FolderUnavailableMessage);
+    }
+
+    public void FoldersAvailable() => _folderSaid = false;
+
     public IReadOnlyList<Notice> After(IReadOnlyList<AccountResult> results, bool whenFinished, bool aboutProblems)
     {
         var notices = new List<Notice>();

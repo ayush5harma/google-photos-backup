@@ -78,6 +78,22 @@ public sealed class AutomaticTextTests
             new AutomaticNotices(_time).After(results, true, false).Select(notice => notice.Title));
     }
 
+    /// <summary>A drive left unplugged for a week is one thing to say, not one an hour.</summary>
+    [Fact]
+    public void AnUnavailableFolderIsSaidOnceUntilItIsBack()
+    {
+        Assert.Equal(new Notice("Photos backup stopped", AutomaticNotices.FolderUnavailableMessage),
+            _notices.FolderUnavailable(aboutProblems: true));
+        _time.Advance(TimeSpan.FromDays(1));
+        Assert.Null(_notices.FolderUnavailable(true));
+
+        _notices.FoldersAvailable();
+
+        Assert.NotNull(_notices.FolderUnavailable(true));
+        _notices.FoldersAvailable();
+        Assert.Null(_notices.FolderUnavailable(aboutProblems: false));
+    }
+
     [Fact]
     public void NoNotificationNamesAnAccount()
     {
