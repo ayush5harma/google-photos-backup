@@ -302,67 +302,73 @@ class AccountRun(
         val whose = if (lanes.size > 1) "${lane.account.email}: " else ""
         val memberships = items()
             .filter { it.id in selection && it.needsAlbum(account) && it.record(account).albumHold != ItemRecord.HELD }
-            .groupBy { it.folderId.ifBlank { "legacy-name:${it.albumName}" } }
-        for ((sourceFolderId, wanted) in memberships) {
-            var grouped = wanted
+            .groupBy { it.albumFolder }
+        for ((folder, wanted) in memberships) {
             if (stopping() || lane.refused) break
             awaitHold(lane)
-            // A cancel during the pause: nothing may be marked "Attempted" that is never sent.
+            // A cancel during the pause: nothing may be marked as asked for that is never sent.
             if (stopping()) break
+            val albumName = wanted.first().albumName
             // The folder's album, if it has one: asking by name again would make a second album
             // of that title.
-            val albumId = albumOfFolder(account, sourceFolderId)
-            // An id Google has already refused is not tried again for each new photo.
-            if (items().any { it.folderId == sourceFolderId && it.record(account).membership == ItemRecord.ALBUM_GONE }) {
-                store.updateRecords(generation, account, grouped.map { it.id }.toSet()) {
-                    it.copy(membership = ItemRecord.ALBUM_GONE)
-                }
+            val album = store.state.value.album(account, folder)
+            if (album != null && album.needsReview) {
+                // An id Google has refused is not tried again for each new photo, and a creation
+                // it never answered is not repeated.
+                val said = if (album.gone) ItemRecord.ALBUM_GONE else ItemRecord.CREATE_REVIEW
+                store.updateRecords(generation, account, wanted.map { it.id }.toSet()) { it.copy(membership = said) }
+                if (!album.gone)
+                    notice("${whose}Google album creation for $albumName was interrupted. It will not be retried automatically.")
                 failed = true
                 continue
             }
-            if (automatic && albumId != null) grouped = holdBulk(account, grouped)
+            val grouped = if (automatic && album != null) holdBulk(account, wanted) else wanted
             if (grouped.isEmpty()) continue
-            val ids = grouped.map { it.id }.toSet()
-            val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
-            val albumName = grouped.first().albumName
-            if (albumId == null && grouped.any { it.record(account).albumCreation == "Attempted" }) {
-                markFolder(account, folder) { it.copy(membership = ItemRecord.CREATE_REVIEW) }
-                notice("${whose}Google album creation for $albumName was interrupted. It will not be retried automatically.")
-                failed = true
-                continue
-            }
-            val album = JSONObject().apply {
-                if (albumId != null) put("id", albumId) else put("name", albumName)
-            }
-            // This must reach durable storage before a name-based Google call. If the
-            // process dies before Google returns an ID, retrying could make a duplicate.
-            if (albumId == null) markFolder(account, folder) {
-                it.copy(albumCreation = "Attempted", membership = "Creating remote album")
-            }
-            store.updateRecords(generation, account, ids) { it.copy(membership = "Adding to album") }
-            val listener = AlbumListener(store, account, ids, generation, byId = albumId != null)
-            writing()
-            try {
-                val request = JSONObject()
-                    .put("command", "add-to-album")
-                    .put("auth_data", lane.auth)
-                    .put("timeout", 60)
-                    .put("album", album)
-                    .put("media_keys", JSONArray(grouped.map { it.record(account).key }))
-                bridge.addToAlbum(account, request.toString(), listener, cancellation)
-                if (ids.any { row(it)?.record(account)?.membership != "Added" }) failed = true
-            } catch (e: Exception) {
-                failed = true
-                store.updateRecords(generation, account, ids) {
-                    it.copy(membership = if (albumId == null) ItemRecord.CREATE_REVIEW else "Album retry needed")
-                }
-            }
-            if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
-                notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")
-            if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
-            if (ids.any { row(it)?.record(account)?.membership == "Added" }) lane.accepted = true
-            if (listener.refused) refuse(lane)
+            addToAlbum(lane, folder, albumName, album?.id, grouped)
         }
+    }
+
+    private fun addToAlbum(
+        lane: AccountLane,
+        folder: String,
+        albumName: String,
+        albumId: String?,
+        rows: List<MediaItem>,
+    ) {
+        val account = lane.account.id
+        val whose = if (lanes.size > 1) "${lane.account.email}: " else ""
+        val ids = rows.map { it.id }.toSet()
+        val album = JSONObject().apply {
+            if (albumId != null) put("id", albumId) else put("name", albumName)
+        }
+        // This must reach durable storage before a name-based Google call. If the
+        // process dies before Google returns an ID, retrying could make a duplicate.
+        if (albumId == null) store.albumAsked(generation, account, folder)
+        store.updateRecords(generation, account, ids) {
+            it.copy(membership = if (albumId == null) "Creating remote album" else "Adding to album")
+        }
+        val listener = AlbumListener(store, account, ids, generation, folder, albumId)
+        writing()
+        try {
+            val request = JSONObject()
+                .put("command", "add-to-album")
+                .put("auth_data", lane.auth)
+                .put("timeout", 60)
+                .put("album", album)
+                .put("media_keys", JSONArray(rows.map { it.record(account).key }))
+            bridge.addToAlbum(account, request.toString(), listener, cancellation)
+            if (ids.any { row(it)?.record(account)?.membership != "Added" }) failed = true
+        } catch (e: Exception) {
+            failed = true
+            store.updateRecords(generation, account, ids) {
+                it.copy(membership = if (albumId == null) ItemRecord.CREATE_REVIEW else "Album retry needed")
+            }
+        }
+        if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
+            notice("${whose}Google Photos refused to add to the album $albumName. It may have been deleted: review it in Activity.")
+        if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
+        if (ids.any { row(it)?.record(account)?.membership == "Added" }) lane.accepted = true
+        if (listener.refused) refuse(lane)
     }
 
     /**
@@ -378,28 +384,6 @@ class AccountRun(
         }
         return approved
     }
-
-    /**
-     * The folder's rows that do not have their album yet. One marked "Added" stays so (it may
-     * have been in an album that is gone, and is not to be sent to the next one), and so does
-     * one the person was asked about.
-     */
-    private fun markFolder(account: String, ids: Set<String>, mark: (ItemRecord) -> ItemRecord) =
-        store.updateRecords(generation, account, ids) {
-            if (it.membership == "Added" || it.albumHold in setOf(ItemRecord.HELD, ItemRecord.SKIPPED)) it
-            else mark(it)
-        }
-
-    /** The album most of the folder's items are in; a folder split by an earlier build has several. */
-    private fun albumOfFolder(account: String, folderId: String): String? =
-        items()
-            .filter { it.folderId == folderId }
-            .map { it.record(account).albumId }
-            .filter { it.isNotBlank() }
-            .groupingBy { it }
-            .eachCount()
-            .maxByOrNull { it.value }
-            ?.key
 
     /** Nothing may be left looking as if it were still on its way. */
     fun finish(cancelled: Boolean) {
@@ -641,8 +625,9 @@ class AlbumListener(
     private val account: String,
     private val ids: Set<String>,
     private val generation: String,
-    /** The request names a stored album id, which Google can turn out not to have. */
-    private val byId: Boolean = false,
+    private val folder: String,
+    /** The stored album the request names; null for a create by name. */
+    private val albumId: String? = null,
 ) {
     var refused = false
         private set
@@ -652,28 +637,29 @@ class AlbumListener(
     @Suppress("unused")
     fun event(raw: String) {
         val event = JSONObject(raw)
-        if (event.optString("type") == "fatal") {
-            if (event.optString("kind") == "auth") refused = true
-            if (event.optString("kind") == "rate_limit") rateLimited = true
-        }
-        store.updateRecords(generation, account, ids) { record ->
-            when (event.optString("type")) {
-                "album" -> {
-                    val remoteId = event.optString("album_id")
-                    // An empty acknowledgement is ambiguous: keep it retryable rather than
-                    // pretending we know which remote album Google chose.
-                    if (remoteId.isBlank()) record.copy(membership = "Album retry needed")
-                    else record.copy(albumId = remoteId, albumCreation = "Acknowledged", membership = "Added")
-                }
-                "album_failed", "fatal" ->
-                    record.copy(
-                        membership =
-                            if (byId && Policy.albumNotFound(event.optString("kind"), event.optString("message")))
-                                ItemRecord.ALBUM_GONE
-                            else "Album retry needed"
-                    )
-                else -> record
+        when (event.optString("type")) {
+            "album" -> {
+                val remoteId = event.optString("album_id")
+                // An empty acknowledgement is ambiguous: keep it retryable rather than
+                // pretending we know which remote album Google chose.
+                if (remoteId.isBlank()) mark("Album retry needed")
+                else store.albumAdded(generation, account, folder, remoteId, ids)
+            }
+            "album_failed" -> failed(event)
+            "fatal" -> {
+                if (event.optString("kind") == "auth") refused = true
+                if (event.optString("kind") == "rate_limit") rateLimited = true
+                failed(event)
             }
         }
     }
+
+    private fun failed(event: JSONObject) {
+        if (albumId != null && Policy.albumNotFound(event.optString("kind"), event.optString("message")))
+            store.albumGone(generation, account, folder, albumId, ids)
+        else mark("Album retry needed")
+    }
+
+    private fun mark(membership: String) =
+        store.updateRecords(generation, account, ids) { it.copy(membership = membership) }
 }

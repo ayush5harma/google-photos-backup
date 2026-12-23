@@ -315,37 +315,33 @@ class Store internal constructor(
 
     /** This is deliberately user initiated after they inspect Google Photos. It never guesses
      * whether an interrupted name-based request created an album. */
-    fun confirmAlbumCreateRetry(account: String, folderId: String): Boolean {
+    fun confirmAlbumCreateRetry(account: String, folder: String): Boolean {
         var changed = false
         update { state ->
-            val folder = state.items.filter { it.folderId == folderId }
-            val gone = folder.any { it.record(account).membership == ItemRecord.ALBUM_GONE }
-            val next = state.items.map { item ->
-                val record = item.record(account)
-                when {
-                    item.folderId != folderId -> item
-                    // The album is not there: forget its id. What was in it is not sent again.
-                    gone && record.albumId.isNotBlank() -> {
-                        changed = true
-                        item.with(account) { it.copy(albumId = "", membership = "Added", albumCreation = "") }
-                    }
-                    record.albumId.isBlank() &&
-                        (record.albumCreation == "Attempted" || record.membership == ItemRecord.ALBUM_GONE) -> {
-                        changed = true
-                        item.with(account) { it.copy(albumCreation = "User confirmed retry", membership = "Pending album") }
-                    }
-                    else -> item
-                }
-            }
-            if (changed)
-                state.copy(
-                    items = next,
-                    notice = "Album creation retry confirmed. It may create another album with this name.",
-                )
-            else state
+            val next = state.retryingAlbum(account, folder) ?: return@update state
+            changed = true
+            next.copy(notice = "Album retry confirmed. It may create another album with this name.")
         }
         return changed
     }
+
+    /** Saved before a create by name, so that one Google never answered is not repeated blindly. */
+    fun albumAsked(generation: String, account: String, folder: String) =
+        updateFor(generation) { it.withAlbum(FolderAlbum(account, folder)) }
+
+    /** Google put [ids] in the album [id], which is the folder's from now on. */
+    fun albumAdded(generation: String, account: String, folder: String, id: String, ids: Set<String>) =
+        updateFor(generation) { s ->
+            s.withAlbum(FolderAlbum(account, folder, id))
+                .withRecords(account, ids) { it.copy(albumId = id, membership = "Added") }
+        }
+
+    /** Google does not have the album [id]: the folder waits for the person, with [ids]. */
+    fun albumGone(generation: String, account: String, folder: String, id: String, ids: Set<String>) =
+        updateFor(generation) { s ->
+            val next = s.withRecords(account, ids) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+            if (s.album(account, folder)?.id != id) next else next.withAlbum(FolderAlbum(account, folder, id, gone = true))
+        }
 
     @Synchronized
     fun updateFor(generation: String, change: (BackupState) -> BackupState) {

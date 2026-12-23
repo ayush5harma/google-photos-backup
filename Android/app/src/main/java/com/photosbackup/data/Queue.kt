@@ -41,11 +41,9 @@ data class ItemRecord(
     val status: String = "Ready",
     val key: String = "",
     val progress: Float = 0f,
-    /** Google's acknowledged stable identifier of the item's album in this account. */
+    /** The Google album this item went into in this account. */
     val albumId: String = "",
     val membership: String = "",
-    /** A name-based create may have reached Google before Android crashed. Never retry it blindly. */
-    val albumCreation: String = "",
     /** [HELD], [APPROVED] or [SKIPPED]: the person's say on an add an automatic run held back. */
     val albumHold: String = "",
 ) {
@@ -56,7 +54,7 @@ data class ItemRecord(
 
     companion object {
         const val CREATE_REVIEW = "Remote album creation needs review"
-        /** Google answered 404 to an add by id: the album was deleted, or a photo sent was. */
+        /** Google answered 404 to adding to the folder's album: it was deleted. */
         const val ALBUM_GONE = "Album not found, needs review"
         const val HELD = "held"
         const val APPROVED = "approved"
@@ -124,6 +122,28 @@ data class MediaItem(
         needsUpload(account) || (needsAlbum(account) && !record(account).albumWaits)
 }
 
+/** What a folder's album is filed under; a queue from before folders had ids has only names. */
+val MediaItem.albumFolder get() = folderId.ifBlank { "legacy-name:$albumName" }
+
+/**
+ * The Google album a folder's new items go into, in one account. A record of its own, because
+ * rows come and go: a photo moved, deleted or taken off the list must not make the next one
+ * create a second album. A blank [id] is a creation by name that never answered.
+ */
+data class FolderAlbum(
+    val account: String,
+    val folder: String,
+    val id: String = "",
+    /** Google answered 404 to adding to [id]: it waits for the person. */
+    val gone: Boolean = false,
+) {
+    val needsReview get() = gone || id.isBlank()
+}
+
+/** The album most of these rows are in; on a tie, that of the row listed first. */
+private fun mostHeld(ids: List<String>): String? =
+    ids.filter { it.isNotBlank() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+
 /** Photos of one folder held back from an album that already exists in one account. */
 data class HeldAlbum(val account: String, val folderId: String, val albumName: String, val count: Int)
 
@@ -158,6 +178,7 @@ data class BackupState(
     /** Items of a watched folder the person took off the list: a refresh does not bring them back. */
     val dismissed: Set<String> = emptySet(),
     val marks: AutomaticMarks = AutomaticMarks(),
+    val albums: List<FolderAlbum> = emptyList(),
     /** Changes with every account change, so work started before it is ignored. */
     val generation: String = UUID.randomUUID().toString(),
 ) {
@@ -168,6 +189,39 @@ data class BackupState(
     val automaticAccounts get() = included.filterNot { it.signInNeeded }
 
     fun account(id: String) = accounts.firstOrNull { it.id == id }
+
+    fun album(account: String, folder: String) =
+        albums.firstOrNull { it.account == account && it.folder == folder }
+
+    fun withoutAlbum(account: String, folder: String) =
+        copy(albums = albums.filterNot { it.account == account && it.folder == folder })
+
+    fun withAlbum(album: FolderAlbum) =
+        withoutAlbum(album.account, album.folder).let { it.copy(albums = it.albums + album) }
+
+    /**
+     * "Review & retry album", after the person looked in Google Photos; null when nothing of
+     * the folder waits for that. Only the id Google refused is forgotten, and another album the
+     * folder's rows are in takes its place before a new one is made. Rows stay "Added": what
+     * was in an album that is gone is not sent again.
+     */
+    fun retryingAlbum(account: String, folder: String): BackupState? {
+        val album = album(account, folder)
+        val asked =
+            items.filter { it.albumFolder == folder && it.record(account).albumNeedsReview }.map { it.id }.toSet()
+        val stuck = album?.needsReview == true
+        if (!stuck && asked.isEmpty()) return null
+        var next = withRecords(account, asked) { it.copy(membership = "Pending album") }
+        if (album == null || !stuck) return next
+        if (album.gone)
+            next = next.copy(items = next.items.map { item ->
+                if (item.albumFolder != folder || item.record(account).albumId != album.id) item
+                else item.with(account) { it.copy(albumId = "") }
+            })
+        val other = mostHeld(next.items.filter { it.albumFolder == folder }.map { it.record(account).albumId })
+        next = next.withoutAlbum(account, folder)
+        return if (other == null) next else next.withAlbum(FolderAlbum(account, folder, other))
+    }
 
     fun heldAlbums(): List<HeldAlbum> =
         included.flatMap { account ->
@@ -204,14 +258,14 @@ data class BackupState(
             accounts = accounts.filterNot { it.id == id },
             replicateReference = if (replicateReference == id) "" else replicateReference,
             replicateOff = replicateOff - id,
+            albums = albums.filterNot { it.account == id },
             items = items.map { it.copy(records = it.records - id) },
         )
 
     /**
      * The folder's currently accessible media takes the place of what was listed of it. Records
      * stay with their items, so nothing confirmed is uploaded again, and an item Google confirmed
-     * stays listed after it leaves the phone: its record names the album the folder's next items
-     * join. [byPerson] is the folder being added by hand, which watches it and brings back what
+     * stays listed after it leaves the phone. [byPerson] is the folder being added by hand, which watches it and brings back what
      * had been taken off the list.
      */
     fun withFolder(folder: DeviceFolder, media: List<DeviceMedia>, byPerson: Boolean): BackupState {
@@ -308,6 +362,12 @@ object QueueCodec {
                         .put("signInNeeded", it.signInNeeded)
                 }),
             )
+            .put(
+                "albums",
+                JSONArray(state.albums.map {
+                    JSONObject().put("account", it.account).put("folder", it.folder).put("id", it.id).put("gone", it.gone)
+                }),
+            )
             .put("items", JSONArray(state.items.map(::encode)))
             .toString()
 
@@ -322,7 +382,6 @@ object QueueCodec {
                     .put("progress", record.progress)
                     .put("albumId", record.albumId)
                     .put("membership", record.membership)
-                    .put("albumCreation", record.albumCreation)
                     .put("albumHold", record.albumHold),
             )
         }
@@ -362,16 +421,23 @@ object QueueCodec {
                     )
                 }
             }
+        // Creations by name an older build left unanswered, by account and folder.
+        val unanswered = mutableSetOf<Pair<String, String>>()
         val items =
             j.getJSONArray("items").objects().map { item ->
-                val records =
-                    if (single) {
-                        val record = record(item)
-                        accounts.filter { record != ItemRecord() }.associate { it.id to record }
-                    } else {
+                val stored =
+                    if (single) accounts.associate { it.id to item }
+                    else {
                         val all = item.getJSONObject("records")
-                        all.keys().asSequence().associateWith { record(all.getJSONObject(it)) }
+                        all.keys().asSequence().associateWith { all.getJSONObject(it) }
                     }
+                val records = stored.mapValues { (_, it) -> record(it) }.filterValues { it != ItemRecord() }
+                val folder =
+                    item.optString("folderId").ifBlank { "legacy-name:${item.optString("albumName")}" }
+                stored.forEach { (account, it) ->
+                    if (it.optString("albumCreation") == "Attempted" && it.optString("albumId").isBlank())
+                        unanswered += account to folder
+                }
                 MediaItem(
                     item.getString("id"),
                     item.getString("uri"),
@@ -393,9 +459,15 @@ object QueueCodec {
         val automatic = j.optJSONObject("automatic") ?: JSONObject()
         val marks = j.optJSONObject("marks") ?: JSONObject()
         val defaults = AutomaticSettings()
+        // Read from the rows as they were stored, before any two are merged.
+        val albums =
+            j.optJSONArray("albums")?.objects()?.map {
+                FolderAlbum(it.getString("account"), it.getString("folder"), it.optString("id"), it.optBoolean("gone"))
+            } ?: albumsOf(items, unanswered)
         return BackupState(
             accounts,
             items.oneRowEach(),
+            albums = albums,
             automatic =
                 AutomaticSettings(
                     automatic.optBoolean("enabled", defaults.enabled),
@@ -424,6 +496,22 @@ object QueueCodec {
     }
 
     /**
+     * Each folder's album, for a queue written before folders had records. 0.6.4 made another
+     * album for a folder on every run that added to it, so one can be split across several: the
+     * one most rows are in is kept, on a tie that of the row listed first. A creation it never
+     * heard back about counts only where the folder has no album at all.
+     */
+    private fun albumsOf(items: List<MediaItem>, unanswered: Set<Pair<String, String>>): List<FolderAlbum> {
+        val known =
+            items
+                .flatMap { item -> item.records.map { (account, record) -> (account to item.albumFolder) to record.albumId } }
+                .groupBy({ it.first }, { it.second })
+                .mapNotNull { (key, ids) -> mostHeld(ids)?.let { FolderAlbum(key.first, key.second, it) } }
+        val named = known.map { it.account to it.folder }.toSet()
+        return known + (unanswered - named).map { (account, folder) -> FolderAlbum(account, folder) }
+    }
+
+    /**
      * 0.6.4 could list a moved photo under both folders; the screen keys rows by id. The later
      * row is the later listing.
      */
@@ -444,12 +532,10 @@ object QueueCodec {
                 j.optDouble("progress", 0.0).toFloat(),
                 j.optString("albumId"),
                 j.optString("membership"),
-                j.optString("albumCreation"),
                 j.optString("albumHold"),
             )
         // 0.6.4 left "Creating remote album" on rows that were already in one.
-        return if (record.albumId.isBlank()) record
-        else record.copy(membership = "Added", albumCreation = "Acknowledged")
+        return if (record.albumId.isBlank()) record else record.copy(membership = "Added")
     }
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)

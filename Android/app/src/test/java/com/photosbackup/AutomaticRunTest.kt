@@ -192,7 +192,7 @@ class AutomaticRunTest {
         device.camera = listOf("1")
         val begun = go()
         record("1") {
-            it.copy(key = "key-1", status = "Backed up", albumCreation = "Attempted", membership = "Remote album creation needs review")
+            it.copy(key = "key-1", status = "Backed up", membership = "Remote album creation needs review")
         }
 
         assertTrue(RunNotices.ALBUM_REVIEW in end(begun, failed = true).notices)
@@ -248,6 +248,7 @@ class AutomaticRunTest {
         device.camera = (1..27).map { "$it" }
         store.replaceFolderFor(store.state.value.generation, DeviceFolder("7", "Camera", 27), device.media(WatchedFolder("7", "Camera"))!!)
         record("1", B) { it.copy(key = "key-1", status = "Backed up", albumId = "album-b", membership = "Added") }
+        store.update { it.withAlbum(FolderAlbum(B, "7", "album-b")) }
         (2..27).forEach { n -> record("$n", B) { it.copy(key = "key-$n", status = "Backed up") } }
         val albums = mutableListOf<String>()
         val bridge =

@@ -5,6 +5,7 @@ import com.photosbackup.domain.RunStop
 import java.io.File
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -22,6 +23,8 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
     val next = HashMap<String, (List<String>, (JSONObject) -> Unit) -> Unit>()
     /** Google's answer to an album call, in place of success. */
     var albumAnswer: JSONObject? = null
+    /** The album call dies without an answer. */
+    var albumThrows = false
 
     override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
         val request = JSONObject(payload)
@@ -40,6 +43,7 @@ private class FakeBridge(private val clock: () -> Long) : RunBridge {
         // android_bridge answers a cancelled request without calling Google or saying anything.
         if (cancellation.get()) return
         albums += account to JSONObject(payload)
+        check(!albumThrows) { "synthetic" }
         val answer = albumAnswer ?: JSONObject().put("type", "album").put("album_id", "album-of-$account")
         listener.event(answer.toString())
     }
@@ -63,7 +67,18 @@ class AccountRunTest {
         store.include(B, true)
     }
 
-    private fun queue(vararg items: MediaItem) = store.update { it.copy(items = items.toList()) }
+    /** As a queue from before folders had album records reads: each folder's from its rows. */
+    private fun queue(vararg items: MediaItem) =
+        store.update {
+            val state = it.copy(items = items.toList(), albums = emptyList())
+            val older = JSONObject(QueueCodec.encode(state)).apply { remove("albums") }
+            state.copy(albums = QueueCodec.decode(older.toString()).albums)
+        }
+
+    private fun album(account: String = A, folder: String = "external:Camera") =
+        store.state.value.album(account, folder)
+
+    private fun asked() = bridge.albums.last().second.getJSONObject("album")
 
     private fun item(id: String, sha256: String = "hash-$id", album: String = "") =
         MediaItem(
@@ -217,7 +232,7 @@ class AccountRunTest {
 
         assertEquals(listOf(A), bridge.uploads.map { it.account })
         assertTrue(bridge.albums.isEmpty())
-        assertEquals("", row("one").record(A).albumCreation)
+        assertNull(album())
         assertEquals("key-$A-one", row("one").record(A).key)
         assertEquals("Cancelled", row("two").record(B).status)
         assertEquals("Backup cancelled. Confirmed items are kept.", run.notice(cancelled = true))
@@ -241,7 +256,7 @@ class AccountRunTest {
         run.addMemberships()
 
         assertTrue(bridge.albums.isEmpty())
-        assertEquals("", row("one").record(B).albumCreation)
+        assertNull(album(B))
         assertEquals("", row("one").record(B).membership)
     }
 
@@ -346,19 +361,35 @@ class AccountRunTest {
      * an album was made, so it carries the folder's mark without an id.
      */
     private fun leftByTheOldBuild() {
-        fun row(id: String, albumId: String, membership: String, creation: String) =
-            item(id, album = "Camera").with(A) {
-                ItemRecord("Backed up", "key-$id", albumId = albumId, membership = membership, albumCreation = creation)
-            }
-        store.include(B, false)
-        queue(
-            row("first", "album-1", "Creating remote album", "Attempted"),
-            row("second", "album-2", "Creating remote album", "Attempted"),
-            row("third", "album-1", "Creating remote album", "Attempted"),
-            row("fourth", "album-3", "Added", "Acknowledged"),
-            row("fifth", "", "", ""),
-            row("sixth", "", "Creating remote album", "Attempted"),
+        oldQueue(
+            oldRow("first", "album-1", "Creating remote album", "Attempted"),
+            oldRow("second", "album-2", "Creating remote album", "Attempted"),
+            oldRow("third", "album-1", "Creating remote album", "Attempted"),
+            oldRow("fourth", "album-3", "Added", "Acknowledged"),
+            oldRow("fifth", "", "", ""),
+            oldRow("sixth", "", "Creating remote album", "Attempted"),
         )
+    }
+
+    private fun oldRow(id: String, albumId: String, membership: String, creation: String, folder: String = "Camera") =
+        JSONObject()
+            .put("id", id).put("uri", "content://media/$id").put("name", "$id.jpg")
+            .put("albumName", folder).put("folderId", "external:$folder")
+            .put(
+                "records",
+                JSONObject().put(
+                    A,
+                    JSONObject().put("status", "Backed up").put("key", "key-$id").put("albumId", albumId)
+                        .put("membership", membership).put("albumCreation", creation),
+                ),
+            )
+
+    /** A queue file with no folder albums in it, read as the app reads it at start. */
+    private fun oldQueue(vararg rows: JSONObject) {
+        store.include(B, false)
+        val older = JSONObject(QueueCodec.encode(store.state.value)).apply { remove("albums") }
+        older.put("items", JSONArray(rows.toList()))
+        store.update { QueueCodec.decode(older.toString()) }
     }
 
     @Test
@@ -398,6 +429,113 @@ class AccountRunTest {
         assertEquals("album-holiday", albums[0].getString("id"))
         assertFalse("a folder with no album yet gets its own", albums[1].has("id"))
         assertEquals("Scans", albums[1].getString("name"))
+    }
+
+    private fun camera(vararg ids: String) =
+        store.replaceFolderFor(
+            store.state.value.generation, DeviceFolder("Camera", "Camera", ids.size),
+            ids.map { DeviceMedia("external:$it", "content://media/$it", "$it.jpg") }, byPerson = false,
+        )
+
+    private fun trip(vararg ids: String) =
+        store.replaceFolderFor(
+            store.state.value.generation, DeviceFolder("Trip", "Trip", ids.size),
+            ids.map { DeviceMedia("external:$it", "content://media/$it", "$it.jpg") }, byPerson = false,
+        )
+
+    private fun confirmAll() =
+        store.updateRecords(store.state.value.generation, A, store.state.value.items.map { it.id }.toSet()) {
+            if (it.key.isNotBlank()) it else it.copy(key = "key-new-${System.nanoTime()}")
+        }
+
+    private fun backUpAlbums() {
+        confirmAll()
+        run().addMemberships()
+    }
+
+    @Test
+    fun aFolderKeepsItsAlbumWhenEveryPhotoInItMovesAway() {
+        store.include(B, false)
+        camera("1")
+        backUpAlbums()
+
+        camera()
+        trip("1")
+        camera("2")
+        backUpAlbums()
+
+        val albums = bridge.albums.map { it.second.getJSONObject("album") }
+        assertEquals("one Camera album, ever", 1, albums.count { it.optString("name") == "Camera" })
+        assertEquals("album-of-$A", albums.single { it.has("id") }.getString("id"))
+    }
+
+    @Test
+    fun aFolderKeepsItsAlbumWhenItsPhotosAreTakenOffTheList() {
+        store.include(B, false)
+        camera("1")
+        backUpAlbums()
+
+        store.removeItem("external:1")
+        camera("1", "2")
+        backUpAlbums()
+
+        assertEquals("album-of-$A", asked().getString("id"))
+    }
+
+    @Test
+    fun aRemovedAccountsFolderAlbumsGoWithIt() {
+        camera("1")
+        backUpAlbums()
+
+        store.remove(A)
+
+        assertTrue(store.state.value.albums.none { it.account == A })
+    }
+
+    @Test
+    fun aSplitFoldersAlbumIsTheOneHoldingMostAndOnATieTheNewestListed() {
+        oldQueue(
+            oldRow("a", "album-2", "Added", "Acknowledged"),
+            oldRow("b", "album-1", "Added", "Acknowledged"),
+            oldRow("c", "album-9", "Added", "Acknowledged", folder = "Trip"),
+            oldRow("d", "album-8", "Added", "Acknowledged", folder = "Trip"),
+            oldRow("e", "album-8", "Added", "Acknowledged", folder = "Trip"),
+        )
+
+        assertEquals("album-2", album()!!.id)
+        assertEquals("album-8", album(folder = "external:Trip")!!.id)
+    }
+
+    @Test
+    fun aFolderAlbumIsReadBeforeRowsListedTwiceAreMerged() {
+        // 0.6.4 left a moved photo listed under both folders; reading merges them into one row.
+        oldQueue(
+            oldRow("moved", "album-camera", "Added", "Acknowledged"),
+            oldRow("moved", "", "", "", folder = "Trip"),
+        )
+
+        assertEquals(1, store.state.value.items.size)
+        assertEquals("album-camera", album()!!.id)
+    }
+
+    @Test
+    fun aCreationThatNeverAnsweredStillNeedsReviewWhenItsPhotosAreGone() {
+        store.include(B, false)
+        camera("1")
+        confirmAll()
+        bridge.albumThrows = true
+        run().addMemberships()
+        bridge.albumThrows = false
+
+        camera()
+        trip("1")
+        camera("2")
+        confirmAll()
+        val before = bridge.albums.size
+        run(selection = setOf("external:2")).addMemberships()
+
+        assertEquals("no second album by that name", before, bridge.albums.size)
+        assertEquals(ItemRecord.CREATE_REVIEW, row("external:2").record(A).membership)
     }
 
     private fun refusal(message: String) =
@@ -451,6 +589,24 @@ class AccountRunTest {
         assertEquals("[\"key-new\"]", request.getJSONArray("media_keys").toString())
         assertEquals("" to "Added", row("old").record(A).let { it.albumId to it.membership })
         assertEquals("album-of-$A", row("new").record(A).albumId)
+    }
+
+    @Test
+    fun retryingAGoneAlbumOfASplitFolderTakesTheOtherOneNotAThird() {
+        store.include(B, false)
+        queue(backedUp("a", "album-main"), backedUp("b", "album-main"), backedUp("c", "album-other"), backedUp("new", ""))
+        bridge.albumAnswer = notFound
+        run().addMemberships()
+        assertEquals(FolderAlbum(A, "external:Camera", "album-main", gone = true), album())
+
+        assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
+        bridge.albumAnswer = null
+        run().addMemberships()
+
+        assertEquals("album-other", asked().getString("id"))
+        assertEquals("only the refused id is forgotten", "album-other", row("c").record(A).albumId)
+        assertEquals("" to "Added", row("a").record(A).let { it.albumId to it.membership })
+        assertEquals("[\"key-new\"]", bridge.albums.last().second.getJSONArray("media_keys").toString())
     }
 
     /** A mirrored folder with [count] uploaded photos that are not in its album yet. */
@@ -545,13 +701,12 @@ class AccountRunTest {
 
         assertEquals("Skipped", row("skipped").record(A).membership)
         assertEquals("Waiting for Add Them or Skip", row("held").record(A).membership)
-        assertEquals("", row("held").record(A).albumCreation)
     }
 
     @Test
     fun aDeadAlbumIsSaidBeforeAnyQuestionAboutHowManyToAdd() {
         waiting(26)
-        store.updateRecords(store.state.value.generation, A, setOf("n0")) { it.copy(membership = ItemRecord.ALBUM_GONE) }
+        store.update { it.copy(albums = listOf(FolderAlbum(A, "external:Camera", "album-a", gone = true))) }
 
         run(automatic = true).addMemberships()
 
@@ -576,9 +731,10 @@ class AccountRunTest {
     fun anInterruptedAlbumCreationHoldsOnlyItsOwnAccount() {
         queue(
             item("one", album = "Camera")
-                .with(A) { it.copy(key = "key-a", albumCreation = "Attempted") }
+                .with(A) { it.copy(key = "key-a") }
                 .with(B) { it.copy(key = "key-b") },
         )
+        store.update { it.copy(albums = listOf(FolderAlbum(A, "external:Camera"))) }
         val run = run()
         assertTrue(run.uploadQueue().isEmpty())
         run.addMemberships()
@@ -587,8 +743,9 @@ class AccountRunTest {
         assertEquals("Added", row("one").record(B).membership)
 
         assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
-        assertEquals("User confirmed retry", row("one").record(A).albumCreation)
-        assertEquals("Acknowledged", row("one").record(B).albumCreation)
+        assertEquals("Pending album", row("one").record(A).membership)
+        assertNull(album(A))
+        assertEquals("album-of-$B", album(B)!!.id)
     }
 
     @Test

@@ -248,7 +248,7 @@ class QueueSmokeTest {
             records = mapOf("album@example.test" to ItemRecord(key = "confirmed-key", membership = "Adding to album")),
         )
         store.update { it.copy(items = listOf(item)) }
-        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation)
+        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation, item.albumFolder)
             .event(JSONObject().put("type", "album_failed").toString())
         val retry = store.state.value.items.single().record("album@example.test")
         assertEquals("confirmed-key", retry.key)
@@ -265,7 +265,7 @@ class QueueSmokeTest {
             records = mapOf("album@example.test" to ItemRecord(key = "confirmed-key", membership = "Adding to album")),
         )
         store.update { it.copy(items = listOf(item)) }
-        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation)
+        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation, item.albumFolder)
             .event(JSONObject().put("type", "album").put("album_id", "remote-album-42").toString())
         val confirmed = store.state.value.items.single().record("album@example.test")
         assertEquals("confirmed-key", confirmed.key)
@@ -318,11 +318,12 @@ class QueueSmokeTest {
             records = mapOf(
                 "album@example.test" to ItemRecord(
                     key = "confirmed-key", membership = "Remote album creation needs review",
-                    albumCreation = "Attempted",
                 ),
             ),
         )
-        store.update { it.copy(items = listOf(item)) }
+        store.update {
+            it.copy(items = listOf(item), albums = listOf(FolderAlbum("album@example.test", "external:camera")))
+        }
         val executor = Executors.newSingleThreadExecutor()
         try {
             TestWorkerBuilder<DebugBackupWorker>(
@@ -346,7 +347,7 @@ class QueueSmokeTest {
             "uncertain", "file:///one", "one.png", albumName = "Camera", folderId = "external:camera",
             records = mapOf(
                 account to ItemRecord(
-                    key = "key-one", albumCreation = "Attempted",
+                    key = "key-one",
                     membership = "Remote album creation needs review",
                 ),
             ),
@@ -355,18 +356,19 @@ class QueueSmokeTest {
             "acknowledged", "file:///two", "two.png", albumName = "Camera", folderId = "external:camera",
             records = mapOf(
                 account to ItemRecord(
-                    key = "key-two", albumId = "known-google-id", albumCreation = "Acknowledged",
+                    key = "key-two", albumId = "known-google-id",
                     membership = "Added",
                 ),
             ),
         )
-        store.update { it.copy(items = listOf(uncertain, acknowledged)) }
+        store.update {
+            it.copy(items = listOf(uncertain, acknowledged), albums = listOf(FolderAlbum(account, "external:camera")))
+        }
         assertTrue(store.confirmAlbumCreateRetry(account, "external:camera"))
         val recovered = store.state.value.items.first { it.id == "uncertain" }.record(account)
-        assertEquals("User confirmed retry", recovered.albumCreation)
         assertEquals("Pending album", recovered.membership)
         val known = store.state.value.items.first { it.id == "acknowledged" }.record(account)
-        assertEquals("Acknowledged", known.albumCreation)
+        assertEquals("known-google-id", known.albumId)
         assertEquals("Added", known.membership)
         assertFalse(store.confirmAlbumCreateRetry(account, "external:unknown"))
     }

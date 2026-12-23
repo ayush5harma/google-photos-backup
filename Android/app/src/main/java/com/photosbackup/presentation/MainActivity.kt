@@ -625,17 +625,17 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Retry album creation?") },
                 text = {
                     Text(
-                        if (item.record(account.id).membership == ItemRecord.ALBUM_GONE)
-                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Check there first: if the album still exists, retrying makes a second one with the same name. Photos that were in the old album are not added again."
+                        if (state.album(account.id, item.albumFolder)?.gone == true)
+                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Check there first: if the album still exists, retrying can make a second one with the same name. Retrying uses another album this folder already has there, or else creates one. Photos that were in the old album are not added again."
                         else "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        store.confirmAlbumCreateRetry(account.id, item.folderId)
+                        store.confirmAlbumCreateRetry(account.id, item.albumFolder)
                         albumRecovery = null
-                    }) { Text("Create again") }
+                    }) { Text("Retry") }
                 },
                 dismissButton = { TextButton(onClick = { albumRecovery = null }) { Text("Cancel") } },
             )

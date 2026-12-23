@@ -178,12 +178,12 @@ class AutomaticStoreTest {
     fun anItemWithAnAlbumIdReadsAsAddedWhateverTheFolderMarkSaid() {
         add("1")
         store.updateRecords(store.state.value.generation, A, setOf("external:1")) {
-            it.copy(key = "key-1", albumId = "album-a", membership = "Creating remote album", albumCreation = "Attempted")
+            it.copy(key = "key-1", albumId = "album-a", membership = "Creating remote album")
         }
 
         val record = open().state.value.items.single().record(A)
 
-        assertEquals("Added" to "Acknowledged", record.membership to record.albumCreation)
+        assertEquals("Added", record.membership)
     }
 
     @Test
@@ -262,7 +262,7 @@ class AutomaticStoreTest {
     fun anAlbumWaitingForReviewIsNotWorkForAnAutomaticRun() {
         add("1")
         store.updateRecords(store.state.value.generation, A, setOf("external:1")) {
-            it.copy(key = "key-1", albumCreation = "Attempted", membership = "Remote album creation needs review")
+            it.copy(key = "key-1", membership = "Remote album creation needs review")
         }
         val item = store.state.value.items.single()
         assertTrue(item.needsWork(A))
