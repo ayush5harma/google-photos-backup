@@ -4,34 +4,14 @@ using GooglePhotosBackup.Core;
 
 namespace GooglePhotosBackup.App;
 
-internal sealed class AppPreferences
-{
-    public List<string> Folders { get; set; } = [];
-    public string Quality { get; set; } = "original";
-    public bool MirrorFolders { get; set; } = true;
-    /// <summary>The parallel uploads Manual uses. Settings before issue #58 saved 2 here without showing it;
-    /// that only matters once automatic is turned off.</summary>
-    public int Threads { get; set; } = UploadParallelism.Initial;
-    /// <summary>Absent from settings saved before issue #58, so those users get automatic.</summary>
-    public bool ThreadsAutomatic { get; set; } = true;
-    public int BatchSize { get; set; } = BackupOptions.DefaultBatchSize;
-    public string? ICloudAccount { get; set; }
-
-    /// <summary>A hand-edited or older settings file cannot start a run the coordinator would refuse.</summary>
-    public AppPreferences Normalized()
-    {
-        Threads = Math.Clamp(Threads, 1, UploadParallelism.MaximumThreads);
-        BatchSize = Math.Clamp(BatchSize, BackupOptions.MinimumChosenBatchSize, BackupOptions.MaximumBatchSize);
-        return this;
-    }
-}
-
-/// <summary>One account's part of one backup.</summary>
+/// <summary>One account's part of one backup, or a line Replicate wrote.</summary>
 /// <param name="Account">The account's reference (no address is kept here); null in records from before there were
 /// several.</param>
 /// <param name="Error">Why the account's part ended early.</param>
+/// <param name="Note">Replicate's line, which holds no address, album title or file name; the counts are then unused.
+/// </param>
 internal sealed record RunRecord(DateTimeOffset Started, int Uploaded, int Existing, int Failed, bool Canceled,
-    string? Account = null, string? Error = null);
+    string? Account = null, string? Error = null, string? Note = null);
 
 /// <summary>Credentials are encrypted with DPAPI for this Windows user.</summary>
 internal sealed class DpapiProtector : ICredentialProtector

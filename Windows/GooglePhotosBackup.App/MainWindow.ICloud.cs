@@ -234,7 +234,7 @@ public sealed partial class MainWindow
 
     private async Task RunICloudBackupAsync()
     {
-        if (_icloudRunCancellation is not null || _runCancellation is not null || !_icloudSignedIn || PrimaryCredential() is null ||
+        if (_icloudRunCancellation is not null || _runCancellation is not null || ReplicateRunning || !_icloudSignedIn || PrimaryCredential() is null ||
             _preferences.ICloudAccount is not { Length: > 0 } account || _store is null) return;
         var reclaimAfterBackup = ICloudAutoReclaimToggle.IsOn;
         if (reclaimAfterBackup)
@@ -244,8 +244,11 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "Back up and move eligible items", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         }
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
         // iCloud goes to the primary account only, as on the Mac.
-        if (PrimaryCredential() is not { } credential) return;
+        if (ReplicateRunning || _icloudRunCancellation is not null || PrimaryCredential() is not { } credential) return;
+        DiscardReplicatePlan();
         var generation = ++_icloudGeneration;
         _icloudPaused = false;
         _icloudRunCancellation = new CancellationTokenSource();
@@ -317,7 +320,7 @@ public sealed partial class MainWindow
 
     private async void ICloudPreviewReclaim_Click(object sender, RoutedEventArgs args)
     {
-        if (PrimaryCredential() is not { } credential || _preferences.ICloudAccount is not { Length: > 0 } account || _icloudRunCancellation is not null) return;
+        if (PrimaryCredential() is not { } credential || _preferences.ICloudAccount is not { Length: > 0 } account || _icloudRunCancellation is not null || ReplicateRunning) return;
         var selected = ICloudReclaimList.SelectedItems.Cast<ICloudSourceAsset>().Take(100).ToArray();
         if (selected.Length == 0) { ShowICloudNotice("Select confirmed items to preview first.", InfoBarSeverity.Informational); return; }
         try
@@ -335,7 +338,10 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = "Move source media to Recently Deleted?",
             Content = "This affects iCloud Photos and synced Apple devices. Storage is not recovered immediately; this app does not permanently delete media.",
             PrimaryButtonText = "Move to Recently Deleted", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || ReplicateRunning) return;
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
+        DiscardReplicatePlan();
         try
         {
             _icloudReclaiming = true;
@@ -374,12 +380,14 @@ public sealed partial class MainWindow
         ICloudSendCodeButton.IsEnabled = !_icloudConnecting && !busy && ICloudPhoneBox.SelectedItem is not null;
         ICloudAccountBox.IsEnabled = !_icloudConnecting && !busy && _icloudPendingAccount is null;
         ICloudPasswordBox.IsEnabled = !_icloudConnecting && !busy;
-        var free = !busy && _runCancellation is null && !_connecting && _signInWindow is null;
+        var free = !busy && _runCancellation is null && !_connecting && _signInWindow is null && !ReplicateRunning;
         ICloudStartButton.IsEnabled = _icloudSignedIn && hasGoogle && free && !_icloudPaused;
         ICloudPauseButton.IsEnabled = busy && !_icloudPaused;
         ICloudResumeButton.IsEnabled = _icloudSignedIn && hasGoogle && free && _icloudPaused;
         if (!hasGoogle && _icloudSignedIn)
             ICloudBackupStatus.Text = "Connect Google Photos in Overview to start the backup.";
+        // Every job that ends comes through here, so this is where a waiting automatic run may start.
+        _scheduler?.Idle();
     }
 
     private ICloudCoordinator GetICloudCoordinator()

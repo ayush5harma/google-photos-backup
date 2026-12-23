@@ -31,7 +31,7 @@ Google account, and none of them needs one.
 | --- | --- | --- |
 | Swift tests | `swift test` | Core rules: retry, rate limit, conditions, edit detection, history, timeline, report, links, status line, the Messages archive writer and decoding, the planner, the bridge protocol |
 | Bridge tests | `python3 -B -m unittest discover -s Bridge/tests` | The line protocol against a fake gpmc client, and real bridge runs against `Tests/E2E/fake_gpmc` |
-| .NET tests | `dotnet test Windows/GooglePhotosBackup.Core.Tests/...` | The Windows core library, including the update checker and downloader |
+| .NET tests | `dotnet test Windows/GooglePhotosBackup.Core.Tests/...` | The Windows core library, including the update checker and downloader; the Replicate tests also run the real bridge against the fake Google, with `python3` (`python` on Windows) from `PATH` |
 | Android tests | `./gradlew testDebugUnitTest` in `Android/` | Navigation, the update checker, parallelism, the staging window and the speed meter; the instrumented tests (`connectedDebugAndroidTest`) need a device you are happy to wipe the app's data on |
 | Fixture screenshots | `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <out> [groups]` | Renders every screen from made-up data; groups are `sections`, `settings`, `onboarding`, `menubar`, `links` and `replicate` |
 | End-to-end | `scripts/e2e.py --app <bundle>` | The real app and the real bridge against a fake Google |

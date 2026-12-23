@@ -21,7 +21,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly Func<string, CancellationToken, Task<(string Hash, long Size)>> _fingerprint =
         fingerprint ?? FingerprintAsync;
-    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".tif", ".tiff", ".bmp", ".avif",
         ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".3gp"
@@ -33,6 +33,10 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
     private int _running;
 
     public event Action<BackupProgress>? ProgressChanged;
+
+    /// <summary>A request that changes the account is about to be sent. A run with nothing to send never raises it.
+    /// </summary>
+    public event Action? Writing;
 
     public void Pause()
     {
@@ -87,6 +91,9 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         var uploaded = 0;
         var existing = 0;
         var failed = 0;
+        var waiting = 0;
+        var stuck = 0;
+        var deferred = 0;
         try
         {
             Validate(options, authData);
@@ -99,9 +106,16 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
             var statePath = Path.Combine(stateDirectory, "state-" + accountKey + ".json");
             var state = Load(statePath, accountKey);
             Emit(new BackupProgress("Scanning", 0, 0, 0));
-            var candidates = await Task.Run(() => ScanAsync(options.Folders, linked.Token), linked.Token).ConfigureAwait(false);
+            var (candidates, held) = await Task.Run(() => ScanAsync(options.Folders, options.Ready, state, linked.Token),
+                linked.Token).ConfigureAwait(false);
+            foreach (var candidate in candidates) options.Files?.Readable(candidate.Path);
+            foreach (var path in held)
+                if (options.Files?.Held(path) == true) stuck++;
+                else waiting++;
             var todo = candidates.Where(item => !state.Files.TryGetValue(item.Key, out var record)
                 || record.Fingerprint != item.Fingerprint || string.IsNullOrEmpty(record.MediaKey)).ToList();
+            if (options.Files is { } files)
+                deferred = todo.RemoveAll(item => files.Deferred(accountKey, item.Key, item.Fingerprint));
             var completed = 0;
             var parallelism = options.ThreadsAutomatic ? UploadParallelism.Automatic() : UploadParallelism.Manual(options.Threads);
             var meter = new ThroughputMeter();
@@ -128,6 +142,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     var confirmed = new HashSet<string>(StringComparer.Ordinal);
                     var retryable = new HashSet<string>(StringComparer.Ordinal);
                     var failedEvents = new HashSet<string>(StringComparer.Ordinal);
+                    var throttled = new HashSet<string>(StringComparer.Ordinal);
                     string? fatalKind = null;
                     var sentBytes = 0L;
                     var sentItems = 0;
@@ -137,6 +152,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     long? lastAnswerAt = null;
                     var request = UploadRequest(authData, options.Quality, parallelism.Current,
                         remaining.Select(item => (item.Key, item.Path)));
+                    Writing?.Invoke();
                     var code = await ExecuteBridgeAsync(request, message =>
                     {
                         var type = Text(message, "type");
@@ -159,6 +175,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                             state.Files[id] = new FileRecord { Fingerprint = item.Fingerprint, MediaKey = mediaKey };
                             Save(statePath, state);
                             confirmed.Add(id);
+                            options.Files?.Confirmed(accountKey, id);
                             if (status == "existing") existing++;
                             else
                             {
@@ -177,6 +194,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                             if (bridgeRetryable) retryable.Add(id);
                             var failure = FailureClassifier.Classify(Text(message, "message"), bridgeRetryable);
                             rateLimited |= failure == FailureClass.RateLimited;
+                            if (failure == FailureClass.RateLimited) throttled.Add(id);
                             if (failure == FailureClass.Retryable) serverFailures++;
                             lastAnswerAt = _time.GetTimestamp();
                             meter.Finished(id, _time.GetUtcNow());
@@ -200,6 +218,10 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                         {
                             failed++;
                             completed++;
+                            // Only what Google answered about this file: a lost connection or a full quota of
+                            // requests says nothing about it.
+                            if (failedEvents.Contains(item.Key) && !throttled.Contains(item.Key))
+                                options.Files?.Failed(accountKey, item.Key, item.Fingerprint);
                             Emit(Uploading(Path.GetFileName(item.Path), "Upload failed; retry later."));
                         }
                     }
@@ -215,12 +237,12 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                 failed += await MirrorAlbumsAsync(candidates, state, statePath, authData, linked.Token).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             Emit(new BackupProgress("Completed", completed, todo.Count, failed));
-            return new BackupSummary(uploaded, existing, failed, false);
+            return new BackupSummary(uploaded, existing, failed, false) { Waiting = waiting, Stuck = stuck, Deferred = deferred };
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
             Emit(new BackupProgress("Stopped", uploaded + existing + failed, 0, failed));
-            return new BackupSummary(uploaded, existing, failed, true);
+            return new BackupSummary(uploaded, existing, failed, true) { Waiting = waiting, Stuck = stuck, Deferred = deferred };
         }
         finally
         {
@@ -252,6 +274,7 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                         : new JsonObject { ["id"] = album.AlbumId, ["name"] = batch[0].RootNames[root] }
                 };
                 var confirmed = false;
+                Writing?.Invoke();
                 var code = await ExecuteBridgeAsync(request, message =>
                 {
                     if (Text(message, "type") != "album" || string.IsNullOrEmpty(Text(message, "album_id"))) return;
@@ -273,9 +296,13 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
         return failed;
     }
 
-    private async Task<List<Candidate>> ScanAsync(IReadOnlyList<string> roots, CancellationToken ct)
+    /// <summary>The files to back up, and those that <paramref name="ready"/> turned away which Google Photos does not
+    /// have as they are now.</summary>
+    private async Task<(List<Candidate> Found, HashSet<string> Held)> ScanAsync(IReadOnlyList<string> roots,
+        Func<string, bool>? ready, PersistedState state, CancellationToken ct)
     {
         var found = new Dictionary<string, Candidate>(PathComparer);
+        var held = new HashSet<string>(PathComparer);
         foreach (var input in roots)
         {
             ct.ThrowIfCancellationRequested();
@@ -315,12 +342,17 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                     { throw ScanUnavailable(); }
                     if (!found.TryGetValue(path, out var candidate))
                     {
+                        var key = Digest(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path));
+                        if (ready is not null && !ready(path))
+                        {
+                            if (!await IsBackedUpAsync(path, key, state, ct).ConfigureAwait(false)) held.Add(path);
+                            continue;
+                        }
                         (string Hash, long Size) file;
                         try { file = await _fingerprint(path, ct).ConfigureAwait(false); }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                         { throw ScanUnavailable(); }
-                        candidate = new Candidate(Digest(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path)),
-                            path, file.Hash, file.Size);
+                        candidate = new Candidate(key, path, file.Hash, file.Size);
                         found[path] = candidate;
                     }
                     candidate.Roots.Add(rootKey);
@@ -328,7 +360,15 @@ public sealed class BackupCoordinator(IBridgeClient bridge, string stateDirector
                 }
             }
         }
-        return found.Values.ToList();
+        return (found.Values.ToList(), held);
+    }
+
+    private async Task<bool> IsBackedUpAsync(string path, string key, PersistedState state, CancellationToken ct)
+    {
+        if (!state.Files.TryGetValue(key, out var record) || string.IsNullOrEmpty(record.MediaKey)) return false;
+        try { return (await _fingerprint(path, ct).ConfigureAwait(false)).Hash == record.Fingerprint; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { return false; }
     }
 
     /// <summary>A file's SHA-256 and the size of what was hashed.</summary>

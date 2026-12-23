@@ -26,6 +26,32 @@ struct BridgeRuntime {
     }
 }
 
+/// Says that a helper is about to be asked to write to a Google account, so
+/// a Replicate plan made before it is dropped. Said where a request leaves the
+/// app, and every write by the Mac app passes here today: `BridgeChild.send`
+/// for gpmc (each BridgeProcess and BridgeSession request) and
+/// `ICloudSource.send` for the iCloud helper. The native client in Core, which
+/// only the iOS app uses, goes round both: using it here would need its own
+/// announcement.
+@MainActor
+enum AccountWrites {
+    static let starting = Notification.Name("PhotosBackup.accountWriteStarting")
+
+    /// The gpmc commands that write nothing, and Replicate's own apply. A
+    /// command not listed here counts as a write.
+    private static let unannounced: Set<String> = [
+        "serve", "version", "check-auth", "verify-original", "snapshot", "replicate-plan", "replicate-apply",
+    ]
+
+    static func sending(gpmc command: String) {
+        if !unannounced.contains(command) { announce() }
+    }
+
+    static func announce() {
+        NotificationCenter.default.post(name: starting, object: nil)
+    }
+}
+
 /// Runs one bridge request at a time as a child process and hands its
 /// events to the caller in order, on the main actor.
 @MainActor
@@ -243,6 +269,7 @@ private struct BridgeChild {
     /// died before reading it makes this fail rather than kill the app; its
     /// stdout then ends and the caller reads the exit status.
     func send(_ request: BridgeRequest) {
+        AccountWrites.sending(gpmc: request.command)
         do {
             try input.write(contentsOf: request.encoded() + Data("\n".utf8))
         } catch {

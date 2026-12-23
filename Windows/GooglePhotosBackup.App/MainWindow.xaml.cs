@@ -92,6 +92,8 @@ public sealed partial class MainWindow : Window
         _preferences = _store.LoadPreferences();
         _accounts = _store.OpenAccounts();
         foreach (var folder in _preferences.Folders.Distinct(StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
+        // Left by a version that cleared the copies and kept the folder chosen.
+        ForgetClearedImports();
         _history.AddRange(_store.LoadHistory());
         RefreshHistory();
         _loadingSettings = true;
@@ -99,8 +101,10 @@ public sealed partial class MainWindow : Window
         MirrorFoldersToggle.IsOn = _preferences.MirrorFolders;
         _loadingSettings = false;
         ShowUploadSettings(_preferences);
-        Closed += (_, _) => { _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); };
+        Closed += (_, _) => { CloseReplicate(); _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); CloseAutomatic(); };
         InitializeICloud();
+        InitializeReplicate();
+        InitializeAutomatic();
         RefreshControls();
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
@@ -122,6 +126,8 @@ public sealed partial class MainWindow : Window
         FoldersPage.Visibility = tag == "folders" ? Visibility.Visible : Visibility.Collapsed;
         DevicesPage.Visibility = tag == "devices" ? Visibility.Visible : Visibility.Collapsed;
         ICloudPage.Visibility = tag == "icloud" ? Visibility.Visible : Visibility.Collapsed;
+        ReplicatePage.Visibility = tag == "replicate" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "replicate") RefreshReplicate();
         ActivityPage.Visibility = tag == "activity" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         Navigation.Header = item.Content;
@@ -155,9 +161,11 @@ public sealed partial class MainWindow : Window
 
     private async void StageDeviceMedia_Click(object sender, RoutedEventArgs args)
     {
-        if (_store is null || _runCancellation is not null) return;
+        if (_store is null) return;
+        if (_runCancellation is not null) { ShowDeviceNotice("A backup is running. Add the media when it ends.", InfoBarSeverity.Informational); return; }
         var selected = DeviceMediaList.SelectedItems.Cast<DeviceMediaItem>().ToArray();
         if (selected.Length == 0) { ShowDeviceNotice("Select one or more media files first.", InfoBarSeverity.Informational); return; }
+        DiscardReplicatePlan();
         try
         {
             StageDeviceMediaButton.IsEnabled = false;
@@ -169,6 +177,7 @@ public sealed partial class MainWindow : Window
             foreach (var folder in files.Select(file => Path.GetDirectoryName(file.Path)!).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!_folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
             SavePreferences(); RefreshControls();
+            _scheduler?.Request(AutomaticTrigger.FolderChange);
             var destination = _accounts?.Accounts.Count > 1
                 ? $" They go to {_accounts.Primary!.Email}, the primary account, only." : "";
             ShowDeviceNotice($"{files.Count} file(s) added. Start backup from Overview when ready; originals stay on the device.{destination}",
@@ -176,7 +185,7 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) { ShowDeviceNotice("Device import canceled. Incomplete copies were removed.", InfoBarSeverity.Warning); }
         catch (Exception) { ShowDeviceNotice("Media was not added. Keep the device connected and unlocked, then retry.", InfoBarSeverity.Error); }
-        finally { StageDeviceMediaButton.IsEnabled = true; _stagingDeviceMedia = false; }
+        finally { StageDeviceMediaButton.IsEnabled = true; _stagingDeviceMedia = false; _scheduler?.Idle(); }
     }
 
     private void ShowDeviceNotice(string message, InfoBarSeverity severity)
@@ -217,6 +226,7 @@ public sealed partial class MainWindow : Window
             _folders.Add(path);
             SavePreferences();
             RefreshControls();
+            _scheduler?.Request(AutomaticTrigger.FolderChange);
         }
         catch (Exception)
         {
@@ -326,10 +336,21 @@ public sealed partial class MainWindow : Window
         if (args.NewValue != _preferences.BatchSize) ShowUploadSettings(_preferences);
     }
 
+    /// <summary>A delivered import's copies are deleted, so its folder stops being one of the chosen ones.</summary>
+    private void ForgetClearedImports()
+    {
+        if (_store is null) return;
+        var gone = new DeviceMediaStager(_store.DeviceStagingDirectory).Gone(_folders);
+        if (gone.Count == 0) return;
+        foreach (var folder in gone) _folders.Remove(folder);
+        SavePreferences();
+    }
+
     private void SavePreferences()
     {
         if (_store is null) return;
         _preferences.Folders = [.. _folders];
+        WatchFolders();
         try { _store.SavePreferences(_preferences); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { ShowNotice("Settings could not be saved. Check disk space and try again.", InfoBarSeverity.Error); }
@@ -342,12 +363,21 @@ public sealed partial class MainWindow : Window
         {
             // Lines from before there were several accounts name none.
             var account = _accounts?.Title(record.Account) is { } email ? email + " · " : "";
+            if (record.Note is { } note)
+            {
+                _activity.Add($"{record.Started:g} · {note}");
+                continue;
+            }
             var outcome = record.Error is { } error ? "could not finish: " + error
                 : $"{record.Uploaded} uploaded · {record.Existing} already backed up · {record.Failed} failed{(record.Canceled ? " · canceled" : "")}";
             _activity.Add($"{record.Started:g} · {account}{outcome}");
         }
         if (_activity.Count == 0) _activity.Add("No backup runs yet.");
     }
+
+    /// <summary>A pause from the tray with no run going holds automatic backups, and the window can lift it too.
+    /// </summary>
+    private bool CanResume => _runCancellation is not null ? _paused : _scheduler?.Status.UserPaused == true;
 
     private void RefreshControls()
     {
@@ -356,10 +386,10 @@ public sealed partial class MainWindow : Window
         var noneIncluded = connected && _accounts!.Included.Count == 0;
         RefreshAccounts();
         // With no account included, a run still takes waiting device imports to the primary.
-        StartButton.IsEnabled = connected && _folders.Count > 0 && !busy && !_connecting && _signInWindow is null
-            && (!noneIncluded || _folders.Any(IsDeviceImport));
+        StartButton.IsEnabled = (_automaticRun && _paused) || (connected && _folders.Count > 0 && !busy && !_connecting
+            && _signInWindow is null && !ReplicateRunning && (!noneIncluded || _folders.Any(IsDeviceImport)));
         PauseButton.IsEnabled = _runCancellation is not null && !_paused;
-        ResumeButton.IsEnabled = _runCancellation is not null && _paused;
+        ResumeButton.IsEnabled = CanResume;
         CancelButton.IsEnabled = _runCancellation is not null;
         AddFolderButton.IsEnabled = !busy;
         RemoveFolderButton.IsEnabled = !busy;
@@ -375,6 +405,8 @@ public sealed partial class MainWindow : Window
             StatusText.Text = !connected ? "Connect a Google Photos account to get started."
                 : _folders.Count == 0 ? "Choose a folder to get started." : "Ready to back up";
         RefreshICloudControls();
+        RefreshReplicate();
+        ShowAutomatic();
     }
 
     /// <summary>One request, one bridge process: a credential check needs nothing kept.</summary>
@@ -390,21 +422,26 @@ public sealed partial class MainWindow : Window
         return new BridgeSessionClient(python, script);
     }
 
+    private static (string Python, string Script) BridgePaths() =>
+        (Path.Combine(AppContext.BaseDirectory, "runtime", "python", "python.exe"),
+            Path.Combine(AppContext.BaseDirectory, "runtime", "bridge", "gpmc_bridge.py"));
+
     private static (string Python, string Script) BridgeRuntime()
     {
-        var python = Path.Combine(AppContext.BaseDirectory, "runtime", "python", "python.exe");
-        var script = Path.Combine(AppContext.BaseDirectory, "runtime", "bridge", "gpmc_bridge.py");
+        var (python, script) = BridgePaths();
         if (!File.Exists(python) || !File.Exists(script))
             throw new InvalidOperationException("The bundled uploader is missing. Reinstall Google Photos Backup.");
         return (python, script);
     }
 
-    private void ShowNotice(string message, InfoBarSeverity severity)
+    /// <param name="navigate">False for what an automatic run says: it must not move someone off the page they are
+    /// on.</param>
+    private void ShowNotice(string message, InfoBarSeverity severity, bool navigate = true)
     {
         NoticeBar.Message = message;
         NoticeBar.Severity = severity;
         NoticeBar.IsOpen = true;
-        Navigation.SelectedItem = Navigation.MenuItems[0];
+        if (navigate) Navigation.SelectedItem = Navigation.MenuItems[0];
     }
 
     public async Task SaveScreenshotAsync(string path)

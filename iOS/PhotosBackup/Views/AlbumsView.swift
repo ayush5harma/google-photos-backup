@@ -51,6 +51,13 @@ struct AlbumsView: View {
         let mine = filtered.filter { $0.snapshot.kind == .user }
         return List {
             if query.isEmpty {
+                if !model.heldAlbumAdds.isEmpty {
+                    Section {
+                        HeldAlbumBanners()
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 Section {
                     AutomaticLine()
                 } footer: {

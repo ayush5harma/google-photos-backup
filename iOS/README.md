@@ -22,6 +22,20 @@ backup records, the planner, the timeline and history, the diagnostic report,
   media key for it.
 - Recreates your own albums in Google Photos, adding new photos to them on
   later runs. Edited photos are uploaded again as edited (Settings > Backup).
+- When more than 25 photos would go at once into a Google album that already
+  exists, they are uploaded but not added to it until you answer: the Overview
+  and Albums show **Add Them** and **Skip** for each album and account, as the
+  Mac does, and the notification about it opens the Overview. Skip keeps those
+  photos out of the album for good; photos added to the album later still go in.
+- **Choose Photos** on the Overview backs up what you pick, once. It goes to
+  the first account and to every account **Back up to** includes, into no
+  album, and the album selection stays as it is. An item that is hidden, or
+  outside a limited Photos selection (the system picker shows the whole
+  library, the app does not), goes to the first account only, from the copy the
+  picker hands over. A run started this way uploads the picks alone; picks made
+  while a backup runs go first in it. Like Back Up Now, choosing photos goes
+  ahead on cellular data or on battery, including for a backup that was waiting
+  for those.
 - Pause, Resume, Stop and Retry Failed work as on the Mac. Google's "slow
   down" answers hold the account and the run carries on by itself.
 - When to back up: Wi-Fi only, not in Low Data Mode, only while charging, not
@@ -35,8 +49,8 @@ backup records, the planner, the timeline and history, the diagnostic report,
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them.
-- With Photos access limited to chosen photos, only those are backed up, and
-  the app says so.
+- With Photos access limited to chosen photos, albums back up only those, and
+  the app says so; Choose Photos still reaches the rest.
 
 It uploads through a native Swift client for Google Photos' mobile interface
 (the same protocol as [gpmc](https://github.com/xob0t/gpmc), which the Mac app
@@ -114,7 +128,7 @@ whose download is not one of this project's release files or lacks a SHA-256.
 - Messages media and the Messages archive, iCloud Photos as a separate
   source, and connected devices are Mac-only.
 - Photos limited to "selected photos" back up only what you shared with the
-  app; All Photos then means those.
+  app; All Photos then means those. Choose Photos is the exception.
 
 ## Tested, and not yet
 
@@ -123,16 +137,22 @@ throwaway iOS simulator against the fake Google in `Tests/E2E`: a first backup
 of generated photos and a video into an album, a second run that uploads
 nothing new, a launch that hands the background-task handler a stand-in task
 before any scene exists (as a cold launch for a background task does) and
-must upload one new photo in that task's own run, and a fresh run against a
-fake that refuses batched commits and answers 429 twice. Every check compares
-the fake's library and albums with the app's own records. The simulator
+must upload one new photo in that task's own run, a fresh run against a
+fake that refuses batched commits and answers 429 twice, an album that gains
+more than 25 photos after it exists (held, then Skip, then held again and Add
+Them), and Choose Photos with two library photos and one item PhotoKit cannot
+see. The answers and the picks are made by debug hooks that call what the
+buttons call: no test taps the banners or the system photo picker. Every check
+compares the fake's library and albums with the app's own records. The simulator
 cannot submit a real background task request ("BGTaskScheduler is not
 available on this platform"), hence the stand-in. `swift test` covers the upload and album decisions
 (`Sources/PhotosBackupCore/NativeUpload`).
 
 Not verified: a real Google sign-in followed by a real upload, real
 background tasks (processing and, on iOS 26, continued processing) on a
-physical device, and installing the IPA on a device.
+physical device, installing the IPA on a device, tapping a held album's
+notification, and Choose Photos with a real picker under limited access or
+with a hidden photo.
 
 Photos Backup is not made by Google. It uses Google Photos' unofficial mobile
 interface, as an Android phone would; Google can change or end that at any

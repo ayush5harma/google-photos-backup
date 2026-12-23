@@ -287,6 +287,73 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertFalse(ReplicateView.titleSheetIntro.contains("cannot tell"))
     }
 
+    func testTheStorageLineSaysWhatIsNotKnownInsteadOfReassuring() {
+        var charge = ReplicateCharge()
+        charge.copies = 3; charge.found = 3; charge.complete = true
+        func texts(_ charge: ReplicateCharge?, reported: Bool = true) -> [String] {
+            ReplicateView.storageLines(charge, everyCopyReported: reported).map(\.text)
+        }
+        XCTAssertEqual(texts(charge), [ReplicateView.nothingCharged])
+        XCTAssertEqual(texts(nil), [ReplicateView.chargeUnread])
+        XCTAssertEqual(texts(charge, reported: false), [ReplicateView.chargeUnreported])
+        charge.complete = false
+        XCTAssertEqual(texts(charge), [ReplicateView.chargeReadIncomplete])
+        charge.complete = true; charge.found = 2
+        XCTAssertEqual(texts(charge), ["1 of 3 copies were not found again, so its charge is not known."])
+        charge.found = 3; charge.unreadable = 2
+        XCTAssertEqual(texts(charge), ["The charge of 2 of 3 copies could not be read, so it is not known."])
+        charge.unreadable = 0; charge.items = 1; charge.bytes = 4096
+        XCTAssertEqual(ReplicateView.storageLines(charge, everyCopyReported: true).map(\.kind), [.charged])
+    }
+
+    func testOnlyAFreshReadGivesAResultAVerdict() {
+        var result = ReplicateTargetResult()
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .applying), "Not checked yet")
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .applying).map(\.text), [ReplicateView.chargeNotCheckedYet])
+        // Copied whole, then the run stopped while another account was being checked.
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .failed(.stopped)), "Not checked")
+        XCTAssertEqual(ReplicateView.resultRows(result).first?.value, "0", "a 0 the bridge reported is a count")
+        result.left = ReplicatePlanSummary()
+        XCTAssertEqual(ReplicateView.resultHeading(result, phase: .finished), "In line")
+        XCTAssertTrue(ReplicateView.lowerBoundNote(result, phase: .finished).contains("The check below"))
+
+        var leftOut = ReplicateTargetResult()
+        leftOut.leftOutDuringRun = true
+        XCTAssertEqual(ReplicateView.resultHeading(leftOut, phase: .finished), "Left out")
+        XCTAssertEqual(ReplicateView.storageLines(leftOut, phase: .finished), [], "nothing was sent to it")
+    }
+
+    /// A clean read-back is not enough when a try ended early.
+    func testAnEarlyEndedTryIsNeverCalledFreeOnTheCard() {
+        var charge = ReplicateCharge()
+        charge.copies = 1; charge.found = 1; charge.complete = true
+        var result = ReplicateTargetResult(left: ReplicatePlanSummary(), charge: charge)
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .finished).map(\.text), [ReplicateView.nothingCharged])
+        result.countsAreLowerBound = true
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .finished).map(\.text), [ReplicateView.chargeUnreported])
+    }
+
+    func testRemovalsSentBeforeAConfirmationLapsedKeepTheirRow() {
+        var result = ReplicateTargetResult()
+        result.countsAreLowerBound = true
+        XCTAssertFalse(ReplicateView.resultRows(result).contains { $0.label == "Moved to the trash" })
+        result.confirmationLapsed = true
+        XCTAssertEqual(ReplicateView.resultRows(result).last, ReplicateView.ResultRow(label: "Moved to the trash", value: "not known"))
+    }
+
+    /// An account left out during the run is not read again, however long the run goes on.
+    func testALeftOutAccountIsNeverPromisedACheck() {
+        var result = ReplicateTargetResult()
+        result.leftOutDuringRun = true
+        result.countsAreLowerBound = true
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .applying).map(\.text), [ReplicateView.chargeNotChecked])
+        XCTAssertTrue(ReplicateView.lowerBoundNote(result, phase: .applying).contains("was not read again"))
+        // Copies were sent to it, so their charge is still asked about.
+        result.countsAreLowerBound = false
+        result.totals.copied = 3
+        XCTAssertEqual(ReplicateView.storageLines(result, phase: .finished).map(\.text), [ReplicateView.chargeNotChecked])
+    }
+
     func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
         XCTAssertEqual(ReplicateView.unreadableLine(5), "5 could not be read and are left alone")
         XCTAssertEqual(ReplicateView.unreadableLine(1), "1 could not be read and is left alone")

@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Only packaged in debug APKs. Does not make network requests. */
 class DebugBackupWorker(context: Context, params: WorkerParameters) :
     BackupWorker(context, params) {
-    override fun upload(payload: String, listener: EventListener, cancellation: AtomicBoolean) {
+    override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) {
         Python.getInstance()
             .getModule("debug_backend")
             .callAttr(
@@ -20,7 +20,7 @@ class DebugBackupWorker(context: Context, params: WorkerParameters) :
             )
     }
 
-    override fun addToAlbum(payload: String, listener: AlbumListener, cancellation: AtomicBoolean) {
+    override fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean) {
         Python.getInstance()
             .getModule("debug_backend")
             .callAttr("run", payload, listener, cancellation, inputData.getString("fixture") ?: "success")

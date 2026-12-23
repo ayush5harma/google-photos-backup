@@ -11,6 +11,17 @@ For downloads and a quick start, see the [README](../README.md).
 
 Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; it never deletes media from your Mac or Google Photos. Edited photos can be uploaded again, so Google Photos may contain both versions.
 
+## Automatic backups on Windows
+
+The [Windows guide](../Windows/README.md#set-up-and-back-up) covers the first
+backup. To have the app back up by itself, turn on **Settings > Automatic
+backups > Back up automatically**; it is off until you do. Chosen folders then
+back up when they change, after the PC wakes and every 30 minutes, and closing
+the window keeps the app in the notification area. Turn on **Open at sign-in**
+to have it start with Windows. The same page chooses when uploads wait (metered
+network, battery, battery saver) and which notifications you get. Details are in
+the [reference](REFERENCE.md#automatic-backups-on-windows).
+
 ## iCloud Photos backup
 
 The macOS app and Windows preview include an iCloud Photos source. You do not need to be signed in to iCloud in macOS System Settings or have iCloud for Windows installed.
@@ -47,6 +58,15 @@ On macOS, an unlocked and trusted iPhone or camera can supply selected originals
 
 The shared provider replaces the earlier iCloud-to-Google-Photos pipeline, using [iCloud Photos Downloader](https://github.com/icloud-photos-downloader/icloud_photos_downloader) for iCloud access and this app's existing Google uploader.
 
+
+## Automatic backups on Android
+
+1. Connect your account and add the folders to keep backed up with **Device folders** on the Backup tab. New items in such a folder go into its Google Photos album, including for anyone you share that album with.
+2. In **Settings > Automatic backups**, switch on **Back up automatically** and allow notifications when Android asks.
+3. Choose the conditions. **Wi-Fi only** and **Pause when the battery is low** start on.
+4. For long backups in the background, choose **Open app settings** in the same card and set battery use to **Unrestricted**. Without it Android ends each run after about ten minutes and the rest continues later.
+
+See [Automatic backups](../Android/README.md#automatic-backups) for what starts a run and what stops one.
 
 ## Updating
 
