@@ -1,0 +1,406 @@
+using GooglePhotosBackup.Core;
+using Xunit;
+
+namespace GooglePhotosBackup.Core.Tests;
+
+public sealed class AutomaticSchedulerTests
+{
+    private static readonly string Account = AccountStore.Reference("one@example.com");
+
+    private readonly FakeTime _time = new();
+    private readonly Host _host = new();
+    private readonly AutomaticScheduler _scheduler;
+
+    public AutomaticSchedulerTests()
+    {
+        // As on the window's thread, but at once: what follows a run happens as soon as the host ends it.
+        SynchronizationContext.SetSynchronizationContext(null);
+        _scheduler = new AutomaticScheduler(_host, _time, work => work());
+    }
+
+    private void TurnOn()
+    {
+        _scheduler.Configure(enabled: true, new AppPreferences().ConditionFlags);
+        _host.Complete();
+    }
+
+    private void Advance(TimeSpan span) => _time.Advance(span);
+
+    [Fact]
+    public void NothingRunsWhileAutomaticBackupsAreOff()
+    {
+        _scheduler.Configure(enabled: false, new AppPreferences().ConditionFlags);
+
+        _scheduler.Request(AutomaticTrigger.Launch);
+        _scheduler.FolderChanged();
+        _scheduler.Woke();
+        Advance(TimeSpan.FromHours(2));
+
+        Assert.Empty(_host.Runs);
+        Assert.Equal(0, _time.ActiveTimers);
+    }
+
+    [Fact]
+    public void TurningItOnRunsAtOnceAndThenEveryHalfHour()
+    {
+        TurnOn();
+        Assert.Equal([AutomaticTrigger.SwitchedOn], _host.Runs);
+
+        Advance(TimeSpan.FromMinutes(29));
+        Assert.Single(_host.Runs);
+        Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.Timer], _host.Runs);
+    }
+
+    [Fact]
+    public void TurningItOffStopsTheTimer()
+    {
+        TurnOn();
+
+        _scheduler.Configure(enabled: false, new AppPreferences().ConditionFlags);
+        Advance(TimeSpan.FromHours(3));
+
+        Assert.Single(_host.Runs);
+        Assert.Equal(0, _time.ActiveTimers);
+    }
+
+    /// <summary>A large copy raises many changes; one run follows, twenty seconds after the last.</summary>
+    [Fact]
+    public void ChangesInAFolderSettleIntoOneRun()
+    {
+        TurnOn();
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(19));
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(19));
+        Assert.Single(_host.Runs);
+        Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.FolderChange], _host.Runs);
+    }
+
+    [Fact]
+    public void ARunFollowsThirtySecondsAfterWaking()
+    {
+        TurnOn();
+
+        _scheduler.Woke();
+        Advance(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(AutomaticTrigger.Wake, _host.Runs[^1]);
+    }
+
+    /// <summary>A manual backup, an import, a sign-in, Replicate or an update: the run waits for it to end.</summary>
+    [Fact]
+    public void ARunNeverStartsWhileTheAppIsBusy()
+    {
+        _host.Busy = true;
+        TurnOn();
+        Advance(TimeSpan.FromHours(1));
+        Assert.Empty(_host.Runs);
+
+        _host.Busy = false;
+        _scheduler.Idle();
+
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void AChangeDuringARunIsRunAfterIt()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+        Assert.Single(_host.Runs);
+
+        _host.Complete();
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.FolderChange], _host.Runs);
+    }
+
+    /// <summary>A half hour passing during a long run is not a reason for a second one.</summary>
+    [Fact]
+    public void TheTimerDoesNotQueueBehindARun()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        Advance(TimeSpan.FromMinutes(31));
+
+        _host.Complete();
+
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void ARunWaitsWhileConditionsHoldAndStartsWhenTheyClear()
+    {
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        TurnOn();
+        Advance(TimeSpan.FromHours(2));
+        Assert.Empty(_host.Runs);
+        Assert.Equal(WaitReason.MeteredNetwork, _scheduler.Status.Waiting);
+
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+
+        Assert.Single(_host.Runs);
+        Assert.Null(_scheduler.Status.Waiting);
+    }
+
+    [Fact]
+    public void ARunningBackupIsHeldAndReleasedWithTheConditions()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        _scheduler.ConditionsChanged(new NetworkConditions(Online: false), new PowerConditions());
+        Assert.True(_host.Held);
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+
+        Assert.False(_host.Held);
+    }
+
+    /// <summary>Settings changed while waiting take effect at once.</summary>
+    [Fact]
+    public void SwitchingAConditionOffReleasesTheRun()
+    {
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions(BatterySaver: true));
+        TurnOn();
+        Assert.Empty(_host.Runs);
+
+        _scheduler.Configure(true, new ConditionFlags(true, false, PauseOnBatterySaver: false));
+
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void APauseOfTheirOwnOutlastsTheConditions()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.Pause();
+        Assert.True(_host.Held);
+
+        _scheduler.ConditionsChanged(new NetworkConditions(Online: false), new PowerConditions());
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+        Assert.True(_host.Held);
+
+        _scheduler.Resume();
+        Assert.False(_host.Held);
+    }
+
+    [Fact]
+    public void PausedBackupsDoNotStartUntilResumed()
+    {
+        TurnOn();
+        _scheduler.Pause();
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromHours(2));
+        Assert.Single(_host.Runs);
+        Assert.True(_scheduler.Status.UserPaused);
+        _scheduler.Resume();
+
+        Assert.Equal(2, _host.Runs.Count);
+    }
+
+    /// <summary>The Mac's "Back Up Now runs anyway".</summary>
+    [Fact]
+    public void BackUpNowLetsAHeldRunGoOnDespiteTheConditions()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        _scheduler.BackUpNow();
+        Assert.False(_host.Held);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions(OnBattery: true));
+
+        Assert.False(_host.Held);
+    }
+
+    [Fact]
+    public void CancelStopsTheRunAndLiftsThePause()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.Pause();
+
+        _scheduler.Cancel();
+
+        Assert.True(_host.Token.IsCancellationRequested);
+        Assert.False(_scheduler.Status.UserPaused);
+    }
+
+    /// <summary>An update must not wait for ever behind automatic runs.</summary>
+    [Fact]
+    public async Task StoppingWaitsForTheRunToEnd()
+    {
+        _host.EndWhenCanceled = true;
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        await _scheduler.StopAsync();
+
+        Assert.False(_scheduler.Status.Running);
+    }
+
+    [Fact]
+    public void FailuresBackOffLongerEachTimeAndAChangeDoesNotSkipTheWait()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+        Assert.Single(_host.Runs);
+        Advance(TimeSpan.FromSeconds(40));
+        Assert.Equal(2, _host.Runs.Count);
+
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromMinutes(4));
+        Assert.Equal(2, _host.Runs.Count);
+        Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(3, _host.Runs.Count);
+    }
+
+    [Fact]
+    public void ARunThatGoesWellEndsTheBackOff()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        Advance(TimeSpan.FromMinutes(30));
+        _host.Complete();
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(3, _host.Runs.Count);
+    }
+
+    /// <summary>Files Google keeps refusing must not be sent again every few seconds.</summary>
+    [Fact]
+    public void ARunThatOnlyFailsBacksOffToo()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Complete(new AccountResult("one@example.com", new BackupSummary(0, 0, 2, false), null));
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void ARunThatThrowsBacksOff()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Throw(new IOException("disk"));
+
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+        Assert.Single(_host.Runs);
+        Advance(TimeSpan.FromSeconds(40));
+
+        Assert.Equal(2, _host.Runs.Count);
+    }
+
+    [Fact]
+    public void ARefusedSignInLeavesThatAccountOutUntilItIsSignedInAgain()
+    {
+        IReadOnlyCollection<string>? saved = null;
+        _scheduler.SignInStopsChanged += stops => saved = stops.ToList();
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Complete(new AccountResult("one@example.com", null, BackupCoordinator.SignInNeedsAttention));
+        Assert.Equal([Account], saved!);
+
+        Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal([Account], _host.Skipped);
+        _host.Complete();
+        _scheduler.AccountSignIn(Account, needed: false);
+
+        Assert.Empty(saved!);
+        Assert.Empty(_host.Skipped);
+        Assert.Equal(AutomaticTrigger.SignedIn, _host.Runs[^1]);
+    }
+
+    [Fact]
+    public void AStopFromBeforeARestartStillHolds()
+    {
+        _scheduler.RestoreSignInStops([Account]);
+
+        TurnOn();
+
+        Assert.Equal([Account], _host.Skipped);
+        Assert.True(_scheduler.Status.NeedsSignIn);
+    }
+
+    /// <summary>A run someone started says as much about a sign-in as an automatic one.</summary>
+    [Fact]
+    public void AManualRunUpdatesTheStopsAndEndsTheBackOff()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+
+        _scheduler.ManualRunFinished([new AccountResult("one@example.com", new BackupSummary(1, 0, 0, false), null)]);
+        _scheduler.FolderChanged();
+        Advance(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(2, _host.Runs.Count);
+    }
+
+    /// <summary>No folders or no included account: nothing to do, and nothing to back off from.</summary>
+    [Fact]
+    public void NothingToRunIsNeitherAFailureNorARun()
+    {
+        var finished = 0;
+        _scheduler.RunFinished += _ => finished++;
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        _host.Nothing();
+
+        Assert.Equal(0, finished);
+        Assert.Null(_scheduler.Status.RetryAt);
+    }
+
+    private sealed class Host : IAutomaticHost
+    {
+        private TaskCompletionSource<IReadOnlyList<AccountResult>?>? _run;
+
+        public bool Busy { get; set; }
+        public bool Held { get; private set; }
+        public bool EndWhenCanceled { get; set; }
+        public List<AutomaticTrigger> Runs { get; } = [];
+        public IReadOnlyCollection<string> Skipped { get; private set; } = [];
+        public CancellationToken Token { get; private set; }
+
+        public Task<IReadOnlyList<AccountResult>?> RunAsync(AutomaticTrigger trigger,
+            IReadOnlyCollection<string> skippedAccounts, CancellationToken ct)
+        {
+            Assert.True(_run is null, "A second run started while one was going.");
+            Runs.Add(trigger);
+            Skipped = skippedAccounts.ToList();
+            Token = ct;
+            Held = false;
+            _run = new TaskCompletionSource<IReadOnlyList<AccountResult>?>();
+            if (EndWhenCanceled) ct.Register(() => End()?.SetCanceled(ct));
+            return _run.Task;
+        }
+
+        public void HoldRun() => Held = true;
+        public void ReleaseRun() => Held = false;
+
+        private TaskCompletionSource<IReadOnlyList<AccountResult>?>? End()
+        {
+            var run = _run;
+            _run = null;
+            return run;
+        }
+
+        public void Complete(params AccountResult[] results)
+        {
+            if (results.Length == 0) results = [new AccountResult("two@example.com", new BackupSummary(0, 0, 0, false), null)];
+            End()?.SetResult(results);
+        }
+
+        public void Fail(string error) => Complete(new AccountResult("two@example.com", null, error));
+        public void Throw(Exception error) => End()?.SetException(error);
+        public void Nothing() => End()?.SetResult(null);
+    }
+}
