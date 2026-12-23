@@ -88,6 +88,8 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         else Reconsider(() => _flags = flags);
         if (turnedOn)
         {
+            _wanted = null;
+            ClearBackOff();
             _interval = time.CreateTimer(_ => post(() => Request(AutomaticTrigger.Timer)), null, Interval, Interval);
             _folder = time.CreateTimer(_ => post(() => Request(AutomaticTrigger.FolderChange)), null,
                 Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -100,9 +102,9 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         {
             DisposeTimers();
             _wanted = null;
-            _userPaused = false;
             // A run that is moving finishes; one that is waiting would wait with nothing left to release it.
-            if (_held) Cancel();
+            if (_held || _userPaused) Cancel();
+            _userPaused = false;
         }
         Changed?.Invoke();
     }

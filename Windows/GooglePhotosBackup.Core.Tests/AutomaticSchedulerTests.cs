@@ -83,6 +83,31 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.Equal(0, _time.ActiveTimers);
     }
 
+    /// <summary>With the tray gone there would be nothing left to resume it with.</summary>
+    [Fact]
+    public void TurningItOffStopsAPausedRun()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.Pause();
+
+        _scheduler.Configure(false, new AppPreferences().ConditionFlags);
+
+        Assert.True(_host.Token.IsCancellationRequested);
+    }
+
+    /// <summary>Someone who switches it off and on again wants it to try now.</summary>
+    [Fact]
+    public void TurningItOnAgainForgetsTheBackOff()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+
+        _scheduler.Configure(false, new AppPreferences().ConditionFlags);
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.SwitchedOn], _host.Runs);
+    }
+
     /// <summary>A large copy raises many changes; one run follows, twenty seconds after the last.</summary>
     [Fact]
     public void ChangesInAFolderSettleIntoOneRun()
