@@ -1,8 +1,6 @@
 package com.photosbackup.data
 
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 
 /**
@@ -38,13 +36,13 @@ class ReplicateStore(noBackupDir: File, cacheDir: File) {
     fun prepare() {
         for (folder in listOf(directory, workDirectory)) {
             check(folder.isDirectory || folder.mkdirs()) { "Could not make room for Replicate's files" }
-            mode(folder, "rwx------")
+            ownerOnly(folder)
         }
     }
 
     /** Every file the folder holds, whoever wrote it: the app's guarantee, not its trust. */
     fun harden() {
-        directory.listFiles().orEmpty().filter { it.isFile }.forEach { mode(it, "rw-------") }
+        directory.listFiles().orEmpty().filter { it.isFile }.forEach(::ownerOnly)
     }
 
     /** A run ended, or a new process found one's leftovers: all but the ledgers goes. */
@@ -57,8 +55,14 @@ class ReplicateStore(noBackupDir: File, cacheDir: File) {
         workDirectory.deleteRecursively()
     }
 
-    private fun mode(file: File, mode: String) {
-        Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString(mode))
+    /** 0700 for a folder, 0600 for a file. */
+    private fun ownerOnly(file: File) {
+        file.setReadable(false, false)
+        file.setReadable(true, true)
+        file.setWritable(false, false)
+        file.setWritable(true, true)
+        file.setExecutable(false, false)
+        if (file.isDirectory) file.setExecutable(true, true)
     }
 
     private fun tag(value: String) =
