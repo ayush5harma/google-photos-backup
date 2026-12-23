@@ -123,7 +123,7 @@ public static class AutomaticText
             Hint(reason) + " Resume or Back Up Now goes on anyway.",
         { Waiting: { } reason } => Hint(reason),
         { Running: true } => "",
-        { NeedsSignIn: true } => "Sign in to that account in Settings. It is left out until then.",
+        { NeedsSignIn: true } => "Sign in to the account marked in Settings. It is left out until then.",
         { RetryAt: { } at } => $"The last automatic backup did not finish. Trying again at {at.ToLocalTime():t}.",
         _ => "Chosen folders back up when they change, after your PC wakes and every 30 minutes."
     };

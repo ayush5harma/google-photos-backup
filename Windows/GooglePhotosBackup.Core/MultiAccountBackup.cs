@@ -53,6 +53,14 @@ public sealed class MultiAccountBackup(
         result.Summary is { Canceled: false } ? "Connected to Google Photos"
         : result.Error == BackupCoordinator.SignInNeedsAttention ? result.Error : null;
 
+    /// <summary>What the rows say before any run this time, for the accounts whose sign-in was refused earlier.
+    /// </summary>
+    /// <param name="needingSignIn">As <see cref="AccountStore.Reference"/>.</param>
+    public static IReadOnlyList<(string Id, string Status)> StatusAtStart(IEnumerable<BackupAccount> accounts,
+        IReadOnlyCollection<string> needingSignIn) =>
+        accounts.Where(account => needingSignIn.Contains(AccountStore.Reference(account.Id)))
+            .Select(account => (account.Id, BackupCoordinator.SignInNeedsAttention)).ToList();
+
     /// <summary>One result per turn, in the turns' order. Never throws for one account's failure.</summary>
     public async Task<IReadOnlyList<AccountResult>> RunAsync(
         IReadOnlyList<AccountTurn> turns, BackupOptions options, CancellationToken ct)

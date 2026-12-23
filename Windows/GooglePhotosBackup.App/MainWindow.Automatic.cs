@@ -37,6 +37,9 @@ public sealed partial class MainWindow : IAutomaticHost
     {
         _scheduler = new AutomaticScheduler(this, TimeProvider.System, work => DispatcherQueue.TryEnqueue(() => work()));
         _scheduler.RestoreSignInStops(_preferences.AccountsNeedingSignIn);
+        foreach (var (id, status) in MultiAccountBackup.StatusAtStart(_accounts!.Accounts,
+                     _preferences.AccountsNeedingSignIn))
+            _accountStatus[id] = status;
         _scheduler.SignInStopsChanged += stops =>
         {
             _preferences.AccountsNeedingSignIn = [.. stops];

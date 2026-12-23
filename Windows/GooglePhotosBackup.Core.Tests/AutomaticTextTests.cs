@@ -130,6 +130,19 @@ public sealed class AutomaticTextTests
         Assert.NotNull(_notices.HistoryNote([result]));
     }
 
+    /// <summary>After a restart the row must not say an account is signed in while runs leave it out.</summary>
+    [Fact]
+    public void ARefusedAccountIsMarkedFromTheStartAndTheHintPointsToTheMark()
+    {
+        BackupAccount[] accounts = [new("one@example.com", "one@example.com"), new("two@example.com", "two@example.com")];
+
+        var marked = MultiAccountBackup.StatusAtStart(accounts, [AccountStore.Reference("two@example.com")]);
+
+        Assert.Equal([("two@example.com", BackupCoordinator.SignInNeedsAttention)], marked);
+        Assert.Equal("Sign in to the account marked in Settings. It is left out until then.",
+            AutomaticText.Detail(Status(signIn: true)));
+    }
+
     [Fact]
     public void NoNotificationNamesAnAccount()
     {
