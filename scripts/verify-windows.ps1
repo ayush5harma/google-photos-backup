@@ -132,6 +132,8 @@ try {
             if ($UIReport.devicePageRendered -ne $true) { throw 'The synthetic connected-device page failed its native UI check.' }
             if ($UIReport.encryptedCredentialRoundTrip -ne $true) { throw 'Synthetic DPAPI credential round-trip failed.' }
             if ($UIReport.accountsPageRendered -ne $true) { throw 'The Google accounts settings failed their native UI check.' }
+            if ($UIReport.replicatePageRendered -ne $true) { throw 'The Replicate page failed its native UI check.' }
+            if ($UIReport.stopSignalDelivered -ne $true) { throw 'Replicate''s Stop signal did not reach a bundled Python process.' }
             if ($UIReport.versionText -ne "Version $ReleaseVersion") {
                 throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
             }

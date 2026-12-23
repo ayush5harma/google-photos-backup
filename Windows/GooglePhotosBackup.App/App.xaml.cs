@@ -60,12 +60,19 @@ public partial class App : Application
                 var accountsPageRendered = await window.ValidateAccountsSmokePageAsync(screenshotIndex >= 0
                     && screenshotIndex + 1 < arguments.Length
                     ? Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1])) : null);
+                stage = "replicate-page";
+                var replicatePageRendered = await window.ValidateReplicateSmokePageAsync(screenshotIndex >= 0
+                    && screenshotIndex + 1 < arguments.Length
+                    ? Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1])) : null);
+                stage = "replicate-stop-signal";
+                var stopSignalDelivered = await MainWindow.ValidateStopSignalSmokeAsync();
                 if (reportPath is not null)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
                     File.WriteAllText(reportPath, JsonSerializer.Serialize(new
                     {
                         status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, accountsPageRendered,
+                        replicatePageRendered, stopSignalDelivered,
                         lightIconSource, darkIconSource,
                         navigationCollapsed, navigationReopened, collapsedScreenshot, versionText = window.ShownVersionText
                     }));
