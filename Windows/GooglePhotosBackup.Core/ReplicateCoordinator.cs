@@ -137,14 +137,24 @@ public sealed class ReplicateCoordinator
     {
         if (IsRunning || _host.Accounts.All(known => known.Id != account) || Eligibility().Reference?.Id == account) return;
         _host.ReferenceChoice = account;
-        DiscardPlan();
+        ResetPage();
     }
 
     /// <summary>Accounts changed outside a run: a plan made against another reference describes nothing.</summary>
     public void AccountsChanged()
     {
-        if (!IsRunning && _plannedReference is { } reference && Eligibility().Reference?.Id != reference) DiscardPlan();
+        if (!IsRunning && _plannedReference is { } reference && Eligibility().Reference?.Id != reference) ResetPage();
         else Changed?.Invoke();
+    }
+
+    /// <summary>Something else is about to write to the accounts, so the plan on screen no longer describes them: the
+    /// bridge only compares it with the snapshots it was made from, and would create again an album a backup has
+    /// since made. A finished run's result stays.</summary>
+    public void DiscardPlan(string notice)
+    {
+        lock (_gate) if (_state.Phase != ReplicatePhase.Planned) return;
+        ResetPage();
+        Change(() => _notice = notice);
     }
 
     /// <summary>An account was removed: its ledgers go with it, since the pairing they record no longer exists, and
@@ -153,7 +163,7 @@ public sealed class ReplicateCoordinator
     {
         if (IsRunning) return;
         _store.RemoveLedgers(account, _host.Accounts.Select(known => known.Id));
-        DiscardPlan();
+        ResetPage();
     }
 
     /// <summary>The sheet's confirming action. <paramref name="seen"/> is the plan the sheet listed: a confirmation
@@ -177,7 +187,7 @@ public sealed class ReplicateCoordinator
     private bool IsShown(string target, ReplicateTargetPlan plan) =>
         _plans.TryGetValue(target, out var current) && ReferenceEquals(current, plan);
 
-    private void DiscardPlan() => Change(() =>
+    private void ResetPage() => Change(() =>
     {
         ClearRun();
         _notice = null;
@@ -381,7 +391,7 @@ public sealed class ReplicateCoordinator
         }
         if (reference.Id != planned)
         {
-            DiscardPlan();
+            ResetPage();
             Change(() => _notice = "The reference account changed since the preview, so nothing was changed. Preview again.");
             return;
         }

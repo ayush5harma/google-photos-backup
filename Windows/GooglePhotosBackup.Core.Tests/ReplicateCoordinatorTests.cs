@@ -116,6 +116,38 @@ public sealed class ReplicateCoordinatorTests : IDisposable
         Assert.DoesNotContain("Nothing the copies added", ReplicateText.Storage(charge));
     }
 
+    /// <summary>A backup writes to the accounts, so a plan made before it may create an album a second time.
+    /// </summary>
+    [Fact]
+    public async Task APlanDoesNotOutliveABackup()
+    {
+        const string ran = "A backup ran since the preview. Preview again.";
+        _replicate.DiscardPlan(ran);
+        Assert.Null(Screen.Notice);
+
+        _world.Plans[First] = Plan(trash: ["a"]);
+        await _replicate.PreviewAsync();
+        var old = PlanOf(First);
+        _replicate.DiscardPlan(ran);
+
+        Assert.Equal(ReplicatePhase.Idle, Screen.Phase);
+        Assert.Equal(ran, Screen.Notice);
+        Assert.Empty(Screen.Plans);
+        Assert.False(Screen.CanReplicate);
+        Assert.False(_store.HasRunFiles);
+        _replicate.ConfirmRemovals(First, old);
+        Assert.Empty(Screen.ConfirmedRemovals);
+        await _replicate.ReplicateAsync();
+        Assert.Empty(_world.Applies);
+
+        // A finished run's result stays on the page.
+        await _replicate.PreviewAsync();
+        await _replicate.ReplicateAsync();
+        _replicate.DiscardPlan(ran);
+        Assert.Equal(ReplicatePhase.Finished, Screen.Phase);
+        Assert.NotEmpty(Screen.Results);
+    }
+
     [Fact]
     public async Task ARemovalRunsOnlyForTheTargetItWasConfirmedFor()
     {

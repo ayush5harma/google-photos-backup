@@ -246,6 +246,7 @@ public sealed partial class MainWindow
         }
         // iCloud goes to the primary account only, as on the Mac.
         if (ReplicateRunning || PrimaryCredential() is not { } credential) return;
+        DiscardReplicatePlan();
         var generation = ++_icloudGeneration;
         _icloudPaused = false;
         _icloudRunCancellation = new CancellationTokenSource();
@@ -336,6 +337,7 @@ public sealed partial class MainWindow
             Content = "This affects iCloud Photos and synced Apple devices. Storage is not recovered immediately; this app does not permanently delete media.",
             PrimaryButtonText = "Move to Recently Deleted", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || ReplicateRunning) return;
+        DiscardReplicatePlan();
         try
         {
             _icloudReclaiming = true;

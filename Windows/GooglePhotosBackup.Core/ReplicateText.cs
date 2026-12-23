@@ -53,6 +53,7 @@ public static class ReplicateText
         + "review them.";
     public const string Verifying = "Reading the account again to see what is left and what the copies cost in storage.";
     public const string Stopped = "Stopped. Preview again to continue where it left off.";
+    public const string BackupRanSincePreview = "A backup ran since the preview. Preview again.";
     public const string SlowDown = "Google asked the app to slow down";
 
     public const string Matching = "Photos are matched by their content, never by name. Every copy is uploaded the way a "

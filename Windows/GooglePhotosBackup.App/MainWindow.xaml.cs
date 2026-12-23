@@ -161,6 +161,7 @@ public sealed partial class MainWindow : Window
         if (_store is null || _runCancellation is not null) return;
         var selected = DeviceMediaList.SelectedItems.Cast<DeviceMediaItem>().ToArray();
         if (selected.Length == 0) { ShowDeviceNotice("Select one or more media files first.", InfoBarSeverity.Informational); return; }
+        DiscardReplicatePlan();
         try
         {
             StageDeviceMediaButton.IsEnabled = false;

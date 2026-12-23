@@ -51,6 +51,9 @@ public sealed partial class MainWindow
         _replicate.DiscardLeftovers(atQuit: true);
     }
 
+    /// <summary>Called when a folder backup, a device import or an iCloud run starts.</summary>
+    private void DiscardReplicatePlan() => _replicate?.DiscardPlan(ReplicateText.BackupRanSincePreview);
+
     /// <summary>Called from RefreshControls, so the page follows accounts and other work.</summary>
     private void RefreshReplicate() => _replicate?.AccountsChanged();
 

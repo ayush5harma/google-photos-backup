@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         var primary = _accounts.Primary?.Id;
         var several = _accounts.Accounts.Count > 1;
         var started = DateTimeOffset.Now;
+        DiscardReplicatePlan();
         _hasRunAttempt = true;
         var generation = ++_runGeneration;
         _runCancellation = new CancellationTokenSource();
