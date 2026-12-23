@@ -21,7 +21,7 @@ The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64
 
 **Settings > About** shows the version you are running. **Check for Updates** asks GitHub for the newest stable release; the app never checks on its own. If a newer one exists, **What's New** opens its release page and **Update and Restart** downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Previews and drafts are never offered.
 
-The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. Your settings, history and sign-in are kept.
+The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. An automatic backup is stopped for the update instead. Your settings, history and sign-in are kept.
 
 The installer is unsigned, so SmartScreen may ask before it runs. Before running it the app compares the download's SHA-256 with the checksum GitHub lists for that release asset; if they differ it deletes the file and installs nothing. That is the same trust as downloading the installer from the release page yourself and comparing the checksum by hand, with no separate signature behind it. If a release has no installer the app can verify, it offers only the release page.
 
@@ -42,11 +42,38 @@ The hamburger button switches between labeled navigation and a compact icon rail
 
 ## Set up and back up
 
-1. Open **Settings** and choose **Sign in with Google**. Complete Google's sign-in in the embedded window. The app checks the resulting credential before saving it, encrypted with Windows DPAPI for your Windows account.
+1. Open **Settings** and choose **Sign in with Google**. Complete Google's sign-in in the embedded window. The app checks the resulting credential before saving it, encrypted with Windows DPAPI for your Windows account. **Add account** repeats this for [another account](#several-google-accounts).
 2. Open **Folders** and add the photo or video folders you want to back up. Subfolders are scanned too. Nested symbolic links and reparse points are skipped; select a real folder as the root. An unreadable source stops the scan rather than reporting a successful backup.
 3. Choose your upload quality in **Settings**. Original quality uses gpmc's Pixel XL mode. Google determines storage accounting; verify your account after a small initial backup. A finite test is not a guarantee of unlimited storage.
 4. Enable album mirroring if you want each selected root folder represented as an album in Google Photos.
 5. Open **Overview** and start a backup. Keep the app open. You can pause between batches, resume, or stop the run. **Activity** shows completed runs and failure counts.
+6. Optionally, turn on [automatic backups](#automatic-backups).
+
+### Automatic backups
+
+**Settings > Automatic backups > Back up automatically** is off until you turn it on. Chosen folders then back up when they change, after your PC wakes and every 30 minutes, by the same run as **Back Up Now**. Closing the window keeps the app in the notification area (next to the clock), whose menu has **Back up now**, **Pause**, **Open** and **Quit**. **Open at sign-in**, also off by default, starts it there when you sign in to Windows; the uninstaller removes that entry.
+
+Uploads wait on a metered network or with battery saver on, and, if you choose, on battery; the page says which is holding them. A backup that has to wait finishes its current batch first, and keeps accounts, Replicate and iCloud locked until it goes on or you cancel it. Notifications tell you what an automatic run backed up and when something needs you, without account names or file names. The rules are in the [reference](../docs/REFERENCE.md#automatic-backups-on-windows). Automatic backups have been compiled and checked by CI on synthetic data only; they have not yet run on a real PC with a real account.
+
+### Several Google accounts
+
+**Settings > Google accounts** lists every account with its connection status, **Check connection**, **Sign in again** and **Remove**. Adding an account never replaces one: signing in to a known address refreshes its sign-in, any other address is added after the ones there are, including one picked by mistake under **Sign in again**.
+
+A folder backup goes to every included account at the same time, each with its own uploader, parallel uploads, retries, albums and record of what it has, so one account failing does not lose another's progress. **Overview** shows a line per account and **Activity** records each account's part of a run. **Pause**, **Resume** and **Cancel** act on the whole run.
+
+An account you add next to another is not sent anything yet: turn on its **Include in backups** switch. A free Google account has 15 GB and there is no storage check, so with a quality that counts against storage, check the account's space first.
+
+**Back up to** is **All accounts** (every one signed in now) or **Only the accounts I choose**. Turning a switch off while backups go to all of them switches to choosing, with the others kept, and so does adding an account, with the new one off. A removed account that signs in again comes back as it was when it was removed.
+
+Media imported from a connected device and iCloud Photos go to the **primary** account only, the first one added, whether or not it is included. When the primary account is removed or another takes its place, device imports still waiting are dropped (import them again; the originals stay on the device) and iCloud Photos goes to the new primary. An earlier account that signs in again takes its old place, so it can become the primary again.
+
+**Remove** stops backups to the account and deletes its sign-in from this PC. Photos already in Google Photos stay there, and its backup history is kept for when you sign in again; Replicate's pairing record between that account and the others is kept without album titles (content hashes, album ids and a short hash of each address), so adding the account again does not create its albums a second time. Accounts cannot be changed while a backup or Replicate is running.
+
+### Replicate
+
+The **Replicate** page works between Google accounts instead of from this PC: pick one account as the reference, and every other account that is included in backups and switched on is brought in line with it, with the same photos, albums, archive and favourite marks. **Preview** only reads. It shows per account what would be copied and changed; adding to an existing album of the same title and moving anything to the trash each need their own confirmation. **Replicate** then applies the plan and reads each account again to show what is left and any storage Google charged. Removals go to the Google Photos trash only.
+
+Replicate and a backup never run at the same time. It has not yet run on Windows against a real account, so try it on one target first. The rules are in the [reference](../docs/REFERENCE.md#replicate-on-windows) and the [design](../docs/REPLICATE.md).
 
 Only confirmed uploads enter the local resume state. A later run skips unchanged, confirmed files and retries pending files and album updates; edited files may upload again. Overlapping folder selections are deduplicated. The app uploads copies and does not delete source files or Google Photos media.
 
@@ -54,7 +81,7 @@ Only confirmed uploads enter the local resume state. A later run skips unchanged
 
 A backup runs one uploader process for the whole run, so Python's start-up, the Google sign-in, and connections to Google are paid once rather than for every batch. In **Settings**, **Choose parallel uploads automatically** starts with 4 uploads at once and adds one each time a measurement (at least 24 MB and 4 seconds of uploads) shows that is at least 10% faster, never more than 32; if every upload adds the same speed, one more adds less than 10% past 10 at once, so expect the climb to stop around there unless the line is the limit sooner. One slower measurement is repeated before it ends the climb. When Google asks the app to slow down, it halves the number, and repeated server errors take one off; either holds for the rest of the backup. Turn it off to use exactly the number you choose for every batch. **Items per batch** (5-100, default 50) sets how many files go in one request to the uploader. The run view shows the upload speed, the estimated time left, and how many uploads are going at once. Upload quality is never changed by these settings: Original quality always uses gpmc's Pixel XL mode.
 
-This preview does not yet provide automatic scheduling, a tray app, Windows Photos library integration, or the macOS Messages features.
+This preview does not yet provide Windows Photos library integration or the macOS Messages features.
 
 ## Windows verification
 
@@ -64,7 +91,9 @@ CI also verifies PE architecture, application version, provider imports, package
 
 ## Local data
 
-Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. Credentials are encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Disconnecting removes the saved credential. Deleting resume state can cause files to be reconsidered on the next run.
+Settings, history, and account-specific resume state are stored in `%LOCALAPPDATA%\GooglePhotosBackup`. **Open at sign-in** also adds one value, `GooglePhotosBackup`, to your account's `Run` registry key. `accounts.json` lists the account addresses and which ones backups go to. Each account's credential is a file of its own, encrypted with DPAPI `CurrentUser` and sent to the uploader through standard input, not command-line arguments. Removing an account deletes its credential. `Replicate\` holds one record per reference and target pair of what Replicate copied: content hashes, album ids and titles, and a short hash of each address; the titles are stripped when an account is removed. Account snapshots and plans, which include file names and album titles, are there only from Preview until the run ends. Deleting resume state can cause files to be reconsidered on the next run.
+
+An install from before several accounts keeps its account: at the first start its `credential.bin` is moved to the account's own file, and its resume state is already filed by account, so nothing is uploaded again. An older version of the app no longer finds that sign-in and asks for it again.
 
 Selected media and optional album names are sent to Google Photos using an unofficial API. Google may change authentication, upload behavior, and storage accounting. Read the repository's [privacy notes](../README.md#privacy-and-safety) and [credits](../ACKNOWLEDGEMENTS.md).
 
@@ -93,4 +122,4 @@ uv run --no-project --python 3.13 python -B -m unittest discover -s Bridge/tests
 
 The Windows preview includes an iCloud Photos source. Connect Google first, then open **iCloud Photos** and follow the Apple Account password and verification-code prompts. An iCloud for Windows installation or existing Windows iCloud sign-in is not required. Expired sessions return you to sign-in rather than silently reporting success.
 
-See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup). This version retains the iCloud originals; automatic source deletion is not enabled.
+With several Google accounts, iCloud Photos goes to the primary one. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup). This version retains the iCloud originals; automatic source deletion is not enabled.

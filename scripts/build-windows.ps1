@@ -109,7 +109,69 @@ function Invoke-Setup([string]$Executable, [string[]]$Arguments) {
     } finally { $Process.Dispose() }
 }
 
+function Start-App([string[]]$Arguments) {
+    $Start = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $Installed 'GooglePhotosBackup.exe'))
+    $Start.UseShellExecute = $false
+    foreach ($Argument in $Arguments) { $Start.ArgumentList.Add($Argument) }
+    [System.Diagnostics.Process]::Start($Start)
+}
+
+function Stop-App {
+    Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+}
+
+# On the installed copy: the hidden start at sign-in, one instance, --quit, and an uninstall with the app running
+# that also removes the sign-in entry. No account is signed in, so nothing is uploaded or asked of Google.
+function Test-AppLifecycle {
+    Stop-App
+    # Automatic backups are switched on only where there are no settings yet, so a developer's own are never touched.
+    $Settings = Join-Path $env:LOCALAPPDATA 'GooglePhotosBackup/settings.json'
+    if (Test-Path $Settings) {
+        Write-Warning 'Settings exist for this user: the app lifecycle check was skipped.'
+        return
+    }
+    $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $Previous = (Get-Item -Path $RunKey).GetValue('GooglePhotosBackup')
+    New-Item -ItemType Directory -Force -Path (Split-Path $Settings -Parent) | Out-Null
+    '{"AutomaticBackups":true}' | Set-Content -Encoding utf8 $Settings
+    try {
+        $First = Start-App @('--background')
+        if ($First.WaitForExit(10000)) { throw "The hidden start ended by itself with exit code $($First.ExitCode)." }
+        $Second = Start-App @()
+        if (-not $Second.WaitForExit(30000)) { throw 'A second start did not hand over to the first and exit.' }
+        if ($First.HasExited) { throw 'The first instance ended when a second one started.' }
+        if (@(Get-Process GooglePhotosBackup).Count -ne 1) { throw 'A second start left a second instance running.' }
+        $Quit = Start-App @('--quit')
+        if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The running app could not be asked to quit.' }
+        if (-not $First.WaitForExit(10000)) { throw 'The app did not quit when asked.' }
+
+        $Running = Start-App @('--background')
+        if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
+        Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
+        Invoke-Setup (Join-Path $Installed 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        # The cleanup below must not run it again: unins000.exe can still be on disk for a moment.
+        $script:Uninstalled = $true
+        if (-not $Running.WaitForExit(30000)) { throw 'The uninstaller did not close the running app.' }
+        for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
+            if ($null -eq (Get-Item -Path $RunKey).GetValue('GooglePhotosBackup')) { break }
+            if ($Attempt -eq 19) { throw 'The uninstaller left the sign-in entry behind.' }
+            Start-Sleep -Milliseconds 500
+        }
+        [ordered]@{
+            hiddenStartStaysRunning = $true; secondStartHandsOver = $true; quitSwitch = $true
+            uninstallClosesRunningApp = $true; uninstallRemovesSignInEntry = $true
+        } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'lifecycle.json')
+    } finally {
+        Stop-App
+        Remove-Item $Settings -ErrorAction SilentlyContinue
+        if ($null -ne $Previous) { Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value $Previous }
+        else { Remove-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -ErrorAction SilentlyContinue }
+    }
+}
+
 $Installed = Join-Path ([System.IO.Path]::GetTempPath()) ('google-photos-backup-install-' + [guid]::NewGuid().ToString('N'))
+$Uninstalled = $false
 try {
     Invoke-Setup $Installer @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS', "/DIR=$Installed")
     # Scripted installs must stay silent: only the updater's /relaunch=1 may start the app. Nothing else on the
@@ -133,11 +195,13 @@ try {
         silentInstallWithoutRelaunchStartedApp = $false
         relaunchWithParameter = if ($Relaunched) { 'observed' } else { 'not observed within 30 seconds' }
     } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'relaunch.json')
+
+    if (-not $SkipSmokeTest) { Test-AppLifecycle }
 } finally {
     Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     $Uninstaller = Join-Path $Installed 'unins000.exe'
-    if (Test-Path $Uninstaller) { Invoke-Setup $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
+    if (-not $Uninstalled -and (Test-Path $Uninstaller)) { Invoke-Setup $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
     # Inno's temporary uninstaller may still be releasing unins000.exe after
     # the launched process exits, especially on ARM64. Retry only cleanup.
     for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {

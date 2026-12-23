@@ -11,6 +11,17 @@ For downloads and a quick start, see the [README](../README.md).
 
 Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; it never deletes media from your Mac or Google Photos. Edited photos can be uploaded again, so Google Photos may contain both versions.
 
+## Automatic backups on Windows
+
+The [Windows guide](../Windows/README.md#set-up-and-back-up) covers the first
+backup. To have the app back up by itself, turn on **Settings > Automatic
+backups > Back up automatically**; it is off until you do. Chosen folders then
+back up when they change, after the PC wakes and every 30 minutes, and closing
+the window keeps the app in the notification area. Turn on **Open at sign-in**
+to have it start with Windows. The same page chooses when uploads wait (metered
+network, battery, battery saver) and which notifications you get. Details are in
+the [reference](REFERENCE.md#automatic-backups-on-windows).
+
 ## iCloud Photos backup
 
 The macOS app and Windows preview include an iCloud Photos source. You do not need to be signed in to iCloud in macOS System Settings or have iCloud for Windows installed.

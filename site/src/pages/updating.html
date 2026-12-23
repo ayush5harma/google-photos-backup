@@ -27,7 +27,7 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
       <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
       <li><strong>Taken from this project's GitHub release.</strong> The download comes over HTTPS from GitHub's release files.</li>
       <li><strong>Checked before it is used.</strong> The app compares the download's SHA-256 with the digest GitHub lists for that file. If they differ, the download is deleted and nothing is installed. If a release carries no file the app can check, it offers only the release page.</li>
-      <li><strong>Never during a backup.</strong> An update is refused while a backup runs, because replacing the app would pull the uploader out from under it. Finish or stop the backup first.</li>
+      <li><strong>Never during a backup.</strong> An update is refused while a backup runs, because replacing the app would pull the uploader out from under it. Finish or stop the backup first. Windows stops an automatic backup for the update instead.</li>
     </ul>
 
     <h2 id="mac">On the Mac</h2>

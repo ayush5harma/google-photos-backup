@@ -234,7 +234,7 @@ public sealed partial class MainWindow
 
     private async Task RunICloudBackupAsync()
     {
-        if (_icloudRunCancellation is not null || _runCancellation is not null || !_icloudSignedIn || _credential is null ||
+        if (_icloudRunCancellation is not null || _runCancellation is not null || ReplicateRunning || !_icloudSignedIn || PrimaryCredential() is null ||
             _preferences.ICloudAccount is not { Length: > 0 } account || _store is null) return;
         var reclaimAfterBackup = ICloudAutoReclaimToggle.IsOn;
         if (reclaimAfterBackup)
@@ -244,6 +244,11 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "Back up and move eligible items", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         }
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
+        // iCloud goes to the primary account only, as on the Mac.
+        if (ReplicateRunning || _icloudRunCancellation is not null || PrimaryCredential() is not { } credential) return;
+        DiscardReplicatePlan();
         var generation = ++_icloudGeneration;
         _icloudPaused = false;
         _icloudRunCancellation = new CancellationTokenSource();
@@ -268,7 +273,7 @@ public sealed partial class MainWindow
             // 1-8) and no automatic switch yet, so iCloud runs choose
             // automatically; the bridge uses exactly `threads` only when
             // threadsAutomatic is false (issue #60).
-            var result = await coordinator.BackupAsync(account, _credential, cancellation.Token, reclaimAfterBackup,
+            var result = await coordinator.BackupAsync(account, credential, cancellation.Token, reclaimAfterBackup,
                 threads: Math.Clamp(_preferences.Threads, ICloudCoordinator.MinThreads, ICloudCoordinator.MaxThreads),
                 threadsAutomatic: true);
             ClearICloudReclaimPreview();
@@ -315,12 +320,12 @@ public sealed partial class MainWindow
 
     private async void ICloudPreviewReclaim_Click(object sender, RoutedEventArgs args)
     {
-        if (_credential is null || _preferences.ICloudAccount is not { Length: > 0 } account || _icloudRunCancellation is not null) return;
+        if (PrimaryCredential() is not { } credential || _preferences.ICloudAccount is not { Length: > 0 } account || _icloudRunCancellation is not null || ReplicateRunning) return;
         var selected = ICloudReclaimList.SelectedItems.Cast<ICloudSourceAsset>().Take(100).ToArray();
         if (selected.Length == 0) { ShowICloudNotice("Select confirmed items to preview first.", InfoBarSeverity.Informational); return; }
         try
         {
-            _icloudReclaimPreview = await GetICloudCoordinator().PreviewReclaimAsync(account, _credential, selected, CancellationToken.None);
+            _icloudReclaimPreview = await GetICloudCoordinator().PreviewReclaimAsync(account, credential, selected, CancellationToken.None);
             ICloudReclaimStatus.Text = $"Preview: {_icloudReclaimPreview.Count} item(s), {_icloudReclaimPreview.Bytes:N0} bytes. Nothing has been deleted.";
             ICloudConfirmReclaimButton.IsEnabled = true;
         }
@@ -329,19 +334,29 @@ public sealed partial class MainWindow
 
     private async void ICloudConfirmReclaim_Click(object sender, RoutedEventArgs args)
     {
-        if (_icloudReclaimPreview is null || _credential is null || _preferences.ICloudAccount is not { Length: > 0 } account) return;
+        if (_icloudReclaimPreview is null || PrimaryCredential() is not { } credential || _preferences.ICloudAccount is not { Length: > 0 } account) return;
         var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = "Move source media to Recently Deleted?",
             Content = "This affects iCloud Photos and synced Apple devices. Storage is not recovered immediately; this app does not permanently delete media.",
             PrimaryButtonText = "Move to Recently Deleted", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || ReplicateRunning) return;
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
+        DiscardReplicatePlan();
         try
         {
             _icloudReclaiming = true;
-            var result = await GetICloudCoordinator().ReclaimAsync(account, _credential, _icloudReclaimPreview.Token, CancellationToken.None);
+            // The account rows follow AccountsLocked.
+            RefreshControls();
+            var result = await GetICloudCoordinator().ReclaimAsync(account, credential, _icloudReclaimPreview.Token, CancellationToken.None);
             ICloudReclaimStatus.Text = $"Recently Deleted: {result.SoftDeleted}; retained: {result.Retained}; needs review: {result.Uncertain}.";
         }
         catch { ICloudReclaimStatus.Text = "Reclaim was not fully confirmed. Check iCloud Recently Deleted before taking further action."; }
-        finally { _icloudReclaiming = false; ClearICloudReclaimPreview(); }
+        finally
+        {
+            _icloudReclaiming = false;
+            ClearICloudReclaimPreview();
+            RefreshControls();
+        }
     }
 
     private void ClearICloudReclaimPreview()
@@ -354,18 +369,25 @@ public sealed partial class MainWindow
     private void RefreshICloudControls()
     {
         var busy = _icloudRunCancellation is not null;
-        var hasGoogle = GoogleSignIn.Email(_credential ?? "") is not null;
+        var hasGoogle = PrimaryCredential() is not null;
+        ICloudDestinationText.Text = !hasGoogle ? ""
+            : _accounts!.Accounts.Count > 1 ? $"Copies go to {_accounts.Primary!.Email}, the primary account."
+            : $"Copies go to {_accounts.Primary!.Email}.";
+        ICloudDestinationText.Visibility = ICloudDestinationText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ICloudSignInButton.IsEnabled = !_icloudConnecting && !busy;
         ICloudVerifyButton.IsEnabled = !_icloudConnecting && !busy;
         ICloudVerifyButton.IsEnabled &= _icloudSelectedPhoneId is not null || _icloudDeviceCodeAvailable;
         ICloudSendCodeButton.IsEnabled = !_icloudConnecting && !busy && ICloudPhoneBox.SelectedItem is not null;
         ICloudAccountBox.IsEnabled = !_icloudConnecting && !busy && _icloudPendingAccount is null;
         ICloudPasswordBox.IsEnabled = !_icloudConnecting && !busy;
-        ICloudStartButton.IsEnabled = _icloudSignedIn && hasGoogle && !busy && _runCancellation is null && !_icloudPaused;
+        var free = !busy && _runCancellation is null && !_connecting && _signInWindow is null && !ReplicateRunning;
+        ICloudStartButton.IsEnabled = _icloudSignedIn && hasGoogle && free && !_icloudPaused;
         ICloudPauseButton.IsEnabled = busy && !_icloudPaused;
-        ICloudResumeButton.IsEnabled = _icloudSignedIn && hasGoogle && !busy && _runCancellation is null && _icloudPaused;
+        ICloudResumeButton.IsEnabled = _icloudSignedIn && hasGoogle && free && _icloudPaused;
         if (!hasGoogle && _icloudSignedIn)
             ICloudBackupStatus.Text = "Connect Google Photos in Overview to start the backup.";
+        // Every job that ends comes through here, so this is where a waiting automatic run may start.
+        _scheduler?.Idle();
     }
 
     private ICloudCoordinator GetICloudCoordinator()

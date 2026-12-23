@@ -37,6 +37,9 @@
             <NavigationViewItem Content="iCloud Photos" Tag="icloud" ToolTipService.ToolTip="iCloud Photos" AutomationProperties.Name="iCloud Photos">
                 <NavigationViewItem.Icon><SymbolIcon Symbol="Sync" /></NavigationViewItem.Icon>
             </NavigationViewItem>
+            <NavigationViewItem Content="Replicate" Tag="replicate" ToolTipService.ToolTip="Replicate" AutomationProperties.Name="Replicate">
+                <NavigationViewItem.Icon><SymbolIcon Symbol="Copy" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
             <NavigationViewItem Content="Activity" Tag="activity" ToolTipService.ToolTip="Activity" AutomationProperties.Name="Activity">
                 <NavigationViewItem.Icon><SymbolIcon Symbol="List" /></NavigationViewItem.Icon>
             </NavigationViewItem>
@@ -71,6 +74,8 @@
                                      AutomationProperties.Name="Backup progress" />
                         <TextBlock x:Name="ProgressText" Text="No backup running" Opacity="0.75"
                                    TextWrapping="Wrap" />
+                        <StackPanel x:Name="AccountProgressList" Spacing="4" />
+                        <TextBlock x:Name="AutomaticOverviewText" Visibility="Collapsed" TextWrapping="Wrap" Opacity="0.75" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="StartButton" Content="Back Up Now" Click="Start_Click"
                                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.Name="Start backup" />
@@ -157,6 +162,7 @@
                         <Button x:Name="ICloudVerifyButton" Content="Verify code" Click="ICloudVerify_Click" />
                     </StackPanel>
                     <TextBlock Text="BACKUP TO GOOGLE PHOTOS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                    <TextBlock x:Name="ICloudDestinationText" Visibility="Collapsed" TextWrapping="Wrap" Opacity="0.75" />
                     <TextBlock x:Name="ICloudBackupStatus" Text="Connect both accounts to begin." TextWrapping="Wrap" />
                     <ProgressBar x:Name="ICloudProgress" Minimum="0" Maximum="100" Height="8"
                                  AutomationProperties.Name="iCloud backup progress" />
@@ -187,6 +193,46 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <ScrollViewer x:Name="ReplicatePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="18">
+                    <TextBlock Text="Replicate" Style="{ThemeResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="ReplicateIntroText" TextWrapping="Wrap" Opacity="0.75" />
+                    <StackPanel x:Name="ReplicateNeedsTwoPanel" Spacing="8" Visibility="Collapsed">
+                        <TextBlock Text="Two Accounts Needed" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="ReplicateNeedsTwoText" TextWrapping="Wrap" />
+                        <Button Content="Open Account Settings" Click="ReplicateSettings_Click" />
+                    </StackPanel>
+                    <StackPanel x:Name="ReplicateBody" Spacing="18">
+                        <TextBlock Text="ACCOUNTS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <ComboBox x:Name="ReplicateReferenceBox" Header="Reference account" MinWidth="360"
+                                  SelectionChanged="ReplicateReference_SelectionChanged"
+                                  AutomationProperties.Name="Reference account" />
+                        <TextBlock x:Name="ReplicateReferenceNote" TextWrapping="Wrap" Opacity="0.75" />
+                        <StackPanel x:Name="ReplicateAccountsList" Spacing="10" />
+                        <InfoBar x:Name="ReplicateBusyBar" IsClosable="False" IsOpen="False" Severity="Informational" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ReplicatePreviewButton" Content="Preview" Click="ReplicatePreview_Click" IsEnabled="False"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            <Button x:Name="ReplicateRunButton" Content="Replicate" Click="ReplicateRun_Click" IsEnabled="False"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            <Button x:Name="ReplicateStopButton" Content="Stop" Click="ReplicateStop_Click" Visibility="Collapsed" />
+                        </StackPanel>
+                        <TextBlock x:Name="ReplicateInLineText" Text="Every account is already in line." Visibility="Collapsed" Opacity="0.75" />
+                        <InfoBar x:Name="ReplicateNotice" IsClosable="False" IsOpen="False" Severity="Warning" />
+                        <StackPanel x:Name="ReplicateProgressPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock x:Name="ReplicateProgressTitle" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                            <ProgressBar x:Name="ReplicateProgressBar" Minimum="0" Maximum="100" Height="8"
+                                         AutomationProperties.Name="Replicate progress" />
+                            <TextBlock x:Name="ReplicateProgressText" TextWrapping="Wrap" Opacity="0.75" />
+                        </StackPanel>
+                        <StackPanel x:Name="ReplicateTargets" Spacing="28" />
+                    </StackPanel>
+                    <StackPanel x:Name="ReplicateSafetyPanel" Spacing="10">
+                        <TextBlock Text="What Replicate does and does not do" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
             <ScrollViewer x:Name="ActivityPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="18">
                     <TextBlock Text="Activity" Style="{ThemeResource TitleTextBlockStyle}" />
@@ -200,12 +246,21 @@
                 <StackPanel Spacing="22">
                     <TextBlock Text="Settings" Style="{ThemeResource TitleTextBlockStyle}" />
                     <StackPanel Spacing="10">
-                        <TextBlock Text="GOOGLE ACCOUNT" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <TextBlock Text="GOOGLE ACCOUNTS" Style="{ThemeResource CaptionTextBlockStyle}" />
                         <TextBlock x:Name="SettingsAccountText" Text="Not connected" />
+                        <RadioButtons x:Name="AccountsChoiceButtons" Header="Back up to" Visibility="Collapsed"
+                                      SelectionChanged="AccountsChoice_SelectionChanged">
+                            <x:String>All accounts</x:String>
+                            <x:String>Only the accounts I choose</x:String>
+                        </RadioButtons>
+                        <StackPanel x:Name="AccountList" Spacing="16" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="SettingsSignInButton" Content="Sign in with Google" Click="SignIn_Click" />
-                            <Button x:Name="DisconnectButton" Content="Disconnect" Click="Disconnect_Click" />
+                            <Button x:Name="CheckConnectionsButton" Content="Check connections" Click="CheckConnections_Click"
+                                    Visibility="Collapsed" />
                         </StackPanel>
+                        <TextBlock Text="Backups go to the included accounts at the same time, each with its own record. An account you add starts left out: turn on Include in backups to send it your folders. Device imports and iCloud Photos go to the primary account, the first one added, whether or not it is included."
+                                   TextWrapping="Wrap" Opacity="0.75" />
                         <TextBlock Text="If the embedded sign-in cannot complete, paste a gpmc auth_data credential below. It will be checked with Google before being saved for this Windows user."
                                    TextWrapping="Wrap" Opacity="0.75" />
                         <PasswordBox x:Name="CredentialBox" Header="Advanced: gpmc auth_data"
@@ -236,6 +291,29 @@
                                    ValidationMode="InvalidInputOverwritten" ValueChanged="BatchSize_ValueChanged"
                                    AutomationProperties.Name="Items per batch" />
                         <TextBlock x:Name="ParallelUploadsNote" TextWrapping="Wrap" Opacity="0.75" />
+                    </StackPanel>
+                    <StackPanel x:Name="AutomaticSection" Spacing="10">
+                        <TextBlock Text="AUTOMATIC BACKUPS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <ToggleSwitch x:Name="AutomaticToggle" Header="Back up automatically" Toggled="Automatic_Toggled" />
+                        <TextBlock x:Name="AutomaticStatusText" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Text="While on, chosen folders back up when they change, after your PC wakes and every 30 minutes, and closing the window keeps the app running in the notification area, next to the clock. Back Up Now always works. Switching this off lets a backup that is uploading finish."
+                                   TextWrapping="Wrap" Opacity="0.75" />
+                        <ToggleSwitch x:Name="StartAtSignInToggle" Header="Open at sign-in" IsEnabled="False"
+                                      Toggled="StartAtSignIn_Toggled" />
+                        <TextBlock Text="Pause uploads when" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <ToggleSwitch x:Name="PauseMeteredToggle" Header="On a metered network, like a phone hotspot"
+                                      Toggled="Conditions_Toggled" />
+                        <ToggleSwitch x:Name="PauseBatteryToggle" Header="On battery power" Toggled="Conditions_Toggled" />
+                        <ToggleSwitch x:Name="PauseSaverToggle" Header="With battery saver on" Toggled="Conditions_Toggled" />
+                        <TextBlock x:Name="ConditionsSummaryText" TextWrapping="Wrap" />
+                        <TextBlock Text="Automatic backups wait while one of these holds and continue by themselves when it clears. A backup already uploading finishes its current batch first, and while it waits, accounts, Replicate and iCloud stay locked until it continues or you cancel it. Back Up Now runs anyway, except with no network."
+                                   TextWrapping="Wrap" Opacity="0.75" />
+                        <TextBlock Text="Notifications" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <ToggleSwitch x:Name="NotifyFinishedToggle" Header="When an automatic backup finishes"
+                                      Toggled="Notifications_Toggled" />
+                        <ToggleSwitch x:Name="NotifyProblemsToggle" Header="About problems that need you"
+                                      Toggled="Notifications_Toggled" />
                     </StackPanel>
                     <StackPanel Spacing="10">
                         <TextBlock Text="ABOUT" Style="{ThemeResource CaptionTextBlockStyle}" />

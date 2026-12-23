@@ -65,9 +65,16 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
       <li>One uploader process serves the whole run, so start-up, sign-in and connections to Google are paid once.</li>
     </ul>
 
+    <h2 id="automatic">Automatic backups</h2>
+    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off until you turn it on. Chosen folders then back up when they change, after your PC wakes and every 30 minutes, and closing the window keeps the app in the notification area with <strong>Back up now</strong>, <strong>Pause</strong>, <strong>Open</strong> and <strong>Quit</strong>. <strong>Open at sign-in</strong> starts it with Windows.</p>
+    <ul>
+      <li>Uploads wait on a metered network or with battery saver on, and, if you choose, on battery. The page says which is holding them.</li>
+      <li>Notifications say what was backed up and when something needs you, without account names or file names.</li>
+      <li>Checked by CI on synthetic data; not yet run on a real PC with a real account.</li>
+    </ul>
+
     <h2 id="limits">What it does not do yet</h2>
     <ul>
-      <li>No automatic or scheduled backups and no tray icon: you start a backup and keep the app open.</li>
       <li>No Windows Photos library integration.</li>
       <li>None of the Mac-only Messages features.</li>
       <li>Several Google accounts side by side: that is a Mac feature for now.</li>

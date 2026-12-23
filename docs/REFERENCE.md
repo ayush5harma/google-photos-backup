@@ -171,6 +171,99 @@ a photo whose edit changed since its backup is uploaded again as edited. A
 favourite, keyword or re-render does not change the stamp's edit identity and
 sends nothing; items backed up before stamps existed only get a stamp.
 
+### Automatic backups on Windows
+
+**Settings > Automatic backups > Back up automatically** is off until you turn it
+on. While it is on, the app backs up the chosen folders by itself, with the same
+run as **Back Up Now**: the same included accounts, record of what each has,
+album rules, upload settings and **Activity**.
+
+A run starts when the switch is turned on and when the app starts, every 30
+minutes, 20 seconds after photos or videos in a chosen folder stop changing, 30
+seconds after the PC wakes, 10 seconds after a blocking condition has cleared and
+stayed clear, after a sign-in, and after a folder is added or an account
+included. It never starts while something else is going on: a backup, a device
+import, an iCloud backup or reclaim, a sign-in or connection check, Replicate, an
+update being installed, or a question waiting on screen. It starts when that
+ends.
+
+**The notification area.** While automatic backups are on, closing the window
+leaves the app running as an icon next to the clock. Its menu shows what it is
+doing and has **Back up now**, **Pause** or **Resume**, **Open** and **Quit**.
+**Pause** finishes the current batch and holds automatic runs until **Resume**,
+from the menu or the window, or until the app is started again. Starting the app
+a second time brings the window up instead of starting a second one. With the
+switch off, closing the window quits the app. Switching automatic backups off
+lets a backup that is uploading finish; one that is paused or waiting is
+cancelled.
+
+**Open at sign-in** (off by default, and off whenever automatic backups are)
+starts the app in the notification area when you sign in to Windows. It is an
+entry in your account's `Run` registry key, removed when you turn the switch off
+and by the uninstaller. Turning the entry off under **Settings > Apps >
+Startup** or in Task Manager is recorded by Windows separately, so the switch in
+the app still shows on. A portable ZIP copy registers its own path.
+
+**Pause uploads when** holds automatic runs. A run that is already uploading
+finishes its current batch first, then waits. A run that is waiting is still a
+running backup: accounts, Replicate and iCloud stay locked until it goes on or
+you **Cancel** it. **Back Up Now** ignores these settings and lets a waiting run
+go on, and so does **Resume** while one of them holds it. Neither runs without a
+network.
+
+| Setting | Default | What Windows is asked |
+| --- | --- | --- |
+| On a metered network, like a phone hotspot | on | The connection's cost is fixed or variable, or it is roaming. |
+| On battery power | off | The PC is not on AC power. |
+| With battery saver on | on | Battery saver is on. |
+
+No network at all always holds. The page shows one reason, in this order:
+offline, metered, battery saver, battery. If Windows cannot say what the network
+is, it is treated as online and not metered.
+
+**Folders.** Folders on removable drives are not watched, because a watched
+folder cannot be ejected; the half-hourly run covers them, and network shares
+that send no change notices. Many USB hard disks report themselves as fixed
+drives, so they are watched; whether that keeps one from being ejected has not
+been measured. An unavailable folder is left out of automatic runs and the rest
+are backed up; you are told once. **Back Up Now** still refuses until it is back
+or removed. A device import stops being a chosen folder once the primary account
+has all of it. A file that is still being written, open in another program or not
+readable is left for a later run; after an hour of that it is counted among those
+that could not be backed up, and **Activity** says so. An automatic run reads a
+file again only if its size or modification time changed since the app started;
+**Back Up Now** reads every file.
+
+**Failures.** After a run that did not finish, or in which every upload failed,
+the next automatic run waits 1 minute, then 5, 15, 30, an hour and then two
+hours. A folder change does not shorten the wait; **Back Up Now** runs at once.
+A file that fails is sent once more at the next run; after a second failure in a
+row it waits an hour, then six, then a day each time, for as long as the app
+runs. A changed file, and **Back Up Now**, send it at once. An account whose
+sign-in Google refuses is left out of automatic runs, also after a restart, and
+marked in **Settings**, until you sign in to it again; the others carry on.
+
+**Notifications** come from the icon, as Windows banners, for automatic runs
+only: how many photos were backed up, how many could not be, a sign-in that
+needs you, or why runs are stopping. They name no account, album or file, and say
+everything you selected is in Google Photos only when no folder, account or file
+was left out. **When an automatic backup finishes** and **About problems that
+need you** turn them off. A kind of problem is said at most once an hour, and a
+count of failed items that repeats is said once. **Activity** lists an automatic
+run only when it uploaded, found or failed something, and adds a line when which
+files are being left out changes.
+
+**Replicate and updates.** An automatic run drops a Replicate preview only when
+it is about to upload or change an album, so a run with nothing to do leaves
+your review alone. **Update and Restart** stops an automatic run, keeping what
+it confirmed, instead of being refused for it.
+
+Windows differs from the Mac in these ways: there is no Low Data Mode; the app
+does not keep the PC awake during a run (what was confirmed is kept, and the
+next run takes the rest); a manual run does not give up after two minutes
+offline; and automatic backups are off until you turn them on, where the Mac's
+welcome guide turns them on.
+
 ## Connect your Google account
 
 Use the welcome guide's account page, or open **Settings > Account > Sign In with Google** (or **Sign In** on the Overview banner).
@@ -258,6 +351,25 @@ Replicate's record of what it paired is kept without album titles (content
 hashes, album ids and a short hash of each address).
 See [Several Google accounts](../Android/README.md#several-google-accounts).
 
+#### Several Google accounts on Windows
+
+Windows keeps the same accounts, the same **Back up to** choice and **Include in
+backups** switch (**Settings > Google accounts**), and backs up the chosen
+folders to every included account at the same time, each with its own uploader
+and state file; Pause, Resume and Cancel act on all of them. Device imports and
+iCloud Photos go to the primary account, the first one added, whether or not it
+is included. An account added next to another starts left out until its switch
+is turned on, which also moves **Back up to** to the chosen accounts. When the
+primary account is removed or another takes its place, device imports still
+waiting are dropped and iCloud Photos goes to the new primary. Each credential is a file of its own, encrypted with DPAPI for your
+Windows account, and `accounts.json` lists the addresses and the choice. The
+sign-in saved by an earlier version moves to its account at the first start; its
+backup history is already filed by account, so nothing is uploaded again.
+Windows differs from the Mac in four ways: an added account has no storage check
+(it waits for its switch instead), there is no one-off backup to a chosen account,
+accounts cannot be changed while a backup is running, and there is no **Re-check
+Backups** or **Forget Album Links**.
+
 ### Replicate
 
 A backup sends this Mac's Photos albums to Google. **Replicate** works between
@@ -330,6 +442,46 @@ If the in-app page will not work, **Other ways to connect** accepts the
 line from gpmc's own methods: [ReVanced (no root)](https://github.com/xob0t/gpmc#option-1---revanced-no-root-required)
 or [the official app on a rooted phone or emulator, via HTTP Toolkit](https://github.com/xob0t/gpmc#option-2---official-apk-root-required).
 
+#### Replicate on Windows
+
+The **Replicate** page does the same work through the same bridge commands: the
+reference account, a switch per target, **Preview**, the per-account plan, the
+two confirmations, **Replicate** and the result with what Google charged to
+storage. It differs from the Mac in these ways:
+
+- There is no storage check, so a target is any other signed-in account that is
+  included in backups. A newly added account is left out of backups until you
+  turn on **Include in backups**; its Replicate switch then starts on.
+- Replicate does not start while a backup, an iCloud import or reclaim, a
+  sign-in or connection check, or an update is running, and none of those start
+  while it runs. There is no Messages archive to wait for.
+- **Remove** on an account keeps Replicate's pairing record between that account
+  and the others, without the album titles: content hashes, album ids and a
+  short hash of each address. Adding the account again picks the record up, so
+  an album renamed or shared since does not get a second one. If the record
+  cannot be rewritten it is deleted, and if it cannot be deleted either, the app
+  says so. Snapshots and plans are deleted.
+- A confirmation covers only the plan its dialog listed, and Replicate refuses
+  a plan whose reference account is no longer the chosen one. A backup, device
+  import or iCloud run you start after a preview drops the plan; an automatic
+  backup drops it only when it is about to upload or change an album.
+- The result says nothing was charged to storage only when every copy was found
+  in a complete read of the account. After a stop or a cut-short try, counts the
+  uploader did not report read as not known.
+- The page shows its own wording for a failed run, never the uploader's error
+  text. Lines about an applied run go to **Activity**, with account addresses
+  masked and no album titles or file names; a preview writes one only if it
+  fails or is stopped.
+- **Stop** asks the uploader to finish recording the albums Google has already
+  made, and ends it after 90 seconds if it has not. Closing the window waits up
+  to 15 seconds for the same.
+- Files are under `%LOCALAPPDATA%\GooglePhotosBackup\Replicate\`, private to
+  your Windows account through the folder's permissions. The pairing record of
+  a signed-in account holds its album titles in plain text.
+
+The Windows page has run only against fixtures and a fake Google: not on a real
+account.
+
 ## Build and run
 
 For most users, download the macOS arm64 or x86_64 DMG from the
@@ -396,6 +548,7 @@ In every app:
 - **What's New** opens the release page.
 - An update is refused while a backup runs, because replacing the app would pull
   the bundled uploader out from under it. Stop or finish the backup first.
+  Windows stops an automatic run for the update instead.
 
 Platform details:
 
@@ -663,8 +816,8 @@ shortcuts.
   from the trash (gpmc has no call for the first two); it lists what you
   would do by hand. It knows an album is shared only when it holds other
   people's photos.
-- Replicate is in the Mac and Android apps only. The Android one has not been
-  run on a device or against a real account.
+- Replicate has a page on Mac, Windows and Android; iOS has none. The Windows
+  and Android ones have not been run on a device or against a real account.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded

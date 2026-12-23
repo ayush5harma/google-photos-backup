@@ -563,4 +563,6 @@ What differs:
 
 - Taking an item out of an album on a target.
 - Restoring something from a target's trash.
-- Windows and iOS screens (the bridge commands are shared).
+- iOS screens (the bridge commands are shared). Windows and Android have the
+  page; [REFERENCE.md](REFERENCE.md#replicate-on-windows) lists where the
+  Windows one differs from the Mac.

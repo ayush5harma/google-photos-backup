@@ -29,6 +29,48 @@ function Assert-NativePE([string]$Path) {
     } finally { $Reader.Dispose() }
 }
 
+# The control for the tray check: an icon added by this PowerShell process, with none of the app's code. A shell that
+# refuses this one too cannot be used to judge the app's.
+function Test-ShellTakesAnIcon {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrayControl {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Data {
+        public int Size; public IntPtr Window; public uint Id, Flags, Callback; public IntPtr Icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip;
+        public uint State, StateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+        public uint Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+        public uint InfoFlags; public Guid Item; public IntPtr BalloonIcon;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(uint message, ref Data data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint extended, string className,
+        string name, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+    [DllImport("user32.dll")] static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
+
+    public static bool Add() {
+        var window = CreateWindowExW(0, "STATIC", "tray control", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        // NIF_MESSAGE, NIF_ICON and NIF_TIP with the stock application icon.
+        var data = new Data { Size = Marshal.SizeOf(typeof(Data)), Window = window, Id = 1, Flags = 7, Callback = 0x8001,
+            Icon = LoadIconW(IntPtr.Zero, (IntPtr)32512), Tip = "control", Info = "", InfoTitle = "" };
+        var added = false;
+        for (var attempt = 0; attempt < 20 && !added; attempt++) {
+            added = Shell_NotifyIconW(0, ref data);
+            if (!added) System.Threading.Thread.Sleep(500);
+        }
+        if (added) Shell_NotifyIconW(2, ref data);
+        DestroyWindow(window);
+        return added;
+    }
+}
+'@
+    [TrayControl]::Add()
+}
+
 $App = Join-Path $Bundle 'GooglePhotosBackup.exe'
 $Python = Join-Path $Bundle 'runtime/python/python.exe'
 $Bridge = Join-Path $Bundle 'runtime/bridge/gpmc_bridge.py'
@@ -131,6 +173,22 @@ try {
             if ($UIReport.icloudPageRendered -ne $true) { throw 'The iCloud sign-in page failed its native UI check.' }
             if ($UIReport.devicePageRendered -ne $true) { throw 'The synthetic connected-device page failed its native UI check.' }
             if ($UIReport.encryptedCredentialRoundTrip -ne $true) { throw 'Synthetic DPAPI credential round-trip failed.' }
+            if ($UIReport.accountsPageRendered -ne $true) { throw 'The Google accounts settings failed their native UI check.' }
+            if ($UIReport.replicatePageRendered -ne $true) { throw 'The Replicate page failed its native UI check.' }
+            if ($UIReport.stopSignalDelivered -ne $true) { throw 'Replicate''s Stop signal did not reach a bundled Python process.' }
+            $Automatic = $UIReport.automatic
+            if ($Automatic.SettingsRendered -ne $true) { throw 'The automatic backup settings failed their native UI check.' }
+            if ($Automatic.PowerAndWindowHooked -ne $true) { throw 'Windows refused the power or window message registrations.' }
+            if ($Automatic.StartupRoundTrip -ne $true) { throw 'The sign-in entry could not be written and removed.' }
+            # A runner can have a taskbar that takes no icon from anyone; the report says which was measured.
+            $TrayChecked = "added ($($Automatic.TrayDetail))"
+            if ($Automatic.TrayIconAdded -ne $true) {
+                if ($Automatic.TaskbarPresent -eq $true -and (Test-ShellTakesAnIcon)) {
+                    throw "The app's notification area icon was refused although another process's is taken: $($Automatic.TrayDetail)."
+                }
+                $TrayChecked = "NOT CHECKED, this shell takes no icon from any process ($($Automatic.TrayDetail))"
+                Write-Warning "The notification area icon was $TrayChecked."
+            }
             if ($UIReport.versionText -ne "Version $ReleaseVersion") {
                 throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
             }
@@ -150,6 +208,8 @@ try {
             $Report.appearanceIcons = 'passed: decoded light and dark assets after changing the window theme'
             $Report.navigationPane = 'passed: icons rendered without labels in compact mode; labels returned when reopened'
             $Report.encryptedCredentialRoundTrip = $true
+            $Report.automaticBackups = "passed: settings rendered, power and window messages registered, sign-in entry written and removed; " +
+                "taskbar present: $($Automatic.TaskbarPresent), tray icon $TrayChecked; conditions read: $($Automatic.Conditions)"
             $Report.versionShown = $UIReport.versionText
             $Report.uiSmoke = 'passed: constructed MainWindow and exited without authentication or network access'
         } finally { $Process.Dispose() }
