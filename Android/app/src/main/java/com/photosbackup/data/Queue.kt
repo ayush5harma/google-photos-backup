@@ -86,8 +86,15 @@ data class MediaItem(
         if (gone && record(account).key.isBlank()) "No longer in its folder on this phone"
         else record(account).status
 
+    /**
+     * An album id is only ever recorded with a successful add, so an item that has one is in its
+     * album, whatever a later folder-wide mark says. Sending it again could put back a photo
+     * the person took out.
+     */
     fun needsAlbum(account: String) =
-        record(account).let { it.key.isNotBlank() && albumName.isNotBlank() && it.membership != "Added" }
+        record(account).let {
+            it.key.isNotBlank() && albumName.isNotBlank() && it.albumId.isBlank() && it.membership != "Added"
+        }
 
     fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
 
@@ -393,15 +400,20 @@ object QueueCodec {
     private fun JSONObject.strings(key: String) =
         optJSONArray(key)?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
 
-    private fun record(j: JSONObject) =
-        ItemRecord(
-            j.optString("status", "Ready"),
-            j.optString("key"),
-            j.optDouble("progress", 0.0).toFloat(),
-            j.optString("albumId"),
-            j.optString("membership"),
-            j.optString("albumCreation"),
-        )
+    private fun record(j: JSONObject): ItemRecord {
+        val record =
+            ItemRecord(
+                j.optString("status", "Ready"),
+                j.optString("key"),
+                j.optDouble("progress", 0.0).toFloat(),
+                j.optString("albumId"),
+                j.optString("membership"),
+                j.optString("albumCreation"),
+            )
+        // 0.6.4 left "Creating remote album" on rows that were already in one.
+        return if (record.albumId.isBlank()) record
+        else record.copy(membership = "Added", albumCreation = "Acknowledged")
+    }
 
     private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 }

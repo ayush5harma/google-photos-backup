@@ -174,6 +174,18 @@ class AutomaticStoreTest {
     }
 
     @Test
+    fun anItemWithAnAlbumIdReadsAsAddedWhateverTheFolderMarkSaid() {
+        add("1")
+        store.updateRecords(store.state.value.generation, A, setOf("external:1")) {
+            it.copy(key = "key-1", albumId = "album-a", membership = "Creating remote album", albumCreation = "Attempted")
+        }
+
+        val record = open().state.value.items.single().record(A)
+
+        assertEquals("Added" to "Acknowledged", record.membership to record.albumCreation)
+    }
+
+    @Test
     fun aSignInGoogleRefusedIsRememberedUntilTheAccountSignsInAgain() {
         store.signInRefused(store.state.value.generation, A)
         assertTrue(open().state.value.account(A)!!.signInNeeded)

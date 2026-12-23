@@ -276,13 +276,10 @@ class AccountRun(
             val ids = grouped.map { it.id }.toSet()
             val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
             val albumName = grouped.first().albumName
-            val priorIds = grouped.map { it.record(account).albumId }.filter { it.isNotBlank() }.distinct()
-            if (priorIds.size > 1) {
-                notice("${whose}Album $albumName needs review before retrying.")
-                failed = true
-                continue
-            }
-            if (priorIds.isEmpty() && grouped.any { it.record(account).albumCreation == "Attempted" }) {
+            // The folder's album, if it has one: asking by name again would make a second album
+            // of that title.
+            val albumId = albumOfFolder(account, sourceFolderId)
+            if (albumId == null && grouped.any { it.record(account).albumCreation == "Attempted" }) {
                 store.updateRecords(generation, account, folder) {
                     it.copy(membership = "Remote album creation needs review")
                 }
@@ -290,9 +287,6 @@ class AccountRun(
                 failed = true
                 continue
             }
-            // Items added by an earlier run are not in [grouped], but their album is the
-            // folder's: asking by name again would make a second album of that title.
-            val albumId = priorIds.singleOrNull() ?: albumOfFolder(account, sourceFolderId)
             val album = JSONObject().apply {
                 if (albumId != null) put("id", albumId) else put("name", albumName)
             }

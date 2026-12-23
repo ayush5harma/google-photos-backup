@@ -333,6 +333,46 @@ class AccountRunTest {
         assertEquals("album-main", bridge.albums.single().second.getJSONObject("album").getString("id"))
     }
 
+    /**
+     * What 0.6.4 leaves after four backups that each added a photo: each new one made an album,
+     * first marking the whole folder "Creating remote album", and only its own row was put right.
+     * [fifth] was then refused for having two ids pending, and [sixth] was waiting to upload when
+     * an album was made, so it carries the folder's mark without an id.
+     */
+    private fun leftByTheOldBuild() {
+        fun row(id: String, albumId: String, membership: String, creation: String) =
+            item(id, album = "Camera").with(A) {
+                ItemRecord("Backed up", "key-$id", albumId = albumId, membership = membership, albumCreation = creation)
+            }
+        store.include(B, false)
+        queue(
+            row("first", "album-1", "Creating remote album", "Attempted"),
+            row("second", "album-2", "Creating remote album", "Attempted"),
+            row("third", "album-1", "Creating remote album", "Attempted"),
+            row("fourth", "album-3", "Added", "Acknowledged"),
+            row("fifth", "", "", ""),
+            row("sixth", "", "Creating remote album", "Attempted"),
+        )
+    }
+
+    @Test
+    fun aFolderTheOldBuildSplitTakesNewItemsAgain() {
+        leftByTheOldBuild()
+        val run = run()
+
+        run.addMemberships()
+
+        val request = bridge.albums.single().second
+        assertEquals("album-1", request.getJSONObject("album").getString("id"))
+        assertEquals(
+            "what is in an album already is not sent again: it may have been taken out by hand",
+            "[\"key-fifth\",\"key-sixth\"]",
+            request.getJSONArray("media_keys").toString(),
+        )
+        assertFalse(run.failed)
+        assertTrue(store.state.value.items.none { it.needsAlbum(A) })
+    }
+
     @Test
     fun anInterruptedAlbumCreationHoldsOnlyItsOwnAccount() {
         queue(
