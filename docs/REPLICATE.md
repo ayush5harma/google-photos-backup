@@ -533,8 +533,34 @@ command.
   back can propose trashing an item the reference dropped while it was away
   (still only once the removals are confirmed).
 
+### On Android
+
+The Android app sends the same three commands in process (`android_bridge.replicate`,
+one client per request) from a foreground worker, and follows the rules above.
+What differs:
+
+- A target is every other account with **Include in backups** on; Android has no
+  storage check, and an account added next to another starts off.
+- The reviewed plan is held in memory and in the app's private files. A new
+  process deletes the files, so nothing can apply a plan it never showed. A
+  backup begun after the preview drops the plan too, as an account change does.
+- Stopping and Google's 429 need the adapter's help, since there is no child
+  process to end and Python logging is off: the bridge's own stop checks read
+  Cancel directly, as they see SIGTERM on the Mac, and the adapter ends uploads
+  at their next progress report, raises the 429 gpmc would only have logged, and
+  returns only when the request's threads have ended.
+- Accounts and switches are locked for the length of a run, so no target is left
+  out part way.
+- Snapshots, plans and ledgers are under `noBackupFilesDir/replicate`, downloads
+  in the cache directory.
+- Removing an account keeps its ledgers with every `albums.*.title` removed, so
+  adding it again pairs as before: without a ledger, a target album renamed or
+  shared since would be planned a second time. What remains is content hashes,
+  album ids and a short hash of each address. A ledger that cannot be rewritten
+  is deleted.
+
 ## Not in this version
 
 - Taking an item out of an album on a target.
 - Restoring something from a target's trash.
-- Windows, Android and iOS screens (the bridge commands are shared).
+- Windows and iOS screens (the bridge commands are shared).

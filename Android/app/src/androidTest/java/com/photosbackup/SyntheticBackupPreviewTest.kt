@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.photosbackup.data.BackupState
 import com.photosbackup.data.MediaItem
 import com.photosbackup.data.Store
 import com.photosbackup.presentation.MainActivity
@@ -25,7 +26,11 @@ class SyntheticBackupPreviewTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("com.photosbackup.debug", context.packageName)
         val store = Store.get(context)
-        store.disconnect()
+        fun reset() {
+            store.state.value.accounts.forEach { store.remove(it.id) }
+            store.update { BackupState() }
+        }
+        reset()
         store.connect("Email=preview%40example.test&Token=synthetic-preview-only")
         store.update {
             it.copy(
@@ -46,7 +51,7 @@ class SyntheticBackupPreviewTest {
                 output.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
         } finally {
-            store.disconnect()
+            reset()
         }
     }
 }

@@ -72,7 +72,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Opening the app is a chance to back up, as on the Mac and iPhone; a rotation is not.
+        if (savedInstanceState == null) AutomaticSchedule.triggerLater(this)
         setContent { BackupTheme { App() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Android counts a day's foreground service time again once the app is opened.
+        val store = Store.get(this)
+        if (store.state.value.marks.foregroundRefusedAt > 0)
+            runCatching { store.mark { it.copy(foregroundRefusedAt = 0) } }
     }
 
     @Composable
@@ -86,7 +96,7 @@ class MainActivity : ComponentActivity() {
         var folders by remember { mutableStateOf<List<DeviceFolder>>(emptyList()) }
         var showFolders by remember { mutableStateOf(false) }
         var loadingFolders by remember { mutableStateOf(false) }
-        var albumRecovery by remember { mutableStateOf<MediaItem?>(null) }
+        var albumRecovery by remember { mutableStateOf<Pair<Account, MediaItem>?>(null) }
         DisposableEffect(advanced) {
             if (advanced) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -98,7 +108,17 @@ class MainActivity : ComponentActivity() {
                 .getWorkInfosForUniqueWorkLiveData("backup")
                 .observeAsStateCompat()
         val backingUp = state.running || work?.any { !it.state.isFinished } == true
-        val busy = backingUp || state.connecting || validating
+        val busy = backingUp || state.working || state.connecting || validating
+        val replicate = remember { Replicate.controller(this) }
+        val replicating by replicate.screen.collectAsStateWithLifecycle()
+        // A plan made before an account change or a backup is not shown.
+        LaunchedEffect(state.generation, state.backupRuns) { withContext(Dispatchers.IO) { replicate.dropStale() } }
+        fun signIn(expected: Account? = null) {
+            startActivity(
+                Intent(this@MainActivity, SignInActivity::class.java)
+                    .putExtra(SignInActivity.EXPECTED_EMAIL, expected?.email)
+            )
+        }
         val notificationPermission =
             rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         fun refreshFolders() {
@@ -112,7 +132,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        /** A run's progress is its notification once the app is left. */
+        fun askToNotify() {
+            if (
+                Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+            )
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         val libraryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFolders() }
+        val mediaAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+        }
+        fun mediaPermissions() =
+            when {
+                Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                )
+                Build.VERSION.SDK_INT >= 33 -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                )
+                else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         val picker =
             rememberLauncherForActivityResult(
                 ActivityResultContracts.PickMultipleVisualMedia(100)
@@ -146,6 +191,7 @@ class MainActivity : ComponentActivity() {
                     listOf(
                             "Backup" to Icons.Rounded.CloudUpload,
                             "Activity" to Icons.Rounded.History,
+                            "Replicate" to Icons.Rounded.SyncAlt,
                             "Settings" to Icons.Rounded.Settings,
                         )
                         .forEachIndexed { i, (label, icon) ->
@@ -180,6 +226,7 @@ class MainActivity : ComponentActivity() {
                                 listOf(
                                     "Your moments, preserved.",
                                     "Backup activity",
+                                    "Match your accounts",
                                     "Your preferences",
                                 )[tab],
                                 style = MaterialTheme.typography.headlineSmall,
@@ -204,32 +251,30 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Icon(Icons.Rounded.CloudDone, null, Modifier.size(40.dp))
                                 Text(
-                                    if (state.email == null) "A home for every memory"
+                                    if (state.accounts.isEmpty()) "A home for every memory"
                                     else "Ready when you are",
                                     style = MaterialTheme.typography.headlineMedium,
                                 )
                                 Text(
-                                    if (state.email == null)
+                                    if (state.accounts.isEmpty())
                                         "Connect Google Photos, then choose the photos and videos you want to preserve."
                                     else
-                                        "${state.items.count { it.key.isBlank() }} selected for backup · ${state.items.count { it.key.isNotBlank() }} confirmed",
+                                        "${state.items.count(state::isPending)} selected for backup · ${state.items.count { !state.isPending(it) }} confirmed",
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
-                                if (state.email == null)
-                                    Button(
-                                        onClick = {
-                                            startActivity(
-                                                Intent(
-                                                    this@MainActivity,
-                                                    SignInActivity::class.java,
-                                                )
-                                            )
-                                        }
-                                    ) {
+                                if (state.accounts.isEmpty())
+                                    Button(onClick = { signIn() }) {
                                         Text("Connect Google Photos")
                                     }
+                                else if (state.accounts.size == 1 && state.included.size == 1)
+                                    Text(state.accounts.single().email, style = MaterialTheme.typography.labelLarge)
                                 else
-                                    Text(state.email!!, style = MaterialTheme.typography.labelLarge)
+                                    state.accounts.forEach {
+                                        Text(
+                                            "${it.email} · ${accountLine(state, it)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
                             }
                         }
                     }
@@ -240,7 +285,9 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Only the items you choose are shared. You control when backup begins.",
+                            if (state.automatic.enabled)
+                                "Only the items and folders you choose are shared. Automatic backups send them without asking."
+                            else "Only the items you choose are shared. You control when backup begins.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -249,9 +296,7 @@ class MainActivity : ComponentActivity() {
                             busy = busy,
                             backingUp = backingUp,
                             loadingFolders = loadingFolders,
-                            canStart = state.email != null && state.items.any {
-                                it.key.isEmpty() || (it.albumName.isNotBlank() && it.membership != "Added")
-                            },
+                            canStart = state.included.isNotEmpty() && state.items.any(state::isPending),
                             onSelect = {
                                 picker.launch(
                                     PickVisualMediaRequest(
@@ -259,46 +304,44 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             },
-                            onFolders = {
-                                val permissions = when {
-                                    Build.VERSION.SDK_INT >= 34 -> arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VIDEO,
-                                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                                    )
-                                    Build.VERSION.SDK_INT >= 33 -> arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VIDEO,
-                                    )
-                                    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }
-                                libraryPermission.launch(permissions)
-                            },
+                            onFolders = { libraryPermission.launch(mediaPermissions()) },
                             onStart = {
-                                if (
-                                    Build.VERSION.SDK_INT >= 33 &&
-                                        checkSelfPermission(
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                )
-                                    notificationPermission.launch(
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    )
+                                askToNotify()
                                 BackupWorker.start(this@MainActivity)
                             },
                         )
                     }
                     item {
                         Text(
-                            "${DeviceLibrary.permissionState(this@MainActivity)} · Folder access lists only media Android makes available to this app. Refresh is always manual.",
+                            "${DeviceLibrary.permissionState(this@MainActivity)} · Folder access lists only media Android makes available to this app. " +
+                                if (state.automatic.enabled) "Automatic backups look in your folders for new items."
+                                else "Refresh is manual.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.automatic.enabled)
+                        item { Text(automaticLine(phoneState(state.automatic)), style = MaterialTheme.typography.bodyMedium) }
+                    if (state.replicating)
+                        item { Text("Replicate is running. A backup can start when it ends.") }
                     if (backingUp)
                         item { BackupProgress { BackupWorker.cancel(this@MainActivity) } }
                     if (state.notice.isNotBlank())
                         item { Text(state.notice, color = MaterialTheme.colorScheme.primary) }
+                    items(state.heldAlbums(), key = { "held-${it.account}-${it.folderId}" }) { held ->
+                        HeldAlbumCard(
+                            held = held,
+                            account = state.account(held.account)?.email.takeIf { state.accounts.size > 1 },
+                            busy = busy,
+                            onAdd = {
+                                store.addHeld(held.account, held.folderId)
+                                if (state.automatic.enabled)
+                                    AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                else store.update { it.copy(notice = "They go into the album with your next backup.") }
+                            },
+                            onSkip = { store.skipHeld(held.account, held.folderId) },
+                        )
+                    }
                     if (state.items.isEmpty())
                         item {
                             Empty(
@@ -306,18 +349,18 @@ class MainActivity : ComponentActivity() {
                                 "Choose photos and videos with Android's private photo picker.",
                             )
                         }
-                    items(state.items.filter { it.key.isBlank() || (it.albumName.isNotBlank() && it.membership != "Added") }, key = { it.id }) {
-                        MediaRow(it, !busy, {
-                            store.update { s ->
-                                s.copy(items = s.items.filter { row -> row.id != it.id })
-                            }
+                    items(state.items.filter(state::isPending), key = { it.id }) {
+                        MediaRow(it, state.accounts, !busy, {
+                            store.removeItem(it.id)
                             runCatching {
                                 contentResolver.releasePersistableUriPermission(
                                     android.net.Uri.parse(it.uri),
                                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                                 )
                             }
-                        }) { candidate -> albumRecovery = candidate }
+                        }, onTryAgain = { account -> store.retryRefused(account.id, it.id) }) { account ->
+                            albumRecovery = account to it
+                        }
                     }
                 }
                 if (tab == 1) {
@@ -335,32 +378,67 @@ class MainActivity : ComponentActivity() {
                                 "Your selected items and confirmed backups will appear here.",
                             )
                         }
-                    items(state.items, key = { it.id }) { MediaRow(it, false, {}, {}) }
+                    items(state.items, key = { it.id }) {
+                        MediaRow(
+                            it, state.accounts, false, {},
+                            onTryAgain = { account -> store.retryRefused(account.id, it.id) },
+                        ) { account -> albumRecovery = account to it }
+                    }
                 }
                 if (tab == 2) {
                     item {
+                        ReplicateSection(
+                            state = state,
+                            screen = replicating,
+                            controller = replicate,
+                            busy = backingUp || state.connecting || validating || (state.working && !state.replicating),
+                            onPreview = {
+                                askToNotify()
+                                ReplicateWorker.preview(this@MainActivity)
+                            },
+                            onReplicate = {
+                                askToNotify()
+                                ReplicateWorker.apply(this@MainActivity)
+                            },
+                            onSettings = { tab = 3 },
+                        )
+                    }
+                }
+                if (tab == 3) {
+                    item {
                         SettingsCard("Google Photos") {
-                            Text(state.email ?: "No account connected")
-                            if (state.email != null)
-                                TextButton(
-                                    onClick = {
-                                        BackupWorker.cancel(this@MainActivity)
-                                        scope.launch(Dispatchers.IO) { store.disconnect() }
-                                    },
-                                    enabled = !busy,
-                                ) {
-                                    Text("Disconnect & clear history")
-                                }
-                            else
-                                Button(
-                                    onClick = {
-                                        startActivity(
-                                            Intent(this@MainActivity, SignInActivity::class.java)
-                                        )
+                            AccountsSettings(
+                                state = state,
+                                busy = busy,
+                                onInclude = { account, included ->
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.include(account.id, included) }
                                     }
-                                ) {
-                                    Text("Connect Google Photos")
-                                }
+                                },
+                                onSignInAgain = { signIn(it) },
+                                onRemove = { account ->
+                                    BackupWorker.cancel(this@MainActivity)
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { store.remove(account.id) }
+                                    }
+                                },
+                                onAdd = { signIn() },
+                            )
+                        }
+                    }
+                    item {
+                        SettingsCard("Automatic backups") {
+                            AutomaticSettingsContent(
+                                state = state,
+                                onChange = { changed ->
+                                    if (changed.enabled && !state.automatic.enabled) askToNotify()
+                                    store.update { it.copy(automatic = changed) }
+                                    AutomaticSchedule.sync(this@MainActivity)
+                                    AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                },
+                                onStopWatching = { store.stopWatching(it.id) },
+                                onAllowMedia = { mediaAccess.launch(mediaPermissions()) },
+                            )
                         }
                     }
                     item {
@@ -481,6 +559,7 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 advanced = false
+                                                AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
                                             } catch (
                                                 cancelled:
                                                     kotlinx.coroutines.CancellationException) {
@@ -501,14 +580,14 @@ class MainActivity : ComponentActivity() {
                                     },
                                     enabled = secret.isNotBlank() && !busy,
                                 ) {
-                                    Text(if (validating) "Checking…" else "Check & connect")
+                                    Text(if (validating) "Checking…" else "Check & add account")
                                 }
                             }
                             Text(
                                 "Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                             )
-                            UpdateSection(backingUp)
+                            UpdateSection(backingUp, state.replicating)
                         }
                     }
                     if (state.notice.isNotBlank()) item { Text(state.notice) }
@@ -530,8 +609,15 @@ class MainActivity : ComponentActivity() {
                                     showFolders = false
                                     val generation = state.generation
                                     scope.launch(Dispatchers.IO) {
-                                        val result = runCatching { DeviceLibrary(this@MainActivity).media(folder) }
-                                        result.onSuccess { media -> store.replaceFolderFor(generation, folder, media) }
+                                        val library = DeviceLibrary(this@MainActivity)
+                                        // Before the folder: a renumbering between the two then leaves
+                                        // its rows waiting, instead of stamping old numbers as current.
+                                        val version = library.version()
+                                        val result = runCatching { library.media(folder) }
+                                        result.onSuccess { media ->
+                                            store.replaceFolderFor(generation, folder, media, version = version)
+                                            AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                        }
                                             .onFailure { store.updateFor(generation) { state -> state.copy(notice = "Could not read ${folder.name}.") } }
                                     }
                                 },
@@ -544,23 +630,35 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { refreshFolders() }) { Text("Refresh") } },
             )
         }
-        albumRecovery?.let { item ->
+        albumRecovery?.let { (account, item) ->
+            val refused = state.album(account.id, item.albumFolder)?.gone == true
+            fun makeNew() {
+                store.confirmAlbumCreateRetry(account.id, item.albumFolder)
+                albumRecovery = null
+            }
             AlertDialog(
                 onDismissRequest = { albumRecovery = null },
-                title = { Text("Retry album creation?") },
+                title = { Text(if (refused) "Check this album first" else "Retry album creation?") },
                 text = {
                     Text(
-                        "Check Google Photos first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
+                        if (refused)
+                            "Google Photos refused to add to the album ${item.albumName} of ${account.email}. Look for it there first. If it still exists, try the same album again. Make a new album only if it does not, or you may end up with two of this name: that uses another album this folder already has there, or else creates one, and photos that were in the old album are not added again."
+                        else "Check Google Photos for ${account.email} first for an album named ${item.albumName}. The earlier request may have reached Google. Retrying can create another album with the same name; confirmed media will not be uploaded again.",
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        store.confirmAlbumCreateRetry(item.folderId)
-                        albumRecovery = null
-                    }) { Text("Create again") }
+                    if (refused)
+                        TextButton(onClick = {
+                            store.tryAlbumAgain(account.id, item.albumFolder)
+                            albumRecovery = null
+                        }) { Text("Try the same album again") }
+                    else TextButton(onClick = ::makeNew) { Text("Retry") }
                 },
-                dismissButton = { TextButton(onClick = { albumRecovery = null }) { Text("Cancel") } },
+                dismissButton = {
+                    if (refused) TextButton(onClick = ::makeNew) { Text("Make a new album") }
+                    TextButton(onClick = { albumRecovery = null }) { Text("Cancel") }
+                },
             )
         }
     }
@@ -584,13 +682,22 @@ private fun Empty(title: String, description: String) {
     }
 }
 
+/**
+ * One queued item with what each account has of it. With several accounts every line names
+ * its account; a left-out account shows only if it has something recorded for the item.
+ */
 @Composable
 internal fun MediaRow(
     item: MediaItem,
+    accounts: List<Account>,
     removable: Boolean,
     onRemove: () -> Unit,
-    onRecoverAlbum: (MediaItem) -> Unit = {},
+    onTryAgain: (Account) -> Unit = {},
+    onRecoverAlbum: (Account) -> Unit = {},
 ) {
+    val shown = accounts.filter { it.included || it.id in item.records }
+    val confirmed =
+        shown.isNotEmpty() && shown.all { item.record(it.id).let { r -> r.key.isNotBlank() && !r.notAccepted } }
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
@@ -598,37 +705,55 @@ internal fun MediaRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(
-                if (item.key.isNotBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.Image,
+                if (confirmed) Icons.Rounded.CheckCircle else Icons.Rounded.Image,
                 null,
                 tint =
-                    if (item.key.isNotBlank()) MaterialTheme.colorScheme.secondary
+                    if (confirmed) MaterialTheme.colorScheme.secondary
                     else MaterialTheme.colorScheme.primary,
             )
             Column(Modifier.weight(1f)) {
                 Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    item.status,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (item.albumName.isNotBlank())
-                    Text(
-                        "Google album: ${item.albumName} · ${item.membership.ifBlank { "Pending album" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                if (item.membership == "Remote album creation needs review" && item.folderId.isNotBlank())
-                    TextButton(onClick = { onRecoverAlbum(item) }) { Text("Review & retry album") }
-                if (item.status == "Uploading")
-                    LinearProgressIndicator(
-                        progress = { item.progress },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    )
+                if (shown.isEmpty()) RecordLines(item, null, onRecoverAlbum, onTryAgain)
+                else shown.forEach {
+                    RecordLines(item, it, onRecoverAlbum, onTryAgain, named = accounts.size > 1)
+                }
             }
             if (removable)
                 IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, "Remove ${item.name}") }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.RecordLines(
+    item: MediaItem,
+    account: Account?,
+    onRecoverAlbum: (Account) -> Unit,
+    onTryAgain: (Account) -> Unit,
+    named: Boolean = false,
+) {
+    val record = account?.let { item.record(it.id) } ?: ItemRecord()
+    val prefix = if (named && account != null) "${account.email} · " else ""
+    Text(
+        prefix + (account?.let { item.status(it.id) } ?: record.status),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (item.albumName.isNotBlank())
+        Text(
+            "${prefix}Google album: ${item.albumName} · ${record.membership.ifBlank { "Pending album" }}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    if (account != null && record.albumNeedsReview && item.albumName.isNotBlank())
+        TextButton(onClick = { onRecoverAlbum(account) }) { Text("Review & retry album") }
+    if (account != null && record.notAccepted)
+        TextButton(onClick = { onTryAgain(account) }) { Text("Try adding to the album again") }
+    if (record.status == "Uploading")
+        LinearProgressIndicator(
+            progress = { record.progress },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
 }
 
 @Composable

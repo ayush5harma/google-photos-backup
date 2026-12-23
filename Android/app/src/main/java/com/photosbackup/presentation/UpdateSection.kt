@@ -23,7 +23,14 @@ import com.photosbackup.data.UpdateUi
 /** The manual "Check for updates" control for Settings. Nothing here runs unless the person taps. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun UpdateSection(backingUp: Boolean) {
+internal fun UpdateSection(backingUp: Boolean, replicating: Boolean = false) {
+    // Installing restarts the app, which would end either kind of run half way.
+    val running =
+        when {
+            replicating -> UpdateController.REPLICATE_RUNNING
+            backingUp -> UpdateController.BACKUP_RUNNING
+            else -> null
+        }
     val context = LocalContext.current
     val state by UpdateController.state.collectAsStateWithLifecycle()
     var askToAllowInstalls by remember { mutableStateOf(false) }
@@ -39,7 +46,7 @@ internal fun UpdateSection(backingUp: Boolean) {
     }
 
     fun begin(update: UpdateUi.Available) {
-        if (backingUp) refusal = UpdateController.BACKUP_RUNNING
+        if (running != null) refusal = running
         else if (!context.packageManager.canRequestPackageInstalls()) askToAllowInstalls = true
         else UpdateController.download(context, update)
     }
@@ -55,7 +62,7 @@ internal fun UpdateSection(backingUp: Boolean) {
     // step that restarts the app, so it is checked again here.
     LaunchedEffect(state) {
         if (state is UpdateUi.Verified)
-            if (backingUp) UpdateController.refuse(context) else UpdateController.install(context)
+            if (running != null) UpdateController.refuse(context, running) else UpdateController.install(context)
     }
 
     val working =

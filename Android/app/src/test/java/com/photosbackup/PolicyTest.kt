@@ -14,6 +14,13 @@ class PolicyTest {
     }
 
     @Test
+    fun oneAccountHasOneKeyHoweverItsAddressIsSpelled() {
+        assertEquals("person@example.com", Policy.accountKey("Person@Example.com"))
+        assertEquals("some.one@example.com", Policy.accountKey("Some.One@example.com"))
+        assertEquals("someone@gmail.com", Policy.accountKey("Some.One@googlemail.com"))
+    }
+
+    @Test
     fun confirmationRequiresMediaKey() {
         assertFalse(Policy.confirmed("done", ""))
         assertFalse(Policy.confirmed("item", ""))
