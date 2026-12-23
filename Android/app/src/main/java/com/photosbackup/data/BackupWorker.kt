@@ -5,8 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
-import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -128,7 +126,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                 AccountRun(
                     store, generation, selected, bridge, cancellation,
                     stopped = { isStopped },
-                    metered = ::metered,
+                    metered = applicationContext::activeNetworkMetered,
                     onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
                 )
             run = current
@@ -212,7 +210,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                     queue.removeFirst()
                     continue
                 }
-                if (!staging.mayStage(sizeOf(item), cacheSpace())) {
+                if (!staging.mayStage(sizeOf(item), applicationContext.allocatableCacheBytes())) {
                     // Send what is staged; with nothing staged, wait for the batch uploading.
                     if (batch.isNotEmpty()) break
                     staging.awaitRelease()
@@ -286,19 +284,6 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                 applicationContext.contentResolver
                     .query(item.uri.toUri(), arrayOf(OpenableColumns.SIZE), null, null, null)
                     ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
-            }
-            .getOrNull()
-
-    /** Unknown counts as metered: the lower cap is the safe side for a data plan. */
-    private fun metered(): Boolean =
-        applicationContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered
-            ?: true
-
-    /** What the cache volume could give, counting cached data Android would clear; null if unknown. */
-    private fun cacheSpace(): Long? =
-        runCatching {
-                val storage = applicationContext.getSystemService(StorageManager::class.java)
-                storage.getAllocatableBytes(storage.getUuidForPath(applicationContext.cacheDir))
             }
             .getOrNull()
 

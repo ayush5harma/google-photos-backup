@@ -91,6 +91,32 @@ data class ReplicateScreen(
     val notice: String? = null,
 )
 
+/** The bridge's name for a step of an apply, as the screen says it. */
+fun replicatePhaseLabel(phase: String) =
+    when (phase) {
+        "copy" -> "Copying photos"
+        "albums" -> "Albums"
+        "archive" -> "Archive"
+        "favourite" -> "Favourites"
+        "removals" -> "Moving to the trash"
+        else -> "Working"
+    }
+
+/** The notification's line: steps and counts, never an address, a title or a file name. */
+fun ReplicateScreen.notificationText(): String {
+    val read = reading
+    val apply = applying
+    return when {
+        read?.hold != null || apply?.hold != null -> "Google asked the app to slow down; waiting"
+        read != null && read.planning -> "Planning · account ${read.index} of ${read.count}"
+        read != null -> "Reading account ${read.index} of ${read.count} · ${read.items} items"
+        apply != null && apply.verifying -> "Checking account ${apply.index} of ${apply.count}"
+        apply != null && apply.total > 0 -> "${replicatePhaseLabel(apply.phase)} · ${apply.done} of ${apply.total}"
+        apply != null -> replicatePhaseLabel(apply.phase)
+        else -> "Starting"
+    }
+}
+
 /**
  * Replicate (docs/REPLICATE.md) on Android, ported from the Mac's ReplicateController. A preview
  * or an apply is begun by the screen, which takes the accounts and returns a token, and run by
@@ -279,10 +305,13 @@ class ReplicateController(
         return true
     }
 
-    /** Ends what is running or waiting to run. A request in flight ends at its next report. */
+    /**
+     * Ends what is running or waiting to run. A request in flight ends at its next report.
+     * [token] limits it to that job: a worker being cancelled must not end a later run.
+     */
     @Synchronized
-    fun stop() {
-        val current = job ?: return
+    fun stop(token: String? = null) {
+        val current = job?.takeIf { token == null || it.token == token } ?: return
         current.cancellation.set(true)
         if (!current.claimed) {
             end(null)

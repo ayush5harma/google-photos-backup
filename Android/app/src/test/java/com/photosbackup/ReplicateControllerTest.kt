@@ -368,6 +368,40 @@ class ReplicateControllerTest {
     }
 
     @Test
+    fun anOlderWorkerBeingCancelledLeavesTheCurrentRunAlone() {
+        signIn()
+        val token = controller.beginPreview()!!
+        controller.stop("an-earlier-job")
+        assertTrue(controller.run(token))
+        assertEquals(ReplicatePhase.PLANNED, screen.run.phase)
+    }
+
+    @Test
+    fun theNotificationNamesNoAccountAlbumOrFile() {
+        signIn()
+        val lines = mutableListOf<String>()
+        bridge.titleMatched = { listOf("secret-album") }
+        bridge.apply = { _, emit ->
+            emit("""{"type":"replicate_progress","phase":"copy","done":1,"total":3}""")
+            lines += screen.notificationText()
+            bridge.applied(emit)
+        }
+        bridge.snapshot = { emit ->
+            emit("""{"type":"snapshot_progress","pages":1,"items":5}""")
+            lines += screen.notificationText()
+            emit("""{"type":"snapshot","complete":true}""")
+            0
+        }
+        preview()
+        controller.confirmTitleFills(dst)
+        replicate()
+
+        assertEquals("Reading account 1 of 2 · 5 items", lines.first())
+        assertTrue("Copying photos · 1 of 3" in lines)
+        assertTrue(lines.none { "@" in it || "secret" in it || "jpg" in it })
+    }
+
+    @Test
     fun aJobRunsOnceAndAnUnknownOneNotAtAll() {
         signIn()
         val token = controller.beginPreview()!!
