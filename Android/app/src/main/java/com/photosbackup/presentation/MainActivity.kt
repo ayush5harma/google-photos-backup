@@ -674,7 +674,8 @@ internal fun MediaRow(
     onRecoverAlbum: (Account) -> Unit = {},
 ) {
     val shown = accounts.filter { it.included || it.id in item.records }
-    val confirmed = shown.isNotEmpty() && shown.all { item.record(it.id).key.isNotBlank() }
+    val confirmed =
+        shown.isNotEmpty() && shown.all { item.record(it.id).let { r -> r.key.isNotBlank() && !r.keyGone } }
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             Modifier.fillMaxWidth().padding(16.dp),

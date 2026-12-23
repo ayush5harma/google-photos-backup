@@ -177,7 +177,8 @@ class AccountRun(
         val followers = mutableListOf<Pair<StagedItem, StagedItem>>()
         for (staged in wanted) {
             val known = items().firstOrNull {
-                it.id != staged.item.id && it.sha256 == staged.sha256 && it.record(account).key.isNotBlank()
+                it.id != staged.item.id && it.sha256 == staged.sha256 &&
+                    it.record(account).let { record -> record.key.isNotBlank() && !record.keyGone }
             }
             if (known != null) {
                 markKnown(account, staged.item.id, known.record(account).key)
@@ -303,11 +304,14 @@ class AccountRun(
         val memberships = items()
             .filter { it.id in selection && it.needsAlbum(account) && it.record(account).albumHold != ItemRecord.HELD }
             .groupBy { it.albumFolder }
-        for ((folder, wanted) in memberships) {
+        for ((folder, waiting) in memberships) {
             if (stopping() || lane.refused) break
             awaitHold(lane)
             // A cancel during the pause: nothing may be marked as asked for that is never sent.
             if (stopping()) break
+            // An earlier folder's request may have found some of these gone from Google.
+            val wanted = waiting.filter { row(it.id)?.needsAlbum(account) == true }
+            if (wanted.isEmpty()) continue
             val albumName = wanted.first().albumName
             // The folder's album, if it has one: asking by name again would make a second album
             // of that title.
@@ -338,8 +342,11 @@ class AccountRun(
         val account = lane.account.id
         val whose = if (lanes.size > 1) "${lane.account.email}: " else ""
         val ids = rows.map { it.id }.toSet()
+        // With split_missing one dead key no longer fails the whole call, which the bridge
+        // answers as it answers a deleted album: with a 404.
         val album = JSONObject().apply {
             if (albumId != null) put("id", albumId) else put("name", albumName)
+            put("split_missing", true)
         }
         // This must reach durable storage before a name-based Google call. If the
         // process dies before Google returns an ID, retrying could make a duplicate.
@@ -347,7 +354,8 @@ class AccountRun(
         store.updateRecords(generation, account, ids) {
             it.copy(membership = if (albumId == null) "Creating remote album" else "Adding to album")
         }
-        val listener = AlbumListener(store, account, ids, generation, folder, albumId)
+        val keys = rows.associate { it.id to it.record(account).key }
+        val listener = AlbumListener(store, account, keys, generation, folder, albumId)
         writing()
         try {
             val request = JSONObject()
@@ -355,13 +363,18 @@ class AccountRun(
                 .put("auth_data", lane.auth)
                 .put("timeout", 60)
                 .put("album", album)
-                .put("media_keys", JSONArray(rows.map { it.record(account).key }))
+                .put("media_keys", JSONArray(keys.values.distinct()))
             bridge.addToAlbum(account, request.toString(), listener, cancellation)
-            if (ids.any { row(it)?.record(account)?.membership != "Added" }) failed = true
+            // A photo Google no longer has is settled, not a failure to retry.
+            if (ids.any { row(it)?.record(account)?.let { r -> r.membership == "Added" || r.keyGone } != true })
+                failed = true
+            if (albumId == null && ids.all { row(it)?.record(account)?.keyGone == true })
+                store.nothingCreated(generation, account, folder)
         } catch (e: Exception) {
             failed = true
             store.updateRecords(generation, account, ids) {
-                it.copy(membership = if (albumId == null) ItemRecord.CREATE_REVIEW else "Album retry needed")
+                if (it.keyGone) it
+                else it.copy(membership = if (albumId == null) ItemRecord.CREATE_REVIEW else "Album retry needed")
             }
         }
         if (ids.any { row(it)?.record(account)?.membership == ItemRecord.ALBUM_GONE })
@@ -623,7 +636,8 @@ class EventListener(
 class AlbumListener(
     private val store: Store,
     private val account: String,
-    private val ids: Set<String>,
+    /** Each item asked for, by id, with its media key. */
+    private val keys: Map<String, String>,
     private val generation: String,
     private val folder: String,
     /** The stored album the request names; null for a create by name. */
@@ -634,17 +648,18 @@ class AlbumListener(
     var rateLimited = false
         private set
 
+    private var added = false
+    private var missing = false
+
     @Suppress("unused")
     fun event(raw: String) {
         val event = JSONObject(raw)
         when (event.optString("type")) {
-            "album" -> {
-                val remoteId = event.optString("album_id")
-                // An empty acknowledgement is ambiguous: keep it retryable rather than
-                // pretending we know which remote album Google chose.
-                if (remoteId.isBlank()) mark("Album retry needed")
-                else store.albumAdded(generation, account, folder, remoteId, ids)
+            "missing_media" -> {
+                missing = true
+                store.keysGone(generation, account, mediaKeys(event).orEmpty())
             }
+            "album" -> confirmed(event)
             "album_failed" -> failed(event)
             "fatal" -> {
                 if (event.optString("kind") == "auth") refused = true
@@ -654,12 +669,40 @@ class AlbumListener(
         }
     }
 
-    private fun failed(event: JSONObject) {
-        if (albumId != null && Policy.albumNotFound(event.optString("kind"), event.optString("message")))
-            store.albumGone(generation, account, folder, albumId, ids)
-        else mark("Album retry needed")
+    private fun confirmed(event: JSONObject) {
+        val remoteId = event.optString("album_id")
+        // An empty acknowledgement is ambiguous: keep it retryable rather than
+        // pretending we know which remote album Google chose.
+        if (remoteId.isBlank()) return retryLater()
+        // Only the keys listed went in; an event without the list means every one did.
+        val sent = mediaKeys(event)
+        val ids = keys.filterValues { sent == null || it in sent }.keys
+        added = added || ids.isNotEmpty()
+        store.albumAdded(generation, account, folder, remoteId, ids)
     }
 
-    private fun mark(membership: String) =
-        store.updateRecords(generation, account, ids) { it.copy(membership = membership) }
+    /**
+     * The album is gone only when a request by its id ends in a 404 with nothing added to it and
+     * no photo found dead. A dead photo answers 404 too, and the bridge reads back only so many
+     * of them, so one that found any is tried again without them first.
+     */
+    private fun failed(event: JSONObject) {
+        val notFound = Policy.albumNotFound(event.optString("kind"), event.optString("message"))
+        if (albumId != null && notFound && !added && !missing)
+            store.albumGone(generation, account, folder, albumId, waiting())
+        else retryLater()
+    }
+
+    /** What was asked for and is neither in the album nor gone from Google. */
+    private fun waiting(): Set<String> =
+        store.state.value.items
+            .filter { it.id in keys && it.needsAlbum(account) }
+            .map { it.id }
+            .toSet()
+
+    private fun retryLater() =
+        store.updateRecords(generation, account, waiting()) { it.copy(membership = "Album retry needed") }
+
+    private fun mediaKeys(event: JSONObject): Set<String>? =
+        event.optJSONArray("media_keys")?.let { a -> (0 until a.length()).map(a::getString).toSet() }
 }

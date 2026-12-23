@@ -46,6 +46,11 @@ data class ItemRecord(
     val membership: String = "",
     /** [HELD], [APPROVED] or [SKIPPED]: the person's say on an add an automatic run held back. */
     val albumHold: String = "",
+    /**
+     * An album call found [key] gone from Google Photos. Final: the key is in no later request,
+     * and the photo is not uploaded again, since the person may have deleted it there.
+     */
+    val keyGone: Boolean = false,
 ) {
     val albumNeedsReview get() = membership == CREATE_REVIEW || membership == ALBUM_GONE
 
@@ -56,6 +61,7 @@ data class ItemRecord(
         const val CREATE_REVIEW = "Remote album creation needs review"
         /** Google answered 404 to adding to the folder's album: it was deleted. */
         const val ALBUM_GONE = "Album not found, needs review"
+        const val NOT_IN_GOOGLE = "No longer in Google Photos"
         const val HELD = "held"
         const val APPROVED = "approved"
         const val SKIPPED = "skipped"
@@ -94,15 +100,26 @@ data class MediaItem(
                 records +
                     old.records
                         .filter { (account, record) -> record.key.isNotBlank() && this.record(account).key.isBlank() }
-                        .mapValues { (_, record) -> ItemRecord(record.status, record.key, record.progress) },
+                        .mapValues { (_, record) ->
+                            ItemRecord(
+                                record.status,
+                                record.key,
+                                record.progress,
+                                membership = if (record.keyGone) ItemRecord.NOT_IN_GOOGLE else "",
+                                keyGone = record.keyGone,
+                            )
+                        },
         )
 
     fun needsUpload(account: String) = !gone && record(account).key.isBlank()
 
     /** What the screen says [account] has of this item. */
     fun status(account: String) =
-        if (gone && record(account).key.isBlank()) "No longer in its folder on this phone"
-        else record(account).status
+        when {
+            gone && record(account).key.isBlank() -> "No longer in its folder on this phone"
+            record(account).keyGone -> ItemRecord.NOT_IN_GOOGLE
+            else -> record(account).status
+        }
 
     /**
      * An album id is only ever recorded with a successful add, so an item that has one is in its
@@ -112,7 +129,7 @@ data class MediaItem(
     fun needsAlbum(account: String) =
         record(account).let {
             it.key.isNotBlank() && albumName.isNotBlank() && it.albumId.isBlank() &&
-                it.membership != "Added" && it.albumHold != ItemRecord.SKIPPED
+                it.membership != "Added" && it.albumHold != ItemRecord.SKIPPED && !it.keyGone
         }
 
     fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
@@ -382,7 +399,8 @@ object QueueCodec {
                     .put("progress", record.progress)
                     .put("albumId", record.albumId)
                     .put("membership", record.membership)
-                    .put("albumHold", record.albumHold),
+                    .put("albumHold", record.albumHold)
+                    .put("keyGone", record.keyGone),
             )
         }
         return JSONObject()
@@ -533,6 +551,7 @@ object QueueCodec {
                 j.optString("albumId"),
                 j.optString("membership"),
                 j.optString("albumHold"),
+                j.optBoolean("keyGone"),
             )
         // 0.6.4 left "Creating remote album" on rows that were already in one.
         return if (record.albumId.isBlank()) record else record.copy(membership = "Added")

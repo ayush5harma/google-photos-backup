@@ -248,7 +248,7 @@ class QueueSmokeTest {
             records = mapOf("album@example.test" to ItemRecord(key = "confirmed-key", membership = "Adding to album")),
         )
         store.update { it.copy(items = listOf(item)) }
-        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation, item.albumFolder)
+        AlbumListener(store, "album@example.test", mapOf(item.id to "confirmed-key"), store.state.value.generation, item.albumFolder)
             .event(JSONObject().put("type", "album_failed").toString())
         val retry = store.state.value.items.single().record("album@example.test")
         assertEquals("confirmed-key", retry.key)
@@ -265,7 +265,7 @@ class QueueSmokeTest {
             records = mapOf("album@example.test" to ItemRecord(key = "confirmed-key", membership = "Adding to album")),
         )
         store.update { it.copy(items = listOf(item)) }
-        AlbumListener(store, "album@example.test", setOf(item.id), store.state.value.generation, item.albumFolder)
+        AlbumListener(store, "album@example.test", mapOf(item.id to "confirmed-key"), store.state.value.generation, item.albumFolder)
             .event(JSONObject().put("type", "album").put("album_id", "remote-album-42").toString())
         val confirmed = store.state.value.items.single().record("album@example.test")
         assertEquals("confirmed-key", confirmed.key)

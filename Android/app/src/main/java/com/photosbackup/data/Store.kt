@@ -336,6 +336,19 @@ class Store internal constructor(
                 .withRecords(account, ids) { it.copy(albumId = id, membership = "Added") }
         }
 
+    /** Google does not have these media keys any more: see [ItemRecord.keyGone]. */
+    fun keysGone(generation: String, account: String, keys: Set<String>) =
+        updateFor(generation) { s ->
+            val ids = s.items.filter { it.needsAlbum(account) && it.record(account).key in keys }.map { it.id }.toSet()
+            s.withRecords(account, ids) { it.copy(membership = ItemRecord.NOT_IN_GOOGLE, keyGone = true) }
+        }
+
+    /** A create by name found every photo gone from Google, so it made no album to ask about. */
+    fun nothingCreated(generation: String, account: String, folder: String) =
+        updateFor(generation) {
+            if (it.album(account, folder)?.id?.isBlank() == true) it.withoutAlbum(account, folder) else it
+        }
+
     /** Google does not have the album [id]: the folder waits for the person, with [ids]. */
     fun albumGone(generation: String, account: String, folder: String, id: String, ids: Set<String>) =
         updateFor(generation) { s ->
