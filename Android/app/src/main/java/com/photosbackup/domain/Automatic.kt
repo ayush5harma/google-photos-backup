@@ -184,6 +184,13 @@ object RunNotices {
             "${HeldAlbumText.body(null)} Add them or skip them in Photos Backup.",
         )
 
+    val CUT_OFF =
+        Notice(
+            "A backup was cut off",
+            "Android stopped an automatic backup before it finished; it continues later. For long uploads, " +
+                "keep Photos Backup open, or set its battery use to Unrestricted.",
+        )
+
     val ALBUM_REVIEW =
         Notice("An album needs a look", "Open Photos Backup and check Activity before it is retried.")
 

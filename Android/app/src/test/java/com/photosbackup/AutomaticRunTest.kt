@@ -3,6 +3,7 @@ package com.photosbackup
 import androidx.work.WorkInfo
 import com.photosbackup.data.*
 import com.photosbackup.domain.DeviceConditions
+import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunStop
 import org.junit.Assert.*
@@ -246,10 +247,29 @@ class AutomaticRunTest {
         val finish = end(begun, failed = true, stop = RunStop.SYSTEM)
 
         assertFalse(finish.retry)
-        assertEquals("The rest continues with the next backup.", finish.notices.single().body)
+        assertEquals("The rest continues with the next backup.", finish.notices.first().body)
         assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(1))
         now += 15 * MINUTE
         assertEquals(listOf("external:2"), go().state.selection)
+    }
+
+    @Test
+    fun aCutOffRunThatUploadedNothingSaysSoOnceUntilEverythingIsThrough() {
+        device.camera = listOf("1")
+        fun cutOff(): List<Notice> {
+            now += 60 * MINUTE
+            return end(go(), stop = RunStop.SYSTEM).notices
+        }
+
+        assertEquals(listOf(RunNotices.CUT_OFF), cutOff())
+        assertEquals(emptyList<Notice>(), cutOff())
+
+        now += 60 * MINUTE
+        val through = go()
+        upload("1")
+        end(through)
+        device.camera = listOf("1", "2")
+        assertEquals(listOf(RunNotices.CUT_OFF), cutOff())
     }
 
     @Test

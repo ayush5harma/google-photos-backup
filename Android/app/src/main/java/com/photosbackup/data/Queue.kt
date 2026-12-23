@@ -32,6 +32,8 @@ data class AutomaticMarks(
     val foregroundRefusedAt: Long = 0,
     /** When failures alone were last notified. */
     val failureNotifiedAt: Long = 0,
+    /** When the person was told Android cuts runs off; 0 again once everything is through. */
+    val cutOffNotifiedAt: Long = 0,
 )
 
 /** What one account has of one queued item. Never carried over to another account. */
@@ -75,6 +77,8 @@ data class MediaItem(
     val records: Map<String, ItemRecord> = emptyMap(),
     /** Kept for what Google confirmed of it, but its folder no longer lists it: nothing to read. */
     val gone: Boolean = false,
+    /** Times Android cut a run off while this was uploading: it goes behind what has not been. */
+    val interrupted: Int = 0,
 ) {
     fun record(account: String) = records[account] ?: ItemRecord()
 
@@ -290,7 +294,8 @@ object QueueCodec {
                 JSONObject()
                     .put("interruptedAt", state.marks.interruptedAt)
                     .put("foregroundRefusedAt", state.marks.foregroundRefusedAt)
-                    .put("failureNotifiedAt", state.marks.failureNotifiedAt),
+                    .put("failureNotifiedAt", state.marks.failureNotifiedAt)
+                    .put("cutOffNotifiedAt", state.marks.cutOffNotifiedAt),
             )
             .put(
                 "accounts",
@@ -329,6 +334,7 @@ object QueueCodec {
             .put("sha256", item.sha256)
             .put("folderId", item.folderId)
             .put("gone", item.gone)
+            .put("interrupted", item.interrupted)
             .put("records", records)
     }
 
@@ -375,6 +381,7 @@ object QueueCodec {
                     item.optString("folderId"),
                     records,
                     item.optBoolean("gone"),
+                    item.optInt("interrupted"),
                 )
             }
         // An older queue holds folders only as its items: each was added by hand.
@@ -403,6 +410,7 @@ object QueueCodec {
                     marks.optLong("interruptedAt"),
                     marks.optLong("foregroundRefusedAt"),
                     marks.optLong("failureNotifiedAt"),
+                    marks.optLong("cutOffNotifiedAt"),
                 ),
             quality = j.optString("quality", "original"),
             parallelUploads =

@@ -78,6 +78,9 @@ class AccountRun(
         store.remoteWrite()
     }
 
+    /** What was uploading when a request ended with the run stopping. */
+    private val inFlight = mutableSetOf<String>()
+
     /** Accounts whose credential could not be read. */
     private val unreadable = mutableListOf<Account>()
     private val lanes =
@@ -170,7 +173,7 @@ class AccountRun(
             if (lead != null) followers += staged to lead else leads += staged
         }
         if (leads.isEmpty() || stopping()) return
-        val ordered = StagingWindow.largestFirst(leads) { it.bytes }
+        val ordered = StagingWindow.largestFirst(leads) { it.bytes }.sortedBy { it.item.interrupted }
         val request =
             JSONObject()
                 .put("command", "upload")
@@ -205,6 +208,7 @@ class AccountRun(
         } finally {
             // Threads the bridge abandoned on a stop can still report; nothing may land later.
             listener.close()
+            if (stopping()) inFlight += listener.started.filter { keyOf(account, it).isBlank() }
         }
         for ((follower, lead) in followers) {
             val key = keyOf(account, lead.item.id)
@@ -386,16 +390,23 @@ class AccountRun(
         }
     }
 
-    /** Android, not the person, ended the run: nothing left over was cancelled by anyone. */
-    fun cutOff() {
+    /**
+     * Android, not the person, ended the run: nothing left over was cancelled by anyone. With
+     * [defer], what was uploading goes to the end of the queue: a file too long for one
+     * background run would otherwise be first again, start from nothing again, and keep
+     * everything behind it waiting.
+     */
+    fun cutOff(defer: Boolean) {
         store.updateFor(generation) { s ->
-            s.copy(items = s.items.map { item ->
+            val items = s.items.map { item ->
                 if (item.id !in selection) item
                 else item.copy(records = item.records.mapValues { (_, record) ->
                     if (record.status != "Cancelled") record
                     else record.copy(status = "Not finished. It continues later.")
                 })
-            })
+            }
+            val (late, rest) = items.partition { defer && it.id in inFlight }
+            s.copy(items = rest + late.map { it.copy(interrupted = it.interrupted + 1) }.sortedBy { it.interrupted })
         }
     }
 
@@ -457,6 +468,8 @@ class EventListener(
         private set
 
     @Volatile private var closed = false
+    /** Ids an upload reported progress for. */
+    val started: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val answered: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val lock = Any()
     private var uploadedItems = 0
@@ -481,6 +494,7 @@ class EventListener(
         val id = if (e.isNull("id")) sizes.keys.singleOrNull() else e.optString("id").takeIf { it in sizes }
         if (type == "progress") {
             if (id == null || id in answered) return
+            if (e.optString("phase") == "uploading") started += id
             progress(id, e)
         } else synchronized(lock) {
             // Rechecked under the lock: close() after the request returns ends every answer.

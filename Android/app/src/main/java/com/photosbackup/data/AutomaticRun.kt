@@ -172,6 +172,12 @@ class AutomaticRun(
             }
         }
         if (refused) notices += RunNotices.SIGN_IN
+        val cut = stop == RunStop.SYSTEM || stop == RunStop.FOREGROUND_TIME
+        val unsent = selected.any { item -> accounts.any(item::needsUpload) }
+        if (cut && unsent && after.marks.cutOffNotifiedAt == 0L) {
+            notices += RunNotices.CUT_OFF
+            mark { it.copy(cutOffNotifiedAt = now) }
+        } else if (!cut && !unsent) mark { it.copy(cutOffNotifiedAt = 0) }
         if (review) notices += RunNotices.ALBUM_REVIEW
         if (held) notices += RunNotices.ALBUM_HELD
         return Finish(notices, retry)

@@ -186,7 +186,9 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             ended = runStop(isStopped, isStopped && cancelledByPerson(), stoppedFor())
             val finished = run
             runCatching { finished?.finish(cancelled) }
-            if (ended != RunStop.NONE && ended != RunStop.USER) runCatching { finished?.cutOff() }
+            if (ended != RunStop.NONE && ended != RunStop.USER)
+                // A condition that lapsed says nothing about how long a file takes.
+                runCatching { finished?.cutOff(defer = ended != RunStop.CONDITIONS) }
             if (ended == RunStop.FOREGROUND_TIME)
                 runCatching { store.mark { it.copy(foregroundRefusedAt = System.currentTimeMillis()) } }
             runCatching {
@@ -200,7 +202,8 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                                 broke && !cancelled ->
                                     "Backup could not continue. Check device storage and reconnect if needed."
                                 ended != RunStop.NONE && ended != RunStop.USER && s.items.any(s::isPending) ->
-                                    "Android stopped the backup before it finished. Confirmed items are kept; the rest continues later."
+                                    "Android stopped the backup before it finished. Confirmed items are kept; the rest continues later. " +
+                                        "For long uploads, keep the app open or set its battery use to Unrestricted."
                                 finished != null -> finished.notice(cancelled)
                                 s.items.none(s::isPending) -> "Selected media and albums are backed up."
                                 else -> "Ready to back up your remaining selection."

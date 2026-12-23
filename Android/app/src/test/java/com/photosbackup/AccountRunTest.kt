@@ -598,7 +598,7 @@ class AccountRunTest {
         run.send(staged("one", "two"))
         run.finish(cancelled = true)
 
-        run.cutOff()
+        run.cutOff(defer = true)
 
         assertEquals("key-$A-one", row("one").record(A).key)
         assertEquals("Not finished. It continues later.", row("two").record(A).status)
@@ -632,6 +632,37 @@ class AccountRunTest {
 
         assertEquals(before + 1, store.state.value.backupRuns)
     }
+
+    @Test
+    fun whatWasUploadingWhenAndroidCutTheRunOffGoesLastFromThenOn() {
+        store.include(B, false)
+        queue(item("video"), item("small"), item("other"))
+        fun sized(vararg ids: String) =
+            staged(*ids).map { StagedItem(it.item, it.file, if (it.item.id == "video") 900 else 10, it.sha256) }
+        val run = run()
+        ids().forEach(run::preparing)
+        bridge.next[A] = { _, emit ->
+            emit(
+                JSONObject().put("type", "progress").put("id", "video").put("phase", "uploading")
+                    .put("bytes_completed", 5).put("bytes_total", 900),
+            )
+            emit(confirmed(A, "small"))
+            cancellation.set(true)
+        }
+        run.send(sized("video", "small", "other"))
+        run.finish(cancelled = true)
+
+        run.cutOff(defer = true)
+
+        assertEquals(listOf("small", "other", "video"), ids())
+        assertEquals(listOf(0, 0, 1), store.state.value.items.map { it.interrupted })
+        cancellation.set(false)
+        run().send(sized("other", "video"))
+        assertEquals("behind the rest, though it is the largest", listOf("other", "video"), bridge.uploads.last().ids)
+        assertEquals(1, QueueCodec.decode(QueueCodec.encode(store.state.value)).items.last().interrupted)
+    }
+
+    private fun ids() = store.state.value.items.map { it.id }
 
     @Test
     fun nothingIsRecordedForARemovedAccount() {

@@ -117,6 +117,7 @@ object AutomaticNotifications {
     private const val SIGN_IN_ID = 17
     private const val ALBUM_ID = 18
     private const val HELD_ID = 19
+    private const val CUT_OFF_ID = 20
 
     fun post(context: Context, notices: List<Notice>) {
         if (notices.isEmpty()) return
@@ -140,6 +141,7 @@ object AutomaticNotifications {
                     RunNotices.SIGN_IN -> ATTENTION to SIGN_IN_ID
                     RunNotices.ALBUM_REVIEW -> ATTENTION to ALBUM_ID
                     RunNotices.ALBUM_HELD -> ATTENTION to HELD_ID
+                    RunNotices.CUT_OFF -> ATTENTION to CUT_OFF_ID
                     else -> RESULTS to RESULT_ID
                 }
             manager.notify(
