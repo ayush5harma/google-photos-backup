@@ -281,6 +281,11 @@ the other accounts.
 The bridge commands, the files and the planning rules are in
 [REPLICATE.md](REPLICATE.md).
 
+If the in-app page will not work, **Other ways to connect** accepts the
+`oauth_token` cookie copied from Safari's Web Inspector, or a whole `auth_data`
+line from gpmc's own methods: [ReVanced (no root)](https://github.com/xob0t/gpmc#option-1---revanced-no-root-required)
+or [the official app on a rooted phone or emulator, via HTTP Toolkit](https://github.com/xob0t/gpmc#option-2---official-apk-root-required).
+
 #### Replicate on Windows
 
 The **Replicate** page does the same work through the same bridge commands: the
@@ -313,11 +318,6 @@ storage. It differs from the Mac in these ways:
 
 The Windows page has run only against fixtures and a fake Google: not on a real
 account.
-
-If the in-app page will not work, **Other ways to connect** accepts the
-`oauth_token` cookie copied from Safari's Web Inspector, or a whole `auth_data`
-line from gpmc's own methods: [ReVanced (no root)](https://github.com/xob0t/gpmc#option-1---revanced-no-root-required)
-or [the official app on a rooted phone or emulator, via HTTP Toolkit](https://github.com/xob0t/gpmc#option-2---official-apk-root-required).
 
 ## Build and run
 
