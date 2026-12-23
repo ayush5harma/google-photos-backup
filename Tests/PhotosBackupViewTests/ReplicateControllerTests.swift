@@ -574,6 +574,15 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("; moved to the trash: 0"), line)
     }
 
+    func testRemovingAnAccountWithAPlanOnScreenSaysWhyItWentAway() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.forget(account: "unrelated@example.com")
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, "An account was removed since the preview. Preview again.")
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()

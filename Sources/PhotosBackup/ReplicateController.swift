@@ -790,6 +790,7 @@ final class ReplicateController {
         let ledgers = store.stripLedgers(of: id, among: host.replicateAccounts.map(\.id))
         if state.phase == .planned {
             discardPlan()
+            notice = "An account was removed since the preview. Preview again."
         } else {
             store.finishRun()
         }
