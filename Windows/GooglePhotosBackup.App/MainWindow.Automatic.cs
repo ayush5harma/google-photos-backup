@@ -8,7 +8,7 @@ using static GooglePhotosBackup.App.NativeMethods;
 namespace GooglePhotosBackup.App;
 
 /// <summary>What the window showed of the automatic-backup parts, for the CI window check.</summary>
-public sealed record AutomaticSmoke(bool SettingsRendered, bool TaskbarPresent, bool TrayIconAdded,
+public sealed record AutomaticSmoke(bool SettingsRendered, bool TaskbarPresent, bool TrayIconAdded, string TrayDetail,
     bool PowerAndWindowHooked, bool StartupRoundTrip, string Conditions);
 
 // Automatic backups. The scheduler in Core decides when; this is what the window does for it: the same run a manual
@@ -365,11 +365,19 @@ public sealed partial class MainWindow : IAutomaticHost
             Navigation.UpdateLayout();
             if (screenshotDirectory is not null)
                 await SaveScreenshotAsync(Path.Combine(screenshotDirectory, "ui-smoke-automatic.png"));
+            // A runner's shell can still be starting.
+            for (var attempt = 0; attempt < 20 && !tray.Added; attempt++)
+            {
+                await Task.Delay(500);
+                tray.Add();
+            }
+            var session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+            var explorer = System.Diagnostics.Process.GetProcessesByName("explorer").Count(process => process.SessionId == session);
             var rendered = AutomaticToggle.ActualHeight > 0 && StartAtSignInToggle.ActualHeight > 0
                 && PauseMeteredToggle.ActualHeight > 0 && NotifyProblemsToggle.ActualHeight > 0
                 && AutomaticStatusText.ActualHeight > 0;
             return new AutomaticSmoke(rendered, FindWindow("Shell_TrayWnd", null) != 0, tray.Added,
-                hooked && conditions.Registered, roundTrip, summary);
+                $"{tray.Diagnostics}, session {session}, explorer in it {explorer}", hooked && conditions.Registered, roundTrip, summary);
         }
         finally
         {

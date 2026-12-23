@@ -39,17 +39,27 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>False while there is no taskbar to hold it, so the window must not be hidden behind it.</summary>
     public bool Added { get; private set; }
 
+    /// <summary>What Windows was given and answered, for the CI window check.</summary>
+    public string Diagnostics => $"error {_lastError}, icon loaded {_icon != 0}, data {Marshal.SizeOf<NotifyIconData>()} bytes";
+    private int _lastError;
+
     /// <summary>A click on the icon.</summary>
     public event Action? Opened;
     public event Action? NotificationClicked;
     /// <summary>What the menu holds, asked for each time it opens.</summary>
     public Func<IReadOnlyList<TrayMenuItem>>? Menu;
 
+    /// <summary>Also where a failed add is tried again: it is called whenever what the app is doing changes.</summary>
     public void Show(string tip)
     {
         tip = Fit(tip, 127);
-        if (tip == _tip) return;
+        if (tip == _tip && Added) return;
         _tip = tip;
+        if (!Added)
+        {
+            Add();
+            return;
+        }
         var data = Data(NifTip | NifShowTip);
         ShellNotifyIcon(NimModify, ref data);
     }
@@ -114,10 +124,14 @@ internal sealed class TrayIcon : IDisposable
         finally { DestroyMenu(menu); }
     }
 
-    private void Add()
+    public void Add()
     {
         var data = Data(NifMessage | NifIcon | NifTip | NifShowTip);
         Added = ShellNotifyIcon(NimAdd, ref data);
+        _lastError = Added ? 0 : Marshal.GetLastWin32Error();
+        // A busy shell can time out after it has taken the icon; changing it then succeeds (Shell_NotifyIcon's
+        // documentation).
+        if (!Added) Added = ShellNotifyIcon(NimModify, ref data);
         if (!Added) return;
         data.Version = NotifyIconVersion4;
         ShellNotifyIcon(NimSetVersion, ref data);

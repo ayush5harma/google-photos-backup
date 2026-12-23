@@ -140,7 +140,7 @@ try {
             if ($Automatic.StartupRoundTrip -ne $true) { throw 'The sign-in entry could not be written and removed.' }
             # A runner without a taskbar cannot hold an icon; the report says which was measured.
             if ($Automatic.TaskbarPresent -eq $true -and $Automatic.TrayIconAdded -ne $true) {
-                throw 'The notification area icon was not added although there is a taskbar.'
+                throw "The notification area icon was not added although there is a taskbar: $($Automatic.TrayDetail)."
             }
             if ($UIReport.versionText -ne "Version $ReleaseVersion") {
                 throw "Settings shows '$($UIReport.versionText)' instead of 'Version $ReleaseVersion'."
@@ -162,7 +162,7 @@ try {
             $Report.navigationPane = 'passed: icons rendered without labels in compact mode; labels returned when reopened'
             $Report.encryptedCredentialRoundTrip = $true
             $Report.automaticBackups = "passed: settings rendered, power and window messages registered, sign-in entry written and removed; " +
-                "taskbar present: $($Automatic.TaskbarPresent), tray icon added: $($Automatic.TrayIconAdded); conditions read: $($Automatic.Conditions)"
+                "taskbar present: $($Automatic.TaskbarPresent), tray icon added: $($Automatic.TrayIconAdded) ($($Automatic.TrayDetail)); conditions read: $($Automatic.Conditions)"
             $Report.versionShown = $UIReport.versionText
             $Report.uiSmoke = 'passed: constructed MainWindow and exited without authentication or network access'
         } finally { $Process.Dispose() }

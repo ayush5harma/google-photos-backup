@@ -92,7 +92,7 @@ internal static class NativeMethods
         public nint BalloonIcon;
     }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")]
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW", SetLastError = true)]
     public static extern bool ShellNotifyIcon(uint message, ref NotifyIconData data);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterWindowMessageW")]
