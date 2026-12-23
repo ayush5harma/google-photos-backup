@@ -539,6 +539,79 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(controller.plans[target.id]?.albumsTitleMatched.map(\.title), ["Trip"])
     }
 
+    /// The target account removed and added again, then the reference gains a
+    /// photo in the album. The record that stays holds no title.
+    private func pairThenRemoveTarget() async throws -> String {
+        try await firstRun()
+        controller.forget(account: target.id)
+        let record = try String(contentsOf: store.ledgerURL(reference: reference.id, target: target.id), encoding: .utf8)
+        XCTAssertFalse(record.contains("Trip") || record.contains("\"title\""), "a title stayed")
+        // Into the same album: an upload by album name makes another one in the fake.
+        try await upload(Self.referenceAuth, ["d.jpg"])
+        try editLedger { accounts in
+            var space = accounts["ref@example.com"] as? [String: Any] ?? [:]
+            let items = space["items"] as? [String: [String: Any]] ?? [:]
+            let media = space["media"] as? [String: String] ?? [:]
+            let sha1 = items.first { $0.value["name"] as? String == "d.jpg" }?.key ?? ""
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            for id in Array(albums.keys) {
+                let members = (albums[id]?["media_keys"] as? [String] ?? []) + [media[sha1] ?? ""]
+                albums[id]?["media_keys"] = members
+            }
+            space["albums"] = albums
+            accounts["ref@example.com"] = space
+        }
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts["dst@example.com"] as? [String: Any])
+        return try XCTUnwrap((space["albums"] as? [String: [String: Any]])?.keys.first)
+    }
+
+    private func changeTargetAlbum(_ id: String, _ change: (inout [String: Any]) -> Void) throws {
+        try editLedger { accounts in
+            var space = accounts["dst@example.com"] as? [String: Any] ?? [:]
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            var album = albums[id] ?? [:]
+            change(&album)
+            albums[id] = album
+            space["albums"] = albums
+            accounts["dst@example.com"] = space
+        }
+    }
+
+    func testARemovedAccountsRenamedAlbumIsStillFilledAsPaired() async throws {
+        let album = try await pairThenRemoveTarget()
+        try changeTargetAlbum(album) { $0["name"] = "Trip 2019" }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsPaired.map(\.adds), [1])
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 0)
+        XCTAssertEqual(try targetAlbumMembers(album).count, 4)
+    }
+
+    func testARemovedAccountsSinceSharedAlbumIsStillHeld() async throws {
+        let album = try await pairThenRemoveTarget()
+        // A photo of somebody else's makes the fake report the album as shared.
+        _ = try makeTargetAlbum("scratch", foreign: true)
+        try changeTargetAlbum(album) { $0["only"] = ["entry-foreign"] }
+        try editLedger { accounts in
+            var space = accounts["dst@example.com"] as? [String: Any] ?? [:]
+            var albums = space["albums"] as? [String: Any] ?? [:]
+            albums["own-scratch"] = nil
+            space["albums"] = albums
+            accounts["dst@example.com"] = space
+        }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsHeldShared.map(\.title), ["Trip"])
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+    }
+
     // MARK: - Albums matched by title
 
     /// An album of the target's own, made outside Replicate: named `name`,

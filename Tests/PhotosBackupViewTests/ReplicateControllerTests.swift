@@ -265,14 +265,19 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(try bridge.requests.filter { $0.command == "replicate-apply" }.map(json).map { $0["auth_data"] as? String }, ["AUTH-FIRST"])
     }
 
-    func testForgettingAnAccountDeletesItsLedgersOnly() async throws {
-        try store.prepare()
-        let keep = store.ledgerURL(reference: first.id, target: second.id)
-        let drop = [store.ledgerURL(reference: reference.id, target: first.id), store.ledgerURL(reference: first.id, target: reference.id)]
-        for url in drop + [keep] { try Data("{}".utf8).write(to: url) }
+    func testForgettingAnAccountKeepsItsPairingWithoutTitlesAndDeletesThePlansFiles() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        let ledger = store.ledgerURL(reference: reference.id, target: first.id)
+        try Data(#"{"v":1,"library":["d1"],"albums":{"s1":{"target":"t1","title":"Summer in Jibhi","members":["d1"]}}}"#.utf8).write(to: ledger)
+        XCTAssertTrue(store.hasRunFiles)
         controller.forget(account: reference.id)
-        XCTAssertTrue(drop.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path))
+        let kept = try String(contentsOf: ledger, encoding: .utf8)
+        XCTAssertTrue(kept.contains("t1"))
+        XCTAssertFalse(kept.contains("Jibhi") || kept.contains("title"))
+        XCTAssertFalse(store.hasRunFiles, "the snapshots and plans hold titles")
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertTrue(controller.plans.isEmpty)
     }
 
     func testLeftoverRunFilesAreDiscardedWhenNothingIsRunning() async throws {

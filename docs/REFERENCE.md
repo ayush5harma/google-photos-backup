@@ -183,7 +183,8 @@ selected items it lacks and roughly how large they are, whether the quality
 counts against its storage, and a link to its Google One storage page (Google
 does not tell the app an account's free space). **Remove** signs one account
 out and deletes its keychain item; the others are not touched and its record is
-kept for a later sign-in. Messages media, chosen photos, connected-device
+kept for a later sign-in, as is Replicate's pairing record, without album titles
+(content hashes, album ids and a short hash of each address). Messages media, chosen photos, connected-device
 imports and iCloud go to the first (primary) account only. One keychain item per
 account: the app's service with the account's address as the account name; the
 single item from before (account name `gpmc`) moves to its account at launch.

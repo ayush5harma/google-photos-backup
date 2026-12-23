@@ -523,6 +523,11 @@ command.
   new list is within the list they confirmed.
 - Files live under `Application Support/<bundle id>/Replicate/`: snapshots and
   plans for the length of a run, one ledger per reference and target pair.
+  Removing an account deletes its plans and snapshots and keeps the ledgers it
+  is in, rewritten without the album titles (content hashes, album ids and a
+  short hash of each address are what is left), so that adding it again fills
+  the paired albums rather than creating second ones beside an album renamed or
+  shared since. A ledger that cannot be rewritten is deleted.
 
 ## Not in this version
 

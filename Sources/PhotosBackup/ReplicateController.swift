@@ -761,10 +761,18 @@ final class ReplicateController {
         bridge.terminate()
     }
 
-    /// An account was removed: its ledgers (kept for the next run of a pair) go
-    /// with it, since the pairing they record no longer exists.
+    /// An account was removed: its pairing records are kept without album
+    /// titles for when it is added again, and the files of a plan on screen,
+    /// which hold titles and names, are deleted with the plan.
     func forget(account id: String) {
-        store.removeLedgers(of: id, among: host.replicateAccounts.map(\.id))
+        let ledgers = store.stripLedgers(of: id, among: host.replicateAccounts.map(\.id))
+        if state.phase == .planned { discardPlan() } else { store.finishRun() }
+        if ledgers.deleted > 0 {
+            host.log(.replicate, "A Replicate pairing record could not be rewritten without album titles, so it was deleted", problem: true)
+        }
+        if ledgers.stuck > 0 {
+            host.log(.replicate, "A Replicate file could not be rewritten or deleted, and may still hold album titles", problem: true)
+        }
     }
 
     /// Files a run left behind (a quit or crash between Preview and
