@@ -73,11 +73,17 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
       <li>Checked by CI on synthetic data; not yet run on a real PC with a real account.</li>
     </ul>
 
+    <h2 id="accounts">Several Google accounts and Replicate</h2>
+    <p><strong>Settings > Google accounts</strong> holds more than one account. Chosen folders back up to every account whose <strong>Include in backups</strong> switch is on, at the same time; an account added next to another starts left out until you turn its switch on. Device imports and iCloud Photos go to the first account.</p>
+    <ul>
+      <li><strong>Replicate</strong> takes one account as the reference and brings the others in line with it: the same photos, albums, archive and favourites. It previews first, asks before it fills an album matched by title, and moves nothing to the trash without a separate confirmation. The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md">Replicate notes</a> say what is and is not measured.</li>
+      <li>Checked by CI on synthetic data; not yet run on a real PC with real accounts.</li>
+    </ul>
+
     <h2 id="limits">What it does not do yet</h2>
     <ul>
       <li>No Windows Photos library integration.</li>
       <li>None of the Mac-only Messages features.</li>
-      <li>Several Google accounts side by side: that is a Mac feature for now.</li>
     </ul>
 
     <h2 id="data">Where your data is</h2>
