@@ -315,6 +315,16 @@ final class ReplicateController {
         store.finishRun()
     }
 
+    /// A backup, an import or a Messages upload has started: it can upload to
+    /// the accounts and create albums on them, and `replicate-apply` compares
+    /// a plan only with the snapshot files it was made from. A plan kept past
+    /// such a run can create a second album of a title the run just made.
+    func backupStarted() {
+        guard state.phase == .planned else { return }
+        discardPlan()
+        notice = "A backup ran since the preview. Preview again."
+    }
+
     // MARK: - Preview
 
     func preview() {

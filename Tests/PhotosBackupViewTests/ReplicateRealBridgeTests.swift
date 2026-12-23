@@ -521,6 +521,24 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.confirmFlags, [false, false, true])
     }
 
+    /// The bridge only compares a plan with the snapshots it was made from, so
+    /// a plan kept across a backup creates a second album of the same title.
+    func testAPlanFromBeforeABackupCannotMakeASecondAlbum() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate.map(\.title), ["Trip"])
+        try await upload(Self.targetAuth, ["x.jpg"], album: "Trip")
+        controller.backupStarted()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsTitleMatched.map(\.title), ["Trip"])
+    }
+
     // MARK: - Albums matched by title
 
     /// An album of the target's own, made outside Replicate: named `name`,

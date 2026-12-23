@@ -516,6 +516,32 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertFalse(ReplicateView.resultRows(result).contains { $0.value.hasPrefix("0") })
     }
 
+    func testABackupAfterThePreviewDiscardsThePlan() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.confirmRemovals(for: first.id)
+        controller.backupStarted()
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertTrue(controller.plans.isEmpty)
+        XCTAssertFalse(store.hasRunFiles)
+        XCTAssertEqual(controller.notice, "A backup ran since the preview. Preview again.")
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertFalse(bridge.requests.contains { $0.command == "replicate-apply" })
+    }
+
+    /// A finished run has no plan left to run, so what it says stays on screen.
+    func testABackupLeavesAFinishedRunOnScreen() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        controller.backupStarted()
+        XCTAssertEqual(controller.state.phase, .finished)
+        XCTAssertNotNil(controller.results[first.id])
+        XCTAssertNil(controller.notice)
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()

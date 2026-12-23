@@ -156,6 +156,7 @@ final class ICloudSource {
         speed = nil; uploadsAtOnce = nil
         notice = nil
         reclaimFiles = [:]; reclaimSelection = []; reclaimToken = nil
+        model.replicate.backupStarted()
         phase = .backingUp
         start(.init(command: .backup, account: account, stateDir: stateDirectory.path,
                     stagingDir: stagingDirectory.path, authData: auth,

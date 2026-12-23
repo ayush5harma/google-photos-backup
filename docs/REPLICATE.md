@@ -509,7 +509,12 @@ command.
   `replicate_done`: its counts are shown as "at least N" or "not known" (the
   trash, archive and favourite counts come only in that event), and an account
   that was not read again is marked stopped, failed or not checked, never done.
-- Replicate and a backup never run at the same time.
+- Replicate and a backup never run at the same time. A backup, iCloud import,
+  device import or Messages upload that starts after a preview discards the
+  plan ("A backup ran since the preview. Preview again."), since it may have
+  uploaded or made albums the plan does not know of; `replicate-apply` checks
+  a plan only against the snapshot files it was made from. It is discarded
+  when the run starts, even if that run then uploads nothing.
 - `threads` is the number chosen in Settings; on Automatic it is the width a
   backup ramps up to, so both directions are used in full from the start.
 - A rate limit follows the backup's rule: wait the back-off, read and plan
