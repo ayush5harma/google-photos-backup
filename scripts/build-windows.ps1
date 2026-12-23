@@ -150,6 +150,8 @@ function Test-AppLifecycle {
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
         Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
         Invoke-Setup (Join-Path $Installed 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        # The cleanup below must not run it again: unins000.exe can still be on disk for a moment.
+        $script:Uninstalled = $true
         if (-not $Running.WaitForExit(30000)) { throw 'The uninstaller did not close the running app.' }
         for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
             if ($null -eq (Get-Item -Path $RunKey).GetValue('GooglePhotosBackup')) { break }
@@ -169,6 +171,7 @@ function Test-AppLifecycle {
 }
 
 $Installed = Join-Path ([System.IO.Path]::GetTempPath()) ('google-photos-backup-install-' + [guid]::NewGuid().ToString('N'))
+$Uninstalled = $false
 try {
     Invoke-Setup $Installer @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS', "/DIR=$Installed")
     # Scripted installs must stay silent: only the updater's /relaunch=1 may start the app. Nothing else on the
@@ -198,7 +201,7 @@ try {
     Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     $Uninstaller = Join-Path $Installed 'unins000.exe'
-    if (Test-Path $Uninstaller) { Invoke-Setup $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
+    if (-not $Uninstalled -and (Test-Path $Uninstaller)) { Invoke-Setup $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') }
     # Inno's temporary uninstaller may still be releasing unins000.exe after
     # the launched process exits, especially on ARM64. Retry only cleanup.
     for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
