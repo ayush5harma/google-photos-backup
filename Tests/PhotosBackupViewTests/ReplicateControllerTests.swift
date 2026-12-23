@@ -574,6 +574,20 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("; moved to the trash: 0"), line)
     }
 
+    func testEachHeldCountAloneMakesTheListUnlisted() async throws {
+        var shared = ReplicatePlanSummary()
+        shared.albumsHeldShared = 1
+        var untitled = ReplicatePlanSummary()
+        untitled.albumsHeldUntitled = 1
+        for counts in [shared, untitled] {
+            bridge.summaryOverride = counts
+            bridge.planFileOverride = #"{"albums":[]}"#
+            controller.preview()
+            await controller.waitUntilIdle()
+            XCTAssertEqual(controller.plans[first.id]?.albumsUnlisted, true, "\(counts)")
+        }
+    }
+
     func testRemovingAnAccountWithAPlanOnScreenSaysWhyItWentAway() async throws {
         controller.preview()
         await controller.waitUntilIdle()
@@ -581,6 +595,15 @@ final class ReplicateControllerTests: XCTestCase {
         controller.forget(account: "unrelated@example.com")
         XCTAssertEqual(controller.state.phase, .idle)
         XCTAssertEqual(controller.notice, "An account was removed since the preview. Preview again.")
+    }
+
+    /// Files a quit or a crash left behind, with no plan on screen.
+    func testRemovingAnAccountDeletesLeftoverRunFiles() throws {
+        try store.prepare()
+        try Data("{}".utf8).write(to: store.snapshotURL(account: first.id))
+        controller.forget(account: first.id)
+        XCTAssertFalse(store.hasRunFiles)
+        XCTAssertNil(controller.notice)
     }
 
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
