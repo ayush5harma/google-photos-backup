@@ -44,6 +44,8 @@ A photo deleted from the phone, or moved out of the watched folders, keeps what 
 
 Differences from the Mac and iPhone: watched folders in place of a library or album selection; no **Pause** button; each kind of notification is an Android notification channel rather than a switch in the app; and a low battery stands for Low Power Mode.
 
+Known limits: being offline at sign-in, or Google answering the request for a new album with 400 or 403, leaves that album waiting for review although nothing was made. The same bytes listed in two folders whose shared upload an album refused are both sent again without the hash check, within the same two-upload limit.
+
 Not verified: none of this has run on a phone or an emulator. The content trigger, the re-arming, the foreground service rules, MediaStore's version string and the notifications rest on Android's documentation and on reading WorkManager 2.10.1. How Google answers for a deleted album or photo was measured with the Mac app, not from Android, and nothing here measured what an upload without the hash check returns for bytes Google already holds (the Mac app relies on it the same way).
 
 ## Replicate
