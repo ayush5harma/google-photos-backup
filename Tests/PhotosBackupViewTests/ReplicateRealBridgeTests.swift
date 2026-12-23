@@ -521,6 +521,138 @@ final class ReplicateRealBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.confirmFlags, [false, false, true])
     }
 
+    /// The bridge only compares a plan with the snapshots it was made from, so
+    /// a plan kept across a backup creates a second album of the same title.
+    func testAPlanFromBeforeABackupCannotMakeASecondAlbum() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate.map(\.title), ["Trip"])
+        try await upload(Self.targetAuth, ["x.jpg"], album: "Trip")
+        XCTAssertEqual(controller.notice, Self.stalePlan, "the upload itself discards the plan")
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsTitleMatched.map(\.title), ["Trip"])
+    }
+
+    /// The target account removed and added again, then the reference gains a
+    /// photo in the album. The record that stays holds no title.
+    private func pairThenRemoveTarget() async throws -> String {
+        try await firstRun()
+        controller.forget(account: target.id)
+        let record = try String(contentsOf: store.ledgerURL(reference: reference.id, target: target.id), encoding: .utf8)
+        XCTAssertFalse(record.contains("Trip") || record.contains("\"title\""), "a title stayed")
+        // Into the same album: an upload by album name makes another one in the fake.
+        try await upload(Self.referenceAuth, ["d.jpg"])
+        try editLedger { accounts in
+            var space = accounts["ref@example.com"] as? [String: Any] ?? [:]
+            let items = space["items"] as? [String: [String: Any]] ?? [:]
+            let media = space["media"] as? [String: String] ?? [:]
+            let sha1 = items.first { $0.value["name"] as? String == "d.jpg" }?.key ?? ""
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            for id in Array(albums.keys) {
+                let members = (albums[id]?["media_keys"] as? [String] ?? []) + [media[sha1] ?? ""]
+                albums[id]?["media_keys"] = members
+            }
+            space["albums"] = albums
+            accounts["ref@example.com"] = space
+        }
+        let accounts = try XCTUnwrap(fake.ledger()["accounts"] as? [String: Any])
+        let space = try XCTUnwrap(accounts["dst@example.com"] as? [String: Any])
+        return try XCTUnwrap((space["albums"] as? [String: [String: Any]])?.keys.first)
+    }
+
+    private func changeTargetAlbum(_ id: String, _ change: (inout [String: Any]) -> Void) throws {
+        try editLedger { accounts in
+            var space = accounts["dst@example.com"] as? [String: Any] ?? [:]
+            var albums = space["albums"] as? [String: [String: Any]] ?? [:]
+            var album = albums[id] ?? [:]
+            change(&album)
+            albums[id] = album
+            space["albums"] = albums
+            accounts["dst@example.com"] = space
+        }
+    }
+
+    func testARemovedAccountsRenamedAlbumIsStillFilledAsPaired() async throws {
+        let album = try await pairThenRemoveTarget()
+        try changeTargetAlbum(album) { $0["name"] = "Trip 2019" }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsPaired.map(\.adds), [1])
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 0)
+        XCTAssertEqual(try targetAlbumMembers(album).count, 4)
+    }
+
+    func testARemovedAccountsSinceSharedAlbumIsStillHeld() async throws {
+        let album = try await pairThenRemoveTarget()
+        // A photo of somebody else's makes the fake report the album as shared.
+        _ = try makeTargetAlbum("scratch", foreign: true)
+        try changeTargetAlbum(album) { $0["only"] = ["entry-foreign"] }
+        try editLedger { accounts in
+            var space = accounts["dst@example.com"] as? [String: Any] ?? [:]
+            var albums = space["albums"] as? [String: Any] ?? [:]
+            albums["own-scratch"] = nil
+            space["albums"] = albums
+            accounts["dst@example.com"] = space
+        }
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.plans[target.id]?.albumsToCreate, [])
+        XCTAssertEqual(controller.plans[target.id]?.albumsHeldShared.map(\.title), ["Trip"])
+        controller.replicate()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(try targetAlbumCount(named: "Trip"), 1)
+    }
+
+    private static let stalePlan = "A backup ran since the preview. Preview again."
+
+    /// A run's own door to Google: its accounts' serve sessions.
+    private func send(_ request: BridgeRequest, on session: BridgeSession) async throws -> [BridgeEvent] {
+        var events: [BridgeEvent] = []
+        _ = try await session.run(request, runtime: fake.runtime, workDirectory: fake.logs, log: fake.log) { events.append($0) }
+        return events
+    }
+
+    func testAnUploadOrAnAlbumAddThroughARunsSessionDiscardsThePlan() async throws {
+        let session = BridgeSession()
+        defer { session.close() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        let items = try [fake.stage("x.jpg")]
+        let events = try await send(.upload(Self.targetAuth, items: items, quality: .original, threads: 1, album: nil), on: session)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, Self.stalePlan)
+
+        let key = try XCTUnwrap(events.compactMap { if case let .item(_, mediaKey, _) = $0 { mediaKey } else { nil } }.first)
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(controller.state.phase, .planned, controller.notice ?? "")
+        _ = try await send(.addToAlbum(Self.targetAuth, mediaKeys: [key], album: AlbumTarget(name: "Later", splitMissing: true)), on: session)
+        XCTAssertEqual(try targetAlbumCount(named: "Later"), 1)
+        XCTAssertEqual(controller.state.phase, .idle)
+        XCTAssertEqual(controller.notice, Self.stalePlan)
+    }
+
+    /// What a run that finds nothing to upload asks of the uploader, at most.
+    func testRequestsThatWriteNothingLeaveThePlan() async throws {
+        let session = BridgeSession()
+        defer { session.close() }
+        controller.preview()
+        await controller.waitUntilIdle()
+        _ = try await send(.checkAuth(Self.targetAuth), on: session)
+        _ = try await BridgeProcess().run(.version, runtime: fake.runtime, workDirectory: fake.logs, log: fake.log) { _ in }
+        XCTAssertEqual(controller.state.phase, .planned)
+        XCTAssertNil(controller.notice)
+    }
+
     // MARK: - Albums matched by title
 
     /// An album of the target's own, made outside Replicate: named `name`,
