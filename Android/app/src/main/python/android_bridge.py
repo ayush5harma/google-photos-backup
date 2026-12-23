@@ -64,6 +64,75 @@ def session(client_factory=None):
     return Session(client_factory)
 
 
+# The calls one gpmc 0.9.0 upload makes.
+_UPLOAD_CALLS = ("find_remote_media_by_hash", "get_upload_token", "upload_file", "commit_upload")
+
+
+def _noting_429(call, limited):
+    def noted(*args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except Exception as error:
+            if bridge._http_status(error) == 429:
+                limited.append(error)
+            raise
+    return noted
+
+
+def _watch_uploads(client, cancellation):
+    """Two things the Mac gets from running the bridge as a process, which this
+    in-process bridge has to do for itself on the copies of a Replicate run.
+
+    Stop: the Mac's child is ended, its uploads with it. Here an upload would
+    run on after Cancel, so it is ended at its next progress report before the
+    commit (gpmc catches only Exception there).
+
+    429: gpmc logs a failed upload and returns {}, and the bridge reads the
+    reason from that log line. Logging is disabled here, so without this a 429
+    reads as one failed item after another and the run never holds.
+    """
+    upload = getattr(client, "upload", None)
+    if upload is None:
+        return
+    limited = []
+    api = getattr(client, "api", None)
+    for name in _UPLOAD_CALLS:
+        call = getattr(api, name, None)
+        if call is not None:
+            setattr(api, name, _noting_429(call, limited))
+
+    def watched(*args, progress_callback=None, **kwargs):
+        def report(event):
+            if cancellation.get() and event.get("phase") not in ("complete", "skipped"):
+                raise bridge.StopRequested
+            if progress_callback:
+                progress_callback(event)
+        result = upload(*args, progress_callback=report, **kwargs)
+        if limited and not result:
+            raise limited[-1]
+        return result
+    client.upload = watched
+
+
+def replicate(payload, listener, cancellation, client_factory=None):
+    """One Replicate request (snapshot, replicate-plan, replicate-apply) with
+    clients of its own, as the Mac app runs each in a bridge process of its
+    own. It returns only once the request's worker threads have ended: the
+    caller then frees the accounts for a backup or a sign-out."""
+    factory = client_factory or bridge.default_client_factory
+
+    def watched(auth_data, timeout):
+        client = factory(auth_data, timeout)
+        _watch_uploads(client, cancellation)
+        return client
+    try:
+        return _run(payload, listener, cancellation, client_factory=watched)
+    finally:
+        for thread in threading.enumerate():
+            if thread.name.startswith("replicate-"):
+                thread.join()
+
+
 def initialize():
     """Load pinned gpmc without its CLI-only SIGINT process handler.
 
