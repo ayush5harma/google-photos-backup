@@ -24,6 +24,9 @@ public sealed partial class MainWindow : IAutomaticHost
     private TrayIcon? _tray;
     private bool _automaticRun;
     private IReadOnlyCollection<string> _missingFolders = [];
+    private readonly UnattendedFiles _unattendedFiles = new(TimeProvider.System);
+    /// <summary>The run in progress could not take a folder or an account.</summary>
+    private bool _leftSomethingOut;
     private bool _quitting;
 
     private nint WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -39,8 +42,12 @@ public sealed partial class MainWindow : IAutomaticHost
             _preferences.AccountsNeedingSignIn = [.. stops];
             SavePreferences();
         };
-        _scheduler.RunFinished += results => Notify(_notices.After(results, _preferences.NotifyWhenFinished,
-            _preferences.NotifyAboutProblems));
+        _scheduler.RunFinished += results =>
+        {
+            if (_notices.HistoryNote(results) is { } note) AddHistoryNote(note);
+            Notify(_notices.After(results, _preferences.NotifyWhenFinished, _preferences.NotifyAboutProblems,
+                _leftSomethingOut));
+        };
         _scheduler.Changed += ShowAutomatic;
         // A watched folder keeps its drive from being ejected, so only drives that stay are watched.
         _watcher = new FileSystemFolderWatcher(OnFixedDrive);
@@ -324,6 +331,7 @@ public sealed partial class MainWindow : IAutomaticHost
             if (_notices.FolderUnavailable(_preferences.NotifyAboutProblems) is { } notice) Notify([notice]);
         }
         else _notices.FoldersAvailable();
+        _leftSomethingOut = plan.FoldersLeftOut + plan.AccountsLeftOut > 0;
         if (plan.Turns.Count == 0) return null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try { return await RunBackupAsync(plan.Turns, cancellation, automatic: true); }

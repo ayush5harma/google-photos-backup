@@ -72,7 +72,8 @@ public sealed partial class MainWindow
                 _preferences.Threads, _preferences.ThreadsAutomatic, _preferences.BatchSize)
             {
                 // A device import's copy is complete once it is there, and must be taken before it is cleared below.
-                Ready = automatic ? path => IsDeviceImport(path) || FileReadiness.NotBeingWritten(path) : null
+                Ready = automatic ? path => IsDeviceImport(path) || FileReadiness.NotBeingWritten(path) : null,
+                Files = automatic ? _unattendedFiles : null
             };
             var results = await _backup.RunAsync(turns, options, cancellation.Token);
             // Anything still queued from the run is older than what follows.
@@ -151,9 +152,7 @@ public sealed partial class MainWindow
             : errors.Count == results.Count ? "Backup could not finish"
             : errors.Count > 0 ? "Backup finished, but not for every account"
             : summaries.Any(summary => summary.Failed > 0) ? "Backup finished with failures" : "Backup complete";
-        var lines = results.Select(result => result.Summary is { } summary
-            ? $"{summary.Uploaded} uploaded · {summary.Existing} already backed up · {summary.Failed} failed"
-            : result.Error!).ToList();
+        var lines = results.Select(result => result.Summary is { } summary ? Counts(summary) : result.Error!).ToList();
         if (results.Count == 1)
         {
             ProgressText.Text = several ? $"{emails[results[0].AccountId]} · {lines[0]}" : lines[0];
@@ -182,6 +181,22 @@ public sealed partial class MainWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { ShowNotice("The backup completed, but its history could not be saved.", InfoBarSeverity.Warning, navigate: false); }
         RefreshHistory();
+    }
+
+    private void AddHistoryNote(string message)
+    {
+        _history.Insert(0, new RunRecord(DateTimeOffset.Now, 0, 0, 0, false, Note: message));
+        try { _store!.SaveHistory(_history); }
+        // The run matters more than its line in the history.
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        RefreshHistory();
+    }
+
+    private static string Counts(BackupSummary summary)
+    {
+        var left = summary.Waiting + summary.Stuck + summary.Deferred;
+        return $"{summary.Uploaded} uploaded · {summary.Existing} already backed up · {summary.Failed} failed"
+            + (left > 0 ? $" · {left} left for later" : "");
     }
 
     private void ShowAccountLines(IEnumerable<string> lines)

@@ -94,6 +94,42 @@ public sealed class AutomaticTextTests
         Assert.Null(_notices.FolderUnavailable(aboutProblems: false));
     }
 
+    /// <summary>"Everything you selected" is only said when it is true.</summary>
+    [Fact]
+    public void AFinishedRunThatLeftSomethingOutDoesNotClaimEverything()
+    {
+        var rest = new Notice("1 photo backed up", "The rest continues with the next backup.");
+        var waiting = new AccountResult(Secret, new BackupSummary(1, 0, 0, false) { Waiting = 1 }, null);
+
+        Assert.Equal(rest, Assert.Single(After(waiting)));
+        Assert.Equal(rest, Assert.Single(_notices.After([Done(uploaded: 1)], true, true, somethingLeftOut: true)));
+    }
+
+    [Theory]
+    [InlineData(2, 0)]
+    [InlineData(0, 2)]
+    public void FilesNotSentAreCountedAmongThoseThatCouldNotBeBackedUp(int stuck, int deferred)
+    {
+        var result = new AccountResult(Secret,
+            new BackupSummary(0, 0, 0, false) { Stuck = stuck, Deferred = deferred }, null);
+
+        Assert.Equal("2 items couldn't be backed up", Assert.Single(After(result)).Title);
+        Assert.Empty(After(result));
+    }
+
+    /// <summary>Activity is where the notification sends people, so it says why, once.</summary>
+    [Fact]
+    public void ActivitySaysWhyFilesAreNotBeingSent()
+    {
+        var result = new AccountResult(Secret, new BackupSummary(0, 0, 0, false) { Stuck = 1, Deferred = 2 }, null);
+
+        Assert.Equal("1 file could not be read for over an hour: another program has it open, or access is denied. "
+            + "2 files that failed before are waiting to be sent again.", _notices.HistoryNote([result]));
+        Assert.Null(_notices.HistoryNote([result]));
+        Assert.Null(_notices.HistoryNote([Done()]));
+        Assert.NotNull(_notices.HistoryNote([result]));
+    }
+
     [Fact]
     public void NoNotificationNamesAnAccount()
     {

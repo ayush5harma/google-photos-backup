@@ -120,6 +120,9 @@ public sealed class DeviceMediaImportTests
         Assert.Equal(delivered, DeviceMediaStager.Delivered(results, "one@example.com"));
         Assert.False(DeviceMediaStager.Delivered(results, "two@example.com"));
         Assert.False(DeviceMediaStager.Delivered(results, null));
+        // A file held back from being sent again is one the primary does not have.
+        var held = new[] { results[0] with { Summary = results[0].Summary! with { Deferred = 1 } } };
+        Assert.False(DeviceMediaStager.Delivered(held, "one@example.com"));
     }
 
     private sealed class FakeDeviceSource(IReadOnlyList<DeviceMediaItem> items, bool fail = false, byte[]? bytes = null) : IDeviceMediaSource

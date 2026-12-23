@@ -18,6 +18,10 @@ public sealed record BackupOptions(
     /// <summary>Which files the scan may take; null takes every one. A run nobody is watching leaves out a file that
     /// is still being written.</summary>
     public Func<string, bool>? Ready { get; init; }
+
+    /// <summary>What automatic runs remember about single files; null for a run someone started, which tries every
+    /// one.</summary>
+    public UnattendedFiles? Files { get; init; }
 }
 
 /// <param name="BytesPerSecond">Upload speed over the last half minute, once there is one.</param>
@@ -26,7 +30,16 @@ public sealed record BackupOptions(
 public sealed record BackupProgress(string Phase, int Completed, int Total, int Failed, string? CurrentFile = null, string? Message = null,
     double? BytesPerSecond = null, double? SecondsLeft = null, string? Parallelism = null);
 
-public sealed record BackupSummary(int Uploaded, int Existing, int Failed, bool Canceled);
+public sealed record BackupSummary(int Uploaded, int Existing, int Failed, bool Canceled)
+{
+    /// <summary>Not ready to be read (being written, open elsewhere, access denied) and not in Google Photos yet.
+    /// </summary>
+    public int Waiting { get; init; }
+    /// <summary>The same for longer than <see cref="UnattendedFiles.HeldLimit"/>.</summary>
+    public int Stuck { get; init; }
+    /// <summary>Failed before and not sent this time.</summary>
+    public int Deferred { get; init; }
+}
 
 public interface IBridgeClient
 {

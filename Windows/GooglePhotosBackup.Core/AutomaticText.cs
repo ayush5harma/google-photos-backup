@@ -11,6 +11,7 @@ public sealed class AutomaticNotices(TimeProvider time)
     private static readonly TimeSpan ProblemInterval = TimeSpan.FromHours(1);
     private readonly Dictionary<Problem, DateTimeOffset> _said = [];
     private int _failuresSaid;
+    private (int Stuck, int Deferred) _noted;
 
     public const string FolderUnavailableMessage =
         "A selected folder is unavailable. Reconnect its drive or remove it before backing up.";
@@ -29,10 +30,30 @@ public sealed class AutomaticNotices(TimeProvider time)
 
     public void FoldersAvailable() => _folderSaid = false;
 
-    public IReadOnlyList<Notice> After(IReadOnlyList<AccountResult> results, bool whenFinished, bool aboutProblems)
+    /// <summary>A line for Activity about files that are not being sent; null when nothing about that changed.
+    /// </summary>
+    public string? HistoryNote(IReadOnlyList<AccountResult> results)
+    {
+        var now = (Stuck: results.Max(result => (int?)result.Summary?.Stuck) ?? 0,
+            Deferred: results.Max(result => (int?)result.Summary?.Deferred) ?? 0);
+        if (now == _noted) return null;
+        _noted = now;
+        var lines = new List<string>();
+        if (now.Stuck > 0)
+            lines.Add($"{now.Stuck:N0} {(now.Stuck == 1 ? "file" : "files")} could not be read for over an hour: "
+                + $"another program has {(now.Stuck == 1 ? "it" : "them")} open, or access is denied.");
+        if (now.Deferred > 0)
+            lines.Add($"{now.Deferred:N0} {(now.Deferred == 1 ? "file that failed before is" : "files that failed before are")} "
+                + "waiting to be sent again.");
+        return lines.Count == 0 ? null : string.Join(" ", lines);
+    }
+
+    /// <param name="somethingLeftOut">A folder or an account the run could not take.</param>
+    public IReadOnlyList<Notice> After(IReadOnlyList<AccountResult> results, bool whenFinished, bool aboutProblems,
+        bool somethingLeftOut = false)
     {
         var notices = new List<Notice>();
-        if (whenFinished && Finished(results) is { } finished) notices.Add(finished);
+        if (whenFinished && Finished(results, somethingLeftOut) is { } finished) notices.Add(finished);
         if (!aboutProblems) return notices;
         foreach (var error in results.Select(result => result.Error).OfType<string>().Distinct())
         {
@@ -50,13 +71,15 @@ public sealed class AutomaticNotices(TimeProvider time)
         return notices;
     }
 
-    private Notice? Finished(IReadOnlyList<AccountResult> results)
+    private Notice? Finished(IReadOnlyList<AccountResult> results, bool somethingLeftOut)
     {
         // Every account gets the same folders, so the largest count is the number of photos; the sum would be the
         // number of uploads.
         var uploaded = results.Max(result => (int?)result.Summary?.Uploaded) ?? 0;
-        var failed = results.Max(result => (int?)result.Summary?.Failed) ?? 0;
-        var completed = results.All(result => result.Summary is { Canceled: false });
+        var failed = results.Max(result => result.Summary is { } summary
+            ? summary.Failed + summary.Stuck + summary.Deferred : (int?)null) ?? 0;
+        var completed = !somethingLeftOut
+            && results.All(result => result.Summary is { Canceled: false, Waiting: 0 });
         if (failed == 0 && completed) _failuresSaid = 0;
         if (uploaded == 0)
         {
@@ -66,7 +89,11 @@ public sealed class AutomaticNotices(TimeProvider time)
                 "Open Activity to see why and try again.");
         }
         var title = $"{uploaded:N0} {(uploaded == 1 ? "photo" : "photos")} backed up";
-        if (failed > 0) return new Notice(title, $"{failed:N0} couldn't be backed up. Open Activity to try again.");
+        if (failed > 0)
+        {
+            _failuresSaid = failed;
+            return new Notice(title, $"{failed:N0} couldn't be backed up. Open Activity to try again.");
+        }
         return new Notice(title, completed ? "Everything you selected is in Google Photos."
             : "The rest continues with the next backup.");
     }
