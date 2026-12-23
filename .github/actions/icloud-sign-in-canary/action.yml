@@ -1,0 +1,50 @@
+name: Sign in a made-up account
+description: Install the pinned sign-in library, test the canary with it, then run it once.
+outputs:
+  verdict:
+    value: ${{ steps.sign-in.outputs.verdict }}
+  exception:
+    value: ${{ steps.sign-in.outputs.exception }}
+  statuses:
+    value: ${{ steps.sign-in.outputs.statuses }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - name: Install the pinned sign-in library
+      shell: bash
+      run: |
+        uv python install 3.13
+        uv pip install --python 3.13 --target "$RUNNER_TEMP/bridge" -r Bridge/requirements.txt
+    # Against the real library with a stubbed transport: nothing is sent.
+    - name: Canary tests
+      shell: bash
+      env:
+        CANARY_SITE_PACKAGES: ${{ runner.temp }}/bridge
+      run: >-
+        uv run --python 3.13 --no-project python -B -m unittest discover
+        -s scripts/tests -p test_icloud_sign_in_canary.py -v
+    - name: Sign in a made-up account
+      id: sign-in
+      shell: bash
+      run: |
+        code=0
+        uv run --python 3.13 --no-project python -I -B scripts/icloud-sign-in-canary.py \
+          --site-packages "$RUNNER_TEMP/bridge" || code=$?
+        case "$code" in
+          0) ;;
+          11) echo "::warning::Apple could not be reached; sign-in was not checked." ;;
+          10)
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              echo "::error::Apple refused this runner; this can be a rate limit: re-run later before blaming the change"
+              exit 1
+            fi
+            echo "::warning::Apple refused this runner; this can be a rate limit." ;;
+          12)
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              echo "::error::The sign-in step failed in an unexpected way with this change."
+              exit 1
+            fi
+            echo "::warning::The sign-in step failed in an unexpected way." ;;
+          *) exit "$code" ;;
+        esac
