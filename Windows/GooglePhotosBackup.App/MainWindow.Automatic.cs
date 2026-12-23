@@ -23,6 +23,7 @@ public sealed partial class MainWindow : IAutomaticHost
     private SubclassProc? _windowProcedure;
     private TrayIcon? _tray;
     private bool _automaticRun;
+    private IReadOnlyCollection<string> _missingFolders = [];
     private bool _quitting;
 
     private nint WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -302,25 +303,30 @@ public sealed partial class MainWindow : IAutomaticHost
     private bool DialogOpen() => Content?.XamlRoot is { } root
         && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(popup => popup.Child is ContentDialog);
 
+    // Looking for a folder on a share that does not answer takes long: not on the window's thread.
+    async Task IAutomaticHost.PrepareAsync(CancellationToken ct)
+    {
+        string[] folders = [.. _folders];
+        _missingFolders = await Task.Run(() => folders.Where(folder => !Directory.Exists(folder)).ToList())
+            .WaitAsync(ct);
+    }
+
     async Task<IReadOnlyList<AccountResult>?> IAutomaticHost.RunAsync(AutomaticTrigger trigger,
         IReadOnlyCollection<string> skippedAccounts, CancellationToken ct)
     {
         if (_store is null || _accounts is null || _folders.Count == 0) return null;
         // Picks up a folder that has come back.
         WatchFolders();
-        var turns = _accounts.Turns([.. _folders], IsDeviceImport)
-            .Where(turn => !skippedAccounts.Contains(AccountStore.Reference(turn.AccountId))).ToList();
-        if (turns.Count == 0) return null;
-        if (_folders.Any(folder => !Directory.Exists(folder)))
+        var plan = AutomaticPlan.Make(_accounts, [.. _folders], IsDeviceImport, skippedAccounts, _missingFolders);
+        if (plan.FoldersLeftOut > 0)
         {
-            // As a manual backup: nothing runs, and it is tried again later.
-            ShowNotice(AutomaticNotices.FolderUnavailableMessage, InfoBarSeverity.Warning, navigate: false);
+            ShowNotice(AutomaticNotices.FolderLeftOutMessage, InfoBarSeverity.Warning, navigate: false);
             if (_notices.FolderUnavailable(_preferences.NotifyAboutProblems) is { } notice) Notify([notice]);
-            throw new IOException(AutomaticNotices.FolderUnavailableMessage);
         }
-        _notices.FoldersAvailable();
+        else _notices.FoldersAvailable();
+        if (plan.Turns.Count == 0) return null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        try { return await RunBackupAsync(turns, cancellation, automatic: true); }
+        try { return await RunBackupAsync(plan.Turns, cancellation, automatic: true); }
         catch (Exception)
         {
             ShowRunFailed(navigate: false);

@@ -82,7 +82,7 @@ public sealed class AutomaticTextTests
     [Fact]
     public void AnUnavailableFolderIsSaidOnceUntilItIsBack()
     {
-        Assert.Equal(new Notice("Photos backup stopped", AutomaticNotices.FolderUnavailableMessage),
+        Assert.Equal(new Notice("A folder was left out", AutomaticNotices.FolderLeftOutMessage),
             _notices.FolderUnavailable(aboutProblems: true));
         _time.Advance(TimeSpan.FromDays(1));
         Assert.Null(_notices.FolderUnavailable(true));
@@ -113,10 +113,22 @@ public sealed class AutomaticTextTests
     [InlineData(WaitReason.OnBattery, "Paused on battery power", "Continues when your PC is plugged in.")]
     public void AWaitingRunSaysWhy(WaitReason reason, string headline, string detail)
     {
-        var status = Status(running: true, waiting: reason);
+        var status = Status(waiting: reason);
 
         Assert.Equal(headline, AutomaticText.Headline(status));
         Assert.Equal(detail, AutomaticText.Detail(status));
+    }
+
+    /// <summary>A run already going can be told to go on, except without a network.</summary>
+    [Fact]
+    public void AHeldRunSaysWhetherItCanGoOnAnyway()
+    {
+        Assert.Equal("Continues on a regular network. Resume or Back Up Now goes on anyway.",
+            AutomaticText.Detail(Status(running: true, waiting: WaitReason.MeteredNetwork)));
+        Assert.Equal("Continues when your PC is back online.",
+            AutomaticText.Detail(Status(running: true, waiting: WaitReason.Offline)));
+        Assert.Equal("Automatic backups are paused until you resume them. Resume also goes on despite the network or battery settings.",
+            AutomaticText.Detail(Status(running: true, paused: true, waiting: WaitReason.OnBattery)));
     }
 
     [Fact]

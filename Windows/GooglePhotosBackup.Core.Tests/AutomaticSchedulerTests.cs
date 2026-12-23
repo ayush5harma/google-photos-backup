@@ -185,9 +185,30 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.Equal(WaitReason.MeteredNetwork, _scheduler.Status.Waiting);
 
         _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+        Assert.Null(_scheduler.Status.Waiting);
+        Advance(AutomaticScheduler.ConditionsSettle);
 
         Assert.Single(_host.Runs);
-        Assert.Null(_scheduler.Status.Waiting);
+    }
+
+    /// <summary>A network that comes and goes must not start a run each time it comes.</summary>
+    [Fact]
+    public void AFlappingNetworkStartsNothingUntilItHolds()
+    {
+        TurnOn();
+
+        for (var second = 0; second < 30; second++)
+        {
+            _scheduler.ConditionsChanged(new NetworkConditions(Online: false), new PowerConditions());
+            Advance(TimeSpan.FromSeconds(1));
+            _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+            _host.Complete();
+            Advance(TimeSpan.FromSeconds(1));
+        }
+        Assert.Single(_host.Runs);
+        Advance(AutomaticScheduler.ConditionsSettle);
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.ConditionsCleared], _host.Runs);
     }
 
     [Fact]
@@ -259,6 +280,149 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.False(_host.Held);
     }
 
+    /// <summary>"Back Up Now runs anyway" is about sparing a network or a battery; with no network there is nothing
+    /// to run on, and every batch would be counted as failed.</summary>
+    [Fact]
+    public void NoOverrideCarriesARunOffline()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        _scheduler.BackUpNow();
+
+        _scheduler.ConditionsChanged(new NetworkConditions(Online: false), new PowerConditions());
+        Assert.True(_host.Held);
+        Assert.Equal(WaitReason.Offline, _scheduler.Status.Waiting);
+        _scheduler.BackUpNow();
+        Assert.True(_host.Held);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        Assert.False(_host.Held);
+    }
+
+    /// <summary>An override is for the run it was pressed on.</summary>
+    [Fact]
+    public void TheNextRunIsHeldAgain()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        _scheduler.BackUpNow();
+        _host.Complete();
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+        Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal(2, _host.Runs.Count);
+
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        Assert.True(_host.Held);
+    }
+
+    /// <summary>Pause then Resume changes nothing about what holds a run.</summary>
+    [Fact]
+    public void ResumingFromTheWindowWithNothingBlockingIsNotAnOverride()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.Pause();
+
+        _scheduler.ResumeFromWindow();
+        Assert.False(_host.Held);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        Assert.True(_host.Held);
+    }
+
+    [Fact]
+    public void ResumingFromTheWindowWhileAConditionHoldsGoesOnAnyway()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        _scheduler.Pause();
+
+        _scheduler.ResumeFromWindow();
+
+        Assert.False(_host.Held);
+        Assert.False(_scheduler.Status.UserPaused);
+    }
+
+    [Fact]
+    public void ResumingDoesNotReleaseARunAConditionStillHolds()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.Pause();
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        _scheduler.Resume();
+
+        Assert.True(_host.Held);
+    }
+
+    [Fact]
+    public void TurningItOffStopsARunAConditionHolds()
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+
+        _scheduler.Configure(false, new AppPreferences().ConditionFlags);
+
+        Assert.True(_host.Token.IsCancellationRequested);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StoppingARunDropsWhatWasQueuedBehindIt(bool forAnUpdate)
+    {
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+        _scheduler.FolderChanged();
+        Advance(AutomaticScheduler.FolderSettle);
+
+        if (forAnUpdate) _ = _scheduler.StopAsync();
+        else _scheduler.Cancel();
+        _host.Complete();
+
+        Assert.Single(_host.Runs);
+    }
+
+    /// <summary>The app may have been asked to do something else while the folders were being looked for.</summary>
+    [Fact]
+    public void ARunThatFindsTheAppBusyOnceReadyWaitsItsTurn()
+    {
+        _host.SlowPrepare = true;
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        _host.Busy = true;
+        _host.Prepared();
+        Assert.Empty(_host.Runs);
+        _host.SlowPrepare = false;
+        _host.Busy = false;
+        _scheduler.Idle();
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn], _host.Runs);
+    }
+
+    /// <summary>There is nothing to hold yet, so it does not start.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APauseOrAConditionWhileARunGetsReadyKeepsItFromStarting(bool paused)
+    {
+        _host.SlowPrepare = true;
+        _scheduler.Configure(true, new AppPreferences().ConditionFlags);
+
+        if (paused) _scheduler.Pause();
+        else _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        _host.Prepared();
+        Assert.Empty(_host.Runs);
+        _host.SlowPrepare = false;
+        if (paused) _scheduler.Resume();
+        else
+        {
+            _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+            Advance(AutomaticScheduler.ConditionsSettle);
+        }
+
+        Assert.Single(_host.Runs);
+    }
+
     [Fact]
     public void CancelStopsTheRunAndLiftsThePause()
     {
@@ -271,14 +435,17 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.False(_scheduler.Status.UserPaused);
     }
 
-    /// <summary>An update must not wait for ever behind automatic runs.</summary>
+    /// <summary>An update must not wait for ever behind automatic runs, nor go on while one is still ending.</summary>
     [Fact]
     public async Task StoppingWaitsForTheRunToEnd()
     {
-        _host.EndWhenCanceled = true;
         _scheduler.Configure(true, new AppPreferences().ConditionFlags);
 
-        await _scheduler.StopAsync();
+        var stopping = _scheduler.StopAsync();
+        Assert.True(_host.Token.IsCancellationRequested);
+        Assert.False(stopping.IsCompleted);
+        _host.Complete();
+        await stopping;
 
         Assert.False(_scheduler.Status.Running);
     }
@@ -405,6 +572,7 @@ public sealed class AutomaticSchedulerTests : IDisposable
     private sealed class Host : IAutomaticHost
     {
         private TaskCompletionSource<IReadOnlyList<AccountResult>?>? _run;
+        private TaskCompletionSource? _preparing;
 
         public bool Busy { get; set; }
         public bool Held { get; private set; }
@@ -412,6 +580,17 @@ public sealed class AutomaticSchedulerTests : IDisposable
         public List<AutomaticTrigger> Runs { get; } = [];
         public IReadOnlyCollection<string> Skipped { get; private set; } = [];
         public CancellationToken Token { get; private set; }
+
+        public bool SlowPrepare { get; set; }
+
+        public Task PrepareAsync(CancellationToken ct)
+        {
+            if (!SlowPrepare) return Task.CompletedTask;
+            _preparing = new TaskCompletionSource();
+            return _preparing.Task;
+        }
+
+        public void Prepared() => _preparing?.SetResult();
 
         public Task<IReadOnlyList<AccountResult>?> RunAsync(AutomaticTrigger trigger,
             IReadOnlyCollection<string> skippedAccounts, CancellationToken ct)

@@ -9,6 +9,10 @@ public interface IAutomaticHost
     /// being installed.</summary>
     bool Busy { get; }
 
+    /// <summary>What a run needs that can take a while, such as looking for folders on a network share. The scheduler
+    /// asks again afterwards whether it may still start.</summary>
+    Task PrepareAsync(CancellationToken ct);
+
     /// <summary>A backup by the same path as a manual one, leaving out the accounts in
     /// <paramref name="skippedAccounts"/> (<see cref="AccountStore.Reference"/>). Null when there was nothing to run.
     /// </summary>
@@ -35,6 +39,8 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan FolderSettle = TimeSpan.FromSeconds(20);
     public static readonly TimeSpan WakeDelay = TimeSpan.FromSeconds(30);
+    /// <summary>How long conditions have to stay clear before they are a reason to start.</summary>
+    public static readonly TimeSpan ConditionsSettle = TimeSpan.FromSeconds(10);
 
     /// <summary>The wait after the first failure, the second, and so on; the last repeats.</summary>
     public static readonly IReadOnlyList<TimeSpan> Backoff =
@@ -51,6 +57,7 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     private ITimer? _folder;
     private ITimer? _wake;
     private ITimer? _retry;
+    private ITimer? _clear;
     private AutomaticTrigger? _wanted;
     private CancellationTokenSource? _run;
     private TaskCompletionSource? _ended;
@@ -69,11 +76,15 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     public event Action<IReadOnlyList<AccountResult>>? RunFinished;
 
     public AutomaticStatus Status => new(_enabled, _run is not null, _userPaused,
-        _overridden ? null : Blocking(),
+        Holding(),
         _notBefore > time.GetUtcNow() ? _notBefore : null,
         _signInStops.Count > 0);
 
     private WaitReason? Blocking() => ConditionsEvaluator.Blocking(_network, _power, _flags);
+
+    /// <summary>What holds the run in progress. "Run anyway" lifts every reason but having no network.</summary>
+    private WaitReason? Holding() =>
+        Blocking() is { } reason && (!_overridden || reason == WaitReason.Offline) ? reason : null;
 
     public void RestoreSignInStops(IEnumerable<string> accounts) => _signInStops.UnionWith(accounts);
 
@@ -85,7 +96,7 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         _enabled = enabled;
         // Switching on asks for its own run below; a condition cleared by the same change would ask for a second.
         if (turnedOn) _flags = flags;
-        else Reconsider(() => _flags = flags);
+        else Reconsider(() => _flags = flags, settle: false);
         if (turnedOn)
         {
             _wanted = null;
@@ -96,6 +107,8 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
             _wake = time.CreateTimer(_ => post(() => Request(AutomaticTrigger.Wake)), null,
                 Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _retry = time.CreateTimer(_ => post(TryStart), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _clear = time.CreateTimer(_ => post(() => Request(AutomaticTrigger.ConditionsCleared)), null,
+                Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             Request(AutomaticTrigger.SwitchedOn);
         }
         if (turnedOff)
@@ -133,21 +146,25 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     public void ConditionsChanged(NetworkConditions network, PowerConditions power)
     {
         var before = Status;
-        Reconsider(() => (_network, _power) = (network, power));
+        Reconsider(() => (_network, _power) = (network, power), settle: true);
         if (Status != before) Changed?.Invoke();
     }
 
-    private void Reconsider(Action change)
+    /// <param name="settle">What Windows reports can flap; a setting someone changes does not.</param>
+    private void Reconsider(Action change, bool settle)
     {
         var was = Blocking();
         change();
         var now = Blocking();
+        if (now is not null) _clear?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         if (_run is not null)
         {
-            SetHeld(!_overridden && now is not null);
+            SetHeld(Holding() is not null);
             return;
         }
-        if (was is not null && now is null) Request(AutomaticTrigger.ConditionsCleared);
+        if (was is null || now is not null) return;
+        if (settle) _clear?.Change(ConditionsSettle, Timeout.InfiniteTimeSpan);
+        else Request(AutomaticTrigger.ConditionsCleared);
     }
 
     private void SetHeld(bool held)
@@ -178,15 +195,24 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     }
 
     /// <summary>"Back up now" while an automatic run is waiting: it goes on, whatever the conditions, until it ends.
-    /// </summary>
+    /// Without a network it still waits.</summary>
     public void BackUpNow()
     {
         if (_run is null) return;
         _overridden = true;
-        _held = false;
         _userPaused = false;
-        host.ReleaseRun();
+        _held = Holding() is not null;
+        if (_held) host.HoldRun();
+        else host.ReleaseRun();
         Changed?.Invoke();
+    }
+
+    /// <summary>The window's Resume button. It lifts the pause; only where a condition would still hold the run is it
+    /// also "run anyway", so that pausing and resuming leaves the conditions in force.</summary>
+    public void ResumeFromWindow()
+    {
+        if (_run is not null && Blocking() is not null) BackUpNow();
+        else Resume();
     }
 
     /// <summary>Stops the run in progress; what it confirmed is kept.</summary>
@@ -254,9 +280,14 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         Changed?.Invoke();
         IReadOnlyList<AccountResult>? results = null;
         var broke = false;
+        var putOff = false;
         try
         {
-            results = await host.RunAsync(trigger, _signInStops.ToList(), cancellation.Token);
+            await host.PrepareAsync(cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            // What may have changed meanwhile has nothing running to act on, so the run does not start.
+            putOff = host.Busy || _userPaused || Holding() is not null;
+            if (!putOff) results = await host.RunAsync(trigger, _signInStops.ToList(), cancellation.Token);
         }
         catch (OperationCanceledException) { }
         // Whatever it was, the next try waits: an error that repeats at once must not spin.
@@ -268,6 +299,7 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
             _held = false;
             _overridden = false;
         }
+        if (putOff) _wanted ??= trigger;
         try
         {
             if (results is not null) NoteSignIns(results);
@@ -322,7 +354,8 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
         _folder?.Dispose();
         _wake?.Dispose();
         _retry?.Dispose();
-        _interval = _folder = _wake = _retry = null;
+        _clear?.Dispose();
+        _interval = _folder = _wake = _retry = _clear = null;
     }
 
     public void Dispose()

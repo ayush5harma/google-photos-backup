@@ -16,12 +16,15 @@ public sealed class AutomaticNotices(TimeProvider time)
         "A selected folder is unavailable. Reconnect its drive or remove it before backing up.";
     private bool _folderSaid;
 
-    /// <summary>An automatic run refused for a folder that is not there, as a manual one is; null once said.</summary>
+    public const string FolderLeftOutMessage =
+        "A selected folder is unavailable, so it was left out. Reconnect its drive or remove it.";
+
+    /// <summary>An automatic run left out a folder that is not there; null once said.</summary>
     public Notice? FolderUnavailable(bool aboutProblems)
     {
         if (!aboutProblems || _folderSaid) return null;
         _folderSaid = true;
-        return new Notice("Photos backup stopped", FolderUnavailableMessage);
+        return new Notice("A folder was left out", FolderLeftOutMessage);
     }
 
     public void FoldersAvailable() => _folderSaid = false;
@@ -86,7 +89,11 @@ public static class AutomaticText
     public static string Detail(AutomaticStatus status) => status switch
     {
         { Enabled: false } => "",
+        { UserPaused: true, Running: true, Waiting: { } reason } when reason != WaitReason.Offline =>
+            "Automatic backups are paused until you resume them. Resume also goes on despite the network or battery settings.",
         { UserPaused: true } => "Automatic backups are paused until you resume them.",
+        { Running: true, Waiting: { } reason } when reason != WaitReason.Offline =>
+            Hint(reason) + " Resume or Back Up Now goes on anyway.",
         { Waiting: { } reason } => Hint(reason),
         { Running: true } => "",
         { NeedsSignIn: true } => "Sign in to that account in Settings. It is left out until then.",
