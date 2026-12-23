@@ -266,11 +266,12 @@ class Store internal constructor(
         updateFor(generation) { state ->
             val next = state.withFolder(folder, media, byPerson)
             if (!byPerson) next
-            else
-                next.copy(
-                    notice =
-                        "${media.size} currently accessible items in ${folder.name}. Review before backup."
-                )
+            else {
+                val then =
+                    if (state.automatic.enabled) "Automatic backups include them and new ones."
+                    else "Review before backup."
+                next.copy(notice = "${media.size} currently accessible items in ${folder.name}. $then")
+            }
         }
     }
 

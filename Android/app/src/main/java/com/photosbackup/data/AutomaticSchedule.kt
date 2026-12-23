@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.MediaStore
 import androidx.work.*
 import com.photosbackup.domain.AutomaticPolicy
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -18,6 +19,14 @@ object AutomaticSchedule {
     /** The Mac's and iPhone's settle time after the library changes. */
     private const val SETTLE_SECONDS = 20L
     private const val LATEST_SECONDS = 120L
+
+    private val background = Executors.newSingleThreadExecutor()
+
+    /** [trigger] off the calling thread, for the screens. */
+    fun triggerLater(context: Context, fromPerson: Boolean = false) {
+        val application = context.applicationContext
+        background.execute { runCatching { trigger(application, fromPerson) } }
+    }
 
     /** Arms or removes the timer and the library watch to match the setting. */
     fun sync(context: Context) {

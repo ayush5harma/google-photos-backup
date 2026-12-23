@@ -41,6 +41,20 @@ class AutomaticStoreTest {
     }
 
     @Test
+    fun aNewFolderIsNotOfferedForReviewWhenItIsAboutToBeBackedUp() {
+        add("1")
+        assertEquals("1 currently accessible items in Camera. Review before backup.", store.state.value.notice)
+
+        store.update { it.copy(automatic = it.automatic.copy(enabled = true)) }
+        add("1")
+
+        assertEquals(
+            "1 currently accessible items in Camera. Automatic backups include them and new ones.",
+            store.state.value.notice,
+        )
+    }
+
+    @Test
     fun aQueueFromBeforeWatchesTheFoldersItHolds() {
         add("1")
         val old = JSONObject(QueueCodec.encode(store.state.value))

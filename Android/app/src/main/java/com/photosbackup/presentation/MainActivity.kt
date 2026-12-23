@@ -72,7 +72,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Opening the app is a chance to back up, as on the Mac and iPhone; a rotation is not.
+        if (savedInstanceState == null) AutomaticSchedule.triggerLater(this)
         setContent { BackupTheme { App() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Android counts a day's foreground service time again once the app is opened.
+        val store = Store.get(this)
+        if (store.state.value.marks.foregroundRefusedAt > 0)
+            runCatching { store.mark { it.copy(foregroundRefusedAt = 0) } }
     }
 
     @Composable
@@ -132,6 +142,22 @@ class MainActivity : ComponentActivity() {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val libraryPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFolders() }
+        val mediaAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+        }
+        fun mediaPermissions() =
+            when {
+                Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                )
+                Build.VERSION.SDK_INT >= 33 -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                )
+                else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         val picker =
             rememberLauncherForActivityResult(
                 ActivityResultContracts.PickMultipleVisualMedia(100)
@@ -259,7 +285,9 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Only the items you choose are shared. You control when backup begins.",
+                            if (state.automatic.enabled)
+                                "Only the items and folders you choose are shared. Automatic backups send them without asking."
+                            else "Only the items you choose are shared. You control when backup begins.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -276,21 +304,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             },
-                            onFolders = {
-                                val permissions = when {
-                                    Build.VERSION.SDK_INT >= 34 -> arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VIDEO,
-                                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                                    )
-                                    Build.VERSION.SDK_INT >= 33 -> arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VIDEO,
-                                    )
-                                    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }
-                                libraryPermission.launch(permissions)
-                            },
+                            onFolders = { libraryPermission.launch(mediaPermissions()) },
                             onStart = {
                                 askToNotify()
                                 BackupWorker.start(this@MainActivity)
@@ -299,11 +313,15 @@ class MainActivity : ComponentActivity() {
                     }
                     item {
                         Text(
-                            "${DeviceLibrary.permissionState(this@MainActivity)} · Folder access lists only media Android makes available to this app. Refresh is always manual.",
+                            "${DeviceLibrary.permissionState(this@MainActivity)} · Folder access lists only media Android makes available to this app. " +
+                                if (state.automatic.enabled) "Automatic backups look in your folders for new items."
+                                else "Refresh is manual.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.automatic.enabled)
+                        item { Text(automaticLine(phoneState(state.automatic)), style = MaterialTheme.typography.bodyMedium) }
                     if (state.replicating)
                         item { Text("Replicate is running. A backup can start when it ends.") }
                     if (backingUp)
@@ -319,9 +337,7 @@ class MainActivity : ComponentActivity() {
                         }
                     items(state.items.filter(state::isPending), key = { it.id }) {
                         MediaRow(it, state.accounts, !busy, {
-                            store.update { s ->
-                                s.copy(items = s.items.filter { row -> row.id != it.id })
-                            }
+                            store.removeItem(it.id)
                             runCatching {
                                 contentResolver.releasePersistableUriPermission(
                                     android.net.Uri.parse(it.uri),
@@ -386,6 +402,21 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onAdd = { signIn() },
+                            )
+                        }
+                    }
+                    item {
+                        SettingsCard("Automatic backups") {
+                            AutomaticSettingsContent(
+                                state = state,
+                                onChange = { changed ->
+                                    if (changed.enabled && !state.automatic.enabled) askToNotify()
+                                    store.update { it.copy(automatic = changed) }
+                                    AutomaticSchedule.sync(this@MainActivity)
+                                    AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                },
+                                onStopWatching = { store.stopWatching(it.id) },
+                                onAllowMedia = { mediaAccess.launch(mediaPermissions()) },
                             )
                         }
                     }
@@ -507,6 +538,7 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                                 advanced = false
+                                                AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
                                             } catch (
                                                 cancelled:
                                                     kotlinx.coroutines.CancellationException) {
@@ -557,7 +589,10 @@ class MainActivity : ComponentActivity() {
                                     val generation = state.generation
                                     scope.launch(Dispatchers.IO) {
                                         val result = runCatching { DeviceLibrary(this@MainActivity).media(folder) }
-                                        result.onSuccess { media -> store.replaceFolderFor(generation, folder, media) }
+                                        result.onSuccess { media ->
+                                            store.replaceFolderFor(generation, folder, media)
+                                            AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                        }
                                             .onFailure { store.updateFor(generation) { state -> state.copy(notice = "Could not read ${folder.name}.") } }
                                     }
                                 },
