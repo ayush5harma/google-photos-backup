@@ -638,31 +638,12 @@ final class AppModel {
     /// Guard C (2): photos held back from a Google album that already
     /// exists, per account and album, each waiting for "Add them" or
     /// "Skip". Empty while albums are not mirrored.
-    struct HeldAlbumNotice: Identifiable, Equatable {
-        let account: String
-        /// The account's address, when there are several to tell apart.
-        let accountTitle: String?
-        let held: HeldAlbumAdds
-
-        var id: String { account + "\u{1F}" + held.albumID }
-        var count: Int { held.assetIDs.count }
-    }
-
     var heldAlbumAdds: [HeldAlbumNotice] {
         let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums
         let key = accounts.map(\.id) + [mirrored ? "mirrored" : "unmirrored"]
         if let heldCache, heldCache.key == key { return heldCache.notices }
-        var notices: [HeldAlbumNotice] = []
-        if mirrored {
-            let snapshots = albums.map(\.snapshot)
-            for account in accounts {
-                guard var record = record(of: account.id) else { continue }
-                record.selectedAlbumIDs = state.selectedAlbumIDs
-                notices += BackupPlanner.heldAlbumAdds(albums: snapshots, state: record).map {
-                    HeldAlbumNotice(account: account.id, accountTitle: accounts.count > 1 ? account.title : nil, held: $0)
-                }
-            }
-        }
+        let notices = BackupPlanner.heldAlbumNotices(albums: albums.map(\.snapshot), accounts: accounts,
+                                                     selection: state.selectedAlbumIDs, mirrorAlbums: mirrored) { record(of: $0) }
         heldCache = (key, notices)
         return notices
     }
@@ -1221,7 +1202,7 @@ final class AppModel {
             return
         }
         syncActiveRecord()
-        // Its Replicate ledgers go with it, read from the accounts as they are now.
+        // Replicate keeps its pairing records without album titles, found from the accounts as they are now.
         replicate.forget(account: id)
         accountLibrary.remove(id)
         saveIndex()

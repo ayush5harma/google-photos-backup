@@ -38,13 +38,13 @@ public sealed partial class MainWindow
         _replicate.DiscardLeftovers();
     }
 
-    private void CloseReplicate()
+    private void CloseReplicate(TimeSpan? wait = null)
     {
         if (_replicate is null) return;
         if (_replicate.IsRunning)
         {
             _replicate.Stop();
-            _replicateBridge!.WaitForStop(ReplicateCloseWait);
+            _replicateBridge!.WaitForStop(wait ?? ReplicateCloseWait);
         }
         _replicate.DiscardLeftovers(atQuit: true);
     }
@@ -705,12 +705,7 @@ public sealed partial class MainWindow
 
         public void Log(string message, bool problem, bool record)
         {
-            if (!record) return;
-            window._history.Insert(0, new RunRecord(DateTimeOffset.Now, 0, 0, 0, false, Note: message));
-            try { window._store!.SaveHistory(window._history); }
-            // The run matters more than its line in the history.
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            window.RefreshHistory();
+            if (record) window.AddHistoryNote(message);
         }
     }
 }

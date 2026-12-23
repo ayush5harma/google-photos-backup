@@ -244,8 +244,10 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "Back up and move eligible items", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         }
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
         // iCloud goes to the primary account only, as on the Mac.
-        if (ReplicateRunning || PrimaryCredential() is not { } credential) return;
+        if (ReplicateRunning || _icloudRunCancellation is not null || PrimaryCredential() is not { } credential) return;
         DiscardReplicatePlan();
         var generation = ++_icloudGeneration;
         _icloudPaused = false;
@@ -337,6 +339,8 @@ public sealed partial class MainWindow
             Content = "This affects iCloud Photos and synced Apple devices. Storage is not recovered immediately; this app does not permanently delete media.",
             PrimaryButtonText = "Move to Recently Deleted", CloseButtonText = "Keep originals", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || ReplicateRunning) return;
+        // The tray can start a folder backup while the question is on screen.
+        if (_runCancellation is not null) { ShowICloudNotice("A backup is running. Try again when it ends.", InfoBarSeverity.Informational); return; }
         DiscardReplicatePlan();
         try
         {
@@ -382,6 +386,8 @@ public sealed partial class MainWindow
         ICloudResumeButton.IsEnabled = _icloudSignedIn && hasGoogle && free && _icloudPaused;
         if (!hasGoogle && _icloudSignedIn)
             ICloudBackupStatus.Text = "Connect Google Photos in Overview to start the backup.";
+        // Every job that ends comes through here, so this is where a waiting automatic run may start.
+        _scheduler?.Idle();
     }
 
     private ICloudCoordinator GetICloudCoordinator()

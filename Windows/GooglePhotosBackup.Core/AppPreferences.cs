@@ -17,6 +17,21 @@ public sealed class AppPreferences
     public string? ReplicateReference { get; set; }
     /// <summary>Accounts whose "Replicate to this account" switch is off.</summary>
     public List<string> ReplicateTargetsOff { get; set; } = [];
+    public bool AutomaticBackups { get; set; }
+    /// <summary>Only acted on while <see cref="AutomaticBackups"/> is on: without them the app does nothing by
+    /// itself.</summary>
+    public bool StartAtSignIn { get; set; }
+    public bool PauseOnMeteredNetwork { get; set; } = true;
+    public bool PauseOnBattery { get; set; }
+    public bool PauseOnBatterySaver { get; set; } = true;
+    public bool NotifyWhenFinished { get; set; } = true;
+    public bool NotifyAboutProblems { get; set; } = true;
+    /// <summary>References (never addresses) of the accounts automatic runs leave alone until they are signed in
+    /// again, so a restart does not ask Google with the refused sign-in again.</summary>
+    public List<string> AccountsNeedingSignIn { get; set; } = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ConditionFlags ConditionFlags => new(PauseOnMeteredNetwork, PauseOnBattery, PauseOnBatterySaver);
 
     /// <summary>A hand-edited or older settings file cannot start a run the coordinator would refuse.</summary>
     public AppPreferences Normalized()
@@ -24,6 +39,7 @@ public sealed class AppPreferences
         Threads = Math.Clamp(Threads, 1, UploadParallelism.MaximumThreads);
         BatchSize = Math.Clamp(BatchSize, BackupOptions.MinimumChosenBatchSize, BackupOptions.MaximumBatchSize);
         ReplicateTargetsOff ??= [];
+        AccountsNeedingSignIn ??= [];
         return this;
     }
 }

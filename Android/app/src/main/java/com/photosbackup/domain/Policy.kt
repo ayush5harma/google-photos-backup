@@ -2,6 +2,7 @@ package com.photosbackup.domain
 
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 
 object Policy {
     fun allowedGoogleUrl(value: String): Boolean =
@@ -49,6 +50,23 @@ object Policy {
                     ?.takeIf { it.matches(Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")) }
             }
             .getOrNull()
+
+    /**
+     * The one spelling of an address that every alias of the account shares, the key of its
+     * credential and records (the Mac's GoogleSignIn.normalizedEmail): case never matters, and
+     * for Gmail neither do dots nor googlemail.com. Mistaking one account for two would upload
+     * its library again and create its albums again.
+     */
+    fun accountKey(email: String): String {
+        val lowered = email.lowercase(Locale.ROOT)
+        val domain = lowered.substringAfterLast('@', "")
+        if (domain != "gmail.com" && domain != "googlemail.com") return lowered
+        return lowered.substringBeforeLast('@').replace(".", "") + "@gmail.com"
+    }
+
+    /** The bridge's answer to an add by id whose album Google does not have: an HTTP 404. */
+    fun albumNotFound(kind: String, message: String) =
+        kind !in setOf("auth", "network", "rate_limit") && Regex("\\b404 Client Error\\b").containsMatchIn(message)
 
     fun confirmed(eventType: String, mediaKey: String) =
         eventType == "item" && mediaKey.isNotBlank()

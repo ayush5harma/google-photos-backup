@@ -25,6 +25,10 @@ public sealed class MultiAccountBackup(
 
     public event Action<AccountProgress>? ProgressChanged;
 
+    /// <summary>One of the accounts is about to be changed; see <see cref="BackupCoordinator.Writing"/>. Any thread.
+    /// </summary>
+    public event Action? Writing;
+
     public void Pause()
     {
         lock (_gate)
@@ -48,6 +52,14 @@ public sealed class MultiAccountBackup(
     public static string? StatusAfter(AccountResult result) =>
         result.Summary is { Canceled: false } ? "Connected to Google Photos"
         : result.Error == BackupCoordinator.SignInNeedsAttention ? result.Error : null;
+
+    /// <summary>What the rows say before any run this time, for the accounts whose sign-in was refused earlier.
+    /// </summary>
+    /// <param name="needingSignIn">As <see cref="AccountStore.Reference"/>.</param>
+    public static IReadOnlyList<(string Id, string Status)> StatusAtStart(IEnumerable<BackupAccount> accounts,
+        IReadOnlyCollection<string> needingSignIn) =>
+        accounts.Where(account => needingSignIn.Contains(AccountStore.Reference(account.Id)))
+            .Select(account => (account.Id, BackupCoordinator.SignInNeedsAttention)).ToList();
 
     /// <summary>One result per turn, in the turns' order. Never throws for one account's failure.</summary>
     public async Task<IReadOnlyList<AccountResult>> RunAsync(
@@ -84,6 +96,7 @@ public sealed class MultiAccountBackup(
             bridge = createBridge();
             coordinator = new BackupCoordinator(bridge, stateDirectory, timeProvider, hash);
             coordinator.ProgressChanged += progress => ProgressChanged?.Invoke(new AccountProgress(turn.AccountId, progress));
+            coordinator.Writing += () => Writing?.Invoke();
             lock (_gate)
             {
                 _running.Add(coordinator);

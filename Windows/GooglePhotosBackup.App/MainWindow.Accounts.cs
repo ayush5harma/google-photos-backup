@@ -114,6 +114,8 @@ public sealed partial class MainWindow
     {
         if (_showingAccounts || _accounts is null || AccountsLocked) return;
         ChangeAccounts(() => _accounts.Include(id, included));
+        // It has everything to catch up on.
+        if (included) _scheduler?.Request(AutomaticTrigger.SignedIn);
     }
 
     private void AccountsChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -160,6 +162,7 @@ public sealed partial class MainWindow
             return;
         }
         _accountStatus.Remove(id);
+        _scheduler?.AccountSignIn(AccountStore.Reference(id), needed: false);
         var record = ReplicateText.LedgerNotice(_replicate?.ForgetAccount(id) ?? ReplicateLedgerFate.None);
         ShowNotice($"Removed {email}." + PrimaryChanged(before) + (record is null ? "" : " " + record),
             record is null ? InfoBarSeverity.Informational : InfoBarSeverity.Warning);
@@ -184,8 +187,11 @@ public sealed partial class MainWindow
                 RefreshControls();
                 try
                 {
-                    _accountStatus[id] = await new BackupCoordinator(CreateBridge(), _store.StateDirectory)
-                        .CheckAccountAsync(credential, CancellationToken.None) switch
+                    var check = await new BackupCoordinator(CreateBridge(), _store.StateDirectory)
+                        .CheckAccountAsync(credential, CancellationToken.None);
+                    if (check != AccountCheck.Unreachable)
+                        _scheduler?.AccountSignIn(AccountStore.Reference(id), needed: check == AccountCheck.Refused);
+                    _accountStatus[id] = check switch
                     {
                         AccountCheck.Connected => "Connected to Google Photos",
                         AccountCheck.Refused => "Google refused this sign-in. Sign in again.",
@@ -229,6 +235,8 @@ public sealed partial class MainWindow
             var joined = _accounts.Accounts.All(account => account.Id != GoogleSignIn.AccountId(email));
             var id = _accounts.Connect(candidate).Account.Id;
             _accountStatus[id] = "Connected to Google Photos";
+            _scheduler?.AccountSignIn(AccountStore.Reference(id), needed: false);
+            _scheduler?.Request(AutomaticTrigger.SignedIn);
             var message = joined && _accounts.Accounts.Count > 1 ? $"Added {email}." : $"Connected to {email}.";
             if (!_accounts.IsIncluded(id))
                 message += " It is not included in backups: turn on Include in backups for it in Settings.";

@@ -162,12 +162,19 @@ public sealed class ReplicateRealBridgeTests : IAsyncLifetime
         // Each file takes eight seconds, so the copy is certainly still going when Stop arrives.
         Given(("delay", 8.0));
         var run = _replicate.ReplicateAsync();
-        while (_bridge.Applies.Count == 0) await Task.Delay(25);
-        await Task.Delay(1_500);
-        var asked = Stopwatch.StartNew();
-
-        _replicate.Stop();
+        var asked = new Stopwatch();
+        // Stop is pressed from a thread of its own: on a Windows runner the other tests' children can hold every
+        // shared thread for longer than the upload takes, and a timer would then press it after the copy had ended.
+        var person = new Thread(() =>
+        {
+            while (_bridge.Applies.Count == 0) Thread.Sleep(25);
+            Thread.Sleep(1_500);
+            asked.Start();
+            _replicate.Stop();
+        }) { IsBackground = true };
+        person.Start();
         await run;
+        person.Join();
 
         Assert.True(asked.Elapsed < TimeSpan.FromSeconds(10), "the bridge ended on the signal, not after the copy");
         Assert.Equal(ReplicatePhase.Stopped, Screen.Phase);

@@ -2,7 +2,6 @@ import AVFoundation
 import CoreTransferable
 import Foundation
 import ImageIO
-import PhotosBackupCore
 import UniformTypeIdentifiers
 
 /// A picked photo or video, copied out of the system picker. Measured
@@ -11,10 +10,12 @@ import UniformTypeIdentifiers
 /// includeHiddenAssets (a fetch for isHidden == YES counted 0), while the
 /// picker shows them once the owner unlocks the album and hands over the
 /// files of those picked. So a pick PhotoKit cannot see goes up from here.
-struct PickedFile: Transferable {
-    let url: URL
+/// The iOS app uses it the same way, and there it also covers photos outside
+/// a limited Photos selection, which the picker shows and PhotoKit does not.
+public struct PickedFile: Transferable {
+    public let url: URL
 
-    static var transferRepresentation: some TransferRepresentation {
+    public static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { try PickedFile(copying: $0.file) }
         FileRepresentation(importedContentType: .image) { try PickedFile(copying: $0.file) }
     }
@@ -22,18 +23,18 @@ struct PickedFile: Transferable {
     /// Where picked files wait for their upload. Only this launch's engine
     /// knows them, so the app clears the folder at launch: these are hidden
     /// photos, and a copy must not outlive the run that needed it.
-    static let root = FileManager.default.temporaryDirectory.appendingPathComponent("PickedFiles", isDirectory: true)
+    public static let root = FileManager.default.temporaryDirectory.appendingPathComponent("PickedFiles", isDirectory: true)
 
     /// The picker removes its file once the import returns, so it is copied
     /// out, one folder per pick so two files with one name cannot collide.
-    init(copying file: URL) throws {
+    public init(copying file: URL) throws {
         let folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         url = folder.appendingPathComponent(file.lastPathComponent)
         try FileManager.default.copyItem(at: file, to: url)
     }
 
-    static func discard(_ url: URL) {
+    public static func discard(_ url: URL) {
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
@@ -43,7 +44,7 @@ struct PickedFile: Transferable {
     /// Measured 2026-10-28: the first hidden pick, a PNG screenshot taken
     /// 2018-11-13, came out of the picker with no EXIF and an mtime of its
     /// import into Photos (2026-10-09), so the name is the last resort.
-    static func capturedDate(of url: URL) async -> Date? {
+    public static func capturedDate(of url: URL) async -> Date? {
         if let date = metadataDate(of: url) { return date }
         let asset = AVURLAsset(url: url)
         if let item = try? await asset.load(.creationDate), let date = try? await item.load(.dateValue) { return date }
@@ -51,7 +52,7 @@ struct PickedFile: Transferable {
     }
 
     /// EXIF capture or digitising time, then TIFF and PNG dates.
-    static func metadataDate(of url: URL) -> Date? {
+    public static func metadataDate(of url: URL) -> Date? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
@@ -70,7 +71,7 @@ struct PickedFile: Transferable {
     /// EXIF writes "2025:11:29 16:32:36", in local time unless an offset
     /// such as "+05:30" sits beside it; an offset that will not parse is
     /// dropped rather than the date.
-    static func exifDate(_ stamp: String, offset: String?) -> Date? {
+    public static func exifDate(_ stamp: String, offset: String?) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         if let offset, !offset.isEmpty {
@@ -90,7 +91,7 @@ struct PickedFile: Transferable {
     /// "Screenshot_2018-11-13-17-37-06", "2025-11-29_16-32-36",
     /// "IMG_20230101_123456" in local time, and Pixel's
     /// "PXL_20230324_015637359" in UTC, as Pixel writes it.
-    static func dateInName(_ name: String) -> Date? {
+    public static func dateInName(_ name: String) -> Date? {
         let patterns = [#"(\d{4})-(\d{2})-(\d{2})[-_ ](\d{2})[-_.:](\d{2})[-_.:](\d{2})"#,
                         #"(?<!\d)(\d{4})(\d{2})(\d{2})[-_](\d{2})(\d{2})(\d{2})"#]
         for pattern in patterns {
@@ -110,7 +111,7 @@ struct PickedFile: Transferable {
     /// it reads like a photo's; an edited rendition ("FullSizeRender") or a
     /// generated name ("version=1&uuid=...") gives way to the capture time,
     /// the way this library already names its imports (2025-11-29_16-32-36).
-    static func uploadName(_ name: String, captured: Date?) -> String {
+    public static func uploadName(_ name: String, captured: Date?) -> String {
         let clean = ExportNaming.sanitized(name)
         let stem = (clean as NSString).deletingPathExtension
         let ext = (clean as NSString).pathExtension

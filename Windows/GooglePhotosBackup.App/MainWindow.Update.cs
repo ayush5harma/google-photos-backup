@@ -33,9 +33,10 @@ public sealed partial class MainWindow
         return assembly.GetName().Version is { } fallback ? new AppVersion(fallback.Major, fallback.Minor, fallback.Build) : null;
     }
 
-    /// <summary>The app's own notion of a long job: every state that RefreshControls treats as busy, plus staging and reclaim.</summary>
+    /// <summary>The app's own notion of a long job: every state that RefreshControls treats as busy, plus staging and
+    /// reclaim. An automatic run does not count: it is stopped for the update, or it could hold one off for ever.</summary>
     private bool UpdateBlockedByWork() =>
-        _runCancellation is not null || _icloudRunCancellation is not null || _connecting || _icloudConnecting
+        (_runCancellation is not null && !_automaticRun) || _icloudRunCancellation is not null || _connecting || _icloudConnecting
         || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming || ReplicateRunning;
 
     private async void CheckForUpdates_Click(object sender, RoutedEventArgs args)
@@ -82,6 +83,8 @@ public sealed partial class MainWindow
             if (result is UpdateDownloadFailed failed) { UpdateStatusText.Text = failed.Message; return; }
             installerPath = ((UpdateVerified)result).InstallerPath;
 
+            // What it had confirmed is kept; no other starts while an update is installing.
+            if (_scheduler is not null) await _scheduler.StopAsync();
             // A backup may have been started while the download ran; check again at the moment of no return.
             if (UpdateBlockedByWork())
             {
@@ -94,6 +97,7 @@ public sealed partial class MainWindow
             foreach (var argument in UpdateInstallerCommand.Arguments) start.ArgumentList.Add(argument);
             Process.Start(start)?.Dispose();
             // The installer replaces this app's files, so the app must be gone before it gets far.
+            _tray?.Dispose();
             Environment.Exit(0);
         }
         catch (Exception)
@@ -101,7 +105,7 @@ public sealed partial class MainWindow
             if (installerPath is not null) UpdateDownloader.Discard(installerPath);
             UpdateStatusText.Text = "The update could not be installed. Use What's New to download the installer yourself.";
         }
-        finally { _installingUpdate = false; RefreshUpdateControls(); RefreshReplicate(); }
+        finally { _installingUpdate = false; RefreshUpdateControls(); RefreshReplicate(); _scheduler?.Idle(); }
     }
 
     private void WhatsNew_Click(object sender, RoutedEventArgs args)
