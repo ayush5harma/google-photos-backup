@@ -98,4 +98,16 @@ public sealed class UnattendedBackupTests : IDisposable
         await cache.FingerprintAsync(path, CancellationToken.None);
         Assert.Equal(3, hashed);
     }
+
+    [Fact]
+    public void AFileSomethingElseIsWritingIsNotReady()
+    {
+        var path = Path.Combine(_photos, "a.jpg");
+        Assert.True(FileReadiness.NotBeingWritten(path));
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+            Assert.False(FileReadiness.NotBeingWritten(path));
+
+        Assert.True(FileReadiness.NotBeingWritten(path));
+    }
 }
