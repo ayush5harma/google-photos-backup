@@ -4,32 +4,6 @@ using GooglePhotosBackup.Core;
 
 namespace GooglePhotosBackup.App;
 
-internal sealed class AppPreferences
-{
-    public List<string> Folders { get; set; } = [];
-    public string Quality { get; set; } = "original";
-    public bool MirrorFolders { get; set; } = true;
-    /// <summary>The parallel uploads Manual uses. Settings before issue #58 saved 2 here without showing it;
-    /// that only matters once automatic is turned off.</summary>
-    public int Threads { get; set; } = UploadParallelism.Initial;
-    /// <summary>Absent from settings saved before issue #58, so those users get automatic.</summary>
-    public bool ThreadsAutomatic { get; set; } = true;
-    public int BatchSize { get; set; } = BackupOptions.DefaultBatchSize;
-    public string? ICloudAccount { get; set; }
-    /// <summary>The account Replicate copies from; null is the first one.</summary>
-    public string? ReplicateReference { get; set; }
-    /// <summary>Accounts whose "Replicate to this account" switch is off.</summary>
-    public List<string> ReplicateTargetsOff { get; set; } = [];
-
-    /// <summary>A hand-edited or older settings file cannot start a run the coordinator would refuse.</summary>
-    public AppPreferences Normalized()
-    {
-        Threads = Math.Clamp(Threads, 1, UploadParallelism.MaximumThreads);
-        BatchSize = Math.Clamp(BatchSize, BackupOptions.MinimumChosenBatchSize, BackupOptions.MaximumBatchSize);
-        return this;
-    }
-}
-
 /// <summary>One account's part of one backup, or a line Replicate wrote.</summary>
 /// <param name="Account">The account's reference (no address is kept here); null in records from before there were
 /// several.</param>
