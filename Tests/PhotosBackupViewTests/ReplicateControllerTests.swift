@@ -433,6 +433,54 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertFalse(charge.confirmsNothingCharged(everyCopyReported: true))
     }
 
+    /// Holds and fills only: none of the two counts the check used to compare
+    /// is above zero, so a list lost whole said nothing at all.
+    func testAnAlbumListThatCannotBeReadIsUnlistedWhateverItHeld() async throws {
+        var summary = ReplicatePlanSummary()
+        summary.albumsHeldShared = 2
+        summary.albumsHeldUntitled = 1
+        var fill = ReplicatePlanSummary()
+        fill.albumsFill = 1
+        for (counts, file) in [(summary, #"{"albums":null}"#), (summary, #"{"albums":[5]}"#), (summary, "not json"),
+                               (summary, #"{"albums":[]}"#), (fill, #"{"albums":[]}"#), (ReplicatePlanSummary(), #"{"albums":null}"#)] {
+            bridge.summaryOverride = counts
+            bridge.planFileOverride = file
+            controller.preview()
+            await controller.waitUntilIdle()
+            let plan = try XCTUnwrap(controller.plans[first.id])
+            XCTAssertTrue(plan.albumsUnlisted, "\(counts) \(file)")
+            XCTAssertEqual(ReplicateView.unlistedAlbumLines(plan).first, ReplicateView.albumListUnreadable)
+        }
+    }
+
+    /// The held counts are still said, from the plan's numbers.
+    func testHeldAlbumsAreStillCountedWhenTheyCannotBeListed() async throws {
+        var summary = ReplicatePlanSummary()
+        summary.albumsHeldShared = 2
+        summary.albumsHeldUntitled = 1
+        bridge.summaryOverride = summary
+        bridge.planFileOverride = "not json"
+        controller.preview()
+        await controller.waitUntilIdle()
+        XCTAssertEqual(ReplicateView.unlistedAlbumLines(try XCTUnwrap(controller.plans[first.id])),
+                       [ReplicateView.albumListUnreadable, ReplicateView.heldSharedLine(2), ReplicateView.heldUntitledResult(1)])
+    }
+
+    /// The bridge does not count a shared album that would have received
+    /// nothing, and the app still lists it: not an unreadable list.
+    func testASharedAlbumWithNothingToAddDoesNotMakeTheListUnreadable() async throws {
+        bridge.heldAlbums = [("t9", "Family trip", 0)]
+        var summary = ReplicatePlanSummary()
+        summary.albumsCreate = 1
+        summary.albumsFill = 1
+        bridge.summaryOverride = summary
+        controller.preview()
+        await controller.waitUntilIdle()
+        let plan = try XCTUnwrap(controller.plans[first.id])
+        XCTAssertEqual(plan.albumsHeldShared.map(\.title), ["Family trip"])
+        XCTAssertFalse(plan.albumsUnlisted)
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()
@@ -1047,6 +1095,10 @@ final class ReplicateControllerTests: XCTestCase {
         try await assertUnreadableReplanLapsesEveryConfirmation(#"{"v":1,"copy":[],"albums":[5],"removals":{"trash":[],"album":[],"albums_deleted":[],"alarm":false},"skipped":{},"summary":{}}"#)
     }
 
+    func testARateLimitRetryDropsTheTitleFillsWhenTheNewAlbumListIsNull() async throws {
+        try await assertUnreadableReplanLapsesEveryConfirmation(#"{"v":1,"copy":[],"albums":null,"removals":{"trash":[],"album":[],"albums_deleted":[],"alarm":false},"skipped":{},"summary":{}}"#)
+    }
+
     func testARateLimitRetryDropsTheConfirmationWhenAnAlbumWasNotOnTheSheet() async throws {
         controller = controller(clock: FakeClock())
         bridge.titleAlbums = [("t5", "Holidays")]
@@ -1151,7 +1203,8 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertEqual(plan.albumsToCreate.map(\.adds), [3])
         XCTAssertEqual(plan.albumsToFill.map(\.title), ["Family"])
         XCTAssertFalse(plan.albumsUnlisted)
-        XCTAssertEqual(controller.plans[second.id]?.albums, [])
+        XCTAssertEqual(controller.plans[second.id]?.albums.map(\.title), ["Family"])
+        XCTAssertEqual(controller.plans[second.id]?.albumsUnlisted, false)
         for line in host.logged.map(\.message) {
             for title in ["Jibhi", "Family"] { XCTAssertFalse(line.contains(title), line) }
         }
@@ -1308,6 +1361,8 @@ final class StubBridge: ReplicateBridge {
     var previewSnapshotRateLimits = 0
     /// Written instead of the plan file the stub would build, for the first target only.
     var planFileOverride: String?
+    /// The first target's preview counts, in place of the stub's usual ones.
+    var summaryOverride: ReplicatePlanSummary?
     var secondHasWork = true
     var launchError: String?
     var applyFatal: (FatalKind, String)?
@@ -1400,7 +1455,7 @@ final class StubBridge: ReplicateBridge {
             let isSecond = target == store.snapshotURL(account: GoogleSignIn.normalizedEmail("charlie.target@example.com")).path
             // Planned again after its apply finished: nothing is left to do.
             let fresh = applied.contains(target)
-            let summary = fresh ? ReplicatePlanSummary() : planSummary(second: isSecond)
+            let summary = fresh ? ReplicatePlanSummary() : (isSecond ? nil : summaryOverride) ?? planSummary(second: isSecond)
             if writesPlanFile {
                 let text = !isSecond && !fresh ? planFileOverride ?? planFile(second: isSecond, fresh: fresh) : planFile(second: isSecond, fresh: fresh)
                 try text.write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8)
@@ -1491,7 +1546,8 @@ final class StubBridge: ReplicateBridge {
         for (title, would) in heldUntitledAlbums {
             entries.append(#"{"source":"s-\#(title)","title":"\#(title)","target":null,"matched":"new","held":"target_untitled","add":[],"would_add":\#(would),"partial":false}"#)
         }
-        let albums = second ? "[]" : "[" + entries.joined(separator: ",") + "]"
+        // The second target's one fill, as its counts say.
+        let albums = second ? (secondHasWork && !fresh ? "[" + entries[1] + "]" : "[]") : "[" + entries.joined(separator: ",") + "]"
         return #"{"v":1,"copy":[],"albums":\#(albums),"removals":\#(removals),"skipped":{},"summary":{}}"#
     }
 

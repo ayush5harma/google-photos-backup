@@ -348,8 +348,9 @@ struct ReplicateView: View {
                 .font(.callout).foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if plan.albumsUnlisted && (plan.summary.albumsCreate > 0 || plan.summary.albumsFill > 0) {
-            Text("The list of album titles could not be read.").font(.callout).foregroundStyle(.secondary)
+        ForEach(Self.unlistedAlbumLines(plan), id: \.self) { line in
+            Text(line).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         let create = plan.albumsToCreate
         let paired = plan.albumsPaired
@@ -357,9 +358,6 @@ struct ReplicateView: View {
         let held = plan.albumsHeldShared
         let untitled = plan.albumsHeldUntitled
         let unknown = plan.albumsHeldUnknown
-        if plan.albumsUnlisted && plan.summary.titleFills > 0 {
-            Text(Self.titleFillsUnlisted(plan.summary.titleFills)).font(.callout).foregroundStyle(.secondary)
-        }
         if !create.isEmpty || !paired.isEmpty || !byTitle.isEmpty || !held.isEmpty || !untitled.isEmpty || !unknown.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
@@ -379,16 +377,21 @@ struct ReplicateView: View {
                     titleFillsRow(account, byTitle)
                 }
                 if !held.isEmpty {
-                    Label(Self.heldSharedLine(held.count), systemImage: "person.2.slash")
-                        .font(.callout).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // With a list that is not whole, the counts above say it instead.
+                    if !plan.albumsUnlisted {
+                        Label(Self.heldSharedLine(held.count), systemImage: "person.2.slash")
+                            .font(.callout).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     AlbumDisclosure(title: "Left alone (\(held.count.formatted()))", albums: held, open: held.count <= Self.albumListOpenLimit)
                 }
                 if !untitled.isEmpty {
                     // Open: the titles are what the owner looks for in Google Photos to name or remove the album.
-                    Label(Self.heldUntitledNote, systemImage: "rectangle.stack.badge.minus")
-                        .font(.callout).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !plan.albumsUnlisted {
+                        Label(Self.heldUntitledNote, systemImage: "rectangle.stack.badge.minus")
+                            .font(.callout).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     AlbumDisclosure(title: "Not created (\(untitled.count.formatted()))", albums: untitled, open: untitled.count <= Self.albumListOpenLimit)
                 }
                 if !unknown.isEmpty {
@@ -429,6 +432,22 @@ struct ReplicateView: View {
     static let pairedAlbumsNote = "Replicate keeps adding to these albums. If you share one from this account later, Replicate stops adding to it at the next preview that reads it as shared and lists it as left alone. What was added before you shared it is shared with the rest of the album."
     static let leftOutDuringRun = "This account stopped being a target while the run was going (it was unticked, left out of backups or signed out), so it was not changed from then on. What was done before is counted above."
     static let sharedAlbumsSentence = "An album you have shared from this account shows whatever is added to it to the people it is shared with."
+
+    static let albumListUnreadable = "The list of album titles could not be read."
+
+    /// What is said when the album lists are not whole, from the plan's own
+    /// counts: the bridge holds what it held whether or not it can be listed.
+    static func unlistedAlbumLines(_ plan: ReplicateTargetPlan) -> [String] {
+        guard plan.albumsUnlisted else { return [] }
+        var lines = [albumListUnreadable]
+        let titles = plan.summary.titleFills
+        if titles > 0 { lines.append(titleFillsUnlisted(titles)) }
+        let shared = max(plan.summary.albumsHeldShared, plan.albumsHeldShared.count)
+        if shared > 0 { lines.append(heldSharedLine(shared)) }
+        let untitled = max(plan.summary.albumsHeldUntitled, plan.albumsHeldUntitled.count)
+        if untitled > 0 { lines.append(heldUntitledResult(untitled)) }
+        return lines
+    }
 
     static func titleFillsUnlisted(_ count: Int) -> String {
         "\(count.formatted()) album\(count == 1 ? "" : "s") matched by title could not be listed, so nothing is added to \(count == 1 ? "it" : "them")."

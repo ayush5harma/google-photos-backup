@@ -434,6 +434,16 @@ private extension BridgeEvent {
         #expect(try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albums.first?.matched == .title)
     }
 
+    @Test func anAlbumListThatCannotBeDecodedIsNotTheSameAsNoAlbums() throws {
+        for json in [#"{"albums":null}"#, #"{"albums":[5]}"#, #"{"albums":{}}"#] {
+            let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8))
+            #expect(file.albums.isEmpty && file.albumsUnreadable, "\(json)")
+        }
+        for json in [#"{"albums":[]}"#, #"{"summary":{}}"#] {
+            #expect(try !JSONDecoder().decode(ReplicatePlanFile.self, from: Data(json.utf8)).albumsUnreadable, "\(json)")
+        }
+    }
+
     @Test func aPlanFileWithoutAlbumsStillReads() throws {
         let file = try JSONDecoder().decode(ReplicatePlanFile.self, from: Data(#"{"summary":{"copy":1}}"#.utf8))
         #expect(file.albums.isEmpty)

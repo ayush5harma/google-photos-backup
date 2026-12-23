@@ -486,7 +486,10 @@ command.
   a sheet that lists the titles. An album whose record says it is shared is
   not in either group: it is listed as left alone, and so is a paired album
   whose record has come to say so since. The sheet tells the owner not to
-  confirm if they know one of the listed albums is shared.
+  confirm if they know one of the listed albums is shared. A list that cannot
+  be decoded, or that does not match any of the plan's counts (create, fill,
+  title fills, and both held counts), is reported as unreadable: title fills
+  cannot be confirmed, and the held counts are still shown from the plan.
 - **Targets.** An account left out of backups is not a target, and every
   target has its own switch, so Replicate can be tried on one account.
 - **Held back.** The page says when no removals are proposed because the

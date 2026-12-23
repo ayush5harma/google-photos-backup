@@ -714,7 +714,16 @@ final class ReplicateController {
         // confirm a list that is shorter than what the plan counts: a list that does
         // not match its count is treated as unreadable, so it is never confirmable.
         if plan.summary.trash != plan.removals.trash.count { plan.removalsUnlisted = true }
-        if plan.summary.titleFills != plan.albumsTitleMatched.count || plan.summary.albumsCreate != plan.albumsToCreate.count {
+        // Every count that has a list: a plan of fills and holds alone would
+        // otherwise lose the whole list without a word, and the bridge still
+        // holds what it held. `albums_held_shared` leaves out an album that
+        // would have received nothing.
+        if file?.albumsUnreadable == true
+            || plan.summary.titleFills != plan.albumsTitleMatched.count
+            || plan.summary.albumsCreate != plan.albumsToCreate.count
+            || plan.summary.albumsFill != plan.albumsToFill.count
+            || plan.summary.albumsHeldShared != plan.albumsHeldShared.filter({ $0.wouldAdd > 0 }).count
+            || plan.summary.albumsHeldUntitled != plan.albumsHeldUntitled.count {
             plan.albumsUnlisted = true
         }
         return plan

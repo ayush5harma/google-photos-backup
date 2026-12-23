@@ -361,6 +361,9 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
     /// them before running; entries that add nothing are left out, except an
     /// album held back, which the page lists as left alone.
     public var albums: [ReplicatePlanAlbum] = []
+    /// The file has an album list that could not be decoded, which leaves
+    /// `albums` empty: not the same as a plan with no albums.
+    public var albumsUnreadable = false
 
     public init() {}
 
@@ -378,7 +381,13 @@ public struct ReplicatePlanFile: Codable, Equatable, Sendable {
         summary = (try? c.decodeIfPresent(ReplicatePlanSummary.self, forKey: .summary)) ?? ReplicatePlanSummary()
         skipped = (try? c.decodeIfPresent(ReplicatePlanSkipped.self, forKey: .skipped)) ?? ReplicatePlanSkipped()
         removals = (try? c.decodeIfPresent(ReplicateRemovals.self, forKey: .removals)) ?? ReplicateRemovals()
-        albums = ((try? c.decodeIfPresent([ReplicatePlanAlbum].self, forKey: .albums)) ?? []).filter { $0.adds > 0 || $0.held != nil }
+        if c.contains(.albums) {
+            if let list = try? c.decode([ReplicatePlanAlbum].self, forKey: .albums) {
+                albums = list.filter { $0.adds > 0 || $0.held != nil }
+            } else {
+                albumsUnreadable = true
+            }
+        }
     }
 
     public static func read(_ url: URL) throws -> ReplicatePlanFile {
