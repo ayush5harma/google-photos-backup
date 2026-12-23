@@ -1,10 +1,12 @@
 package com.photosbackup.data
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -12,12 +14,14 @@ import androidx.work.*
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.photosbackup.domain.RunNotices
+import com.photosbackup.domain.RunStop
 import com.photosbackup.domain.StagingWindow
 import com.photosbackup.domain.ThroughputMeter
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -27,8 +31,13 @@ import kotlin.concurrent.withLock
 
 open class BackupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     private val cancellation = AtomicBoolean(false)
-    private val store = Store.get(applicationContext)
-    private val generation = inputData.getString("generation") ?: ""
+    protected val store = Store.get(applicationContext)
+    private var generation = inputData.getString("generation") ?: ""
+    private var inForeground = false
+    /** How the run ended, for what comes after it. */
+    protected var ended = RunStop.NONE
+        private set
+    protected open val title = "Backing up selected media"
     private val staging = StagingBudget()
     private val notifyLock = Any()
     private var notifiedAt = 0L
@@ -51,7 +60,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         )
         return NotificationCompat.Builder(applicationContext, "backup")
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Backing up selected media")
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -65,7 +74,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
 
     private fun foreground(text: String = "You can cancel at any time"): ForegroundInfo {
         val notification = notification(text)
-        return if (android.os.Build.VERSION.SDK_INT >= 29)
+        return if (Build.VERSION.SDK_INT >= 29)
             ForegroundInfo(14, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else ForegroundInfo(14, notification)
     }
@@ -98,6 +107,8 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             shown.forEach { (id, fraction) -> progress.remove(id, fraction) }
         }
         val rows = store.state.value.items.filter { it.id in selected }
+        // Without a foreground service there is no notification to update.
+        if (!inForeground) return
         val done = rows.count { it.record(account.id).key.isNotBlank() }
         val speed = run.meter.bytesPerSecond(now)?.let(ThroughputMeter::speed)
         val number = run.accounts.indexOfFirst { it.id == account.id } + 1
@@ -105,51 +116,90 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
     }
 
     override fun doWork(): Result {
+        // Queued before a Replicate or automatic run took the accounts, and started during it.
+        if (!store.beginWork()) return Result.retry()
+        val failed =
+            backUp(generation) {
+                enterForeground()
+                val state = store.state.value
+                // Work queued by an earlier build, and the instrumented tests, pass the ids as input.
+                val selection =
+                    inputData.getStringArray("selection")?.toSet() ?: state.selection.toSet()
+                val pending = state.items.any { item ->
+                    item.id in selection && state.included.any { item.needsWork(it.id) }
+                }
+                if (!pending || state.generation != generation) return@backUp null
+                store.updateFor(generation) {
+                    it.copy(running = true, notice = "Preparing selected media…")
+                }
+                Plan(selection, state.included)
+            }
+        return if (failed) Result.failure() else Result.success()
+    }
+
+    /** Shows the run's notification and keeps it alive past the system's ten minutes. */
+    protected fun enterForeground() {
+        setForegroundAsync(foreground()).get()
+        inForeground = true
+    }
+
+    /** What a run uploads, and to whom. */
+    protected class Plan(val selection: Set<String>, val accounts: List<Account>)
+
+    /**
+     * The run itself, the same for a manual and an automatic backup, for a caller that has taken
+     * the accounts (and releases them here, whatever [plan] does). True when something failed or
+     * nothing could be done.
+     */
+    protected fun backUp(of: String, plan: () -> Plan?): Boolean {
+        generation = of
         var run: AccountRun? = null
         var broke = false
+        var refusedForeground = false
         var failed = true
-        // Queued before a Replicate run took the accounts, and started by WorkManager during it.
-        if (!store.beginWork()) return Result.retry()
         try {
-            setForegroundAsync(foreground()).get()
-            val state = store.state.value
-            // Work queued by an earlier build, and the instrumented tests, pass the ids as input.
-            selected =
-                inputData.getStringArray("selection")?.toSet() ?: state.selection.toSet()
-            val pending = state.items.any { item ->
-                item.id in selected && state.included.any { item.needsWork(it.id) }
+            plan()?.let { planned ->
+                selected = planned.selection
+                val current =
+                    AccountRun(
+                        store, generation, selected, bridge, cancellation,
+                        stopped = { isStopped },
+                        metered = applicationContext::activeNetworkMetered,
+                        onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
+                        accounts = planned.accounts,
+                    )
+                run = current
+                uploadAll(current)
+                current.addMemberships()
+                failed = current.failed
             }
-            if (!pending || state.generation != generation) return Result.failure()
-            store.updateFor(generation) {
-                it.copy(running = true, notice = "Preparing selected media…")
-            }
-            val current =
-                AccountRun(
-                    store, generation, selected, bridge, cancellation,
-                    stopped = { isStopped },
-                    metered = applicationContext::activeNetworkMetered,
-                    onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
-                )
-            run = current
-            uploadAll(current)
-            current.addMemberships()
-            failed = current.failed
+        } catch (e: ExecutionException) {
+            broke = true
+            refusedForeground =
+                Build.VERSION.SDK_INT >= 31 && e.cause is ForegroundServiceStartNotAllowedException
         } catch (e: Exception) {
             broke = true
         } finally {
             closeBridge()
             val cancelled = isStopped || cancellation.get()
-            val ended = run
-            runCatching { ended?.finish(cancelled) }
+            ended = runStop(isStopped, isStopped && cancelledByPerson(), stoppedFor())
+            val finished = run
+            runCatching { finished?.finish(cancelled) }
+            if (ended == RunStop.FOREGROUND_TIME)
+                runCatching { store.mark { it.copy(foregroundRefusedAt = System.currentTimeMillis()) } }
             runCatching {
                 store.updateFor(generation) { s ->
                     s.copy(
                         running = false,
                         notice =
                             when {
+                                refusedForeground ->
+                                    "Android did not let the backup continue in the background. Start it again with the app open."
                                 broke && !cancelled ->
                                     "Backup could not continue. Check device storage and reconnect if needed."
-                                ended != null -> ended.notice(cancelled)
+                                ended != RunStop.NONE && ended != RunStop.USER && s.items.any(s::isPending) ->
+                                    "Android stopped the backup before it finished. Confirmed items are kept; the rest continues later."
+                                finished != null -> finished.notice(cancelled)
                                 s.items.none(s::isPending) -> "Selected media and albums are backed up."
                                 else -> "Ready to back up your remaining selection."
                             },
@@ -158,8 +208,18 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             }
             store.working(false)
         }
-        return if (failed) Result.failure() else Result.success()
+        return failed
     }
+
+    private fun cancelledByPerson() =
+        runCatching {
+                WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state ==
+                    WorkInfo.State.CANCELLED
+            }
+            .getOrDefault(false)
+
+    private fun stoppedFor() =
+        if (Build.VERSION.SDK_INT >= 31) stopReason else WorkInfo.STOP_REASON_UNKNOWN
 
     /**
      * Sends the selection in batches of up to [StagingWindow.BATCH_ITEMS] items or
@@ -369,6 +429,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
 
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork("backup")
+            WorkManager.getInstance(context).cancelUniqueWork(AutomaticSchedule.RUN)
             Store.get(context).update {
                 it.copy(
                     running = false,

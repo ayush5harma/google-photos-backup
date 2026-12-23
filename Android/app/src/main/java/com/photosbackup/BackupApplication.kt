@@ -3,6 +3,8 @@ package com.photosbackup
 import android.app.Application
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.photosbackup.data.AppVisibility
+import com.photosbackup.data.AutomaticSchedule
 import com.photosbackup.data.ReplicateStore
 
 class BackupApplication : Application() {
@@ -13,5 +15,7 @@ class BackupApplication : Application() {
         ReplicateStore(noBackupFilesDir, cacheDir).finishRun()
         if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         Python.getInstance().getModule("android_bridge").callAttr("initialize")
+        registerActivityLifecycleCallbacks(AppVisibility)
+        AutomaticSchedule.sync(this)
     }
 }

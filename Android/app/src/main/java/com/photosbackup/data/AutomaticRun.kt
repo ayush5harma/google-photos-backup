@@ -83,7 +83,8 @@ class AutomaticRun(
         val begun =
             store.beginAutomaticRun(accounts.map { it.id })
                 ?: return Start.Skip(AutomaticPolicy.retryBusy(attempt))
-        store.mark { it.copy(interruptedAt = clock()) }
+        // The accounts are taken from here: nothing may throw before the run releases them.
+        mark { it.copy(interruptedAt = clock()) }
         return Start.Go(begun, accounts)
     }
 
@@ -100,10 +101,15 @@ class AutomaticRun(
         }
     }
 
+    /** A mark that cannot be written loses a pause or a throttle, not the run. */
+    private fun mark(change: (AutomaticMarks) -> AutomaticMarks) {
+        runCatching { store.mark(change) }
+    }
+
     /** Called once the worker has let go of the accounts. */
     fun finish(begun: Start.Go, failed: Boolean, stop: RunStop, attempt: Int): Finish {
         val now = clock()
-        store.mark {
+        mark {
             when (stop) {
                 RunStop.SYSTEM -> it.copy(interruptedAt = now)
                 RunStop.FOREGROUND_TIME -> it.copy(interruptedAt = now, foregroundRefusedAt = now)
@@ -151,7 +157,7 @@ class AutomaticRun(
             if (uploaded > 0) notices += result
             else if (!retry && RunNotices.mayRepeat(after.marks.failureNotifiedAt, now)) {
                 notices += result
-                store.mark { it.copy(failureNotifiedAt = now) }
+                mark { it.copy(failureNotifiedAt = now) }
             }
         }
         if (refused) notices += RunNotices.SIGN_IN
