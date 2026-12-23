@@ -360,6 +360,7 @@ class AccountRun(
         val keys = rows.associate { it.id to it.record(account).key }
         val listener = AlbumListener(store, account, keys, generation, folder, albumId)
         writing()
+        var returned = false
         try {
             val request = JSONObject()
                 .put("command", "add-to-album")
@@ -368,20 +369,28 @@ class AccountRun(
                 .put("album", album)
                 .put("media_keys", JSONArray(keys.values.distinct()))
             bridge.addToAlbum(account, request.toString(), listener, cancellation)
+            returned = true
             // A photo Google no longer has is settled, not a failure to retry.
             if (ids.any { row(it)?.record(account)?.let { r -> r.membership == "Added" || r.keyGone } != true })
                 failed = true
-            if (albumId == null && ids.all { row(it)?.record(account)?.keyGone == true })
-                store.nothingCreated(generation, account, folder)
         } catch (e: Exception) {
             failed = true
             // What was heard before it died stands: only the rest is marked, and a creation
             // needs review only if no id came back.
             val left = ids.filter { row(it)?.needsAlbum(account) == true }.toSet()
             val said =
-                if (store.state.value.album(account, folder)?.id?.isBlank() == true) ItemRecord.CREATE_REVIEW
+                if (!listener.refusedCreate && store.state.value.album(account, folder)?.id?.isBlank() == true)
+                    ItemRecord.CREATE_REVIEW
                 else "Album retry needed"
             store.updateRecords(generation, account, left) { it.copy(membership = said) }
+        }
+        // No album was made, so the next run may ask by name again. A request that returns
+        // without saying otherwise was stopped before its create, or had it refused: the
+        // bridge sends a create once and acts on a stop only between calls.
+        if (albumId == null && !listener.mayHaveMade && (returned || listener.refusedCreate)) {
+            store.nothingCreated(generation, account, folder)
+            val unsent = ids.filter { row(it)?.record(account)?.membership == "Creating remote album" }.toSet()
+            store.updateRecords(generation, account, unsent) { it.copy(membership = "Pending album") }
         }
         // Too many refused for the bridge to search: ask again with few enough that it can.
         if (listener.unsettled && !stopping()) {
@@ -667,6 +676,14 @@ class AlbumListener(
     var unsettled = false
         private set
 
+    /** Google, or the bridge itself, said no in words that mean nothing was made. */
+    var refusedCreate = false
+        private set
+
+    /** It ended in a way that leaves open whether a create by name made an album. */
+    var mayHaveMade = false
+        private set
+
     private var added = false
     private var missing = false
 
@@ -692,7 +709,10 @@ class AlbumListener(
         val remoteId = event.optString("album_id")
         // An empty acknowledgement is ambiguous: keep it retryable rather than
         // pretending we know which remote album Google chose.
-        if (remoteId.isBlank()) return retryLater()
+        if (remoteId.isBlank()) {
+            mayHaveMade = true
+            return retryLater()
+        }
         // Only the keys listed went in; an event without the list means every one did.
         val sent = mediaKeys(event)
         val ids = keys.filterValues { sent == null || it in sent }.keys
@@ -709,6 +729,8 @@ class AlbumListener(
      */
     private fun failed(event: JSONObject) {
         val notFound = Policy.albumNotFound(event.optString("kind"), event.optString("message"))
+        if (notFound || event.optString("kind") in listOf("auth", "rate_limit", "request")) refusedCreate = true
+        else mayHaveMade = true
         val bare = albumId != null && notFound && !added && !missing
         unsettled = bare && keys.values.distinct().size > SEARCHED
         if (albumId != null && bare && !unsettled) store.albumGone(generation, account, folder, albumId, waiting())

@@ -623,7 +623,87 @@ class AccountRunTest {
         run().addMemberships()
 
         assertEquals("Album retry needed", row("new").record(A).membership)
-        assertEquals("unanswered, so it is reviewed", FolderAlbum(A, "external:Camera"), album())
+        // Google refused the create, so there is no album to ask the person about.
+        assertNull(album())
+    }
+
+    private fun creating(vararg events: JSONObject) {
+        store.include(B, false)
+        queue(backedUp("new", ""))
+        bridge.albumEvents = events.toList()
+        run().addMemberships()
+    }
+
+    private val stoppedEvent = JSONObject().put("type", "stopped")
+
+    private fun assertCreatedNextRun() {
+        assertNull(album())
+        bridge.albumEvents = null
+        val before = bridge.albums.size
+        run().addMemberships()
+        assertEquals(before + 1, bridge.albums.size)
+        assertEquals("Camera", asked().getString("name"))
+        assertEquals("Added", row("new").record(A).membership)
+    }
+
+    @Test
+    fun aStopBeforeTheCreateWasSentLeavesNothingToReview() {
+        // As the bridge answers a stop during sign-in, or between the halves of a refused create.
+        creating(stoppedEvent)
+
+        assertEquals("Pending album", row("new").record(A).membership)
+        assertCreatedNextRun()
+    }
+
+    @Test
+    fun aStopWhileDeadPhotosAreBeingSearchedOutLeavesNothingToReview() {
+        store.include(B, false)
+        queue(backedUp("dead", ""), backedUp("new", ""))
+        bridge.albumEvents = listOf(missing("key-dead"), stoppedEvent)
+        run().addMemberships()
+
+        assertCreatedNextRun()
+    }
+
+    @Test
+    fun aCancelTheAdapterAnswersWithoutAWordLeavesNothingToReview() {
+        store.include(B, false)
+        queue(backedUp("new", ""))
+        // android_bridge returns at once for a cancelled request, without an event.
+        bridge.albumEvents = emptyList()
+
+        run().addMemberships()
+
+        assertCreatedNextRun()
+    }
+
+    @Test
+    fun aRefusedSignInOrARateLimitMeansNoAlbumWasMade() {
+        for (kind in listOf("auth", "rate_limit", "request")) {
+            creating(refusal("$kind refused").put("kind", kind))
+            assertNull(kind, album())
+        }
+    }
+
+    @Test
+    fun aRefusalThrownOutOfTheBridgeStillMeansNoAlbumWasMade() {
+        store.include(B, false)
+        queue(backedUp("new", ""))
+        bridge.albumEvents = listOf(refusal("refused").put("kind", "auth"))
+        bridge.albumDiesAfter = true
+
+        run().addMemberships()
+
+        assertNull(album())
+    }
+
+    @Test
+    fun aCreateCutShortByAnythingElseStaysWithThePerson() {
+        for (cut in listOf(refusal("503 Server Error: unavailable"), refusal("connection lost").put("kind", "network"))) {
+            store.update { it.copy(albums = emptyList()) }
+            creating(cut)
+            assertEquals(cut.getString("message"), FolderAlbum(A, "external:Camera"), album())
+        }
     }
 
     private fun albumEvent(id: String, vararg keys: String) =
