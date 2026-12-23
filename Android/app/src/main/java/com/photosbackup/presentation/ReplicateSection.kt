@@ -7,12 +7,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.photosbackup.data.*
@@ -587,11 +592,18 @@ private fun Confirmed(text: String, enabled: Boolean, onUndo: () -> Unit) {
 @Composable
 private fun Disclosure(title: String, open: Boolean, content: @Composable ColumnScope.() -> Unit) {
     var shown by remember(title) { mutableStateOf(open) }
-    Text(
-        (if (shown) "▾ " else "▸ ") + title,
-        Modifier.fillMaxWidth().clickable(role = Role.Button) { shown = !shown }.padding(vertical = 8.dp),
-        style = MaterialTheme.typography.titleSmall,
-    )
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button) { shown = !shown }
+            // A screen reader says whether the list is open; the arrow is for the eye.
+            .semantics { stateDescription = if (shown) "Expanded" else "Collapsed" }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(if (shown) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+    }
     if (shown) Column(verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
