@@ -63,6 +63,20 @@ data class MediaItem(
     fun with(account: String, change: (ItemRecord) -> ItemRecord) =
         copy(records = records + (account to change(record(account))))
 
+    /**
+     * This row taking the place of [old], the same file as it was listed under another folder:
+     * what Google confirmed follows the file, the album it was put in belongs to the old folder.
+     */
+    fun movedFrom(old: MediaItem): MediaItem =
+        copy(
+            sha256 = sha256.ifBlank { old.sha256 },
+            records =
+                records +
+                    old.records
+                        .filter { (account, record) -> record.key.isNotBlank() && this.record(account).key.isBlank() }
+                        .mapValues { (_, record) -> ItemRecord(record.status, record.key, record.progress) },
+        )
+
     fun needsUpload(account: String) = record(account).key.isBlank()
 
     fun needsAlbum(account: String) =
@@ -159,20 +173,24 @@ data class BackupState(
         val offered = media.map { it.stableId }.toSet()
         val stillDismissed = if (byPerson) dismissed - offered else dismissed
         val old = items.filter { it.folderId == folder.id }.associateBy { it.uri }
+        // A photo moved between folders keeps its id: it has one row, under where it is now.
+        val elsewhere = items.filter { it.folderId != folder.id }.associateBy { it.id }
         val listed = media.filterNot { it.stableId in stillDismissed }.map { candidate ->
-            old[candidate.uri]?.copy(name = candidate.name)
-                ?: MediaItem(
-                    id = candidate.stableId,
-                    uri = candidate.uri,
-                    name = candidate.name,
-                    albumName = folder.name,
-                    folderId = folder.id,
-                )
+            val row =
+                old[candidate.uri]?.copy(name = candidate.name)
+                    ?: MediaItem(
+                        id = candidate.stableId,
+                        uri = candidate.uri,
+                        name = candidate.name,
+                        albumName = folder.name,
+                        folderId = folder.id,
+                    )
+            elsewhere[row.id]?.let(row::movedFrom) ?: row
         }
-        val uris = listed.map { it.uri }.toSet()
-        val gone = old.values.filter { item -> item.uri !in uris && item.records.values.any { it.key.isNotBlank() } }
+        val ids = listed.map { it.id }.toSet()
+        val gone = old.values.filter { item -> item.id !in ids && item.records.values.any { it.key.isNotBlank() } }
         return copy(
-            items = items.filterNot { it.folderId == folder.id } + listed + gone,
+            items = items.filterNot { it.folderId == folder.id || it.id in ids } + listed + gone,
             dismissed = stillDismissed,
             folders =
                 if (!byPerson || folders.any { it.id == folder.id }) folders
@@ -323,7 +341,7 @@ object QueueCodec {
         val defaults = AutomaticSettings()
         return BackupState(
             accounts,
-            items,
+            items.oneRowEach(),
             automatic =
                 AutomaticSettings(
                     automatic.optBoolean("enabled", defaults.enabled),
@@ -348,6 +366,16 @@ object QueueCodec {
             replicateReference = j.optString("replicateReference"),
             replicateOff = j.strings("replicateOff").toSet(),
         )
+    }
+
+    /**
+     * 0.6.4 could list a moved photo under both folders; the screen keys rows by id. The later
+     * row is the later listing.
+     */
+    private fun List<MediaItem>.oneRowEach(): List<MediaItem> {
+        val rows = LinkedHashMap<String, MediaItem>()
+        forEach { item -> rows[item.id] = rows.remove(item.id)?.let(item::movedFrom) ?: item }
+        return rows.values.toList()
     }
 
     private fun JSONObject.strings(key: String) =

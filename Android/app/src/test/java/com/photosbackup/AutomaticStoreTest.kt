@@ -103,6 +103,56 @@ class AutomaticStoreTest {
         assertEquals("album-a", kept.record(A).albumId)
     }
 
+    private val holiday = DeviceFolder("8", "Holiday", 1)
+
+    private fun refreshHoliday(vararg ids: String) =
+        store.replaceFolderFor(store.state.value.generation, holiday, media(*ids), byPerson = false)
+
+    private fun assertMoved() {
+        val item = store.state.value.items.single()
+        assertEquals("8" to "Holiday", item.folderId to item.albumName)
+        assertEquals("key-1", item.record(A).key)
+        assertEquals("" to "", item.record(A).albumId to item.record(A).membership)
+        assertTrue("it goes into the album of where it now is", item.needsAlbum(A))
+    }
+
+    @Test
+    fun aPhotoMovedToAnotherWatchedFolderStaysOneRow() {
+        add("1")
+        confirm(A, "1", "album-camera")
+
+        refresh()
+        refreshHoliday("1")
+
+        assertMoved()
+    }
+
+    @Test
+    fun aMoveIsTheSameWhicheverFolderIsLookedAtFirst() {
+        add("1")
+        confirm(A, "1", "album-camera")
+
+        refreshHoliday("1")
+        refresh()
+
+        assertMoved()
+    }
+
+    @Test
+    fun aQueueHoldingAPhotoTwiceIsReadAsOneRow() {
+        add("1")
+        confirm(A, "1", "album-camera")
+        val first = store.state.value.items.single()
+        // As 0.6.4 left it after a move: the old folder not refreshed, the new one added.
+        val second = first.copy(folderId = "8", albumName = "Holiday", records = emptyMap())
+        store.update { it.copy(items = listOf(first, second)) }
+
+        val read = open().state.value.items
+
+        assertEquals(1, read.size)
+        assertEquals("8" to "key-1", read.single().folderId to read.single().record(A).key)
+    }
+
     @Test
     fun aSignInGoogleRefusedIsRememberedUntilTheAccountSignsInAgain() {
         store.signInRefused(store.state.value.generation, A)
