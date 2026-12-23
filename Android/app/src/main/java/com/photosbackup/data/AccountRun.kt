@@ -708,7 +708,7 @@ class AlbumListener(
         val notFound = Policy.albumNotFound(event.optString("kind"), event.optString("message"))
         val bare = albumId != null && notFound && !added && !missing
         unsettled = bare && keys.values.distinct().size > SEARCHED
-        if (bare && !unsettled) store.albumGone(generation, account, folder, albumId!!, waiting())
+        if (albumId != null && bare && !unsettled) store.albumGone(generation, account, folder, albumId, waiting())
         else retryLater()
     }
 
