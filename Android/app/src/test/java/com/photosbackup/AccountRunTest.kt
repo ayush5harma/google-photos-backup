@@ -67,7 +67,10 @@ class AccountRunTest {
             folderId = if (album.isBlank()) "" else "external:$album",
         )
 
-    private fun run(selection: Set<String> = store.state.value.items.map { it.id }.toSet()) =
+    private fun run(
+        selection: Set<String> = store.state.value.items.map { it.id }.toSet(),
+        accounts: List<Account> = store.state.value.included,
+    ) =
         AccountRun(
             store, store.state.value.generation, selection, bridge, cancellation,
             stopped = { false }, metered = { metered }, onProgress = { _, _ -> },
@@ -76,6 +79,7 @@ class AccountRunTest {
                 now += it
                 if (cancelDuringPause) cancellation.set(true)
             },
+            accounts = accounts,
         )
 
     private fun staged(vararg ids: String) =
@@ -336,6 +340,31 @@ class AccountRunTest {
         assertTrue(store.confirmAlbumCreateRetry(A, "external:Camera"))
         assertEquals("User confirmed retry", row("one").record(A).albumCreation)
         assertEquals("Acknowledged", row("one").record(B).albumCreation)
+    }
+
+    @Test
+    fun aRefusedOrUnreadableSignInIsRememberedForAutomaticRuns() {
+        queue(item("one"))
+        files.bytes.remove(store.state.value.account(A)!!.credential)
+        val run = run()
+        bridge.next[B] = { _, emit -> emit(JSONObject().put("type", "fatal").put("kind", "auth")) }
+
+        run.send(staged("one"))
+
+        assertEquals(listOf(true, true), store.state.value.accounts.map { it.signInNeeded })
+    }
+
+    @Test
+    fun aRunThatLeavesAnAccountOutStillSaysItNeedsSigningIn() {
+        queue(item("one"))
+        store.signInRefused(store.state.value.generation, A)
+        val run = run(accounts = store.state.value.automaticAccounts)
+
+        run.send(staged("one"))
+
+        assertEquals(listOf(B), bridge.uploads.map { it.account })
+        assertEquals("Ready", row("one").record(A).status)
+        assertEquals("Sign in again in Settings for $A. Confirmed items are kept.", run.notice(cancelled = false))
     }
 
     @Test

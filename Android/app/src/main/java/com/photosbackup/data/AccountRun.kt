@@ -57,9 +57,12 @@ class AccountRun(
     val meter: ThroughputMeter = ThroughputMeter(),
     private val clock: () -> Long = ::monotonicMillis,
     private val pause: (Long) -> Unit = Thread::sleep,
+    /**
+     * The accounts this run is for, as they stood when it started. An automatic run leaves out
+     * those waiting to sign in again.
+     */
+    val accounts: List<Account> = store.state.value.included,
 ) {
-    /** The accounts this run is for, as they stood when it started. */
-    val accounts = store.state.value.included
     @Volatile var failed = false
         private set
 
@@ -79,7 +82,10 @@ class AccountRun(
         }
 
     init {
-        unreadable.forEach { notSent(it.id) }
+        unreadable.forEach {
+            store.signInRefused(generation, it.id)
+            notSent(it.id)
+        }
     }
 
     /** Whether any account can still be sent to; staging ends when none can. */
@@ -205,6 +211,7 @@ class AccountRun(
     private fun refuse(lane: AccountLane) {
         lane.refused = true
         failed = true
+        store.signInRefused(generation, lane.account.id)
         notSent(lane.account.id)
     }
 
@@ -342,7 +349,8 @@ class AccountRun(
     fun notice(cancelled: Boolean): String {
         val items = items()
         val targets = store.state.value.included
-        val signIn = unreadable + lanes.filter { it.refused }.map { it.account }
+        val skipped = targets.filter { a -> accounts.none { it.id == a.id } }
+        val signIn = unreadable + lanes.filter { it.refused }.map { it.account } + skipped
         val behind = targets.filter { a -> items.any { it.id in selection && it.needsWork(a.id) } }
         return when {
             targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->
