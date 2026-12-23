@@ -808,14 +808,15 @@ shortcuts.
 - The in-app conversation preview reads a conversation's whole `messages.json`
   before showing its last 200 messages. Very large conversations may use
   substantial memory; the browser page remains available for the full archive.
-- Replicate has run only against a fake Google. Not measured on a real
-  account: album titles as the account sync reports them, downloading another
-  person's photo from a shared album, and how long reading a large account
-  takes.
+- Replicate on the Mac has run against real accounts with one reference and
+  three targets (December 2026). Not measured: an album joined from someone
+  else, partner sharing, and downloading another person's photo from a shared
+  album. [REPLICATE.md](REPLICATE.md) has the full list.
 - Replicate cannot take a photo out of an album, delete an album or restore
   from the trash (gpmc has no call for the first two); it lists what you
-  would do by hand. It knows an album is shared only when it holds other
-  people's photos.
+  would do by hand. Whether an album is shared is read from Google's record
+  of the album; one whose state cannot be read stops album creation on that
+  account.
 - Replicate has a page on Mac, Windows and Android; iOS has none. The Windows
   and Android ones have not been run on a device or against a real account.
 - Automated tests do not cover real Google services. A 2026-10-16 live check
