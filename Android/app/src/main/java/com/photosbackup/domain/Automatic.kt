@@ -149,6 +149,15 @@ object RunNotices {
     val ALBUM_REVIEW =
         Notice("An album needs a look", "Open Photos Backup and check Activity before it is retried.")
 
+    /** A run's ongoing line. A lock screen shows it, so several accounts are numbered, not named. */
+    fun progress(account: Int, accounts: Int, done: Int, total: Int, speed: String?) =
+        listOfNotNull(
+                if (accounts > 1) "Account $account of $accounts" else null,
+                "$done of $total backed up",
+                speed,
+            )
+            .joinToString(" · ")
+
     /** The Mac's and iPhone's RunNotification; null when there is nothing to report. */
     fun result(report: RunReport): Notice? {
         val (uploaded, failed, finished) = report

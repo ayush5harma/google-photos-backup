@@ -127,6 +127,15 @@ class AutomaticPolicyTest {
     }
 
     @Test
+    fun theProgressNotificationCountsAccountsInsteadOfNamingThem() {
+        assertEquals("3 of 40 backed up", RunNotices.progress(account = 1, accounts = 1, done = 3, total = 40, speed = null))
+        assertEquals(
+            "Account 2 of 3 · 3 of 40 backed up · 3.4 MB/s",
+            RunNotices.progress(account = 2, accounts = 3, done = 3, total = 40, speed = "3.4 MB/s"),
+        )
+    }
+
+    @Test
     fun aRunWithNothingToReportIsSilent() {
         assertNull(RunNotices.result(RunReport(uploaded = 0, failed = 0, finished = true)))
     }

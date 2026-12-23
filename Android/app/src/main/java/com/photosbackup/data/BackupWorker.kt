@@ -11,6 +11,7 @@ import androidx.core.net.toUri
 import androidx.work.*
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
+import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.StagingWindow
 import com.photosbackup.domain.ThroughputMeter
 import java.io.File
@@ -71,8 +72,8 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
 
     /**
      * From the bridge's upload threads, once a second at most: the items' progress onto the
-     * screen and "12 of 340 backed up · 3.4 MB/s" into the notification, led by the account
-     * when there are several. Progress waits here rather than going to the screen per event: a
+     * screen and "12 of 340 backed up · 3.4 MB/s" into the notification, led by the account's
+     * number when there are several. Progress waits here rather than going to the screen per event: a
      * list copy per gpmc report from 8 threads.
      */
     private fun progressed(run: AccountRun, account: Account, progress: ConcurrentHashMap<String, Float>) {
@@ -98,9 +99,9 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         }
         val rows = store.state.value.items.filter { it.id in selected }
         val done = rows.count { it.record(account.id).key.isNotBlank() }
-        val who = if (run.accounts.size > 1) "${account.email} · " else ""
-        val speed = run.meter.bytesPerSecond(now)?.let { " · " + ThroughputMeter.speed(it) }.orEmpty()
-        setForegroundAsync(foreground("$who$done of ${rows.size} backed up$speed"))
+        val speed = run.meter.bytesPerSecond(now)?.let(ThroughputMeter::speed)
+        val number = run.accounts.indexOfFirst { it.id == account.id } + 1
+        setForegroundAsync(foreground(RunNotices.progress(number, run.accounts.size, done, rows.size, speed)))
     }
 
     override fun doWork(): Result {
