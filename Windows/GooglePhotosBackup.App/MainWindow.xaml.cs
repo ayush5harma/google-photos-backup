@@ -92,6 +92,8 @@ public sealed partial class MainWindow : Window
         _preferences = _store.LoadPreferences();
         _accounts = _store.OpenAccounts();
         foreach (var folder in _preferences.Folders.Distinct(StringComparer.OrdinalIgnoreCase)) _folders.Add(folder);
+        // Left by a version that cleared the copies and kept the folder chosen.
+        ForgetClearedImports();
         _history.AddRange(_store.LoadHistory());
         RefreshHistory();
         _loadingSettings = true;
@@ -332,6 +334,16 @@ public sealed partial class MainWindow : Window
         _preferences.BatchSize = (int)Math.Clamp(Math.Round(args.NewValue), BackupOptions.MinimumChosenBatchSize, BackupOptions.MaximumBatchSize);
         SavePreferences();
         if (args.NewValue != _preferences.BatchSize) ShowUploadSettings(_preferences);
+    }
+
+    /// <summary>A delivered import's copies are deleted, so its folder stops being one of the chosen ones.</summary>
+    private void ForgetClearedImports()
+    {
+        if (_store is null) return;
+        var gone = new DeviceMediaStager(_store.DeviceStagingDirectory).Gone(_folders);
+        if (gone.Count == 0) return;
+        foreach (var folder in gone) _folders.Remove(folder);
+        SavePreferences();
     }
 
     private void SavePreferences()

@@ -85,6 +85,20 @@ public sealed class DeviceMediaStager(string root, long maximumBytes = 2L * 1024
             try { File.Delete(partial); } catch { }
     }
 
+    /// <summary>True when the primary, the only account that takes device imports, has everything it was given: only
+    /// then may the staged copies go.</summary>
+    public static bool Delivered(IReadOnlyList<AccountResult> results, string? primary) =>
+        results.Any(result => result.AccountId == primary && result.Summary is { Canceled: false, Failed: 0 });
+
+    /// <summary>The chosen folders that were staged imports and are no longer there. They were the app's own copies, so
+    /// there is nothing to reconnect: left chosen, they would count as unavailable for ever.</summary>
+    public IReadOnlyList<string> Gone(IEnumerable<string> folders)
+    {
+        var staging = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return folders.Where(folder => folder.StartsWith(staging, comparison) && !Directory.Exists(folder)).ToList();
+    }
+
     public void ClearCompleted()
     {
         if (!Directory.Exists(root)) return;

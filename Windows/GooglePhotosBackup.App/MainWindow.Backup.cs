@@ -78,8 +78,11 @@ public sealed partial class MainWindow
             // Anything still queued from the run is older than what follows.
             _runGeneration++;
             // Only the primary takes device imports, so their copies go once it has them all.
-            if (results.Any(result => result.AccountId == primary && result.Summary is { Canceled: false, Failed: 0 }))
+            if (DeviceMediaStager.Delivered(results, primary))
+            {
                 new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
+                ForgetClearedImports();
+            }
             ShowRunResults(results, emails, several, navigate: !automatic);
             // An automatic run comes every half hour: only one that did or met something is history.
             RecordRun(started, automatic ? results.Where(WorthRecording).ToList() : results);

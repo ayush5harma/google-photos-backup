@@ -84,6 +84,44 @@ public sealed class DeviceMediaImportTests
         Assert.False(File.Exists(staged[0].Path));
     }
 
+    /// <summary>The copies are deleted once delivered. A folder left chosen after that would be missing for ever.
+    /// </summary>
+    [Fact]
+    public void ADeliveredImportIsNoLongerAChosenFolder()
+    {
+        var area = Directory.CreateTempSubdirectory("staged-").FullName;
+        var staging = Path.Combine(area, "Device staging");
+        string Staged(string name) => Directory.CreateDirectory(Path.Combine(staging, name)).FullName;
+        var import = Staged("Camera");
+        File.WriteAllText(Path.Combine(import, "a.jpg"), "a");
+        var waiting = Staged("Later");
+        var photos = Directory.CreateDirectory(Path.Combine(area, "photos")).FullName;
+        var unplugged = Path.Combine(area, "unplugged");
+        var besideStaging = Path.Combine(area, "Device staging old");
+        var stager = new DeviceMediaStager(staging);
+        string[] chosen = [import, photos, unplugged, besideStaging];
+        Assert.Empty(stager.Gone(chosen));
+
+        stager.ClearCompleted();
+
+        Assert.Equal([import, waiting], stager.Gone([.. chosen, waiting]));
+        Directory.Delete(area, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(1, 0, false, true)]
+    [InlineData(0, 0, false, true)]
+    [InlineData(1, 1, false, false)]
+    [InlineData(1, 0, true, false)]
+    public void TheCopiesStayUntilThePrimaryHasThemAll(int uploaded, int failed, bool canceled, bool delivered)
+    {
+        var results = new[] { new AccountResult("one@example.com", new BackupSummary(uploaded, 0, failed, canceled), null) };
+
+        Assert.Equal(delivered, DeviceMediaStager.Delivered(results, "one@example.com"));
+        Assert.False(DeviceMediaStager.Delivered(results, "two@example.com"));
+        Assert.False(DeviceMediaStager.Delivered(results, null));
+    }
+
     private sealed class FakeDeviceSource(IReadOnlyList<DeviceMediaItem> items, bool fail = false, byte[]? bytes = null) : IDeviceMediaSource
     {
         public IReadOnlyList<DeviceMediaItem> Items { get; } = items;
