@@ -1,5 +1,6 @@
 package com.photosbackup.data
 
+import com.photosbackup.domain.ALBUM_ADD_LIMIT
 import com.photosbackup.domain.Policy
 import com.photosbackup.domain.StagingWindow
 import com.photosbackup.domain.ThroughputMeter
@@ -62,6 +63,8 @@ class AccountRun(
      * those waiting to sign in again.
      */
     val accounts: List<Account> = store.state.value.included,
+    /** Nobody is watching: a bulk add to an album that exists waits for them. */
+    private val automatic: Boolean = false,
 ) {
     @Volatile var failed = false
         private set
@@ -277,13 +280,16 @@ class AccountRun(
         val account = lane.account.id
         val whose = if (lanes.size > 1) "${lane.account.email}: " else ""
         val memberships = items()
-            .filter { it.id in selection && it.needsAlbum(account) }
+            .filter { it.id in selection && it.needsAlbum(account) && it.record(account).albumHold != ItemRecord.HELD }
             .groupBy { it.folderId.ifBlank { "legacy-name:${it.albumName}" } }
-        for ((sourceFolderId, grouped) in memberships) {
+        for ((sourceFolderId, wanted) in memberships) {
+            var grouped = wanted
             if (stopping() || lane.refused) break
             awaitHold(lane)
             // A cancel during the pause: nothing may be marked "Attempted" that is never sent.
             if (stopping()) break
+            if (automatic && albumOfFolder(account, sourceFolderId) != null) grouped = holdBulk(account, grouped)
+            if (grouped.isEmpty()) continue
             val ids = grouped.map { it.id }.toSet()
             val folder = items().filter { it.folderId == sourceFolderId }.map { it.id }.toSet()
             val albumName = grouped.first().albumName
@@ -333,6 +339,20 @@ class AccountRun(
             if (listener.rateLimited) lane.holdUntil = clock() + RATE_LIMIT_HOLD_MILLIS
             if (listener.refused) refuse(lane)
         }
+    }
+
+    /**
+     * The Mac's guard: more than [ALBUM_ADD_LIMIT] photos new to an album that exists are a bulk
+     * add the person may not expect, and everyone a shared album has would see them. None are
+     * sent; those they approved go in whatever the count.
+     */
+    private fun holdBulk(account: String, adds: List<MediaItem>): List<MediaItem> {
+        val (approved, new) = adds.partition { it.record(account).albumHold == ItemRecord.APPROVED }
+        if (new.size <= ALBUM_ADD_LIMIT) return adds
+        store.updateRecords(generation, account, new.map { it.id }.toSet()) {
+            it.copy(albumHold = ItemRecord.HELD, membership = "Waiting for Add Them or Skip")
+        }
+        return approved
     }
 
     /**
@@ -386,10 +406,12 @@ class AccountRun(
         val skipped = targets.filter { a -> accounts.none { it.id == a.id } }
         val signIn = unreadable + lanes.filter { it.refused }.map { it.account } + skipped
         val behind = targets.filter { a -> items.any { it.id in selection && it.needsWork(a.id) } }
+        val waits = behind.isNotEmpty() && behind.none { a -> items.any { it.id in selection && it.actionable(a.id) } }
         return when {
             targets.isNotEmpty() && items.none { item -> targets.any { item.needsWork(it.id) } } ->
                 "Selected media and albums are backed up."
             cancelled -> "Backup cancelled. Confirmed items are kept."
+            waits && signIn.isEmpty() -> "Some photos wait for you. Confirmed items are kept."
             signIn.isNotEmpty() ->
                 "Sign in again in Settings for ${signIn.joinToString { it.email }}. Confirmed items are kept."
             failed && targets.size > 1 && behind.isNotEmpty() ->

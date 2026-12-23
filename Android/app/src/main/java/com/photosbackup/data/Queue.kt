@@ -44,14 +44,21 @@ data class ItemRecord(
     val membership: String = "",
     /** A name-based create may have reached Google before Android crashed. Never retry it blindly. */
     val albumCreation: String = "",
+    /** [HELD], [APPROVED] or [SKIPPED]: the person's say on an add an automatic run held back. */
+    val albumHold: String = "",
 ) {
-    /** The album waits for the person: no run acts on it by itself. */
     val albumNeedsReview get() = membership == CREATE_REVIEW || membership == ALBUM_GONE
+
+    /** The album waits for the person: no run acts on it by itself. */
+    val albumWaits get() = albumNeedsReview || albumHold == HELD
 
     companion object {
         const val CREATE_REVIEW = "Remote album creation needs review"
         /** Google answered 404 to an add by id: the album was deleted, or a photo sent was. */
         const val ALBUM_GONE = "Album not found, needs review"
+        const val HELD = "held"
+        const val APPROVED = "approved"
+        const val SKIPPED = "skipped"
     }
 }
 
@@ -102,15 +109,19 @@ data class MediaItem(
      */
     fun needsAlbum(account: String) =
         record(account).let {
-            it.key.isNotBlank() && albumName.isNotBlank() && it.albumId.isBlank() && it.membership != "Added"
+            it.key.isNotBlank() && albumName.isNotBlank() && it.albumId.isBlank() &&
+                it.membership != "Added" && it.albumHold != ItemRecord.SKIPPED
         }
 
     fun needsWork(account: String) = needsUpload(account) || needsAlbum(account)
 
     /** [needsWork] that a run can do by itself: an album waiting for the person's review is not. */
     fun actionable(account: String) =
-        needsUpload(account) || (needsAlbum(account) && !record(account).albumNeedsReview)
+        needsUpload(account) || (needsAlbum(account) && !record(account).albumWaits)
 }
+
+/** Photos of one folder held back from an album that already exists in one account. */
+data class HeldAlbum(val account: String, val folderId: String, val albumName: String, val count: Int)
 
 /** The accounts and the one queue they share. */
 data class BackupState(
@@ -153,6 +164,14 @@ data class BackupState(
     val automaticAccounts get() = included.filterNot { it.signInNeeded }
 
     fun account(id: String) = accounts.firstOrNull { it.id == id }
+
+    fun heldAlbums(): List<HeldAlbum> =
+        included.flatMap { account ->
+            items
+                .filter { it.needsAlbum(account.id) && it.record(account.id).albumHold == ItemRecord.HELD }
+                .groupBy { it.folderId }
+                .map { (folder, held) -> HeldAlbum(account.id, folder, held.first().albumName, held.size) }
+        }
 
     /** Whether a backup still has something to do for [item]. With no account to ask, it does. */
     fun isPending(item: MediaItem): Boolean {
@@ -298,7 +317,8 @@ object QueueCodec {
                     .put("progress", record.progress)
                     .put("albumId", record.albumId)
                     .put("membership", record.membership)
-                    .put("albumCreation", record.albumCreation),
+                    .put("albumCreation", record.albumCreation)
+                    .put("albumHold", record.albumHold),
             )
         }
         return JSONObject()
@@ -417,6 +437,7 @@ object QueueCodec {
                 j.optString("albumId"),
                 j.optString("membership"),
                 j.optString("albumCreation"),
+                j.optString("albumHold"),
             )
         // 0.6.4 left "Creating remote album" on rows that were already in one.
         return if (record.albumId.isBlank()) record

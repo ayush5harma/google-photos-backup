@@ -221,6 +221,22 @@ class Store internal constructor(
         if (next != state.value.marks) update { it.copy(marks = next) }
     }
 
+    /** "Add Them": the held photos go into the album with the next run. */
+    fun addHeld(account: String, folderId: String) = decideHeld(account, folderId, ItemRecord.APPROVED, "Pending album")
+
+    /** "Skip": they are never sent to the album; photos added to the folder later still go in. */
+    fun skipHeld(account: String, folderId: String) = decideHeld(account, folderId, ItemRecord.SKIPPED, "Skipped")
+
+    private fun decideHeld(account: String, folderId: String, hold: String, membership: String) =
+        update { state ->
+            val held =
+                state.items
+                    .filter { it.folderId == folderId && it.record(account).albumHold == ItemRecord.HELD }
+                    .map { it.id }
+                    .toSet()
+            state.withRecords(account, held) { it.copy(albumHold = hold, membership = membership) }
+        }
+
     fun removeItem(id: String) = update { it.withoutItem(id) }
 
     fun stopWatching(folder: String) =

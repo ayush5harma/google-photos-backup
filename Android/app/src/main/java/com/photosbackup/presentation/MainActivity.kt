@@ -328,6 +328,20 @@ class MainActivity : ComponentActivity() {
                         item { BackupProgress { BackupWorker.cancel(this@MainActivity) } }
                     if (state.notice.isNotBlank())
                         item { Text(state.notice, color = MaterialTheme.colorScheme.primary) }
+                    items(state.heldAlbums(), key = { "held-${it.account}-${it.folderId}" }) { held ->
+                        HeldAlbumCard(
+                            held = held,
+                            account = state.account(held.account)?.email.takeIf { state.accounts.size > 1 },
+                            busy = busy,
+                            onAdd = {
+                                store.addHeld(held.account, held.folderId)
+                                if (state.automatic.enabled)
+                                    AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                else store.update { it.copy(notice = "They go into the album with your next backup.") }
+                            },
+                            onSkip = { store.skipHeld(held.account, held.folderId) },
+                        )
+                    }
                     if (state.items.isEmpty())
                         item {
                             Empty(

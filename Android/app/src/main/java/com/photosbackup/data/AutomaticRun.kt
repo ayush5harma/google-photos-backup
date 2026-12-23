@@ -147,6 +147,13 @@ class AutomaticRun(
                         begun.state.items.none { it.folderId == item.folderId && it.record(account).albumNeedsReview }
                 }
             }
+        val held =
+            selected.any { item ->
+                accounts.any {
+                    item.record(it).albumHold == ItemRecord.HELD &&
+                        earlier[item.id]?.record(it)?.albumHold != ItemRecord.HELD
+                }
+            }
         val left = after.automaticAccounts.filter { it.id in accounts }
         val retry =
             failed && stop == RunStop.NONE && AutomaticPolicy.retryFailure(attempt) &&
@@ -166,6 +173,7 @@ class AutomaticRun(
         }
         if (refused) notices += RunNotices.SIGN_IN
         if (review) notices += RunNotices.ALBUM_REVIEW
+        if (held) notices += RunNotices.ALBUM_HELD
         return Finish(notices, retry)
     }
 }

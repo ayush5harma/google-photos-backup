@@ -169,4 +169,15 @@ class AutomaticPolicyTest {
         assertFalse(RunNotices.mayRepeat(lastAt = NOW - HOUR + 1, now = NOW))
         assertTrue(RunNotices.mayRepeat(lastAt = NOW - HOUR, now = NOW))
     }
+
+    @Test
+    fun heldPhotosAreDescribedAsOnTheMac() {
+        assertEquals("1 photo waiting to be added to \u201CTrip\u201D", HeldAlbumText.title(1, "Trip"))
+        assertEquals("26 photos waiting to be added to \u201CTrip\u201D", HeldAlbumText.title(26, "Trip"))
+        assertEquals(
+            "More than 25 photos would have gone at once into a Google album that already exists in b@example.com, " +
+                "so none were sent. If the album is shared, everyone in it would see them.",
+            HeldAlbumText.body("b@example.com"),
+        )
+    }
 }

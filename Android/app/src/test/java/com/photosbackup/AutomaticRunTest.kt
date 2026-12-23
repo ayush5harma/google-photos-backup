@@ -227,6 +227,17 @@ class AutomaticRunTest {
     }
 
     @Test
+    fun photosHeldBackFromAnAlbumAreAnnouncedOnce() {
+        device.camera = listOf("1")
+        val begun = go()
+        upload("1")
+        record("1") { it.copy(membership = "Waiting for Add Them or Skip", albumHold = ItemRecord.HELD) }
+
+        assertTrue(RunNotices.ALBUM_HELD in end(begun).notices)
+        assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(0))
+    }
+
+    @Test
     fun aRunAndroidCutOffContinuesLaterAndNeverAtOnce() {
         device.camera = listOf("1", "2")
         val begun = go()

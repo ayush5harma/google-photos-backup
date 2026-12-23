@@ -73,6 +73,7 @@ class AccountRunTest {
     private fun run(
         selection: Set<String> = store.state.value.items.map { it.id }.toSet(),
         accounts: List<Account> = store.state.value.included,
+        automatic: Boolean = false,
     ) =
         AccountRun(
             store, store.state.value.generation, selection, bridge, cancellation,
@@ -83,6 +84,7 @@ class AccountRunTest {
                 if (cancelDuringPause) cancellation.set(true)
             },
             accounts = accounts,
+            automatic = automatic,
         )
 
     private fun staged(vararg ids: String) =
@@ -448,6 +450,96 @@ class AccountRunTest {
         assertEquals("[\"key-new\"]", request.getJSONArray("media_keys").toString())
         assertEquals("" to "Added", row("old").record(A).let { it.albumId to it.membership })
         assertEquals("album-of-$A", row("new").record(A).albumId)
+    }
+
+    /** A mirrored folder with [count] uploaded photos that are not in its album yet. */
+    private fun waiting(count: Int) {
+        store.include(B, false)
+        queue(backedUp("old", "album-a"), *Array(count) { backedUp("n$it", "") })
+    }
+
+    private fun sent() = bridge.albums.sumOf { it.second.getJSONArray("media_keys").length() }
+
+    private fun held() = store.state.value.items.count { it.record(A).albumHold == ItemRecord.HELD }
+
+    @Test
+    fun anAutomaticRunAddsUpTo25PhotosToAnAlbumThatExists() {
+        waiting(25)
+
+        run(automatic = true).addMemberships()
+
+        assertEquals(25, sent())
+        assertEquals(0, held())
+    }
+
+    @Test
+    fun moreThan25AtOnceWaitForThePersonAndNoneAreSent() {
+        waiting(26)
+        val run = run(automatic = true)
+
+        run.addMemberships()
+
+        assertEquals(0, sent())
+        assertEquals(26, held())
+        assertFalse(run.failed)
+        assertTrue(store.state.value.items.none { it.actionable(A) })
+        assertEquals("Some photos wait for you. Confirmed items are kept.", run.notice(cancelled = false))
+        assertEquals(
+            listOf(HeldAlbum(A, "external:Camera", "Camera", 26)),
+            store.state.value.heldAlbums(),
+        )
+    }
+
+    @Test
+    fun whatIsHeldStaysHeldWhileNewPhotosGoIn() {
+        waiting(26)
+        run(automatic = true).addMemberships()
+        store.update { it.copy(items = it.items + backedUp("later", "")) }
+
+        run(automatic = true).addMemberships()
+        run().addMemberships()
+
+        assertEquals("Start backup does not send them either", 1, sent())
+        assertEquals(26, held())
+    }
+
+    @Test
+    fun addThemSendsWhatWasHeld() {
+        waiting(26)
+        run(automatic = true).addMemberships()
+
+        store.addHeld(A, "external:Camera")
+        run(automatic = true).addMemberships()
+
+        assertEquals(26, sent())
+        assertEquals(0, held())
+        assertTrue(store.state.value.items.none { it.needsAlbum(A) })
+    }
+
+    @Test
+    fun skipKeepsThemOutOfTheAlbumForGood() {
+        waiting(26)
+        run(automatic = true).addMemberships()
+
+        store.skipHeld(A, "external:Camera")
+        run().addMemberships()
+
+        assertEquals(0, sent())
+        assertTrue(store.state.value.items.none { it.needsWork(A) })
+        assertEquals("Skipped", row("n0").record(A).membership)
+    }
+
+    @Test
+    fun aNewAlbumAndAStartedBackupHaveNoLimit() {
+        store.include(B, false)
+        queue(*Array(30) { backedUp("n$it", "") })
+        run(automatic = true).addMemberships()
+        assertEquals(30, sent())
+
+        waiting(30)
+        bridge.albums.clear()
+        run().addMemberships()
+        assertEquals(30, sent())
     }
 
     @Test

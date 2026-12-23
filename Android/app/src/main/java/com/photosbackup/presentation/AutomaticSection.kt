@@ -18,8 +18,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.photosbackup.data.*
+import com.photosbackup.domain.ALBUM_ADD_LIMIT
 import com.photosbackup.domain.AutomaticPolicy
 import com.photosbackup.domain.AutomaticSettings
+import com.photosbackup.domain.HeldAlbumText
 import com.photosbackup.domain.WaitReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,6 +68,21 @@ internal fun automaticLine(phone: PhoneState): String =
         else -> "Automatic backups are on."
     }
 
+/** Photos an automatic run did not add, for the person to decide: the Mac's banner. */
+@Composable
+internal fun HeldAlbumCard(held: HeldAlbum, account: String?, busy: Boolean, onAdd: () -> Unit, onSkip: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(HeldAlbumText.title(held.count, held.albumName), style = MaterialTheme.typography.titleSmall)
+            Note(HeldAlbumText.body(account))
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onSkip, enabled = !busy) { Text("Skip") }
+                Button(onClick = onAdd, enabled = !busy) { Text("Add Them") }
+            }
+        }
+    }
+}
+
 /** The switch, its conditions, what it covers and what Android may hold it back with. */
 @Composable
 internal fun ColumnScope.AutomaticSettingsContent(
@@ -89,6 +106,9 @@ internal fun ColumnScope.AutomaticSettingsContent(
     Toggle("Back up automatically", settings.enabled) { onChange(settings.copy(enabled = it)) }
     Note(
         "Checks about once an hour, and when new photos or videos appear. It backs up what is listed on the Backup tab, and new items in the folders below, to the included accounts, without asking again.",
+    )
+    Note(
+        "New items in a watched folder go into its Google Photos album, including for anyone that album is shared with. When more than $ALBUM_ADD_LIMIT would go at once into an album that already exists, an automatic backup adds none and waits for you.",
     )
     if (!settings.enabled) return
 

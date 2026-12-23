@@ -131,6 +131,19 @@ object AutomaticPolicy {
         }
 }
 
+/** The most photos an automatic run adds to an album that already exists (the Mac's limit). */
+const val ALBUM_ADD_LIMIT = 25
+
+/** The Mac's words for photos held back from an album. */
+object HeldAlbumText {
+    fun title(count: Int, album: String) =
+        "$count photo${if (count == 1) "" else "s"} waiting to be added to \u201C$album\u201D"
+
+    fun body(account: String?) =
+        "More than $ALBUM_ADD_LIMIT photos would have gone at once into a Google album that already exists" +
+            "${account?.let { " in $it" } ?: ""}, so none were sent. If the album is shared, everyone in it would see them."
+}
+
 /** How a run ended, as far as the next one cares. */
 enum class RunStop {
     NONE,
@@ -163,6 +176,12 @@ object RunNotices {
         Notice(
             "Sign in to keep backing up",
             "Google did not accept an account's sign-in. Open Photos Backup and sign in again.",
+        )
+
+    val ALBUM_HELD =
+        Notice(
+            "Photos are waiting to be added to an album",
+            "${HeldAlbumText.body(null)} Add them or skip them in Photos Backup.",
         )
 
     val ALBUM_REVIEW =

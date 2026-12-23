@@ -144,7 +144,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
     }
 
     /** What a run uploads, and to whom. */
-    protected class Plan(val selection: Set<String>, val accounts: List<Account>)
+    protected class Plan(val selection: Set<String>, val accounts: List<Account>, val automatic: Boolean = false)
 
     /**
      * The run itself, the same for a manual and an automatic backup, for a caller that has taken
@@ -167,6 +167,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                         metered = applicationContext::activeNetworkMetered,
                         onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
                         accounts = planned.accounts,
+                        automatic = planned.automatic,
                     )
                 run = current
                 uploadAll(current)
