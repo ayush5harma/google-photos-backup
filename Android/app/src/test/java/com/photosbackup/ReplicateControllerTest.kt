@@ -234,6 +234,26 @@ class ReplicateControllerTest {
     }
 
     @Test
+    fun aTargetHasNoResultWhileItIsHeldButKeepsItsCountsIfStopped() {
+        signIn()
+        bridge.apply = { _, emit ->
+            emit("""{"type":"replicate_item","dedup":"k0","status":"uploaded"}""")
+            bridge.limited(emit)
+        }
+        val shownWhileHeld = mutableListOf<Boolean>()
+        onPause = {
+            shownWhileHeld += dst in screen.results
+            controller.stop()
+        }
+        preview()
+        replicate()
+
+        assertEquals(listOf(false), shownWhileHeld)
+        assertEquals(1, screen.results.getValue(dst).totals.copied)
+        assertTrue(screen.results.getValue(dst).countsAreLowerBound)
+    }
+
+    @Test
     fun aNewPlanThatListsUnseenRemovalsLosesTheConfirmation() {
         signIn()
         var tries = 0

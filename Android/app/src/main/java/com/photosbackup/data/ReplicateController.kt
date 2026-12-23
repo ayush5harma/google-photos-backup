@@ -532,15 +532,20 @@ class ReplicateController(
             }
             retries += 1
             carried += done ?: attempt
-            record(ReplicateTotals())
             width = maxOf(1, width / 2)
             val held = width
-            hold(job, retries, held) { hold -> show { it.copy(applying = it.applying?.copy(hold = hold)) } }
-            meter.reset()
-            show { it.copy(applying = ApplyProgress(party.id, index + 1, job.targets.size, threads = held)) }
-            read(job, party)
-            val fresh = plan(job, party)
-            checkStop(job)
+            val fresh =
+                try {
+                    hold(job, retries, held) { hold -> show { it.copy(applying = it.applying?.copy(hold = hold)) } }
+                    meter.reset()
+                    show { it.copy(applying = ApplyProgress(party.id, index + 1, job.targets.size, threads = held)) }
+                    read(job, party)
+                    plan(job, party).also { checkStop(job) }
+                } catch (ended: Ended) {
+                    // What the tries so far did stays on the screen.
+                    record(ReplicateTotals())
+                    throw ended
+                }
             show { it.copy(plans = it.plans + (party.id to fresh)) }
             plan = fresh
             if (confirm && (fresh.removalsUnlisted || !confirmedTrash.containsAll(fresh.removals.trash.map { it.dedup }))) {
