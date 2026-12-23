@@ -347,6 +347,9 @@ class AccountRun(
         val album = JSONObject().apply {
             if (albumId != null) put("id", albumId) else put("name", albumName)
             put("split_missing", true)
+            // The bridge would send a create again after a 5xx, and Google may have made
+            // the album before answering.
+            put("retry_create", false)
         }
         // This must reach durable storage before a name-based Google call. If the
         // process dies before Google returns an ID, retrying could make a duplicate.

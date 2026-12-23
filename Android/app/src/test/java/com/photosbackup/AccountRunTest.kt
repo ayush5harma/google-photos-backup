@@ -638,6 +638,7 @@ class AccountRunTest {
         queue(backedUp("new", ""))
         run().addMemberships()
         assertTrue(asked().getBoolean("split_missing"))
+        assertFalse("a create Google never answered is not sent again", asked().getBoolean("retry_create"))
 
         queue(backedUp("old", "album-a"), backedUp("next", ""))
         run().addMemberships()
