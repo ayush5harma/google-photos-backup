@@ -527,7 +527,10 @@ command.
   is in, rewritten without the album titles (content hashes, album ids and a
   short hash of each address are what is left), so that adding it again fills
   the paired albums rather than creating second ones beside an album renamed or
-  shared since. A ledger that cannot be rewritten is deleted.
+  shared since. A ledger that cannot be rewritten is deleted. The kept ledger
+  also keeps its `library` list, so the first plan after the account is added
+  back can propose trashing an item the reference dropped while it was away
+  (still only once the removals are confirmed).
 
 ## Not in this version
 
