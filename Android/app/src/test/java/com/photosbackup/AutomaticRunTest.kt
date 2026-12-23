@@ -6,6 +6,7 @@ import com.photosbackup.domain.DeviceConditions
 import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunStop
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -236,6 +237,39 @@ class AutomaticRunTest {
 
         assertTrue(RunNotices.ALBUM_HELD in end(begun).notices)
         assertEquals(AutomaticRun.Start.Skip(retry = false), automatic.start(0))
+    }
+
+    @Test
+    fun theRunItStartsSendsOnlyToTheAccountsItTookAndHoldsBulkAdds() {
+        store.connect(auth(B))
+        store.include(B, true)
+        store.signInRefused(store.state.value.generation, A)
+        device.camera = (1..27).map { "$it" }
+        store.replaceFolderFor(store.state.value.generation, DeviceFolder("7", "Camera", 27), device.media(WatchedFolder("7", "Camera"))!!)
+        record("1", B) { it.copy(key = "key-1", status = "Backed up", albumId = "album-b", membership = "Added") }
+        (2..27).forEach { n -> record("$n", B) { it.copy(key = "key-$n", status = "Backed up") } }
+        val albums = mutableListOf<String>()
+        val bridge =
+            object : RunBridge {
+                override fun upload(account: String, payload: String, listener: EventListener, cancellation: AtomicBoolean) =
+                    error("nothing to upload")
+
+                override fun addToAlbum(account: String, payload: String, listener: AlbumListener, cancellation: AtomicBoolean) {
+                    albums += account
+                }
+            }
+        val plan = go().plan
+
+        val run =
+            plan.accountRun(
+                store, store.state.value.generation, bridge, AtomicBoolean(false),
+                stopped = { false }, metered = { false }, onProgress = { _, _ -> },
+            )
+        run.addMemberships()
+
+        assertEquals(listOf(B), run.accounts.map { it.id })
+        assertEquals("26 is one too many for nobody watching", emptyList<String>(), albums)
+        assertEquals(26, store.state.value.heldAlbums().single().count)
     }
 
     @Test

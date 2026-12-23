@@ -44,7 +44,9 @@ class AutomaticRun(
 ) {
     sealed interface Start {
         /** The accounts are taken: [state] holds the frozen selection. */
-        data class Go(val state: BackupState, val accounts: List<Account>) : Start
+        data class Go(val state: BackupState, val accounts: List<Account>) : Start {
+            val plan get() = RunPlan(state.selection.toSet(), accounts, automatic = true)
+        }
 
         /** Nothing was begun. [retry] asks WorkManager to back off and try again. */
         data class Skip(val retry: Boolean) : Start

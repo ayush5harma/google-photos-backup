@@ -46,7 +46,7 @@ class AutomaticBackupWorker(context: Context, params: WorkerParameters) : Backup
                         refused = true
                         return@backUp null
                     }
-                Plan(begun.state.selection.toSet(), begun.accounts, automatic = true)
+                begun.plan
             }
         val finish = automatic.finish(begun, failed, ended, runAttemptCount)
         AutomaticNotifications.post(applicationContext, finish.notices)

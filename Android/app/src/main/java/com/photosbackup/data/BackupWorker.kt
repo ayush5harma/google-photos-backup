@@ -132,7 +132,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                 store.updateFor(generation) {
                     it.copy(running = true, notice = "Preparing selected media…")
                 }
-                Plan(selection, state.included)
+                RunPlan(selection, state.included)
             }
         return if (failed) Result.failure() else Result.success()
     }
@@ -143,15 +143,12 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         inForeground = true
     }
 
-    /** What a run uploads, and to whom. */
-    protected class Plan(val selection: Set<String>, val accounts: List<Account>, val automatic: Boolean = false)
-
     /**
      * The run itself, the same for a manual and an automatic backup, for a caller that has taken
      * the accounts (and releases them here, whatever [plan] does). True when something failed or
      * nothing could be done.
      */
-    protected fun backUp(of: String, plan: () -> Plan?): Boolean {
+    protected fun backUp(of: String, plan: () -> RunPlan?): Boolean {
         generation = of
         var run: AccountRun? = null
         var broke = false
@@ -161,13 +158,11 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
             plan()?.let { planned ->
                 selected = planned.selection
                 val current =
-                    AccountRun(
-                        store, generation, selected, bridge, cancellation,
+                    planned.accountRun(
+                        store, generation, bridge, cancellation,
                         stopped = { isStopped },
                         metered = applicationContext::activeNetworkMetered,
                         onProgress = { account, shown -> run?.let { progressed(it, account, shown) } },
-                        accounts = planned.accounts,
-                        automatic = planned.automatic,
                     )
                 run = current
                 uploadAll(current)
@@ -434,8 +429,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork("backup")
-            WorkManager.getInstance(context).cancelUniqueWork(AutomaticSchedule.RUN)
+            AutomaticSchedule.cancelRuns(context)
             Store.get(context).update {
                 it.copy(
                     running = false,
