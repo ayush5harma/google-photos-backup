@@ -566,14 +566,19 @@ public struct ReplicateRemovals: Codable, Equatable, Sendable {
     }
 }
 
-/// What a snapshot file says about charged storage: only `q` of each item,
-/// read after a run to report what the copied items cost the target.
+/// What a snapshot file says about charged storage: `q` of each item and
+/// whether the read was whole, read after a run to report what the copied
+/// items cost the target.
 public struct ReplicateSnapshotFile: Decodable, Sendable {
     public struct Item: Decodable, Sendable {
         public var q: Int64?
+        /// 1 on a row the bridge could not read; it files such a row with `q` 0.
+        public var u: Int?
     }
 
     public var items: [String: Item]
+    /// Absent reads as not complete.
+    public var complete: Bool?
 
     public static func read(_ url: URL) throws -> ReplicateSnapshotFile {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
@@ -582,10 +587,16 @@ public struct ReplicateSnapshotFile: Decodable, Sendable {
     /// Storage the target charges for `copied` (dedup keys), among the items it holds now.
     public func charged(for copied: Set<String>) -> ReplicateCharge {
         var charge = ReplicateCharge()
+        charge.copies = copied.count
+        charge.complete = complete ?? false
         for key in copied {
             guard let item = items[key] else { continue }
             charge.found += 1
-            if let q = item.q, q > 0 {
+            guard item.u != 1, let q = item.q, q >= 0 else {
+                charge.unreadable += 1
+                continue
+            }
+            if q > 0 {
                 charge.items += 1
                 charge.bytes += q
             }
@@ -596,11 +607,27 @@ public struct ReplicateSnapshotFile: Decodable, Sendable {
 
 /// The storage the target charges for what Replicate copied: Rule 1 says none.
 public struct ReplicateCharge: Equatable, Sendable {
+    /// Items the run copied, whose charge is being asked for.
+    public var copies = 0
     /// Copied items found in the fresh read of the target.
     public var found = 0
-    /// Of those, items with charged bytes.
+    /// Of those, items whose charge could not be read.
+    public var unreadable = 0
+    /// Of those found, items with charged bytes.
     public var items = 0
     public var bytes: Int64 = 0
+    /// The read the charge comes from was whole.
+    public var complete = false
 
     public init() {}
+
+    public var notFound: Int { max(0, copies - found) }
+
+    /// The one case in which the page may say the copies cost nothing: the
+    /// run reported every copy it made, each was found again by a whole read,
+    /// and each one's charge was read as nothing. A sum of 0 bytes alone says
+    /// that about an empty read too (2026-12-23 review of the ports).
+    public func confirmsNothingCharged(everyCopyReported: Bool) -> Bool {
+        everyCopyReported && complete && notFound == 0 && unreadable == 0 && items == 0 && bytes == 0
+    }
 }

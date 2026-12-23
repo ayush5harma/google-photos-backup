@@ -470,6 +470,9 @@ final class ReplicateController {
     private func runApply(_ job: Job, confirmations: [String: Bool], titleConfirmations: [String: Bool], threads: Int) async {
         host.log(.replicate, "Replicate started: reference \(job.reference.mask), \(job.targets.count) target\(job.targets.count == 1 ? "" : "s"), \(threads) at a time", problem: false)
         var copied: [String: Set<String>] = [:]
+        // Copies `replicate_done` counts and no `replicate_item` named: their
+        // charge cannot be looked up, so they are never read as free.
+        var unnamed: [String: Int] = [:]
         for (offset, party) in job.targets.enumerated() {
             if stopRequested { return end(.stopped) }
             // Settings can change while a run goes: a target that is no longer one
@@ -566,6 +569,7 @@ final class ReplicateController {
                         break
                     }
                 }
+                unnamed[party.id, default: 0] += max(0, (done?.copied ?? 0) - attempt.copied)
                 // A bridge sends `replicate_done` only when it finishes; a try that
                 // ended any other way is counted from what it reported as it went.
                 if done == nil { lowerBound = true }
@@ -627,12 +631,13 @@ final class ReplicateController {
             if stopRequested { return end(.stopped) }
             applying = ReplicateApplyProgress(account: party.title, index: offset + 1, count: job.targets.count, verifying: true)
             guard let again = await readAndPlan(job, party) else { return }
-            let charge = await Self.readCharge(store.snapshotURL(account: party.id), copied: copied[party.id] ?? [])
+            var charge = await Self.readCharge(store.snapshotURL(account: party.id), copied: copied[party.id] ?? [])
+            charge?.copies += unnamed[party.id] ?? 0
             if stopRequested { return end(.stopped) }
             results[party.id]?.left = again.plan.summary
             results[party.id]?.charge = charge
             if let charge {
-                host.log(.replicate, "Replicate to \(party.mask): \(charge.found) copied items found again, \(charge.items) charged to storage", problem: false)
+                host.log(.replicate, "Replicate to \(party.mask): \(charge.found) of \(charge.copies) copied items found again, \(charge.items) charged to storage", problem: false)
             }
         }
         applying = nil

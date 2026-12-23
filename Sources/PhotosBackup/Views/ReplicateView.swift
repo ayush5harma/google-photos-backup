@@ -590,7 +590,7 @@ struct ReplicateView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Divider()
-                storageLine(result.charge)
+                storageLines(result)
                 if let left = result.left {
                     Text(Self.leftReading(left))
                         .font(.callout).foregroundStyle(.secondary)
@@ -631,20 +631,52 @@ struct ReplicateView: View {
         }
     }
 
+    struct StorageLine: Equatable {
+        enum Kind: Equatable { case free, charged, unknown }
+        var kind: Kind
+        var text: String
+    }
+
+    static let nothingCharged = "Nothing the copies added counts against this account's storage."
+    static let chargeUnread = "Storage charged for the copies could not be read."
+    static let chargeReadIncomplete = "The account was not read completely, so it is not known that no copy is charged."
+    static let chargeUnreported = "A step ended early, so there may be copies the app was not told about; their charge is not known."
+
+    static func copiesNotFoundLine(_ count: Int, of copies: Int) -> String {
+        "\(count.formatted()) of \(copies.formatted()) cop\(copies == 1 ? "y was" : "ies were") not found again, so \(count == 1 ? "its" : "their") charge is not known."
+    }
+
+    static func chargeUnreadableLine(_ count: Int, of copies: Int) -> String {
+        "The charge of \(count.formatted()) of \(copies.formatted()) cop\(copies == 1 ? "y" : "ies") could not be read, so it is not known."
+    }
+
+    /// What the page says about the copies' storage. The reassuring line is
+    /// ReplicateCharge's decision; anything short of it says what is not known.
+    static func storageLines(_ charge: ReplicateCharge?, everyCopyReported: Bool) -> [StorageLine] {
+        guard let charge else { return [StorageLine(kind: .unknown, text: chargeUnread)] }
+        if charge.confirmsNothingCharged(everyCopyReported: everyCopyReported) { return [StorageLine(kind: .free, text: nothingCharged)] }
+        var lines: [StorageLine] = []
+        if charge.items > 0 {
+            lines.append(StorageLine(kind: .charged, text: "\(charge.items.formatted()) copied item\(charge.items == 1 ? "" : "s") count against this account's storage: \(charge.bytes.byteString)."))
+        }
+        if charge.notFound > 0 { lines.append(StorageLine(kind: .unknown, text: copiesNotFoundLine(charge.notFound, of: charge.copies))) }
+        if charge.unreadable > 0 { lines.append(StorageLine(kind: .unknown, text: chargeUnreadableLine(charge.unreadable, of: charge.copies))) }
+        if !charge.complete && charge.notFound == 0 && charge.unreadable == 0 { lines.append(StorageLine(kind: .unknown, text: chargeReadIncomplete)) }
+        if !everyCopyReported { lines.append(StorageLine(kind: .unknown, text: chargeUnreported)) }
+        return lines
+    }
+
     @ViewBuilder
-    private func storageLine(_ charge: ReplicateCharge?) -> some View {
-        if let charge {
-            if charge.bytes == 0 {
-                Label("Nothing the copies added counts against this account's storage.", systemImage: "checkmark.seal")
-                    .foregroundStyle(.green)
-            } else {
-                Label("\(charge.items.formatted()) copied item\(charge.items == 1 ? "" : "s") count against this account's storage: \(charge.bytes.byteString).",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+    private func storageLines(_ result: ReplicateTargetResult) -> some View {
+        ForEach(Array(Self.storageLines(result.charge, everyCopyReported: !result.countsAreLowerBound).enumerated()), id: \.offset) { _, line in
+            Group {
+                switch line.kind {
+                case .free: Label(line.text, systemImage: "checkmark.seal").foregroundStyle(.green)
+                case .charged: Label(line.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                case .unknown: Label(line.text, systemImage: "questionmark.circle").foregroundStyle(.secondary)
+                }
             }
-        } else {
-            Label("Storage charged for the copies could not be read.", systemImage: "questionmark.circle")
-                .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -287,6 +287,25 @@ final class ReplicateViewTests: XCTestCase {
         XCTAssertFalse(ReplicateView.titleSheetIntro.contains("cannot tell"))
     }
 
+    func testTheStorageLineSaysWhatIsNotKnownInsteadOfReassuring() {
+        var charge = ReplicateCharge()
+        charge.copies = 3; charge.found = 3; charge.complete = true
+        func texts(_ charge: ReplicateCharge?, reported: Bool = true) -> [String] {
+            ReplicateView.storageLines(charge, everyCopyReported: reported).map(\.text)
+        }
+        XCTAssertEqual(texts(charge), [ReplicateView.nothingCharged])
+        XCTAssertEqual(texts(nil), [ReplicateView.chargeUnread])
+        XCTAssertEqual(texts(charge, reported: false), [ReplicateView.chargeUnreported])
+        charge.complete = false
+        XCTAssertEqual(texts(charge), [ReplicateView.chargeReadIncomplete])
+        charge.complete = true; charge.found = 2
+        XCTAssertEqual(texts(charge), ["1 of 3 copies were not found again, so its charge is not known."])
+        charge.found = 3; charge.unreadable = 2
+        XCTAssertEqual(texts(charge), ["The charge of 2 of 3 copies could not be read, so it is not known."])
+        charge.unreadable = 0; charge.items = 1; charge.bytes = 4096
+        XCTAssertEqual(ReplicateView.storageLines(charge, everyCopyReported: true).map(\.kind), [.charged])
+    }
+
     func testAnUnreadableAccountAndUnreadableRowsAreSaidPlainly() {
         XCTAssertEqual(ReplicateView.unreadableLine(5), "5 could not be read and are left alone")
         XCTAssertEqual(ReplicateView.unreadableLine(1), "1 could not be read and is left alone")

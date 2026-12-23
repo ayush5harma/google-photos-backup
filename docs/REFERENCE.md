@@ -226,7 +226,9 @@ the other accounts.
   favourite marks would change. Nothing is changed by a preview.
 - **Replicate** then applies it, one account after the other, and reads each
   account again afterwards: the page shows what is still left to do and any
-  storage Google charged for the copies.
+  storage Google charged for the copies. It says nothing was charged only when
+  every copy was found again in a complete read; otherwise it says how many
+  have an unknown charge.
 - A copy is the original, downloaded from the reference and uploaded through
   the Original-quality path (see [Read this first](#read-this-first)); a photo
   is never copied inside Google. Downloads and uploads run side by side, each

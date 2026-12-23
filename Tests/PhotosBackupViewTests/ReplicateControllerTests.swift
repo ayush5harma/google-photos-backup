@@ -408,6 +408,31 @@ final class ReplicateControllerTests: XCTestCase {
 
     }
 
+    /// The page's proof that the copies cost nothing: not from a read that does not show them.
+    func testCopiesTheReadBackDoesNotShowAreNeverCalledFree() async throws {
+        bridge.emptyReadBack = true
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let result = try XCTUnwrap(controller.results[first.id])
+        XCTAssertEqual(result.charge?.copies, 2)
+        XCTAssertEqual(result.charge?.found, 0)
+        XCTAssertEqual(ReplicateView.storageLines(result.charge, everyCopyReported: true).map(\.text),
+                       ["2 of 2 copies were not found again, so their charge is not known."])
+    }
+
+    func testACopyCountedButNeverNamedHasNoKnownCharge() async throws {
+        bridge.doneCopiedExtra = 3
+        controller.preview()
+        await controller.waitUntilIdle()
+        controller.replicate()
+        await controller.waitUntilIdle()
+        let charge = try XCTUnwrap(controller.results[second.id]?.charge)
+        XCTAssertEqual(charge.copies, 2 + 2, "two named, and two of the four the total counts that no event named")
+        XCTAssertFalse(charge.confirmsNothingCharged(everyCopyReported: true))
+    }
+
     func testAFailedRunIsOneProblemUnderTheReplicateCategory() async throws {
         bridge.applyFatal = (.storageFull, "quota")
         controller.preview()
@@ -1309,6 +1334,10 @@ final class StubBridge: ReplicateBridge {
     var snapshotRateLimits = 0
     /// An apply that exits 0 and never says `replicate_done`.
     var omitDone = false
+    /// Reads of a target after its apply that hold no items.
+    var emptyReadBack = false
+    /// Added to the copies `replicate_done` counts, beyond those it reported one by one.
+    var doneCopiedExtra = 0
     /// An apply that ends with this exit status and no `fatal` line.
     var exitWithoutFatal: Int32?
     /// A plan file whose second trash entry cannot be read, though the summary counts two.
@@ -1354,7 +1383,8 @@ final class StubBridge: ReplicateBridge {
             let who = accountNames[request.out ?? ""] ?? "?"
             // Every item of the second read of the first target carries a charge on one of two copies.
             let charged = who == "first" && requests.filter({ $0.command == "snapshot" }).count > 3
-            try snapshotFile(who: who, charged: charged).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8)
+            let empty = emptyReadBack && requests.contains { $0.command == "replicate-apply" }
+            try (empty ? #"{"v":1,"complete":true,"items":{},"albums":{}}"# : snapshotFile(who: who, charged: charged)).write(to: URL(fileURLWithPath: request.out!), atomically: true, encoding: .utf8)
             onEvent(.snapshotProgress(pages: 2, items: 5))
             var report = SnapshotReport()
             report.items = who == "reference" ? 10 : 6
@@ -1410,7 +1440,7 @@ final class StubBridge: ReplicateBridge {
             }
             var totals = ReplicateTotals()
             totals.albumsFailed = isFirst ? albumFailures.count : 0
-            totals.copied = isFirst ? 2 : 1
+            totals.copied = (isFirst ? 2 : 1) + doneCopiedExtra
             totals.failed = isFirst ? applyFailures.count : 0
             totals.trashed = request.confirmRemovals == true ? 2 : 0
             if isFirst {
