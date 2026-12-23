@@ -609,9 +609,13 @@ class MainActivity : ComponentActivity() {
                                     showFolders = false
                                     val generation = state.generation
                                     scope.launch(Dispatchers.IO) {
-                                        val result = runCatching { DeviceLibrary(this@MainActivity).media(folder) }
+                                        val library = DeviceLibrary(this@MainActivity)
+                                        // Before the folder: a renumbering between the two then leaves
+                                        // its rows waiting, instead of stamping old numbers as current.
+                                        val version = library.version()
+                                        val result = runCatching { library.media(folder) }
                                         result.onSuccess { media ->
-                                            store.replaceFolderFor(generation, folder, media, version = DeviceLibrary(this@MainActivity).version())
+                                            store.replaceFolderFor(generation, folder, media, version = version)
                                             AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
                                         }
                                             .onFailure { store.updateFor(generation) { state -> state.copy(notice = "Could not read ${folder.name}.") } }
