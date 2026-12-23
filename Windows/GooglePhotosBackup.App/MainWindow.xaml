@@ -37,6 +37,9 @@
             <NavigationViewItem Content="iCloud Photos" Tag="icloud" ToolTipService.ToolTip="iCloud Photos" AutomationProperties.Name="iCloud Photos">
                 <NavigationViewItem.Icon><SymbolIcon Symbol="Sync" /></NavigationViewItem.Icon>
             </NavigationViewItem>
+            <NavigationViewItem Content="Replicate" Tag="replicate" ToolTipService.ToolTip="Replicate" AutomationProperties.Name="Replicate">
+                <NavigationViewItem.Icon><SymbolIcon Symbol="Copy" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
             <NavigationViewItem Content="Activity" Tag="activity" ToolTipService.ToolTip="Activity" AutomationProperties.Name="Activity">
                 <NavigationViewItem.Icon><SymbolIcon Symbol="List" /></NavigationViewItem.Icon>
             </NavigationViewItem>
@@ -185,6 +188,46 @@
                                     Style="{StaticResource AccentButtonStyle}" />
                         </StackPanel>
                         <TextBlock x:Name="ICloudReclaimStatus" Text="Copy-only by default." TextWrapping="Wrap" Opacity="0.75" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <ScrollViewer x:Name="ReplicatePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="18">
+                    <TextBlock Text="Replicate" Style="{ThemeResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="ReplicateIntroText" TextWrapping="Wrap" Opacity="0.75" />
+                    <StackPanel x:Name="ReplicateNeedsTwoPanel" Spacing="8" Visibility="Collapsed">
+                        <TextBlock Text="Two Accounts Needed" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="ReplicateNeedsTwoText" TextWrapping="Wrap" />
+                        <Button Content="Open Account Settings" Click="ReplicateSettings_Click" />
+                    </StackPanel>
+                    <StackPanel x:Name="ReplicateBody" Spacing="18">
+                        <TextBlock Text="ACCOUNTS" Style="{ThemeResource CaptionTextBlockStyle}" />
+                        <ComboBox x:Name="ReplicateReferenceBox" Header="Reference account" MinWidth="360"
+                                  SelectionChanged="ReplicateReference_SelectionChanged"
+                                  AutomationProperties.Name="Reference account" />
+                        <TextBlock x:Name="ReplicateReferenceNote" TextWrapping="Wrap" Opacity="0.75" />
+                        <StackPanel x:Name="ReplicateAccountsList" Spacing="10" />
+                        <InfoBar x:Name="ReplicateBusyBar" IsClosable="False" IsOpen="False" Severity="Informational" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ReplicatePreviewButton" Content="Preview" Click="ReplicatePreview_Click" IsEnabled="False"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            <Button x:Name="ReplicateRunButton" Content="Replicate" Click="ReplicateRun_Click" IsEnabled="False"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                            <Button x:Name="ReplicateStopButton" Content="Stop" Click="ReplicateStop_Click" Visibility="Collapsed" />
+                        </StackPanel>
+                        <TextBlock x:Name="ReplicateInLineText" Text="Every account is already in line." Visibility="Collapsed" Opacity="0.75" />
+                        <InfoBar x:Name="ReplicateNotice" IsClosable="False" IsOpen="False" Severity="Warning" />
+                        <StackPanel x:Name="ReplicateProgressPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock x:Name="ReplicateProgressTitle" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                            <ProgressBar x:Name="ReplicateProgressBar" Minimum="0" Maximum="100" Height="8"
+                                         AutomationProperties.Name="Replicate progress" />
+                            <TextBlock x:Name="ReplicateProgressText" TextWrapping="Wrap" Opacity="0.75" />
+                        </StackPanel>
+                        <StackPanel x:Name="ReplicateTargets" Spacing="28" />
+                    </StackPanel>
+                    <StackPanel x:Name="ReplicateSafetyPanel" Spacing="10">
+                        <TextBlock Text="What Replicate does and does not do" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

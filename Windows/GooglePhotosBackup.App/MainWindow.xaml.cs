@@ -99,8 +99,9 @@ public sealed partial class MainWindow : Window
         MirrorFoldersToggle.IsOn = _preferences.MirrorFolders;
         _loadingSettings = false;
         ShowUploadSettings(_preferences);
-        Closed += (_, _) => { _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); };
+        Closed += (_, _) => { CloseReplicate(); _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); };
         InitializeICloud();
+        InitializeReplicate();
         RefreshControls();
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
@@ -122,6 +123,8 @@ public sealed partial class MainWindow : Window
         FoldersPage.Visibility = tag == "folders" ? Visibility.Visible : Visibility.Collapsed;
         DevicesPage.Visibility = tag == "devices" ? Visibility.Visible : Visibility.Collapsed;
         ICloudPage.Visibility = tag == "icloud" ? Visibility.Visible : Visibility.Collapsed;
+        ReplicatePage.Visibility = tag == "replicate" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "replicate") RefreshReplicate();
         ActivityPage.Visibility = tag == "activity" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
         Navigation.Header = item.Content;
@@ -342,6 +345,11 @@ public sealed partial class MainWindow : Window
         {
             // Lines from before there were several accounts name none.
             var account = _accounts?.Title(record.Account) is { } email ? email + " · " : "";
+            if (record.Note is { } note)
+            {
+                _activity.Add($"{record.Started:g} · {note}");
+                continue;
+            }
             var outcome = record.Error is { } error ? "could not finish: " + error
                 : $"{record.Uploaded} uploaded · {record.Existing} already backed up · {record.Failed} failed{(record.Canceled ? " · canceled" : "")}";
             _activity.Add($"{record.Started:g} · {account}{outcome}");
@@ -357,7 +365,7 @@ public sealed partial class MainWindow : Window
         RefreshAccounts();
         // With no account included, a run still takes waiting device imports to the primary.
         StartButton.IsEnabled = connected && _folders.Count > 0 && !busy && !_connecting && _signInWindow is null
-            && (!noneIncluded || _folders.Any(IsDeviceImport));
+            && !ReplicateRunning && (!noneIncluded || _folders.Any(IsDeviceImport));
         PauseButton.IsEnabled = _runCancellation is not null && !_paused;
         ResumeButton.IsEnabled = _runCancellation is not null && _paused;
         CancelButton.IsEnabled = _runCancellation is not null;
@@ -375,6 +383,7 @@ public sealed partial class MainWindow : Window
             StatusText.Text = !connected ? "Connect a Google Photos account to get started."
                 : _folders.Count == 0 ? "Choose a folder to get started." : "Ready to back up";
         RefreshICloudControls();
+        RefreshReplicate();
     }
 
     /// <summary>One request, one bridge process: a credential check needs nothing kept.</summary>
@@ -390,10 +399,13 @@ public sealed partial class MainWindow : Window
         return new BridgeSessionClient(python, script);
     }
 
+    private static (string Python, string Script) BridgePaths() =>
+        (Path.Combine(AppContext.BaseDirectory, "runtime", "python", "python.exe"),
+            Path.Combine(AppContext.BaseDirectory, "runtime", "bridge", "gpmc_bridge.py"));
+
     private static (string Python, string Script) BridgeRuntime()
     {
-        var python = Path.Combine(AppContext.BaseDirectory, "runtime", "python", "python.exe");
-        var script = Path.Combine(AppContext.BaseDirectory, "runtime", "bridge", "gpmc_bridge.py");
+        var (python, script) = BridgePaths();
         if (!File.Exists(python) || !File.Exists(script))
             throw new InvalidOperationException("The bundled uploader is missing. Reinstall Google Photos Backup.");
         return (python, script);

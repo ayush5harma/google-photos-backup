@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     private async void Start_Click(object sender, RoutedEventArgs args)
     {
         if (_store is null || _accounts is null || _runCancellation is not null || _icloudRunCancellation is not null
-            || _folders.Count == 0) return;
+            || ReplicateRunning || _folders.Count == 0) return;
         if (_folders.Any(folder => !Directory.Exists(folder)))
         {
             ShowNotice("A selected folder is unavailable. Reconnect its drive or remove it before backing up.", InfoBarSeverity.Warning);

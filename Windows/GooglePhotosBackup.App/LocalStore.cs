@@ -16,6 +16,10 @@ internal sealed class AppPreferences
     public bool ThreadsAutomatic { get; set; } = true;
     public int BatchSize { get; set; } = BackupOptions.DefaultBatchSize;
     public string? ICloudAccount { get; set; }
+    /// <summary>The account Replicate copies from; null is the first one.</summary>
+    public string? ReplicateReference { get; set; }
+    /// <summary>Accounts whose "Replicate to this account" switch is off.</summary>
+    public List<string> ReplicateTargetsOff { get; set; } = [];
 
     /// <summary>A hand-edited or older settings file cannot start a run the coordinator would refuse.</summary>
     public AppPreferences Normalized()
@@ -26,12 +30,14 @@ internal sealed class AppPreferences
     }
 }
 
-/// <summary>One account's part of one backup.</summary>
+/// <summary>One account's part of one backup, or a line Replicate wrote.</summary>
 /// <param name="Account">The account's reference (no address is kept here); null in records from before there were
 /// several.</param>
 /// <param name="Error">Why the account's part ended early.</param>
+/// <param name="Note">Replicate's line, which holds no address, album title or file name; the counts are then unused.
+/// </param>
 internal sealed record RunRecord(DateTimeOffset Started, int Uploaded, int Existing, int Failed, bool Canceled,
-    string? Account = null, string? Error = null);
+    string? Account = null, string? Error = null, string? Note = null);
 
 /// <summary>Credentials are encrypted with DPAPI for this Windows user.</summary>
 internal sealed class DpapiProtector : ICredentialProtector

@@ -36,7 +36,7 @@ public sealed partial class MainWindow
     /// <summary>The app's own notion of a long job: every state that RefreshControls treats as busy, plus staging and reclaim.</summary>
     private bool UpdateBlockedByWork() =>
         _runCancellation is not null || _icloudRunCancellation is not null || _connecting || _icloudConnecting
-        || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming;
+        || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming || ReplicateRunning;
 
     private async void CheckForUpdates_Click(object sender, RoutedEventArgs args)
     {
@@ -101,7 +101,7 @@ public sealed partial class MainWindow
             if (installerPath is not null) UpdateDownloader.Discard(installerPath);
             UpdateStatusText.Text = "The update could not be installed. Use What's New to download the installer yourself.";
         }
-        finally { _installingUpdate = false; RefreshUpdateControls(); }
+        finally { _installingUpdate = false; RefreshUpdateControls(); RefreshReplicate(); }
     }
 
     private void WhatsNew_Click(object sender, RoutedEventArgs args)

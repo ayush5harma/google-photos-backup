@@ -24,7 +24,7 @@ public sealed partial class MainWindow
         && folder.StartsWith(_store.DeviceStagingDirectory, StringComparison.OrdinalIgnoreCase);
 
     private bool AccountsLocked => _runCancellation is not null || _icloudRunCancellation is not null || _icloudReclaiming
-        || _connecting || _signInWindow is not null;
+        || _connecting || _signInWindow is not null || ReplicateRunning;
 
     private void RefreshAccounts()
     {
@@ -142,6 +142,9 @@ public sealed partial class MainWindow
                 + "iCloud Photos goes to whichever account you add next."
             : $"{next.Email} becomes the primary account: iCloud Photos goes to it from then on. Device imports waiting "
                 + "to be backed up are dropped; the originals stay on the device.";
+        if (_accounts.Accounts.Count > 1)
+            consequence += " Replicate's record of what it copied between this account and your others is deleted, so a "
+                + "later run proposes no removals for it and asks again before adding to albums of the same title.";
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot, Title = $"Remove {email}?",
@@ -159,6 +162,7 @@ public sealed partial class MainWindow
             return;
         }
         _accountStatus.Remove(id);
+        _replicate?.ForgetAccount(id);
         ShowNotice($"Removed {email}." + PrimaryChanged(before), InfoBarSeverity.Informational);
         RefreshControls();
     }
@@ -206,6 +210,8 @@ public sealed partial class MainWindow
         if (_store is null || _accounts is null) return;
         if (_runCancellation is not null || _icloudRunCancellation is not null)
             throw new InvalidOperationException("A backup is running. Sign in again when it ends.");
+        if (ReplicateRunning)
+            throw new InvalidOperationException("Replicate is running. Sign in again when it ends.");
         _connecting = true;
         RefreshControls();
         try
