@@ -219,6 +219,59 @@ class ReplicateCase(unittest.TestCase):
         recorded = json.loads(pathlib.Path(self.path("ledger.json")).read_text())["albums"]
         self.assertEqual([album["target"] for album in recorded.values()], list(self.dst.albums))
 
+    def paired_album(self):
+        """A source and target album of one title, paired by a completed apply."""
+        key = self.src.add_item("a.jpg")
+        source = self.src.add_album("Trip", [key])
+        self.assertEqual(self.request(self.apply_request(), Listener()), 0)
+        return source, next(iter(self.dst.albums))
+
+    def untitle_ledger(self):
+        """What removing an account does to the ledger (ReplicateStore.untitleLedgers)."""
+        path = pathlib.Path(self.path("ledger.json"))
+        ledger = json.loads(path.read_text())
+        for album in ledger["albums"].values():
+            del album["title"]
+        path.write_text(json.dumps(ledger))
+
+    def planned_album(self, source):
+        made = replicate.plan_replicate(self.src.snapshot(), self.dst.snapshot(), json.loads(pathlib.Path(self.path("ledger.json")).read_text()),
+                                        {name: True for name in replicate.SCOPES})
+        entry = next(entry for entry in made["albums"] if entry["source"] == source)
+        return entry, made["summary"]
+
+    def add_source_photo(self, source):
+        key = self.src.add_item("b.jpg")
+        self.src.albums[source]["members"][key] = "entry-b"
+        self.src.albums[source]["total"] = 2
+
+    def test_a_ledger_without_titles_still_fills_a_renamed_album_as_paired(self):
+        source, target = self.paired_album()
+        self.untitle_ledger()
+        self.dst.albums[target]["title"] = "Renamed"
+        self.add_source_photo(source)
+        entry, summary = self.planned_album(source)
+        self.assertEqual((entry["matched"], entry["target"]), ("ledger", target))
+        self.assertEqual((summary["albums_create"], summary["albums_fill"]), (0, 1))
+
+    def test_a_ledger_without_titles_still_holds_an_album_shared_since(self):
+        source, target = self.paired_album()
+        self.untitle_ledger()
+        self.dst.albums[target]["sharing"] = 2
+        self.add_source_photo(source)
+        entry, summary = self.planned_album(source)
+        self.assertEqual((entry["held"], entry["target"]), ("target_shared", target))
+        self.assertEqual(summary["albums_create"], 0)
+
+    def test_the_next_apply_writes_the_titles_back(self):
+        source, target = self.paired_album()
+        self.untitle_ledger()
+        self.add_source_photo(source)
+        self.assertEqual(self.request(self.apply_request(), Listener()), 0)
+        recorded = json.loads(pathlib.Path(self.path("ledger.json")).read_text())["albums"][source]
+        self.assertEqual((recorded["title"], recorded["target"]), ("Trip", target))
+        self.assertEqual(len(self.dst.albums), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
