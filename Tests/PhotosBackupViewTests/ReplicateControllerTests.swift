@@ -606,6 +606,18 @@ final class ReplicateControllerTests: XCTestCase {
         XCTAssertNil(controller.notice)
     }
 
+    /// A command added to the bridge later is taken for a write until it is listed as read-only.
+    func testOnlyTheListedGpmcCommandsLeaveThePlan() async throws {
+        controller.preview()
+        await controller.waitUntilIdle()
+        for command in ["serve", "version", "check-auth", "verify-original", "snapshot", "replicate-plan", "replicate-apply"] {
+            AccountWrites.sending(gpmc: command)
+            XCTAssertEqual(controller.state.phase, .planned, command)
+        }
+        AccountWrites.sending(gpmc: "something-new")
+        XCTAssertEqual(controller.state.phase, .idle)
+    }
+
     /// The iCloud helper uploads out of the app's sight, so handing it a backup is the last point to act.
     func testHandingTheICloudHelperABackupDiscardsThePlanAndNothingElseDoes() async throws {
         controller.preview()
