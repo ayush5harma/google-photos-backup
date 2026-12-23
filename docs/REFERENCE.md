@@ -102,9 +102,10 @@ in the added device folders to the included accounts.
 New items in a watched folder go into its Google Photos album, including for
 anyone that album is shared with. More than 25 at once into an album that
 already exists, counted for each folder, account and run, wait for **Add Them**
-or **Skip**, as on the Mac. A photo Google no longer has is set aside and not
-uploaded again. An album Google no longer has waits for **Review & retry
-album**.
+or **Skip**, as on the Mac. A photo an album will not take is uploaded again
+without the hash check, as the Mac does, twice at most, and then waits with a
+retry button. A refused album waits for **Review & retry album**: look for it in
+Google Photos, then try the same album again or make a new one.
 
 It waits for an unmetered network (**Wi-Fi only**, on by default), for power
 (**Only while charging**, off) and for a battery that is not low (on). It does
