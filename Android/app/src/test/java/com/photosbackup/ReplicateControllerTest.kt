@@ -415,6 +415,25 @@ class ReplicateControllerTest {
         assertNotNull(controller.beginPreview())
     }
 
+    @Test
+    fun aChoiceThatCannotBeSavedIsSaidAndChangesNothing() {
+        signIn()
+        preview()
+        // A full disk: the queue file refuses the write.
+        memory.failing += "queue.json"
+
+        controller.chooseReference(dst)
+
+        assertEquals(ReplicateController.CHOICE_NOT_SAVED_NOTICE, screen.notice)
+        assertEquals("the plan was not made for another reference", ReplicatePhase.PLANNED, screen.run.phase)
+        assertEquals("", store.state.value.replicateReference)
+
+        controller.setTarget(dst, false)
+
+        assertEquals(ReplicateController.CHOICE_NOT_SAVED_NOTICE, screen.notice)
+        assertTrue(store.state.value.replicateOff.isEmpty())
+    }
+
     private fun runABackup() {
         assertTrue(store.beginWork())
         store.working(false)

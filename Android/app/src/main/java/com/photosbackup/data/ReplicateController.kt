@@ -196,14 +196,20 @@ class ReplicateController(
     fun chooseReference(account: String) {
         val state = store.state.value
         if (job != null || state.account(account) == null || eligibility(state).reference == account) return
-        store.replicateFrom(account)
-        discardPlan()
+        if (saved { store.replicateFrom(account) }) discardPlan()
     }
 
     @Synchronized
     fun setTarget(account: String, on: Boolean) {
         if (job != null) return
-        store.replicateTo(account, on)
+        saved { store.replicateTo(account, on) }
+    }
+
+    /** The store rethrows a write it could not make, which in a tap's handler ends the app. */
+    private fun saved(write: () -> Unit): Boolean {
+        val failed = runCatching(write).isFailure
+        if (failed) show { it.copy(notice = CHOICE_NOT_SAVED_NOTICE) }
+        return !failed
     }
 
     fun confirmRemovals(target: String) =
@@ -767,6 +773,7 @@ class ReplicateController(
             "The uploader ended without a result, so what it did is not known. Preview again to see what is left."
         const val ACCOUNTS_CHANGED_NOTICE = "Accounts changed since the preview. Preview again."
         const val BACKUP_RAN_NOTICE = "A backup ran since the preview. Preview again."
+        const val CHOICE_NOT_SAVED_NOTICE = "That choice could not be saved. Free device storage and try again."
         const val BUSY_NOTICE = "A backup or an account change is running. Replicate can start when it ends."
         const val RATE_LIMITED_NOTICE =
             "Google kept asking the app to slow down, so Replicate stopped. Preview again later; it continues where it left off."

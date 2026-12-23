@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.photosbackup.data.*
 import com.photosbackup.domain.*
 import com.photosbackup.domain.ReplicateEligibility.Blocked
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Past this many a list says "and N more": a plan can hold hundreds of albums. */
 private const val LIST_LIMIT = 500
@@ -119,6 +121,8 @@ private fun AccountsPanel(
     running: Boolean,
     controller: ReplicateController,
 ) {
+    // Off the main thread: each choice writes the queue and reads it back.
+    val scope = rememberCoroutineScope()
     Panel("Accounts") {
         Text("Reference account", style = MaterialTheme.typography.titleSmall)
         state.accounts.forEach { account ->
@@ -128,7 +132,7 @@ private fun AccountsPanel(
                     selected = selected,
                     enabled = !running,
                     role = Role.RadioButton,
-                    onClick = { controller.chooseReference(account.id) },
+                    onClick = { scope.launch(Dispatchers.IO) { controller.chooseReference(account.id) } },
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -154,7 +158,7 @@ private fun AccountsPanel(
                         value = on,
                         enabled = !running,
                         role = Role.Switch,
-                        onValueChange = { controller.setTarget(id, it) },
+                        onValueChange = { checked -> scope.launch(Dispatchers.IO) { controller.setTarget(id, checked) } },
                     ).padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
