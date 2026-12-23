@@ -153,6 +153,29 @@ data class ReplicateRunState(
         if (isRunning) ReplicateRunState(ReplicatePhase.FAILED) else this
 }
 
+/** Bytes per second down and up over the last ten seconds, from the bridge's running totals. */
+class ReplicateRateMeter(private val windowMillis: Long = 10_000) {
+    private class Mark(val at: Long, val down: Long, val up: Long)
+
+    private val marks = ArrayDeque<Mark>()
+
+    fun record(down: Long, up: Long, at: Long) {
+        marks.addLast(Mark(at, down, up))
+        while (marks.size > 2 && marks[1].at <= at - windowMillis) marks.removeFirst()
+    }
+
+    fun reset() = marks.clear()
+
+    /** Null until two readings a second apart. */
+    fun rates(): Pair<Double, Double>? {
+        val first = marks.firstOrNull() ?: return null
+        val last = marks.last()
+        val seconds = (last.at - first.at) / 1000.0
+        if (seconds < 1) return null
+        return maxOf(0, last.down - first.down) / seconds to maxOf(0, last.up - first.up) / seconds
+    }
+}
+
 object ReplicateRules {
     /** The bridge's own default for downloads waiting on disk. */
     const val MAX_TEMP_BYTES = 2L * 1024 * 1024 * 1024

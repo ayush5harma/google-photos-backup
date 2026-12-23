@@ -181,6 +181,28 @@ class ReplicateProtocolTest {
         assertTrue(file.albums.isEmpty())
     }
 
+    private fun planEvent(summary: PlanSummary) =
+        ReplicateEvent.Plan(summary, PlanSkipped(), PlanHeld(), alarm = false)
+
+    @Test
+    fun aListThatDisagreesWithThePlansCountIsNeverConfirmable() {
+        val file = PlanFile.parse(planFile)
+        val agreeing = TargetPlan.of(planEvent(PlanSummary(trash = 1, titleFills = 3, albumsCreate = 1)), file)
+        assertFalse(agreeing.removalsUnlisted)
+        assertFalse(agreeing.albumsUnlisted)
+        assertEquals(1, agreeing.removalCount)
+        assertEquals(setOf("t3", "t4", "t5"), agreeing.titleMatchedIds)
+        assertTrue("the file's alarm counts too", agreeing.alarm)
+
+        val short = TargetPlan.of(planEvent(PlanSummary(trash = 2, titleFills = 4, albumsCreate = 1)), file)
+        assertTrue(short.removalsUnlisted)
+        assertTrue(short.albumsUnlisted)
+        assertEquals(0, short.removalCount)
+
+        val unread = TargetPlan.of(planEvent(PlanSummary()), null)
+        assertTrue(unread.removalsUnlisted && unread.albumsUnlisted)
+    }
+
     @Test
     fun theChargeCountsOnlyCopiedItemsTheTargetHoldsNow() {
         val snapshot = """{"items":{"a":{"q":4096},"b":{"q":0},"c":{"q":10}}}"""

@@ -392,6 +392,69 @@ data class PlanFile(
     }
 }
 
+/** What the preview found for one target. */
+data class TargetPlan(
+    val summary: PlanSummary = PlanSummary(),
+    val skipped: PlanSkipped = PlanSkipped(),
+    val held: PlanHeld = PlanHeld(),
+    /** Raised by the bridge: the reference read looks incomplete, or the removals are a large share. */
+    val alarm: Boolean = false,
+    val removals: PlanRemovals = PlanRemovals(),
+    /** The removals cannot be listed by name; none is ever applied that was not listed. */
+    val removalsUnlisted: Boolean = false,
+    val albums: List<PlanAlbum> = emptyList(),
+    val albumsUnlisted: Boolean = false,
+    val largestCopy: Long = 0,
+) {
+    val albumsToCreate
+        get() = albums.filter { it.creates && it.held == null }
+    /** Albums an earlier Replicate paired: filled without asking. */
+    val albumsPaired
+        get() = albums.filter { !it.creates && it.held == null && it.matched != AlbumMatch.TITLE }
+    /** Matched by title alone: filled only when the owner confirms this list for this run. */
+    val albumsTitleMatched
+        get() = albums.filter { !it.creates && it.held == null && it.matched == AlbumMatch.TITLE }
+
+    fun albumsHeld(reason: AlbumHold) = albums.filter { it.held == reason }
+
+    /** What a confirmation covers: ids, never titles, since two albums may share one. */
+    val titleMatchedIds
+        get() = albumsTitleMatched.mapNotNull { it.target }.toSet()
+
+    /** The items the warning lists, and the number a confirmation covers. */
+    val removalCount
+        get() = if (removalsUnlisted) 0 else removals.trash.size
+
+    val hasWork
+        get() = !summary.isEmpty
+
+    companion object {
+        /**
+         * @param file null when the plan file could not be read. A list whose length differs
+         * from the plan's count is treated the same way, so it is never confirmable.
+         */
+        fun of(plan: ReplicateEvent.Plan, file: PlanFile?): TargetPlan {
+            val made =
+                TargetPlan(
+                    summary = plan.summary,
+                    skipped = plan.skipped,
+                    held = plan.held,
+                    alarm = plan.alarm || file?.removals?.alarm == true,
+                    removals = file?.removals ?: PlanRemovals(),
+                    albums = file?.albums.orEmpty(),
+                    largestCopy = file?.largestCopy ?: 0,
+                )
+            return made.copy(
+                removalsUnlisted = file == null || plan.summary.trash != made.removals.trash.size,
+                albumsUnlisted =
+                    file == null ||
+                        plan.summary.titleFills != made.albumsTitleMatched.size ||
+                        plan.summary.albumsCreate != made.albumsToCreate.size,
+            )
+        }
+    }
+}
+
 /** The storage a target charges for what Replicate copied to it: rule 1 says none. */
 data class ReplicateCharge(
     /** Copied items found in the fresh read of the target. */

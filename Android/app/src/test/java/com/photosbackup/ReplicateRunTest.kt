@@ -146,6 +146,20 @@ class ReplicateRunTest {
     }
 
     @Test
+    fun theRateIsOverTheLastTenSeconds() {
+        val meter = ReplicateRateMeter()
+        meter.record(0, 0, 0)
+        meter.record(500, 100, 500)
+        assertNull("too short a span to mean anything", meter.rates())
+        meter.record(2_000, 1_000, 2_000)
+        assertEquals(1_000.0 to 500.0, meter.rates())
+        meter.record(2_000, 1_000, 30_000)
+        assertEquals("old readings drop out", 0.0 to 0.0, meter.rates())
+        meter.reset()
+        assertNull(meter.rates())
+    }
+
+    @Test
     fun aRateLimitHoldDoublesAsTheMacs() {
         assertEquals(listOf(60_000L, 120_000L, 240_000L), (1..3).map(ReplicateRules::holdMillis))
         assertEquals(600_000L, ReplicateRules.holdMillis(9))
