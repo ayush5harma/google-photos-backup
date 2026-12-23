@@ -118,7 +118,9 @@ public partial class App : Application
             _instance = new SingleInstance(store.Root);
             if (!_instance.TryAcquire())
             {
-                if (quit) Environment.Exit(_instance.QuitOther(TimeSpan.FromSeconds(15)) ? 0 : 1);
+                // Quitting can take the 10 s an automatic run is given to stop and then Replicate's 15 s; an
+                // uninstaller that went on sooner would delete files under a running app.
+                if (quit) Environment.Exit(_instance.QuitOther(TimeSpan.FromSeconds(60)) ? 0 : 1);
                 // A second start brings up the first; at sign-in there is nothing to bring up.
                 if (!background) _instance.SignalShow();
                 Environment.Exit(0);
