@@ -376,4 +376,26 @@ public sealed class ReplicateRulesTests : IDisposable
         Assert.Contains("Preview again", unchecked_);
         Assert.Contains("check below", Assert.Single(ReplicateText.ResultNotes(cut with { Left = new() })));
     }
+
+    /// <summary>A hold the plan reports is never shown as nothing.</summary>
+    [Fact]
+    public void EveryHoldHasItsSentence()
+    {
+        Assert.Equal("No albums will be created on this account in this run, because its own albums could not all be "
+            + "read.", ReplicateText.AlbumCreateHeld(ReplicateHeldAlbumCreate.TargetIncomplete));
+        Assert.Equal("No albums will be created on this account in this run, because it has albums without a title, so "
+            + "one of the same name cannot be ruled out.",
+            ReplicateText.AlbumCreateHeld(ReplicateHeldAlbumCreate.TargetUntitled));
+        Assert.Equal("No albums will be created on this account in this run, because Replicate could not rule out that "
+            + "an album of that name exists.", ReplicateText.AlbumCreateHeld(ReplicateHeldAlbumCreate.Other));
+        Assert.Equal("No removals are proposed, because the reference account could not be read completely. There is "
+            + "nothing to confirm.", ReplicateText.RemovalsHeld);
+        Assert.Equal("1 album is left alone on this account because it is shared or holds other people's photos.",
+            ReplicateText.HeldSharedLine(1));
+        Assert.Equal("2 albums are held back on this account for a reason this version of Photos Backup does not know, "
+            + "so nothing is created or added.", ReplicateText.HeldUnknownLine(2));
+        Assert.StartsWith("Not created: an album without a title", ReplicateText.HeldUntitledNote);
+        Assert.StartsWith("1 album is not created", ReplicateText.HeldUntitledLine(1));
+        Assert.Equal("Google asked the app to slow down", ReplicateText.SlowDown);
+    }
 }

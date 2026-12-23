@@ -73,6 +73,22 @@ public sealed class BridgeStopTests : IDisposable
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(30));
     }
 
+    /// <summary>Closing does not leave a bridge behind: past its wait it ends the one still running.</summary>
+    [Fact]
+    public async Task ClosingTheAppEndsABridgeThatDoesNotStopInTime()
+    {
+        var bridge = new BridgeProcessClient(TestPython.Path, Script(heedsStop: false)) { StopGrace = TimeSpan.FromSeconds(60) };
+        using var stop = new CancellationTokenSource();
+        var ready = new TaskCompletionSource();
+        var run = bridge.ExecuteAsync(new JsonObject { ["command"] = "snapshot" }, _ => ready.TrySetResult(), stop.Token);
+        await ready.Task;
+
+        stop.Cancel();
+        Assert.False(bridge.WaitForStop(TimeSpan.FromSeconds(1)));
+        // Well inside the grace, so it is the wait that ended it.
+        Assert.NotEqual(0, await run.WaitAsync(TimeSpan.FromSeconds(20)));
+    }
+
     [Fact]
     public async Task ClosingTheAppWaitsForTheStoppedBridge()
     {
