@@ -13,9 +13,14 @@ public interface IFolderWatcher : IDisposable
 
 /// <param name="watchable">Which folders may be held open. A watched folder keeps a handle on its drive, which stops
 /// Windows ejecting it, so the app leaves removable drives to the half-hourly run.</param>
-public sealed class FileSystemFolderWatcher(Func<string, bool>? watchable = null) : IFolderWatcher
+/// <param name="create">For tests, which need one whose events they can raise.</param>
+public sealed class FileSystemFolderWatcher(Func<string, bool>? watchable = null,
+    Func<string, FileSystemWatcher>? create = null) : IFolderWatcher
 {
     private readonly object _gate = new();
+    private readonly object _asked = new();
+    private IReadOnlyList<string> _wanted = [];
+    private volatile bool _disposed;
     private readonly Dictionary<string, FileSystemWatcher> _watchers = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -23,22 +28,38 @@ public sealed class FileSystemFolderWatcher(Func<string, bool>? watchable = null
 
     public void Watch(IReadOnlyList<string> folders)
     {
+        lock (_asked) _wanted = [.. folders];
+        Apply();
+    }
+
+    /// <summary><see cref="Watch"/> away from the caller's thread: a folder on a share that does not answer takes long
+    /// to be found missing.</summary>
+    public Task WatchAsync(IReadOnlyList<string> folders)
+    {
+        lock (_asked) _wanted = [.. folders];
+        return Task.Run(Apply);
+    }
+
+    private void Apply()
+    {
         lock (_gate)
         {
+            // Whatever was asked for last, however late this turn comes.
+            IReadOnlyList<string> folders;
+            lock (_asked) folders = _wanted;
             foreach (var gone in _watchers.Keys.Except(folders, _watchers.Comparer).ToList()) Drop(gone);
             foreach (var folder in folders)
             {
+                if (_disposed) break;
                 if (_watchers.ContainsKey(folder) || !Directory.Exists(folder) || watchable?.Invoke(folder) == false) continue;
                 FileSystemWatcher? watcher = null;
                 try
                 {
-                    watcher = new FileSystemWatcher(folder)
-                    {
-                        IncludeSubdirectories = true,
-                        InternalBufferSize = 64 * 1024,
-                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
-                            | NotifyFilters.Size
-                    };
+                    watcher = create?.Invoke(folder) ?? new FileSystemWatcher(folder);
+                    watcher.IncludeSubdirectories = true;
+                    watcher.InternalBufferSize = 64 * 1024;
+                    watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                        | NotifyFilters.Size;
                     // Removals are not heard: there is nothing to upload for one.
                     watcher.Created += (_, args) => Report(args.FullPath, folderCounts: true);
                     watcher.Renamed += (_, args) => Report(args.FullPath, folderCounts: true);
@@ -55,6 +76,7 @@ public sealed class FileSystemFolderWatcher(Func<string, bool>? watchable = null
                     watcher?.Dispose();
                 }
             }
+            if (_disposed) DropAll();
         }
     }
 
@@ -71,8 +93,17 @@ public sealed class FileSystemFolderWatcher(Func<string, bool>? watchable = null
         if (_watchers.Remove(folder, out var watcher)) watcher.Dispose();
     }
 
+    private void DropAll()
+    {
+        foreach (var folder in _watchers.Keys.ToList()) Drop(folder);
+    }
+
     public void Dispose()
     {
-        lock (_gate) foreach (var folder in _watchers.Keys.ToList()) Drop(folder);
+        _disposed = true;
+        // A turn that is still looking for a folder drops everything itself when it is done: do not wait for it.
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromSeconds(1))) return;
+        try { DropAll(); }
+        finally { Monitor.Exit(_gate); }
     }
 }

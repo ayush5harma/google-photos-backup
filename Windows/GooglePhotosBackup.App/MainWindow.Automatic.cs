@@ -91,7 +91,7 @@ public sealed partial class MainWindow : IAutomaticHost
         RefreshControls();
     }
 
-    private void WatchFolders() => _watcher?.Watch(_preferences.AutomaticBackups ? [.. _folders] : []);
+    private void WatchFolders() => _ = _watcher?.WatchAsync(_preferences.AutomaticBackups ? [.. _folders] : []);
 
     private static bool OnFixedDrive(string folder)
     {

@@ -83,4 +83,56 @@ public sealed class FolderWatcherTests : IDisposable
 
         Assert.False(await _changes.WaitAsync(TimeSpan.FromSeconds(2)));
     }
+
+    private sealed class Overflowing(string folder) : FileSystemWatcher(folder)
+    {
+        public void Overflow() => OnError(new ErrorEventArgs(new InternalBufferOverflowException()));
+    }
+
+    /// <summary>Windows drops events when too many arrive at once: something did change, and the watch is remade.
+    /// </summary>
+    [Fact]
+    public async Task TooManyChangesAtOnceAreStillAChange()
+    {
+        var made = new List<Overflowing>();
+        using var watcher = new FileSystemFolderWatcher(create: folder =>
+        {
+            made.Add(new Overflowing(folder));
+            return made[^1];
+        });
+        var changes = 0;
+        watcher.Changed += () => changes++;
+        watcher.Watch([_root]);
+
+        made[0].Overflow();
+        Assert.Equal(1, changes);
+        await watcher.WatchAsync([_root]);
+
+        Assert.Equal(2, made.Count);
+    }
+
+    /// <summary>Looking for a folder can take long, so it happens off the caller's thread; an older list must not win
+    /// over a newer one.</summary>
+    [Fact]
+    public async Task WhatWasAskedForLastIsWhatIsWatched()
+    {
+        var first = Directory.CreateDirectory(Path.Combine(_root, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(_root, "second")).FullName;
+        var made = new List<string>();
+        using var release = new ManualResetEventSlim();
+        using var watcher = new FileSystemFolderWatcher(create: folder =>
+        {
+            release.Wait(Wait);
+            lock (made) made.Add(folder);
+            return new FileSystemWatcher(folder);
+        });
+        var older = watcher.WatchAsync([first]);
+        var newer = watcher.WatchAsync([second]);
+
+        release.Set();
+        await Task.WhenAll(older, newer);
+        watcher.Watch([second]);
+
+        Assert.Equal(second, made[^1]);
+    }
 }
