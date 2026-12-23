@@ -3,19 +3,26 @@ using Xunit;
 
 namespace GooglePhotosBackup.Core.Tests;
 
-public sealed class AutomaticSchedulerTests
+public sealed class AutomaticSchedulerTests : IDisposable
 {
     private static readonly string Account = AccountStore.Reference("one@example.com");
 
     private readonly FakeTime _time = new();
     private readonly Host _host = new();
     private readonly AutomaticScheduler _scheduler;
+    private readonly SynchronizationContext? _context = SynchronizationContext.Current;
 
     public AutomaticSchedulerTests()
     {
         // As on the window's thread, but at once: what follows a run happens as soon as the host ends it.
         SynchronizationContext.SetSynchronizationContext(null);
         _scheduler = new AutomaticScheduler(_host, _time, work => work());
+    }
+
+    public void Dispose()
+    {
+        // The thread is the test runner's and goes on to other tests.
+        if (SynchronizationContext.Current is null) SynchronizationContext.SetSynchronizationContext(_context);
     }
 
     private void TurnOn()
