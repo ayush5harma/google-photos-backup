@@ -1,13 +1,16 @@
 package com.photosbackup.data
 
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
+import org.json.JSONObject
 
 /**
  * The files of a Replicate run, as the Mac's ReplicateStore keeps them. Snapshots hold every
  * file name and album title of an account and plans hold names too, so they are the app's
  * alone, deleted when a run ends, and named by a hash, never an address. Only the ledger of the
- * last completed run per reference and target pair stays: it is what lets the next run tell
+ * last completed run per reference and target pair stays (without its album titles once either
+ * account is removed): it is what lets the next run tell
  * "the reference dropped this" from "the target has something extra". All of it is left out of
  * Android's own backup.
  *
@@ -25,12 +28,44 @@ class ReplicateStore(noBackupDir: File, cacheDir: File) {
     /** One per reference and target pair: reversing them is another ledger. */
     fun ledger(reference: String, target: String) = File(directory, "ledger-${tag("$reference\n$target")}.json")
 
-    /** An account was removed: the ledgers it shared with each other, in both directions. */
-    fun removeLedgers(account: String, others: List<String>) {
+    /**
+     * An account was removed. The ledgers it shared stay, both directions, so that adding it
+     * again still knows what was paired: without one, an album renamed or shared since is made a
+     * second time. They keep content hashes, album ids and a short hash of each address, but no
+     * album title. Listings, plans and any ledger that cannot be cleared so are deleted.
+     */
+    fun untitleLedgers(account: String, others: List<String>) {
+        finishRun()
         for (other in others.filter { it != account }) {
-            ledger(account, other).delete()
-            ledger(other, account).delete()
+            untitle(ledger(account, other))
+            untitle(ledger(other, account))
         }
+    }
+
+    /** Takes each album's title out of [ledger] through a file beside it, so it is never torn. */
+    private fun untitle(ledger: File) {
+        if (!ledger.exists()) return
+        val beside = File(ledger.path + ".untitled.tmp")
+        val rewritten =
+            try {
+                val json = JSONObject(ledger.readText())
+                if (json.has("albums")) {
+                    val albums = json.getJSONObject("albums")
+                    for (id in albums.keys()) albums.getJSONObject(id).remove("title")
+                }
+                FileOutputStream(beside).use {
+                    ownerOnly(beside)
+                    it.write(json.toString().toByteArray())
+                    it.fd.sync()
+                }
+                beside.renameTo(ledger)
+            } catch (e: Throwable) {
+                false
+            }
+        if (rewritten) return
+        beside.delete()
+        // Losing the pairing costs a second album at worst; a title left behind is not recoverable.
+        check(ledger.delete()) { "Could not clear Replicate's record of this account" }
     }
 
     fun prepare() {
@@ -45,12 +80,15 @@ class ReplicateStore(noBackupDir: File, cacheDir: File) {
         directory.listFiles().orEmpty().filter { it.isFile }.forEach(::ownerOnly)
     }
 
-    /** A run ended, or a new process found one's leftovers: all but the ledgers goes. */
+    /**
+     * A run ended, or a new process found one's leftovers: all but the ledgers goes, half-written
+     * ones included, which hold titles.
+     */
     fun finishRun() {
         directory
             .listFiles()
             .orEmpty()
-            .filter { it.name.startsWith("snapshot-") || it.name.startsWith("plan-") }
+            .filter { it.name.startsWith("snapshot-") || it.name.startsWith("plan-") || it.name.endsWith(".tmp") }
             .forEach { it.delete() }
         workDirectory.deleteRecursively()
     }

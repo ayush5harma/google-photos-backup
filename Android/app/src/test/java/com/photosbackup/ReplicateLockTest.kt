@@ -11,7 +11,7 @@ class ReplicateLockTest {
     private val forgotten = mutableListOf<Pair<String, List<String>>>()
 
     private fun open() =
-        Store(files::get, { key }, files::names, forgetReplicate = { id, others -> forgotten += id to others })
+        Store(files::get, { key }, files::names, untitleReplicate = { id, others -> forgotten += id to others })
 
     private val first = "first@example.com"
     private val second = "second@example.com"

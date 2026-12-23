@@ -20,7 +20,7 @@ class Store internal constructor(
     names: () -> List<String>,
     private val displayName: (Uri) -> String = { "Selected media" },
     /** Drops what Replicate keeps about an account and each of the others. */
-    private val forgetReplicate: (String, List<String>) -> Unit = { _, _ -> },
+    private val untitleReplicate: (String, List<String>) -> Unit = { _, _ -> },
 ) {
     private val file = files("queue.json")
     private val vault = CredentialVault(files, key)
@@ -141,9 +141,9 @@ class Store internal constructor(
         require(!state.value.running && !state.value.working && !state.value.connecting)
         val known = state.value.account(account) ?: return
         vault.delete(known.credential)
-        // Before the queue forgets the account: without a ledger Replicate only asks again,
-        // but one left behind by an interrupted removal would be trusted after a new sign-in.
-        forgetReplicate(account, state.value.accounts.map { it.id } - account)
+        // Before the queue forgets the account, which is what names the pairs: a removal that
+        // could not clear their titles leaves the account listed, to be removed again.
+        untitleReplicate(account, state.value.accounts.map { it.id } - account)
         update {
             it.removing(account)
                 .copy(notice = "Removed ${known.email}", generation = UUID.randomUUID().toString())
@@ -315,7 +315,8 @@ class Store internal constructor(
                         ?.use { if (it.moveToFirst()) name = it.getString(0) }
                     name
                 },
-                forgetReplicate = ReplicateStore(context.noBackupFilesDir, context.cacheDir)::removeLedgers,
+                untitleReplicate =
+                    ReplicateStore(context.noBackupFilesDir, context.cacheDir)::untitleLedgers,
             )
     }
 }
