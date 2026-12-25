@@ -29,23 +29,57 @@ def check(condition: bool, text: str) -> None:
         sys.exit(1)
 
 
+def check_replicate(folder: Path, system_log: str) -> None:
+    """The engine inside the app: what its debug hook saw, the plan the engine
+    wrote, and that no file name or album title left the app's own files."""
+    result = load(folder / "result.json")
+    check("error" not in result, f"the hook ran to the end ({result.get('error')})")
+    version = result["version"]
+    check(version["code"] == 0 and version["events"] == ["version"], f"version answered ({version['code']}, {version['events']})")
+    check(version.get("protocol") == 1 and version.get("gpmc") == "0.9.0" and str(version.get("python")).startswith("3.13."),
+          f"CPython {version.get('python')} with gpmc {version.get('gpmc')}, protocol {version.get('protocol')}")
+    planned = result["plan"]
+    check(planned["code"] == 0 and planned["events"] == ["plan", "done"], f"a plan was made ({planned['code']}, {planned['events']})")
+    summary = load(folder / "plan.json")["summary"]
+    expected = {"copy": 2, "albums_create": 1, "album_adds": 1, "archive": 1, "favourite": 1, "trash": 0}
+    check({name: summary.get(name) for name in expected} == expected,
+          f"the plan copies both photos with their album, archive state and favourite ({summary})")
+    stopped = result["stop"]
+    check(stopped["code"] == 5 and stopped["events"] == ["plan", "stopped"],
+          f"a stop while the engine was reading ended the request ({stopped['code']}, {stopped['events']})")
+    log = (folder / "replicate.log").read_text(encoding="utf-8")
+    check(all(f" {command}\n" in log for command in ("version", "replicate-plan")), "the engine's log marks each request")
+    check("E2E replicate finished" in system_log, "the system log that was read has the app's own line")
+    private = [name for name in ("private-holiday", "Private Trip Title") if name in system_log]
+    check(not private, f"no file name or album title is in the system log ({private})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", required=True,
-                        choices=["first", "second", "background", "third", "albums", "picked"])
+                        choices=["first", "second", "background", "third", "albums", "picked", "replicate"])
     # The simulator's library comes with sample photos of its own (six on
     # iOS 27.0, 2026-11-26), so the script knows only the ones it added.
-    parser.add_argument("--at-least", type=int, required=True, help="assets the script added to the simulator library")
-    parser.add_argument("--album", required=True)
-    parser.add_argument("--server-state", type=Path, required=True)
-    parser.add_argument("--server-log", type=Path, required=True)
+    parser.add_argument("--at-least", type=int, help="assets the script added to the simulator library")
+    parser.add_argument("--album")
+    parser.add_argument("--server-state", type=Path)
+    parser.add_argument("--server-log", type=Path)
     parser.add_argument("--support", type=Path, required=True, help="the app's Application Support folder")
     # The "albums" scenario: what the fake and the app's record must hold now.
     parser.add_argument("--library", type=int, help="items in the fake's library")
     parser.add_argument("--in-album", type=int, help="items in the fake's album")
     parser.add_argument("--held", type=int, help="items the record holds for an answer")
     parser.add_argument("--skipped", type=int, help="items the record only knows of")
+    parser.add_argument("--system-log", type=Path, help="the replicate scenario: the simulator's log of the app")
     args = parser.parse_args()
+    if args.scenario == "replicate":
+        if not args.system_log:
+            parser.error("--system-log is needed")
+        print("scenario replicate:")
+        check_replicate(args.support / "e2e-replicate", args.system_log.read_text(encoding="utf-8", errors="replace"))
+        return 0
+    if None in (args.at_least, args.album, args.server_state, args.server_log):
+        parser.error("--at-least, --album, --server-state and --server-log are needed")
 
     server = load(args.server_state)
     library: dict[str, str] = server["library"]

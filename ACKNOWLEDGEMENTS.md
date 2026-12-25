@@ -8,7 +8,7 @@ Each row names a project, what this repository uses it for and its licence. A li
 
 | Project | Used for | Licence |
 | --- | --- | --- |
-| [gpmc](https://github.com/xob0t/gpmc), by xob0t | The Google Photos upload engine, used by all three apps (`Bridge/requirements.txt`, `Android/app/build.gradle.kts`) | MIT |
+| [gpmc](https://github.com/xob0t/gpmc), by xob0t | The Google Photos engine in Python, used on Mac, Windows and Android, and inside the iOS app for Replicate (`Bridge/requirements.txt`, `Android/app/build.gradle.kts`, `iOS/Python/requirements.txt`) | MIT |
 | [gotohp](https://github.com/xob0t/gotohp), by xob0t | The Google sign-in approach: Embedded Setup page, then a token exchange | MIT |
 | [iCloud Photos Downloader](https://github.com/icloud-photos-downloader/icloud_photos_downloader) (`icloudpd`) | iCloud authentication and media access on Mac and Windows, pinned to a commit in `Bridge/requirements.txt` | MIT |
 | [Requests](https://requests.readthedocs.io/) | HTTP in the Python uploader; a direct pin on Android | Apache-2.0 |
@@ -60,6 +60,13 @@ Each row names a project, what this repository uses it for and its licence. A li
 | [PhotosBackup](https://github.com/g8row/PhotosBackup), by g8row | iOS techniques: the sign-in web view's Safari user agent and cookie polling, the native Swift Google Photos client's token refresh and error handling, background tasks on iOS, and unsigned IPA packaging | MIT |
 | [gpmc](https://github.com/xob0t/gpmc), by xob0t | The protocol the native Swift client speaks; its requests are checked byte for byte against gpmc 0.9.0 (`scripts/tests/make_gpmc_golden.py`) | MIT |
 | [Swift](https://www.swift.org/), Apple SwiftUI, PhotoKit and BackgroundTasks | The app, built from the same core as the Mac app (`iOS/PhotosBackup.xcodeproj`) | Apache-2.0 with runtime exception; Apple's SDK terms |
+| [Python](https://www.python.org/) | CPython 3.13 and its standard library, embedded in the app | PSF License |
+| [Python-Apple-support](https://github.com/beeware/Python-Apple-support), by BeeWare | The CPython build for iOS the app embeds (`scripts/fetch-ios-python.sh`) | MIT |
+| [OpenSSL](https://www.openssl.org/), [libffi](https://sourceware.org/libffi/), [bzip2](https://sourceware.org/bzip2/), [XZ Utils](https://tukaani.org/xz/) and [mpdecimal](https://www.bytereef.org/mpdecimal/) | Libraries built into the embedded Python's modules | Apache-2.0, MIT, bzip2 licence, 0BSD and BSD-2-Clause |
+| [gpmc](https://github.com/xob0t/gpmc), [Blackbox Protobuf](https://github.com/nccgroup/blackboxprotobuf), [Requests](https://requests.readthedocs.io/), [Rich](https://github.com/Textualize/rich) | Replicate's engine and what it needs, embedded in the app (`iOS/Python/requirements.txt`) | MIT, MIT, Apache-2.0, MIT |
+| [urllib3](https://github.com/urllib3/urllib3), [charset-normalizer](https://github.com/jawah/charset_normalizer), [idna](https://github.com/kjd/idna), [certifi](https://github.com/certifi/python-certifi) | Under Requests | MIT, MIT, BSD-3-Clause, MPL-2.0 |
+| [markdown-it-py](https://github.com/executablebooks/markdown-it-py), [mdurl](https://github.com/executablebooks/mdurl), [Pygments](https://pygments.org/) | Under Rich | MIT, MIT, BSD-2-Clause |
+| [six](https://github.com/benjaminp/six) | Under Blackbox Protobuf | MIT |
 | [Eider](https://github.com/ayush5harma/eider) | The suggested way to sign and install the unsigned IPA, and to get its updates through this project's source; not shipped | MIT |
 
 ## Build and release tooling
