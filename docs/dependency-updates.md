@@ -4,7 +4,7 @@ The apps depend on two unofficial clients, each pinned: `gpmc` for Google Photos
 
 ## gpmc
 
-`gpmc` is the shared, unofficial Google Photos client used by the desktop uploader and the Android app. It is pinned independently where each platform packages or validates it:
+`gpmc` is the shared, unofficial Google Photos client used by the desktop uploader, the Android app and the iOS app's Replicate engine. It is pinned independently where each platform packages or validates it:
 
 | Location | Purpose |
 | --- | --- |
@@ -12,12 +12,20 @@ The apps depend on two unofficial clients, each pinned: `gpmc` for Google Photos
 | `Android/app/build.gradle.kts` | Android's embedded Python dependency |
 | `Android/app/src/main/python/android_bridge.py` | Android compatibility guard |
 | `scripts/verify-windows.ps1` | Windows package verification expectation |
+| `iOS/Python/requirements.txt` | iOS's embedded Python dependency, with its hash |
+| `iOS/Python/ios_bridge.py` | iOS compatibility guard |
 
-Dependabot checks `Bridge/requirements.txt` daily and opens at most one `gpmc` pull request. It does not update the Android pin or compatibility checks automatically.
+Dependabot checks `Bridge/requirements.txt` daily and opens at most one `gpmc` pull request. It does not update the Android or iOS pins or compatibility checks automatically.
 
 The `Monitor gpmc updates` workflow also runs daily. It reads only release metadata from PyPI and the upstream GitHub releases API. When a stable version is newer than the oldest platform pin, it creates one review issue marked with that version. Existing open or closed review issues suppress duplicates. The workflow has read-only repository access except for its issue-creation job; it never installs, imports, or executes a newly released package.
 
 Use **Run workflow** with `dry_run` enabled to inspect what would be reported. When reviewing an update, keep every affected pin and compatibility check in sync, run the platform checks named in the issue, and validate sign-in and upload behaviour when the upstream change could affect it. Closing the review issue intentionally acknowledges that version, including when its update is deferred.
+
+## The Python inside the iOS app
+
+`iOS/Python/requirements.txt` pins every package the iOS app embeds, each with the SHA-256 of its wheel, and `scripts/fetch-ios-python.sh` pins the CPython build it embeds. `iOS/README.md` (Build) says how to move them. Dependabot watches neither: a `gpmc` pull request for iOS alone would leave the other platforms behind, and nothing watches for a new CPython or OpenSSL, so look for a newer [Python-Apple-support release](https://github.com/beeware/Python-Apple-support/releases) when preparing a release.
+
+The other versions follow the apps that already run the engine: `requests`, `rich` and `bbpb` are Android's direct pins, and `urllib3` is the 1.26.20 the Mac bundles. `urllib3` 1.26 has published advisories (about decompression, proxies and redirects) that are fixed only in 2.x. Moving to 2.x changes how the engine sees a download cut short: 1.26 hands it a short read, which it retries, while 2.x raises `ChunkedEncodingError`, which the engine reports as not retryable (tried against a local server on 26 December 2026). Move it only together with that handling in `Bridge/`, on every platform.
 
 ## icloudpd (iCloud)
 

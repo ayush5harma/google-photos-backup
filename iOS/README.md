@@ -69,7 +69,8 @@ uses); there is no Python on the phone.
 
 ## Build from source
 
-Needs macOS with Xcode 26 or later. From the repository root:
+Needs macOS with Xcode 26 or later and a `python3` with pip (the one Xcode
+brings is enough). From the repository root:
 
 ```sh
 scripts/build-ios.sh --simulator   # Debug build for the iOS Simulator; prints the .app path
@@ -78,9 +79,70 @@ scripts/build-ios.sh               # unsigned build/Photos-Backup-<version>-iOS.
 
 The second command checks the IPA it made: an arm64 app, the version from
 `VERSION`, iOS 17.0 or later, the bundle identifier, and no signature or
-provisioning profile. `--out DIR` writes elsewhere and `BUILD_NUMBER` sets the
-build number. You can also open `iOS/PhotosBackup.xcodeproj` in Xcode; choose
+provisioning profile; and for the embedded Python, that the standard library
+and the engine are there, that `Python.framework` and every binary module is a
+framework under `Frameworks/`, that there is no other code outside them and
+that all of it is built for devices. `--out DIR` writes elsewhere and
+`BUILD_NUMBER` sets the build number.
+
+Both commands first run `scripts/fetch-ios-python.sh`, which downloads about
+35 MB the first time (kept in `~/.cache/photos-backup-ios-python`, or
+`IOS_PYTHON_CACHE`), checks it against the pinned SHA-256 and unpacks it into
+`iOS/Python/Support/`, which git ignores. You can also open
+`iOS/PhotosBackup.xcodeproj` in Xcode: run that script once first, and choose
 your own team under Signing to run it on a device.
+
+### The embedded Python
+
+Replicate's engine is `Bridge/replicate.py`, driven by
+`Bridge/gpmc_bridge.py`: the files the Mac and Windows apps run as a process
+and the Android app runs inside itself. An iOS app cannot start a process, so
+CPython runs inside this one. `Engine/PythonReplicateBridge.swift` starts it on
+a thread of its own, and `iOS/Python/ios_bridge.py` answers there what the
+bridge process answers elsewhere. The engine is copied from `Bridge/` at build
+time and never changed for iOS. The backup uploader does not use it.
+
+| What | From | In the app |
+| --- | --- | --- |
+| CPython 3.13.18 with OpenSSL 3.5.10 | [Python-Apple-support](https://github.com/beeware/Python-Apple-support) `3.13-b20`, pinned in `scripts/fetch-ios-python.sh` | `Frameworks/Python.framework` and 53 frameworks of binary modules (20 MB together), the standard library in `python/` (10 MB) |
+| gpmc 0.9.0 and the packages it needs | PyPI wheels of pure Python, each held by its hash in `iOS/Python/requirements.txt` | `app_packages/` (9 MB, mostly Pygments and Rich, which gpmc's logging imports) |
+| The engine and the adapter | `Bridge/`, `iOS/Python/ios_bridge.py` | `app/` |
+
+With it the IPA is 15.7 MB, where it was 4.2 MB, and the unpacked app 48 MB
+(measured on 26 December 2026). Left out of the standard library: its test
+suite and test modules, tkinter, IDLE, turtle, `venv`, `ensurepip` and the
+`pydoc` topic data.
+
+The engine keeps a log in the file the app names, with credentials, signed
+addresses and email addresses masked as it is written. Python's stdout and
+stderr, which CPython 3.13 on iOS would send to the device's system log, are
+redirected into that file too. Stop takes effect at the engine's next check or
+upload progress report; unlike the signal the Mac sends, it cannot cut short a
+request already waiting on Google.
+
+To move a pin:
+
+- **Python**: set `SUPPORT_BUILD` (and `PYTHON_VERSION`) and `SHA256` in
+  `scripts/fetch-ios-python.sh`. The hash is the digest of the iOS archive on
+  the release:
+  `gh api repos/beeware/Python-Apple-support/releases/tags/3.13-b20 --jq '.assets[] | [.name, .digest]'`.
+  A new minor version also changes the `3.13.` that `scripts/tests/ios_e2e_check.py` expects.
+- **A package**: change its version and hash in `iOS/Python/requirements.txt`
+  (PyPI shows each wheel's SHA-256 on its download page). Only `*-none-any`
+  wheels are accepted. For gpmc, see
+  [docs/dependency-updates.md](../docs/dependency-updates.md).
+
+Then run `python3 -B -m unittest discover -s iOS/Python/tests`,
+`scripts/build-ios.sh` and `scripts/ios-e2e.sh`. The end-to-end run has the app
+answer `version`, plan over two made-up libraries and stop part-way through a
+second plan, in the simulator, without asking any server for anything.
+
+Not verified on a physical device: that sideloading tools sign all 54
+frameworks and the app then loads them, how much memory a plan over a large
+library takes, how long the first start takes (the standard library is
+compiled at each launch), and what becomes of a run when iOS suspends the app
+in the background. Nothing has asked a real Google account for anything
+through this engine on iOS.
 
 ## Install
 
