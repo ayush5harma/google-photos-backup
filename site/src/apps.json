@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.11.0",
+          "buildVersion": "40",
+          "date": "2026-12-26",
+          "localizedDescription": "Replicate, in a new tab: pick one Google account as the reference and bring the others in line with it, after a preview, with separate confirmations for albums matched by title and for removals. It runs the Mac app's engine inside the app, so the download is about 16 MB. Keep the app open during a run. Not yet run on a device.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.11.0/Photos-Backup-0.11.0-iOS.ipa",
+          "size": 16041272,
+          "sha256": "3c69525d07670136a65d8663c47d1e73ff69a60f89965300b1511f2b4d2c7d3a",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.10.0",
           "buildVersion": "39",
           "date": "2026-12-24",
