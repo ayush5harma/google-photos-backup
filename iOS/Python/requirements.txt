@@ -1,0 +1,33 @@
+# Everything the Python inside the iOS app imports beyond the standard
+# library: gpmc and its whole dependency tree, pure-Python wheels only (no
+# compiled wheel can be used on iOS from PyPI), each held by the SHA-256 PyPI
+# publishes. scripts/fetch-ios-python.sh installs exactly these.
+# How to change one: iOS/README.md (Build) and docs/dependency-updates.md.
+#
+# urllib3 stays on 1.26.20, what the Mac app bundles (icloudpd pins it): the
+# engine was measured against it (see Bridge/gpmc_bridge.py). Under urllib3 2
+# a download cut short is reported as not retryable.
+gpmc==0.9.0 \
+    --hash=sha256:19c148d41cab331115575854c1b5c2236f62d2619bfb08b34c5cb0a48bdca79c
+bbpb==1.4.2 \
+    --hash=sha256:ca5ae8c820a12616f0f33b5647d9889515b751ace5820741213fd3f85c7485c0
+requests==2.32.5 \
+    --hash=sha256:2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6
+rich==14.2.0 \
+    --hash=sha256:76bc51fe2e57d2b1be1f96c524b890b816e334ab4c1e45888799bfaab0021edd
+urllib3==1.26.20 \
+    --hash=sha256:0ed14ccfbf1c30a9072c7ca157e4319b70d65f623e91e7b32fadb2853431016e
+charset-normalizer==3.5.3 \
+    --hash=sha256:96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132
+idna==3.22 \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+markdown-it-py==4.3.0 \
+    --hash=sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa
+mdurl==0.1.2 \
+    --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
+pygments==2.21.0 \
+    --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
