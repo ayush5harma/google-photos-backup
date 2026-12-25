@@ -224,6 +224,28 @@ class StopTests(Case):
         self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
         self.assertEqual(outcome, {"raised": gpmc_bridge.StopRequested})
 
+    def test_the_upload_watch_comes_off_the_client_when_the_request_ends(self):
+        # The watch holds the client through the client's own upload method.
+        # Left on, the pair kept each other alive, and the master token with
+        # them, until a cycle collection that may never come.
+        self.src.add_item("a.jpg")
+        self.request(self.apply_request())
+        self.assertNotIn("upload", vars(self.source))
+        self.assertNotIn("upload", vars(self.target))
+
+    def test_a_client_that_had_its_own_upload_gets_it_back(self):
+        self.src.add_item("a.jpg")
+        calls = []
+        original = self.target.upload
+
+        def mine(*args, **kwargs):
+            calls.append(1)
+            return original(*args, **kwargs)
+        self.target.upload = mine
+        self.request(self.apply_request())
+        self.assertIs(vars(self.target)["upload"], mine)
+        self.assertTrue(calls)
+
     def test_no_engine_thread_outlives_the_request(self):
         # The app frees the accounts when the call returns: an upload still
         # running then would overlap a backup, or a signed-out account.

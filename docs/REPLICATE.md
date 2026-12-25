@@ -578,6 +578,8 @@ run on a real iPhone or against a real account. What differs:
   the next launch, with nothing claimed about it.
 - `max_temp_bytes` is 512 MiB, less when the device is short of space (never
   into the last 1 GB, but at least 64 MiB); one larger file still goes, alone.
+  Free space is not checked for that one file: a video larger than what is
+  free fills the device and then fails as that item, and the rest carry on.
 - `threads` is 8, as many as a backup sends to one account from a phone.
 - "When to back up" does not apply to Replicate. On a metered connection the
   page says so before a run.
@@ -585,6 +587,11 @@ run on a real iPhone or against a real account. What differs:
   app, a shortcut, the background task or Choose Photos, and an account cannot
   be removed while a run is going. A backup's first upload or album change
   discards the previewed plan; the app's own client announces each such call.
+  An automatic backup that comes due during a preview or a run is not queued:
+  it runs at its next ordinary trigger, not when Replicate ends.
+- Stop cannot cut short a request that is already waiting on Google, as ending
+  the engine's process does on the Mac. The run stops when that request
+  answers or times out, which can take minutes.
 - Snapshots, plans and ledgers are under `Application Support/<bundle id>/Replicate/`
   in the app's container, kept out of iCloud and computer backups.
 

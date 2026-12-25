@@ -231,13 +231,19 @@ class _CancelSignal(bridge.StopSignal):
             raise bridge.StopRequested
 
 
-def _stop_uploads_in_flight(client, cancellation: _Cancellation) -> None:
+def _stop_uploads_in_flight(client, cancellation: _Cancellation):
     """The Mac's bridge process is ended, its uploads with it. Here an upload
     would run on after Stop, so it is ended at its next progress report before
-    the commit (gpmc 0.9.0 catches only Exception there)."""
+    the commit (gpmc 0.9.0 catches only Exception there).
+
+    Returns what takes the watch off again. The watch holds the client through
+    the client's own upload method; left on, the two kept each other alive,
+    and the master token with them, until a cycle collection (measured with a
+    weak reference to a real gpmc client after run() had returned)."""
     upload = getattr(client, "upload", None)
     if upload is None:
-        return
+        return lambda: None
+    own = vars(client).get("upload", _ABSENT)
 
     def watched(*args, progress_callback=None, **kwargs):
         def report(event):
@@ -248,6 +254,16 @@ def _stop_uploads_in_flight(client, cancellation: _Cancellation) -> None:
         return upload(*args, progress_callback=report, **kwargs)
 
     client.upload = watched
+
+    def unwatch():
+        if own is _ABSENT:
+            vars(client).pop("upload", None)
+        else:
+            client.upload = own
+    return unwatch
+
+
+_ABSENT = object()
 
 
 def _write_line(fd: int, event: dict) -> None:
@@ -298,9 +314,11 @@ def run(request: str, events_fd: int, cancel_fd: int, log_path: str, client_fact
         gate.emit(bridge._event("fatal", kind="request", message=message))
         return bridge.EXIT_REQUEST
 
+    unwatch = []
+
     def factory(auth_data, timeout):
         client = (client_factory or bridge.default_client_factory)(auth_data, timeout)
-        _stop_uploads_in_flight(client, cancellation)
+        unwatch.append(_stop_uploads_in_flight(client, cancellation))
         return client
 
     try:
@@ -326,6 +344,9 @@ def run(request: str, events_fd: int, cancel_fd: int, log_path: str, client_fact
         for thread in threading.enumerate():
             if thread.name.startswith("replicate-"):
                 thread.join()
+        # Only now: an upload still running above needed its watch.
+        while unwatch:
+            unwatch.pop()()
         gate.close()
         if cancellation is not None:
             cancellation.done()

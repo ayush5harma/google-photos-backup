@@ -18,6 +18,13 @@ APP="$CODESIGNING_FOLDER_PATH"
 SUPPORT="$SRCROOT/Python/Support"
 XCFRAMEWORK="$SUPPORT/Python.xcframework"
 [ -f "$SUPPORT/stamp" ] || { echo "error: run scripts/fetch-ios-python.sh first" >&2; exit 1; }
+# A build started from Xcode after a pin changed would otherwise embed the
+# packages of the old pins: the stamp's second word is the hash of the
+# requirements file they were installed from.
+if [ "$(cut -d' ' -f2 "$SUPPORT/stamp")" != "$(shasum -a 256 "$SRCROOT/Python/requirements.txt" | cut -d' ' -f1)" ]; then
+  echo "error: iOS/Python/requirements.txt changed since the packages were fetched; run scripts/fetch-ios-python.sh" >&2
+  exit 1
+fi
 if [ "$PLATFORM_NAME" = iphonesimulator ]; then
   SLICE="$XCFRAMEWORK/ios-arm64_x86_64-simulator"
 else

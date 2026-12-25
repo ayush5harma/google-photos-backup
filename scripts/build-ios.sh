@@ -94,7 +94,10 @@ file "$CHECKED/$EXECUTABLE" | grep -q 'Mach-O 64-bit executable arm64' || fail "
 [ ! -e "$CHECKED/embedded.mobileprovision" ] || fail "the app carries a provisioning profile"
 # The debug hooks (fixture, sandbox, the E2E account and fake Google) are
 # compiled out of Release; their names in the binary would mean one is not.
-if strings -a "$CHECKED/$EXECUTABLE" | grep -q -E 'PHOTOS_BACKUP_|e2e-synthetic'; then
+# Not grep -q: it stops at the first match, strings then dies of SIGPIPE, and
+# under pipefail that 141 made the test false on exactly the binaries it is
+# for (measured on a large strings output with the name near its start).
+if strings -a "$CHECKED/$EXECUTABLE" | grep -E 'PHOTOS_BACKUP_|e2e-synthetic' >/dev/null; then
   fail "the Release binary carries a debug hook's name"
 fi
 
@@ -102,7 +105,10 @@ fi
 # engine as it is in Bridge/.
 STDLIB="$(cd "$CHECKED/python/lib" && echo python3.*)"
 for file in "python/lib/$STDLIB/os.py" "python/lib/$STDLIB/encodings/__init__.py" "python/lib/$STDLIB/ssl.py" \
-  app_packages/gpmc/client.py app_packages/certifi/cacert.pem; do
+  app_packages/gpmc/client.py app_packages/certifi/cacert.pem app_packages/requests/__init__.py \
+  app_packages/urllib3/__init__.py app_packages/idna/__init__.py app_packages/charset_normalizer/__init__.py \
+  app_packages/blackboxprotobuf/__init__.py app_packages/six.py app_packages/rich/__init__.py \
+  app_packages/markdown_it/__init__.py app_packages/mdurl/__init__.py app_packages/pygments/__init__.py; do
   [ -f "$CHECKED/$file" ] || fail "$file is missing"
 done
 for source in Bridge/gpmc_bridge.py Bridge/replicate.py iOS/Python/ios_bridge.py; do
