@@ -9,10 +9,12 @@ import os
 ///   settings domain and the Keychain item somewhere the real app never looks.
 /// - PHOTOS_BACKUP_SNAPSHOT_FIXTURE=1 draws made-up data: no PhotoKit, no
 ///   Keychain, no network and nothing written.
-/// - PHOTOS_BACKUP_TAB=<overview|albums|activity|settings> opens a tab.
+/// - PHOTOS_BACKUP_TAB=<overview|albums|replicate|activity|settings> opens a tab.
+/// - PHOTOS_BACKUP_REPLICATE=<state> and PHOTOS_BACKUP_REPLICATE_VIEW=<part>
+///   draw the Replicate tab in fixture mode (SnapshotFixture).
 /// - PHOTOS_BACKUP_SHOW=<onboarding|signin> opens a sheet.
 /// - PHOTOS_BACKUP_OPEN=<photosbackup:// link> runs a link at launch.
-/// Release builds ignore all five.
+/// Release builds ignore them all.
 enum AppEnvironment {
     static let bundleID = Bundle.main.bundleIdentifier ?? "io.github.ayush5harma.PhotosBackup"
 
@@ -32,6 +34,8 @@ enum AppEnvironment {
     /// opened from outside: `simctl openurl` stops at a confirmation alert
     /// that nothing scripted can answer (iOS 27 simulator, 2026-11-26).
     static let requestedLink: URL? = value("PHOTOS_BACKUP_OPEN").flatMap(URL.init(string:))
+    static let requestedReplicate: ReplicateScene? = value("PHOTOS_BACKUP_REPLICATE").flatMap(ReplicateScene.init(rawValue:))
+    static let requestedReplicateView: ReplicatePart? = value("PHOTOS_BACKUP_REPLICATE_VIEW").flatMap(ReplicatePart.init(rawValue:))
     #else
     static let sandbox: URL? = nil
     static let isFixture = false
@@ -45,6 +49,18 @@ enum AppEnvironment {
     enum Sheet: String {
         case onboarding, signin
     }
+
+    #if DEBUG
+    /// The state of a made-up Replicate run.
+    enum ReplicateScene: String {
+        case idle, planned, incomplete, applying, holding, finished, oneaccount
+    }
+
+    /// The sheet to open, or the part of the page to scroll to.
+    enum ReplicatePart: String {
+        case progress, first, firstEnd, second, safety, removals, fills
+    }
+    #endif
 
     /// A suite of its own when sandboxed; UserDefaults refuses the app's own
     /// bundle id as a suite name, so the suffix is needed either way.

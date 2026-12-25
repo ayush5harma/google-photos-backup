@@ -72,7 +72,8 @@ final class Notifier: NSObject {
         case .photos: "Photos backup stopped"
         case .run: "Backup stopped"
         case .network: "Can't reach Google Photos"
-        case .app, .messages, .archive, .replicate: "Photos Backup needs attention"
+        case .replicate: "Replicate stopped"
+        case .app, .messages, .archive: "Photos Backup needs attention"
         }
     }
 }

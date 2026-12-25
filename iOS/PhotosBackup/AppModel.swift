@@ -5,7 +5,7 @@ import PhotosBackupCore
 import UIKit
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case overview, albums, activity, settings
+    case overview, albums, replicate, activity, settings
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "Overview"
         case .albums: "Albums"
+        case .replicate: "Replicate"
         case .activity: "Activity"
         case .settings: "Settings"
         }
@@ -22,6 +23,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "square.grid.2x2"
         case .albums: "rectangle.stack"
+        case .replicate: "rectangle.on.rectangle"
         case .activity: "clock.arrow.circlepath"
         case .settings: "gear"
         }
@@ -93,6 +95,15 @@ final class AppModel {
     @ObservationIgnored private(set) var unlistedAlbums: [AlbumSnapshot] = []
     /// Set at the end of init: the engine reports back to the model.
     @ObservationIgnored private(set) var engine: (any BackupEngine)!
+    @ObservationIgnored private let makeReplicateBridge: () -> any ReplicateBridge
+    /// Snapshots and plans name every file and album, so the folder stays out
+    /// of device backups and its files go when a run ends (ReplicateStore).
+    @ObservationIgnored lazy var replicate = ReplicateController(
+        host: self, store: ReplicateStore(supportDirectory: AppEnvironment.supportDirectory, excludedFromBackup: true),
+        bridge: makeReplicateBridge())
+    /// Choose Photos is copying picks out of the picker: a backup about to start.
+    private var preparingPicks = 0
+    var isPreparingPicks: Bool { preparingPicks > 0 }
 
     /// Signed-in accounts in run order; the first is the primary.
     private(set) var accounts: [BackupAccount] = []
@@ -141,8 +152,10 @@ final class AppModel {
         return messages.isEmpty ? nil : messages.joined(separator: " ")
     }
 
-    init(fixture: Bool = AppEnvironment.isFixture) {
+    init(fixture: Bool = AppEnvironment.isFixture,
+         makeReplicateBridge: @escaping @MainActor () -> any ReplicateBridge = AppEnvironment.makeReplicateBridge) {
         isFixture = fixture
+        self.makeReplicateBridge = makeReplicateBridge
         notifier = Notifier(enabled: !fixture)
         // Before launch ends, so the tap that started the app is delivered.
         notifier.activate()
@@ -175,6 +188,12 @@ final class AppModel {
             BackgroundCoordinator.shared.attach(self)
             conditions.onChange = { [weak self] in self?.conditionsChanged() }
             conditions.start()
+        }
+        if !fixture {
+            try? FileManager.default.createDirectory(at: AppEnvironment.replicateEngineDirectory, withIntermediateDirectories: true)
+            // Also in a launch for a background task: a preview's files must
+            // not outlive the process that made them.
+            replicateAtLaunch()
         }
         if let tab = AppEnvironment.requestedTab { self.tab = tab }
         notifier.onOpen = { [weak self] tab in self?.tab = tab }
@@ -409,6 +428,10 @@ final class AppModel {
     func removeAccount(_ id: String) async {
         defer { if accountLibrary.account(id) == nil { engine.forget(account: id) } }
         let title = accountLibrary.account(id)?.title ?? "an account"
+        // Replicate holds a credential for every account from its start, and a
+        // plan made against this one: it is stopped first, by the person.
+        let replicating = "\(title) was not removed: Replicate is running. Stop Replicate first, then remove it."
+        guard !isReplicating else { return log(.account, replicating, problem: true) }
         // The Mac's guard (review finding 2): a run going to this account
         // stops as a whole, and its Keychain item goes only once the run has
         // ended, so no lane keeps uploading with the removed sign-in.
@@ -419,6 +442,8 @@ final class AppModel {
                 return
             }
         }
+        // A preview may have started while the backup was stopping.
+        guard !isReplicating else { return log(.account, replicating, problem: true) }
         if !isFixture {
             do {
                 try keychain.delete(account: id)
@@ -430,6 +455,8 @@ final class AppModel {
             }
         }
         syncActiveRecord()
+        // Replicate keeps its pairing records without album titles, found from the accounts as they are now.
+        replicate.forget(account: id)
         accountLibrary.remove(id)
         saveIndex()
         if !isFixture { refreshCredentials() } else { credentialAccounts.remove(id) }
@@ -734,6 +761,11 @@ final class AppModel {
     ///   PhotoKit will not show it to this app: a hidden photo, or one
     ///   outside a limited Photos selection.
     func backUpChosen(_ assetIDs: [String], file: (String) async throws -> URL?) async {
+        guard !isReplicating else {
+            return log(.photos, "Nothing was queued: Replicate is running. Choose the photos again once it ends.")
+        }
+        preparingPicks += 1
+        defer { preparingPicks -= 1 }
         let visibility = AssetExporter.visibility(of: assetIDs)
         let primary = runnableAccounts.first { $0.id == primaryAccount?.id }?.id
         let targets = BackupPlanner.pickTargets(assetIDs, restricted: visibility.unseen.union(visibility.hidden), primary: primary,

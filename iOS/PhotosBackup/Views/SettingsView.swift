@@ -183,8 +183,10 @@ struct AccountDetailView: View {
             }
             Section {
                 Button("Remove Account…", role: .destructive) { confirming = .remove }
+                    .disabled(model.isReplicating)
             } footer: {
-                Text("Backups to this account stop and its sign-in leaves the Keychain. Photos already in this Google account stay there.")
+                Text(model.isReplicating ? "Replicate is running. Stop it first, then remove the account."
+                    : "Backups to this account stop and its sign-in leaves the Keychain. Photos already in this Google account stay there.")
             }
         }
         .navigationTitle(model.accounts.count > 1 ? "Account" : "Google Account")

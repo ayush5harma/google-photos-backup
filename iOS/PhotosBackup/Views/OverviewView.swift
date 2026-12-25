@@ -149,6 +149,7 @@ private struct OverviewHero: View {
             HStack(spacing: 10) {
                 Button { model.resume() } label: { Label("Resume", systemImage: "play.fill") }
                     .buttonStyle(ProminentButtonStyle())
+                    .disabled(model.isReplicating)
                 Button(role: .destructive) { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(TintedButtonStyle(color: .red))
             }
@@ -165,7 +166,7 @@ private struct OverviewHero: View {
             if model.hasAuthData {
                 Button { model.backUpNow() } label: { Label("Back Up Now", systemImage: "arrow.up") }
                     .buttonStyle(ProminentButtonStyle())
-                    .disabled(!model.canReadPhotos)
+                    .disabled(!model.canReadPhotos || model.isReplicating)
             } else {
                 Button { model.beginSignIn() } label: { Label("Sign In with Google", systemImage: "person.crop.circle") }
                     .buttonStyle(ProminentButtonStyle())
