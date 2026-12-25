@@ -101,8 +101,9 @@ extension SnapshotFixture {
         summary.archive = 1_204
         summary.favourite = 311
         summary.trash = incomplete ? 0 : 120
-        var plan = ReplicateTargetPlan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: true,
-                                       removals: ReplicateRemovals(trash: incomplete ? [] : names(120, from: 5_001), alarm: true))
+        // The planner raises the alarm only over removals it lists.
+        var plan = ReplicateTargetPlan(summary: summary, skipped: ReplicatePlanSkipped(), alarm: !incomplete,
+                                       removals: ReplicateRemovals(trash: incomplete ? [] : names(120, from: 5_001), alarm: !incomplete))
         if incomplete { plan.held = ReplicatePlanHeld(removals: .sourceIncomplete, albumCreate: .targetIncomplete) }
         return plan
     }
