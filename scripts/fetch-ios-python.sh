@@ -59,9 +59,11 @@ tar -xzf "$CACHE/$ARCHIVE" -C "$TEMP" Python.xcframework VERSIONS
 
 say "installing the pinned wheels"
 # The platform, implementation and ABI leave only *-none-any wheels eligible:
-# PyPI has no wheel of ours built for iOS.
+# PyPI has no wheel of ours built for iOS. --ignore-requires-python because
+# Apple's pip 21.2.4 holds a package's Requires-Python against the python3 that
+# runs it (3.9), not the 3.13 asked for; the versions are pinned for 3.13.
 python3 -I -m pip install --quiet --disable-pip-version-check --cache-dir "$CACHE/pip" \
-  --require-hashes --only-binary=:all: --no-compile \
+  --require-hashes --only-binary=:all: --no-compile --ignore-requires-python \
   --platform any --implementation py --abi none --python-version "$PYTHON_VERSION" \
   --target "$TEMP/app_packages" -r "$REQUIREMENTS"
 native="$(find "$TEMP/app_packages" -name '*.so' -o -name '*.dylib' -o -name '*.pyd')"
