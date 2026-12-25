@@ -72,19 +72,21 @@ enum SnapshotFixture {
             (.photos, "IMG_3301.HEIC failed: Google could not process this file (400)", true),
             (.run, "Back Up Now: backing up to 2 accounts at the same time", false),
         ]
-        let engine = BackupEngineStatus(
+        // Replicate waits for a backup, so its screenshots have none going.
+        let replicating = AppEnvironment.requestedReplicate
+        let engine = replicating != nil ? BackupEngineStatus(lastRun: minutesAgo(80)) : BackupEngineStatus(
             phase: .running, runDone: 1_812, runTotal: 4_406, failedCount: 1, currentFilename: "IMG_4821.HEIC",
             accounts: [.init(account: GoogleSignIn.normalizedEmail(primary), done: 412, total: 1_234),
                        .init(account: GoogleSignIn.normalizedEmail(family), done: 1_400, total: 3_172)],
             lastError: nil, lastRun: minutesAgo(80))
-        model.applyFixture(
-            albums: albums,
-            accounts: [
-                .init(email: primary, status: .connected(email: primary), record: record(missing: 1_234)),
-                .init(email: family, status: .connected(email: family), record: record(missing: 3_172)),
-                .init(email: archive, status: .connected(email: archive), storageChecked: false, record: record(missing: 28_000)),
-            ],
-            choice: .all, engine: engine, runs: runs, events: events)
+        var accounts: [AppModel.FixtureAccount] = [
+            .init(email: primary, status: .connected(email: primary), record: record(missing: 1_234)),
+            .init(email: family, status: .connected(email: family), record: record(missing: 3_172)),
+            .init(email: archive, status: .connected(email: archive), storageChecked: replicating != nil, record: record(missing: 28_000)),
+        ]
+        if replicating == .oneaccount { accounts = [accounts[0]] }
+        model.applyFixture(albums: albums, accounts: accounts, choice: .all, engine: engine, runs: runs, events: events)
+        if let replicating { applyReplicate(to: model, replicating) }
     }
 }
 #endif
