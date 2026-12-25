@@ -21,6 +21,9 @@ PIN_PATTERNS = {
     "Android/app/build.gradle.kts": r'install\("gpmc==([^"\s]+)"\)',
     "Android/app/src/main/python/android_bridge.py": r'metadata\.version\("gpmc"\) != "([^"\s]+)"',
     "scripts/verify-windows.ps1": r"\.gpmc -ne '([^'\s]+)'",
+    # The line ends in a backslash: its hash is on the next one.
+    "iOS/Python/requirements.txt": r"(?m)^gpmc==([^\s#\\]+)",
+    "iOS/Python/ios_bridge.py": r'metadata\.version\("gpmc"\) != "([^"\s]+)"',
 }
 
 
@@ -87,11 +90,11 @@ A new stable **gpmc {version}** version was observed in {observed}. At least one
 |---|---|
 {rows}
 
-Review the upstream changes and any Dependabot PR before updating. Desktop packaging shares `Bridge/requirements.txt`; Android embeds its own pip pin and has a version-specific signal compatibility guard. Keep the Windows verification expectation in sync too.
+Review the upstream changes and any Dependabot PR before updating. Desktop packaging shares `Bridge/requirements.txt`; Android embeds its own pip pin and iOS its own hash-pinned requirements, each with a version-specific signal compatibility guard. Keep the Windows verification expectation in sync too.
 
 - [ ] Review upstream authentication, upload, storage attribution and protocol changes.
 - [ ] Update all affected pins, compatibility code and verification expectations together.
-- [ ] Run bridge tests, desktop packaging checks and Android tests/builds.
+- [ ] Run bridge tests, desktop packaging checks, Android tests/builds and the iOS adapter tests and builds.
 - [ ] Confirm real sign-in/upload behavior when relevant; metadata alone cannot verify it.
 
 This watcher fetched metadata only and did not install or execute the new package. It does not update or merge dependencies automatically. Closing this issue acknowledges this version and prevents future duplicates, even if the update is deferred.

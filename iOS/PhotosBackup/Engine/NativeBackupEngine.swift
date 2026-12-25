@@ -132,19 +132,29 @@ final class NativeBackupEngine: BackupEngine {
     static let batchSize = GooglePhotosClient.commitBatchSize
     static let parallelCap = 8
     static let bytesAhead: Int64 = 300_000_000
-    static let freeSpaceFloor: Int64 = 1_000_000_000
+    static let freeSpaceFloor = ReplicatePhoneLimits.freeSpaceFloor
     private static let exportWaiter = "export"
 
     init(model: AppModel, makeClient: @escaping (GooglePhotosCredential) -> any GooglePhotosUploading) {
         self.model = model
-        self.makeClient = makeClient
+        // The engine's only way to Google: every client announces its writes.
+        self.makeClient = { AnnouncedUploader(makeClient($0)) }
     }
 
     private var shouldHalt: Bool { status.phase == .stopping || status.phase == .pausing || Task.isCancelled }
 
     // MARK: - Controls
 
+    /// Replicate holds every account it reads or fills; the two never overlap.
+    /// Every way into a run asks this first.
+    private func refusedByReplicate(_ trigger: RunTrigger) -> Bool {
+        guard model.isReplicating else { return false }
+        if !trigger.isAutomatic { model.log(.run, "No backup was started: Replicate is running. Start it again once Replicate ends.") }
+        return true
+    }
+
     func backUpNow(to destination: BackupDestination, trigger: RunTrigger, overridingConditions: Bool) {
+        guard !refusedByReplicate(trigger) else { return }
         guard task == nil else {
             if status.phase == .pausing { status.phase = .running }
             // Asked for in person while an automatic run holds for battery or
@@ -182,6 +192,7 @@ final class NativeBackupEngine: BackupEngine {
     /// on the Mac, goes ahead whatever "When to back up" says; a paused one
     /// carries on with them; otherwise the picks get a run of their own.
     func backUp(picked targets: [PickTarget], files: [String: URL]) {
+        guard !refusedByReplicate(.picker) else { return files.values.forEach(PickedFile.discard) }
         for (id, url) in files {
             if let old = pickedFiles[id], old != url { PickedFile.discard(old) }
             pickedFiles[id] = url
@@ -221,7 +232,7 @@ final class NativeBackupEngine: BackupEngine {
     }
 
     func resume() {
-        guard status.phase == .paused || status.phase == .pausing else { return }
+        guard status.phase == .paused || status.phase == .pausing, !refusedByReplicate(.manual) else { return }
         if task != nil {
             status.phase = .running
             return
@@ -252,7 +263,7 @@ final class NativeBackupEngine: BackupEngine {
     }
 
     func retryFailed() {
-        guard status.phase != .stopping else { return }
+        guard status.phase != .stopping, !refusedByReplicate(.retry) else { return }
         let retryable = failures.filter(\.value.retryable)
         guard !retryable.isEmpty else { return }
         var needsAlbums = false
@@ -786,7 +797,7 @@ final class NativeBackupEngine: BackupEngine {
         return (freeSpace() ?? .max) < freeSpaceFloor
     }
 
-    private static func freeSpace() -> Int64? {
+    static func freeSpace() -> Int64? {
         let values = try? StagingArea.root.deletingLastPathComponent()
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage

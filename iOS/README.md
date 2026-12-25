@@ -36,6 +36,16 @@ backup records, the planner, the timeline and history, the diagnostic report,
   while a backup runs go first in it. Like Back Up Now, choosing photos goes
   ahead on cellular data or on battery, including for a backup that was waiting
   for those.
+- **Replicate** copies photos, albums, archive state and favourites from one of
+  your Google accounts (the reference) to the others, as the Mac app does
+  ([docs/REPLICATE.md](../docs/REPLICATE.md#on-ios)). **Preview** only reads.
+  Nothing is copied until you tap **Replicate**, albums that only match by title
+  and removals each need their own confirmation, and each result says what was
+  checked and what was not. Photos Backup has to stay open for the whole run,
+  which can take 20 minutes or more, and it uses your network for every photo it
+  copies, mobile data included. Replicate and backups never run at the same
+  time. It has not yet been run on a real iPhone or against a real Google
+  account.
 - Pause, Resume, Stop and Retry Failed work as on the Mac. Google's "slow
   down" answers hold the account and the run carries on by itself.
 - When to back up: Wi-Fi only, not in Low Data Mode, only while charging, not
@@ -44,17 +54,18 @@ backup records, the planner, the timeline and history, the diagnostic report,
   link from Shortcuts or another app waits like an automatic backup (unlike
   the Mac, where a link runs at once), so a Shortcut never spends cellular
   data you chose to spare.
-- Overview, Albums, Activity and Settings, light and dark, iPhone and iPad (a
-  sidebar on iPad from iOS 18). Sign-in on Google's own page; each account's
+- Overview, Albums, Replicate, Activity and Settings, light and dark, iPhone and
+  iPad (a sidebar on iPad from iOS 18). Sign-in on Google's own page; each account's
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 
-It uploads through a native Swift client for Google Photos' mobile interface
+Backups upload through a native Swift client for Google Photos' mobile interface
 (the same protocol as [gpmc](https://github.com/xob0t/gpmc), which the Mac app
-uses); there is no Python on the phone.
+uses). Replicate alone runs the Mac app's Replicate engine, which is Python,
+inside the app.
 
 ## In the background
 
@@ -69,7 +80,8 @@ uses); there is no Python on the phone.
 
 ## Build from source
 
-Needs macOS with Xcode 26 or later. From the repository root:
+Needs macOS with Xcode 26 or later and a `python3` with pip (the one Xcode
+brings is enough). From the repository root:
 
 ```sh
 scripts/build-ios.sh --simulator   # Debug build for the iOS Simulator; prints the .app path
@@ -78,9 +90,70 @@ scripts/build-ios.sh               # unsigned build/Photos-Backup-<version>-iOS.
 
 The second command checks the IPA it made: an arm64 app, the version from
 `VERSION`, iOS 17.0 or later, the bundle identifier, and no signature or
-provisioning profile. `--out DIR` writes elsewhere and `BUILD_NUMBER` sets the
-build number. You can also open `iOS/PhotosBackup.xcodeproj` in Xcode; choose
+provisioning profile; and for the embedded Python, that the standard library
+and the engine are there, that `Python.framework` and every binary module is a
+framework under `Frameworks/`, that there is no other code outside them and
+that all of it is built for devices. `--out DIR` writes elsewhere and
+`BUILD_NUMBER` sets the build number.
+
+Both commands first run `scripts/fetch-ios-python.sh`, which downloads about
+35 MB the first time (kept in `~/.cache/photos-backup-ios-python`, or
+`IOS_PYTHON_CACHE`), checks it against the pinned SHA-256 and unpacks it into
+`iOS/Python/Support/`, which git ignores. You can also open
+`iOS/PhotosBackup.xcodeproj` in Xcode: run that script once first, and choose
 your own team under Signing to run it on a device.
+
+### The embedded Python
+
+Replicate's engine is `Bridge/replicate.py`, driven by
+`Bridge/gpmc_bridge.py`: the files the Mac and Windows apps run as a process
+and the Android app runs inside itself. An iOS app cannot start a process, so
+CPython runs inside this one. `Engine/PythonReplicateBridge.swift` starts it on
+a thread of its own, and `iOS/Python/ios_bridge.py` answers there what the
+bridge process answers elsewhere. The engine is copied from `Bridge/` at build
+time and never changed for iOS. The backup uploader does not use it.
+
+| What | From | In the app |
+| --- | --- | --- |
+| CPython 3.13.18 with OpenSSL 3.5.10 | [Python-Apple-support](https://github.com/beeware/Python-Apple-support) `3.13-b20`, pinned in `scripts/fetch-ios-python.sh` | `Frameworks/Python.framework` and 53 frameworks of binary modules (20 MB together), the standard library in `python/` (10 MB) |
+| gpmc 0.9.0 and the packages it needs | PyPI wheels of pure Python, each held by its hash in `iOS/Python/requirements.txt` | `app_packages/` (9 MB, mostly Pygments and Rich, which gpmc's logging imports) |
+| The engine and the adapter | `Bridge/`, `iOS/Python/ios_bridge.py` | `app/` |
+
+With it the IPA is 15.7 MB, where it was 4.2 MB, and the unpacked app 48 MB
+(measured on 26 December 2026). Left out of the standard library: its test
+suite and test modules, tkinter, IDLE, turtle, `venv`, `ensurepip` and the
+`pydoc` topic data.
+
+The engine keeps a log in the file the app names, with credentials, signed
+addresses and email addresses masked as it is written. Python's stdout and
+stderr, which CPython 3.13 on iOS would send to the device's system log, are
+redirected into that file too. Stop takes effect at the engine's next check or
+upload progress report; unlike the signal the Mac sends, it cannot cut short a
+request already waiting on Google.
+
+To move a pin:
+
+- **Python**: set `SUPPORT_BUILD` (and `PYTHON_VERSION`) and `SHA256` in
+  `scripts/fetch-ios-python.sh`. The hash is the digest of the iOS archive on
+  the release:
+  `gh api repos/beeware/Python-Apple-support/releases/tags/3.13-b20 --jq '.assets[] | [.name, .digest]'`.
+  A new minor version also changes the `3.13.` that `scripts/tests/ios_e2e_check.py` expects.
+- **A package**: change its version and hash in `iOS/Python/requirements.txt`
+  (PyPI shows each wheel's SHA-256 on its download page). Only `*-none-any`
+  wheels are accepted. For gpmc, see
+  [docs/dependency-updates.md](../docs/dependency-updates.md).
+
+Then run `python3 -B -m unittest discover -s iOS/Python/tests`,
+`scripts/build-ios.sh` and `scripts/ios-e2e.sh`. The end-to-end run has the app
+answer `version`, plan over two made-up libraries and stop part-way through a
+second plan, in the simulator, without asking any server for anything.
+
+Not verified on a physical device: that sideloading tools sign all 54
+frameworks and the app then loads them, how much memory a plan over a large
+library takes, how long the first start takes (the standard library is
+compiled at each launch), and what becomes of a run when iOS suspends the app
+in the background. Nothing has asked a real Google account for anything
+through this engine on iOS.
 
 ## Install
 

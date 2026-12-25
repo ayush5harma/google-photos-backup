@@ -9,6 +9,14 @@ on:
       - 'Sources/PhotosBackupCore/**'
       - 'Package.swift'
       - 'scripts/build-ios.sh'
+      - 'scripts/fetch-ios-python.sh'
+      - 'scripts/ios-python-phase.sh'
+      # What the app embeds or tests with, from outside iOS/.
+      - 'iOS/Python/**'
+      - 'Bridge/gpmc_bridge.py'
+      - 'Bridge/replicate.py'
+      - 'Bridge/tests/replicate_world.py'
+      - 'scripts/check-gpmc-surface.py'
       - 'scripts/ios-e2e.sh'
       - 'scripts/tests/ios_e2e_check.py'
       - 'Tests/E2E/fake_google_photos.py'
@@ -21,6 +29,14 @@ on:
       - 'Sources/PhotosBackupCore/**'
       - 'Package.swift'
       - 'scripts/build-ios.sh'
+      - 'scripts/fetch-ios-python.sh'
+      - 'scripts/ios-python-phase.sh'
+      # What the app embeds or tests with, from outside iOS/.
+      - 'iOS/Python/**'
+      - 'Bridge/gpmc_bridge.py'
+      - 'Bridge/replicate.py'
+      - 'Bridge/tests/replicate_world.py'
+      - 'scripts/check-gpmc-surface.py'
       - 'scripts/ios-e2e.sh'
       - 'scripts/tests/ios_e2e_check.py'
       - 'Tests/E2E/fake_google_photos.py'
@@ -54,10 +70,31 @@ jobs:
             [[ "$GITHUB_REF_NAME" == "v$version" || "$GITHUB_REF_NAME" == "v$version"-* ]]
           fi
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Check the build script
+      - name: Check the build scripts
         run: |
-          bash -n scripts/build-ios.sh
-          if command -v shellcheck >/dev/null; then shellcheck -S warning -x scripts/build-ios.sh; fi
+          for script in scripts/build-ios.sh scripts/fetch-ios-python.sh scripts/ios-python-phase.sh; do
+            bash -n "$script"
+            if command -v shellcheck >/dev/null; then shellcheck -S warning -x "$script"; fi
+          done
+      # The version the app embeds.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      # The download and pip's cache. The script checks the archive's SHA-256
+      # and every wheel's hash whether or not they came from here.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/photos-backup-ios-python
+          key: ios-python-${{ hashFiles('scripts/fetch-ios-python.sh', 'iOS/Python/requirements.txt') }}
+      - name: Fetch the embedded Python
+        run: scripts/fetch-ios-python.sh
+      # The adapter, then the engine and the gpmc surface it calls against the
+      # packages exactly as the app holds them.
+      - name: Test the engine as the app embeds it
+        run: |
+          python3 -B -m unittest discover -s iOS/Python/tests
+          GPMC_SITE_PACKAGES="$PWD/iOS/Python/Support/app_packages" python3 -B -m unittest discover -s Bridge/tests
+          python3 -I scripts/check-gpmc-surface.py iOS/Python/Support/app_packages Bridge
       - name: Simulator build
         run: scripts/build-ios.sh --simulator
       - name: Unsigned device build, packaged and checked
@@ -80,7 +117,8 @@ jobs:
     # The app backs up real simulator photos to the fake Google in Tests/E2E:
     # a first run into an album, a second that uploads nothing new, a
     # background-task launch, a run against refused batches and 429s, held
-    # album additions answered both ways, and a one-off Choose Photos upload.
+    # album additions answered both ways, a one-off Choose Photos upload, and
+    # Replicate's engine planning inside the app.
     # Not on release tags: the release's own build job covers packaging.
     name: iOS end to end (simulator, fake Google)
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -93,6 +131,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      # The download and pip's cache. The script checks the archive's SHA-256
+      # and every wheel's hash whether or not they came from here.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/photos-backup-ios-python
+          key: ios-python-${{ hashFiles('scripts/fetch-ios-python.sh', 'iOS/Python/requirements.txt') }}
       - name: Run the scenarios
         run: |
           mkdir -p "$IOS_E2E_WORK"

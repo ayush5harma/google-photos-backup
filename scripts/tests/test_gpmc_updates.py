@@ -44,8 +44,10 @@ class MonitorTests(unittest.TestCase):
 
     def test_read_real_platform_pins_and_fail_on_missing_guard(self):
         pins = monitor.read_pins(SCRIPT.parents[1])
-        self.assertEqual(len(pins), 4)
+        self.assertEqual(len(pins), 6)
         self.assertIn("Android/app/src/main/python/android_bridge.py", pins)
+        self.assertIn("iOS/Python/requirements.txt", pins)
+        self.assertIn("iOS/Python/ios_bridge.py", pins)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for relative in monitor.PIN_PATTERNS:

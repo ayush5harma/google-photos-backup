@@ -34,7 +34,7 @@ struct PhotosBackupApp: App {
     }
 }
 
-/// The four tabs. On iOS 18 and later the tab bar becomes a sidebar on iPad
+/// The five tabs. On iOS 18 and later the tab bar becomes a sidebar on iPad
 /// (.sidebarAdaptable); iOS 17 keeps the plain tab bar.
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -91,6 +91,7 @@ struct RootView: View {
         switch tab {
         case .overview: NavigationStack { OverviewView() }
         case .albums: NavigationStack { AlbumsView() }
+        case .replicate: NavigationStack { ReplicateView(replicate: model.replicate) }
         case .activity: NavigationStack { ActivityView() }
         case .settings: SettingsView()
         }

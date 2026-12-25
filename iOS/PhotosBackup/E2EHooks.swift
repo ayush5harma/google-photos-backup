@@ -35,6 +35,8 @@ extension AppEnvironment {
 ///   Photos on the n newest photos and one item PhotoKit cannot see, with a
 ///   made-up file standing in for the picker's copy (the system picker itself
 ///   cannot be driven by simctl).
+/// - PHOTOS_BACKUP_E2E_REPLICATE=1 drives the Replicate engine inside the app
+///   (Engine/E2EReplicateHook.swift) and nothing else.
 @MainActor
 enum E2EHooks {
     nonisolated static func value(_ name: String) -> String? {
@@ -44,6 +46,10 @@ enum E2EHooks {
 
     /// True when a hook took over the launch (no welcome guide, its own run).
     static func apply(to model: AppModel) async -> Bool {
+        if value("PHOTOS_BACKUP_E2E_REPLICATE") == "1" {
+            await replicate()
+            return true
+        }
         let email = value("PHOTOS_BACKUP_E2E_ACCOUNT")
         let album = value("PHOTOS_BACKUP_E2E_ALBUM")
         let run = value("PHOTOS_BACKUP_E2E_RUN") == "1"

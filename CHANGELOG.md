@@ -2,6 +2,15 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.11.0 (2026-12-26)
+
+- iPhone and iPad: **Replicate**, in a new tab. Pick one Google account as the reference and the app brings the others in line with it, after a preview, with separate confirmations for albums matched by title and for anything moved to the trash. It is the Mac's engine, run inside the app, and the Mac's controller, so it follows the same rules. Keep the app open for the whole run: iOS suspends an app that is not in front. Backups and Replicate never run at the same time.
+- Replicate is now in every app: Mac, Windows, Android, iPhone and iPad.
+- iPhone and iPad: the download is about 16 MB, up from about 4 MB, because it now carries the Replicate engine (Python 3.13 and gpmc).
+- Android: a signed APK ships with this release. It is the same app as 0.10.0's APK with the new version number.
+- Mac: "1 items still to take out of albums by hand" now reads "1 item".
+- Not yet run on real hardware: Replicate on iOS was tested in the Simulator with synthetic data and has not touched a real account or a real iPhone. Whether a signing tool keeps all of the app's embedded frameworks loadable is untested; if the Replicate tab reports that the engine could not start, that is the likely cause, and backups are unaffected. Windows and Android Replicate also still await a first run on a real account. Please look at the preview before pressing Replicate.
+
 ## 0.10.0 (2026-12-24)
 
 - Windows: several Google accounts. **Settings > Google accounts** holds more than one; chosen folders back up to every account whose **Include in backups** switch is on, at the same time. An account added next to another starts left out until you turn its switch on. Device imports and iCloud Photos go to the first account.

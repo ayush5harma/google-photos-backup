@@ -137,6 +137,7 @@ private struct RunPanel: View {
             case .paused, .pausing:
                 Button("Resume", systemImage: "play.fill") { model.resume() }
                     .buttonStyle(TintedButtonStyle(color: .accentColor))
+                    .disabled(model.isReplicating)
                 Button("Stop", systemImage: "stop.fill", role: .destructive) { model.stop() }
                     .buttonStyle(TintedButtonStyle(color: .red))
             case .running, .waiting, .stopping:
@@ -147,10 +148,11 @@ private struct RunPanel: View {
             case .idle:
                 Button("Back Up Now", systemImage: "arrow.up") { model.backUpNow() }
                     .buttonStyle(TintedButtonStyle(color: .accentColor))
-                    .disabled(!model.hasAuthData || !model.canReadPhotos)
+                    .disabled(!model.hasAuthData || !model.canReadPhotos || model.isReplicating)
                 if engine.failedCount > 0 {
                     Button("Retry Failed (\(engine.failedCount.formatted()))", systemImage: "arrow.clockwise") { model.retryFailed() }
                         .buttonStyle(TintedButtonStyle(color: .orange))
+                        .disabled(model.isReplicating)
                 }
             }
         }
@@ -208,7 +210,7 @@ private struct EventRow: View {
         case .archive: "archivebox"
         case .run: "arrow.up.circle"
         case .network: "network"
-        case .replicate: "square.on.square"
+        case .replicate: "rectangle.on.rectangle"
         }
     }
 }

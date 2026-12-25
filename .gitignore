@@ -20,3 +20,6 @@ Android/local.properties
 Android/**/build/
 Android/*.jks
 Android/*.keystore
+# Unpacked by scripts/fetch-ios-python.sh
+iOS/Python/Support/
+iOS/Python/Support.new/

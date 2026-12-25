@@ -13,6 +13,7 @@ struct Attention: Identifiable, Equatable {
         case openAppSettings
         case openAccounts
         case openWhenToBackUp
+        case openReplicate
     }
 
     let id: String
@@ -192,6 +193,11 @@ extension AppModel {
                                    detail: until ?? reason.resumeHint, actionTitle: "Options", action: .openWhenToBackUp,
                                    tint: .secondary))
         }
+        if isReplicating {
+            items.append(Attention(id: "replicate", symbol: "rectangle.on.rectangle", title: "Replicate is running",
+                                   detail: "Backups can start when it ends.", actionTitle: "Show", action: .openReplicate,
+                                   tint: .accentColor))
+        }
         return items
     }
 
@@ -205,6 +211,8 @@ extension AppModel {
         case .openAccounts, .openWhenToBackUp:
             settingsPath = action == .openAccounts ? [] : [.whenToBackUp]
             tab = .settings
+        case .openReplicate:
+            tab = .replicate
         }
     }
 }
