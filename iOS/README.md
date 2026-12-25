@@ -36,6 +36,16 @@ backup records, the planner, the timeline and history, the diagnostic report,
   while a backup runs go first in it. Like Back Up Now, choosing photos goes
   ahead on cellular data or on battery, including for a backup that was waiting
   for those.
+- **Replicate** copies photos, albums, archive state and favourites from one of
+  your Google accounts (the reference) to the others, as the Mac app does
+  ([docs/REPLICATE.md](../docs/REPLICATE.md#on-ios)). **Preview** only reads.
+  Nothing is copied until you tap **Replicate**, albums that only match by title
+  and removals each need their own confirmation, and each result says what was
+  checked and what was not. Photos Backup has to stay open for the whole run,
+  which can take 20 minutes or more, and it uses your network for every photo it
+  copies, mobile data included. Replicate and backups never run at the same
+  time. It has not yet been run on a real iPhone or against a real Google
+  account.
 - Pause, Resume, Stop and Retry Failed work as on the Mac. Google's "slow
   down" answers hold the account and the run carries on by itself.
 - When to back up: Wi-Fi only, not in Low Data Mode, only while charging, not
@@ -44,17 +54,18 @@ backup records, the planner, the timeline and history, the diagnostic report,
   link from Shortcuts or another app waits like an automatic backup (unlike
   the Mac, where a link runs at once), so a Shortcut never spends cellular
   data you chose to spare.
-- Overview, Albums, Activity and Settings, light and dark, iPhone and iPad (a
-  sidebar on iPad from iOS 18). Sign-in on Google's own page; each account's
+- Overview, Albums, Replicate, Activity and Settings, light and dark, iPhone and
+  iPad (a sidebar on iPad from iOS 18). Sign-in on Google's own page; each account's
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 
-It uploads through a native Swift client for Google Photos' mobile interface
+Backups upload through a native Swift client for Google Photos' mobile interface
 (the same protocol as [gpmc](https://github.com/xob0t/gpmc), which the Mac app
-uses); there is no Python on the phone.
+uses). Replicate alone runs the Mac app's Replicate engine, which is Python,
+inside the app.
 
 ## In the background
 
