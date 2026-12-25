@@ -15,7 +15,7 @@ What changed in each release, newest first. Downloads and full notes are on the 
 - Mac, Replicate: when the list of held albums cannot be read, the page says so instead of showing none.
 - A daily check now tries the first iCloud sign-in step with a made-up account and opens an issue when Apple starts refusing it, and another watches for new iCloud Photos Downloader releases, so a break like the one fixed in 0.9.3 is seen before you meet it. Neither publishes anything by itself.
 - Not yet run on real hardware: the Windows features above were checked by automated tests against the real uploader and a stand-in for Google, and the iOS ones in the Simulator. Replicate on Windows has not touched a real account. Please look at the preview before pressing Replicate.
-- Android: still 0.6.4; there is no new APK. Several accounts, Replicate and automatic backups for Android are in the source (#97, #102, #105) and will ship with the next signed APK.
+- Android: several Google accounts, Replicate and opt-in automatic backups (#97, #102, #105). The signed APK was added to the release on 26 December 2026, the first Android update since 0.6.4. Its unit tests pass and it is signed with the same key, so it installs over 0.6.4; it has not been run on a phone.
 
 ## 0.9.4 (2026-12-23)
 
