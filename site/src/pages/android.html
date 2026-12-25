@@ -33,14 +33,24 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
       <li><strong>Media you pick.</strong> Individual photos and videos chosen in Android's photo picker. The app keeps access only to what you chose.</li>
       <li><strong>Device folders.</strong> The folders Android's media store can see, with each folder's name mirrored as a Google Photos album. This asks for photo and video access. If you allow access to only some photos, only those appear. A device folder is a storage grouping on the phone, not an album in Google Photos.</li>
     </ul>
-    <p>There is no scan of your whole camera roll, no iCloud, and no upload you did not start.</p>
+    <p>There is no scan of your whole camera roll and no iCloud. Nothing uploads that you did not start, unless you turn on automatic backups.</p>
+
+    <h2 id="automatic">Automatic backups</h2>
+    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off by default. With it on, the app looks for new photos and videos in the device folders you added: about once an hour, when Android reports a change, and when you open the app. It can wait for Wi-Fi and for charging. When more than 25 photos would go into a Google album that already exists, they are uploaded but held out of the album until you answer.</p>
+
+    <h2 id="accounts">Several Google accounts and Replicate</h2>
+    <p><strong>Settings > Google Photos</strong> holds more than one account. <strong>Start backup</strong> sends each item to every account whose <strong>Include in backups</strong> switch is on; an account added next to another starts left out until you turn its switch on.</p>
+    <ul>
+      <li><strong>Replicate</strong> takes one account as the reference and brings the others in line with it: the same photos, albums, archive and favourites. It previews first, asks before it fills an album matched by title, and moves nothing to the trash without a separate confirmation. The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md">Replicate notes</a> say what is and is not measured.</li>
+      <li>These three are new in 0.10.0. They pass the automated tests on synthetic data and have not yet been run on a phone or against a real account.</li>
+    </ul>
 
     <h2 id="speed">Speed</h2>
     <p><strong>Settings > Uploads at once</strong> has two modes. <strong>Automatic</strong> (the default) starts at 4, adds one per batch while each step is at least 10% faster, halves when Google answers HTTP 429 and takes one off after repeated failures. A <strong>chosen number</strong> is exactly that many. Either way the app stays within 8 uploads on Wi-Fi and other unmetered networks and 2 on a metered one, to spare the battery and keep the phone cool. Quality is never changed by these settings.</p>
 
     <h2 id="limits">Good to know</h2>
     <ul>
-      <li>Nothing runs in the background by itself. Android's foreground-service limits and some phones' battery savers can stop a long backup. If it stops, start it again: confirmed items are kept and Google's hash check skips what it already has.</li>
+      <li>Nothing runs in the background unless automatic backups are on. Android's foreground-service limits and some phones' battery savers can stop a long backup. If it stops, start it again: confirmed items are kept and Google's hash check skips what it already has.</li>
       <li>Cancel stops later items from starting. Uploads already in flight can still finish at Google; they are found on the next run.</li>
       <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
       <li>The Android version can trail the desktop version, because the APK is signed outside the automated build.</li>
