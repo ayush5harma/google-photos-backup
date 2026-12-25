@@ -25,6 +25,17 @@ public protocol ReplicateHost: AnyObject {
     /// waits for it, and none of them starts while Replicate runs.
     var replicateBusyWith: String? { get }
     func log(_ category: EventCategory, _ message: String, problem: Bool)
+    /// How much `replicate-apply` may keep on disk between download and
+    /// upload; a single larger file still goes, alone.
+    var replicateMaxTempBytes: Int64 { get }
+    /// A preview or a run has just started or ended: a phone keeps its screen
+    /// awake between the two.
+    func replicateRunningChanged()
+}
+
+extension ReplicateHost {
+    public var replicateMaxTempBytes: Int64 { 2_147_483_648 }
+    public func replicateRunningChanged() {}
 }
 
 /// One bridge request at a time, its events handed over in order; the
@@ -247,7 +258,9 @@ public struct ReplicateApplyProgress: Equatable, Sendable {
 @MainActor
 @Observable
 public final class ReplicateController {
-    public private(set) var state = ReplicateRunState()
+    public private(set) var state = ReplicateRunState() {
+        didSet { if oldValue.isRunning != state.isRunning { host.replicateRunningChanged() } }
+    }
     public private(set) var plans: [String: ReplicateTargetPlan] = [:]
     public private(set) var results: [String: ReplicateTargetResult] = [:]
     /// What each account's read found, by account id.
@@ -527,17 +540,18 @@ public final class ReplicateController {
         let confirmations = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, state.confirmsRemovals(for: $0.id)) })
         let titleConfirmations = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, state.confirmsTitleFills(for: $0.id)) })
         let threads = host.replicateThreads
+        let maxTemp = host.replicateMaxTempBytes
         stopRequested = false
         notice = nil
         results = [:]
         guard state.beginApplying() else { return }
         task = Task { [weak self] in
-            await self?.runApply(job, confirmations: confirmations, titleConfirmations: titleConfirmations, threads: threads)
+            await self?.runApply(job, confirmations: confirmations, titleConfirmations: titleConfirmations, threads: threads, maxTemp: maxTemp)
             self?.task = nil
         }
     }
 
-    private func runApply(_ job: Job, confirmations: [String: Bool], titleConfirmations: [String: Bool], threads: Int) async {
+    private func runApply(_ job: Job, confirmations: [String: Bool], titleConfirmations: [String: Bool], threads: Int, maxTemp: Int64) async {
         host.log(.replicate, "Replicate started: reference \(job.reference.mask), \(job.targets.count) target\(job.targets.count == 1 ? "" : "s"), \(threads) at a time", problem: false)
         var copied: [String: Set<String>] = [:]
         // Copies `replicate_done` counts and no `replicate_item` named: their
@@ -598,7 +612,7 @@ public final class ReplicateController {
                                                            source: store.snapshotURL(account: job.reference.id), target: store.snapshotURL(account: party.id),
                                                            ledger: store.ledgerURL(reference: job.reference.id, target: party.id),
                                                            workDir: store.workDirectory, threads: width, confirmRemovals: confirm,
-                                                           allowTitleFills: allowTitleFills)
+                                                           allowTitleFills: allowTitleFills, maxTempBytes: maxTemp)
                 outcome = await execute(request) { event in
                     switch event {
                     case let .replicateProgress(phase, doneCount, total, down, up):
