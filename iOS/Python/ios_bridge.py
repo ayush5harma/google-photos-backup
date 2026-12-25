@@ -137,9 +137,10 @@ def quieten() -> None:
 
 
 def _import_gpmc() -> None:
-    """gpmc 0.9.0 resets SIGINT at import for terminal Ctrl+C. An app has no
-    terminal, and Python refuses signal.signal off its main thread, so exactly
-    that one call is skipped, as android_bridge.py does."""
+    """gpmc 0.9.0 resets SIGINT at import, for Ctrl+C in a terminal. An app has
+    none and its signals are not a library's to change, so exactly that call is
+    skipped, as android_bridge.py does (where Python would also raise, off the
+    thread that started the interpreter)."""
     import importlib.metadata
     import signal
 
@@ -165,6 +166,9 @@ def initialize(log_path: str) -> None:
     build that left something out fails here and not part-way through a run."""
     quieten()
     _log.open(log_path)
+    # For the engine's threads: a secondary thread on iOS has 512 KB of stack
+    # unless asked for more, and running out ends the app, not the request.
+    threading.stack_size(4 << 20)
     try:
         _import_gpmc()
         import gpmc.api  # noqa: F401
