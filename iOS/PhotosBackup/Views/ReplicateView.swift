@@ -35,7 +35,7 @@ struct ReplicateView: View, ReplicateWording {
                     if eligibility.blocked == .needsTwoAccounts {
                         needsTwoAccounts
                     } else {
-                        accountsPanel(eligibility)
+                        accountsPanel(eligibility).id(Anchor.accounts)
                         if let busy = replicate.busyNotice, !replicate.isRunning {
                             Banner(symbol: "arrow.up.circle", text: busy, color: .blue)
                         }
@@ -93,7 +93,7 @@ struct ReplicateView: View, ReplicateWording {
     }
 
     private enum Anchor: Hashable {
-        case progress, safety
+        case accounts, progress, safety
         case target(String)
     }
 
@@ -103,6 +103,7 @@ struct ReplicateView: View, ReplicateWording {
         guard model.isFixture, let view = AppEnvironment.requestedReplicateView else { return }
         try? await Task.sleep(for: .milliseconds(600))
         switch view {
+        case .accounts: scroll.scrollTo(Anchor.accounts, anchor: .top)
         case .removals: if let target = targets.last { reviewing = ReviewTarget(id: target.id, title: target.title) }
         case .fills: if let target = targets.first { reviewingAlbums = ReviewTarget(id: target.id, title: target.title) }
         case .progress: scroll.scrollTo(Anchor.progress, anchor: .top)

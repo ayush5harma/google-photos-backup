@@ -58,7 +58,7 @@ enum AppEnvironment {
 
     /// The sheet to open, or the part of the page to scroll to.
     enum ReplicatePart: String {
-        case progress, first, firstEnd, second, safety, removals, fills
+        case accounts, progress, first, firstEnd, second, safety, removals, fills
     }
     #endif
 

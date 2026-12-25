@@ -21,7 +21,8 @@ TABS=(overview albums activity settings)
 REPLICATE=(
   start:idle: one-account:oneaccount:
   accounts:planned: plan:planned:first plan-albums:planned:firstEnd plan-second:planned:second
-  removals:planned:removals fills:planned:fills incomplete:incomplete:first
+  removals:planned:removals fills:planned:fills
+  incomplete-read:incomplete:accounts incomplete-holds:incomplete:second
   applying:applying:progress holding:holding:progress
   finished:finished:first finished-second:finished:second about:planned:safety
 )
