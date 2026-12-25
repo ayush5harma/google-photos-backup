@@ -332,7 +332,7 @@ extension ReplicateWording {
             notes.append(ReplicateNote("Google made \(adopted.formatted()) album\(plural(adopted, "", "s")) although it answered with an error. Replicate kept \(plural(adopted, "it", "them")) instead of creating another."))
         }
         if totals.albumRemovalsUnsupported > 0 {
-            notes.append(ReplicateNote("\(totals.albumRemovalsUnsupported.formatted()) items still to take out of albums by hand."))
+            notes.append(ReplicateNote("\(totals.albumRemovalsUnsupported.formatted()) item\(plural(totals.albumRemovalsUnsupported, "", "s")) still to take out of albums by hand."))
         }
         return notes
     }

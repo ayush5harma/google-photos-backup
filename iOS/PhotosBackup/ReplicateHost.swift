@@ -11,28 +11,30 @@ extension AppEnvironment {
     static let replicateEngineDirectory = supportDirectory.appendingPathComponent("ReplicateEngine", isDirectory: true)
     static let replicateEngineLog = replicateEngineDirectory.appendingPathComponent("bridge.log")
 
-    /// The one injection point for the engine. Integration replaces the body
-    /// with `PythonReplicateBridge(workDirectory: replicateEngineDirectory,
-    /// log: replicateEngineLog)`.
+    /// The one place the engine comes in. Creating the bridge starts nothing:
+    /// the interpreter is initialised at the first request.
     @MainActor
     static func makeReplicateBridge() -> any ReplicateBridge {
-        ReplicateEngineNotInstalled()
+        protectReplicateEngineDirectory()
+        return PythonReplicateBridge(workDirectory: replicateEngineDirectory, log: replicateEngineLog)
+    }
+
+    /// The engine's log is redacted, but it is still a record of a run over
+    /// someone's library: owner-only, unreadable before the first unlock and
+    /// kept out of device backups, as ReplicateStore keeps its own folder.
+    private static func protectReplicateEngineDirectory() {
+        let files = FileManager.default
+        var folder = replicateEngineDirectory
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? files.setAttributes([.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                 ofItemAtPath: folder.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
 }
 
-/// Stands where the engine goes in a build without one: every request fails,
-/// in words the page can show.
-final class ReplicateEngineNotInstalled: ReplicateBridge {
-    struct Missing: LocalizedError {
-        var errorDescription: String? { "The Replicate engine is not installed in this build of Photos Backup." }
-    }
-
-    func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
-        throw Missing()
-    }
-
-    func terminate() {}
-}
+extension PythonReplicateBridge: ReplicateBridge {}
 
 extension AppModel: ReplicateHost {
     var replicateAccounts: [BackupAccount] { accounts }
