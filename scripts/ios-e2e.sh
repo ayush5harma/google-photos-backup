@@ -27,7 +27,10 @@
 #      until answered. Skip leaves them out for good; 26 more are held again
 #      and Add Them puts them in;
 #   5. Choose Photos on a fresh app with automatic backups off: two library
-#      photos and one item PhotoKit cannot see go up, with no album.
+#      photos and one item PhotoKit cannot see go up, with no album;
+#   6. Replicate's engine inside the app: `version`, a plan over two made-up
+#      libraries and a stop part-way through another, with the system log
+#      read for any file name or album title. It asks nothing of any server.
 #
 # Nothing reaches Google: the fake binds 127.0.0.1, and the account is a
 # synthetic credential built by the app's own GoogleSignIn.credential.
@@ -355,4 +358,37 @@ wait_for_runs 1
 sleep 2
 check picked picked
 stop_server
+
+# 6. Replicate: CPython, the standard library with ssl, gpmc with requests and
+# blackboxprotobuf, and replicate.py all load inside the app. The snapshot
+# files come from the fake library the bridge tests use.
+xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+folder="$(support_dir)/e2e-replicate"
+rm -rf "$folder"
+mkdir -p "$folder"
+python3 -I -B - "$ROOT" "$folder" <<'PY'
+import json, sys
+root, folder = sys.argv[1:]
+sys.path[:0] = [root + "/Bridge", root + "/Bridge/tests"]
+from replicate_world import Account
+source, target = Account("e2e-source@example.com"), Account("e2e-target@example.com")
+keys = [source.add_item("private-holiday-1.jpg", archived=True), source.add_item("private-holiday-2.jpg", favourite=True)]
+source.add_album("Private Trip Title", keys[:1])
+for name, account in (("source", source), ("target", target)):
+    with open(f"{folder}/{name}.json", "w") as out:
+        json.dump(account.snapshot(), out)
+PY
+SIMCTL_CHILD_PHOTOS_BACKUP_E2E_REPLICATE=1 \
+  xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" >/dev/null
+waited=0
+while [ ! -f "$folder/result.json" ]; do
+  [ "$waited" -lt 120 ] || { say "Replicate wrote no result after 120 s"; exit 1; }
+  sleep 1
+  waited=$((waited + 1))
+done
+sleep 2
+xcrun simctl spawn "$UDID" log show --last 3m --style compact --info --debug \
+  --predicate 'process == "PhotosBackup"' > "$WORK/replicate-system.log"
+python3 -I "$ROOT/scripts/tests/ios_e2e_check.py" --scenario replicate --support "$(support_dir)" \
+  --system-log "$WORK/replicate-system.log"
 say "all scenarios passed; Activity screenshot: $WORK/activity-after-first-run.png"
