@@ -8,11 +8,28 @@
 
 /* Begin PBXBuildFile section */
 		A1B2C3D40000000000000101 /* PhotosBackupCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D40000000000000901 /* PhotosBackupCore */; };
+		A1B2C3D40000000000000102 /* Python.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000203 /* Python.xcframework */; };
+		A1B2C3D40000000000000103 /* Python.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000203 /* Python.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1B2C3D40000000000000704 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A1B2C3D40000000000000103 /* Python.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A1B2C3D40000000000000201 /* PhotosBackup.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PhotosBackup.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D40000000000000202 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A1B2C3D40000000000000203 /* Python.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Python.xcframework; path = Python/Support/Python.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -29,6 +46,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D40000000000000101 /* PhotosBackupCore in Frameworks */,
+				A1B2C3D40000000000000102 /* Python.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -40,6 +58,7 @@
 			children = (
 				A1B2C3D40000000000000202 /* Info.plist */,
 				A1B2C3D40000000000000301 /* PhotosBackup */,
+				A1B2C3D40000000000000203 /* Python.xcframework */,
 				A1B2C3D40000000000000502 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -62,6 +81,8 @@
 				A1B2C3D40000000000000701 /* Sources */,
 				A1B2C3D40000000000000401 /* Frameworks */,
 				A1B2C3D40000000000000702 /* Resources */,
+				A1B2C3D40000000000000703 /* Install Python */,
+				A1B2C3D40000000000000704 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -124,6 +145,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1B2C3D40000000000000703 /* Install Python */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Install Python";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/../scripts/ios-python-phase.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A1B2C3D40000000000000701 /* Sources */ = {
@@ -251,7 +294,12 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"$(BUILT_PRODUCTS_DIR)/Python.framework/Headers\"",
+				);
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -278,7 +326,12 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"$(BUILT_PRODUCTS_DIR)/Python.framework/Headers\"",
+				);
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
