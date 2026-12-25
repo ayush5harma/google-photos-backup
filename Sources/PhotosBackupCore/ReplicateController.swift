@@ -1,14 +1,13 @@
 import Combine
 import Foundation
 import Observation
-import PhotosBackupCore
 
 /// What the controller needs from the app: accounts, their credentials, the
 /// saved reference choice, the upload parallelism, whether a backup runs and
-/// the timeline. AppModel is the one real host; tests pass a stand-in so no
-/// keychain or support folder is touched.
+/// the timeline. The Mac and iOS app models are the real hosts; tests pass a
+/// stand-in so no keychain or support folder is touched.
 @MainActor
-protocol ReplicateHost: AnyObject {
+public protocol ReplicateHost: AnyObject {
     /// Signed in, not removed, in run order.
     var replicateAccounts: [BackupAccount] { get }
     /// The accounts that have a credential in the keychain (cached by the model).
@@ -31,171 +30,213 @@ protocol ReplicateHost: AnyObject {
 /// One bridge request at a time, its events handed over in order; the
 /// controller's only door to the uploader, so a test can stand in for it.
 @MainActor
-protocol ReplicateBridge: AnyObject {
+public protocol ReplicateBridge: AnyObject {
     func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32
     /// SIGTERM: the bridge treats it as a stop and ends the request cleanly.
     func terminate()
 }
 
-/// A one-shot bridge child per request, as the account check and the
-/// Messages media scan use. Credentials go in the request body over stdin.
-@MainActor
-final class ProcessReplicateBridge: ReplicateBridge {
-    private let process = BridgeProcess()
-    private let workDirectory: URL
-    private let log: URL
-    private let runtime: BridgeRuntime?
-
-    /// `runtime` names the bridge to run; nil finds the installed one. Tests
-    /// pass a scratch copy beside the fake gpmc.
-    init(workDirectory: URL, log: URL, runtime: BridgeRuntime? = nil) {
-        self.workDirectory = workDirectory
-        self.log = log
-        self.runtime = runtime
-    }
-
-    func run(_ request: BridgeRequest, onEvent: (BridgeEvent) -> Void) async throws -> Int32 {
-        guard let runtime = runtime ?? BridgeRuntime.locate() else {
-            throw BridgeProcess.LaunchError(errorDescription: "The uploader is not installed. Reinstall Photos Backup and try again.")
-        }
-        return try await process.run(request, runtime: runtime, workDirectory: workDirectory, log: log, onEvent: onEvent)
-    }
-
-    func terminate() { process.terminate() }
-}
-
 /// What the preview found for one target.
-struct ReplicateTargetPlan: Equatable {
-    var summary: ReplicatePlanSummary
-    var skipped: ReplicatePlanSkipped
+public struct ReplicateTargetPlan: Equatable, Sendable {
+    public var summary: ReplicatePlanSummary
+    public var skipped: ReplicatePlanSkipped
     /// Raised by the bridge: the reference read looks incomplete, or the
     /// removals are a large share of the target. Shown before anything else.
-    var alarm: Bool
-    var removals: ReplicateRemovals
+    public var alarm: Bool
+    public var removals: ReplicateRemovals
     /// The plan file could not be read, so the removals cannot be listed by
     /// name; none is ever applied that the owner has not seen listed.
-    var removalsUnlisted = false
+    public var removalsUnlisted = false
     /// What the planner held back on purpose, and why.
-    var held = ReplicatePlanHeld()
+    public var held = ReplicatePlanHeld()
     /// The albums the plan creates or fills, by title, read from the plan file.
-    var albums: [ReplicatePlanAlbum] = []
-    var albumsUnlisted = false
+    public var albums: [ReplicatePlanAlbum] = []
+    public var albumsUnlisted = false
 
-    var albumsToCreate: [ReplicatePlanAlbum] { albums.filter { $0.creates && $0.held == nil } }
+    public var albumsToCreate: [ReplicatePlanAlbum] { albums.filter { $0.creates && $0.held == nil } }
     /// Existing albums an earlier Replicate paired with the reference's: filled
     /// without asking, since the pairing was the owner's earlier decision.
-    var albumsPaired: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched != .title } }
+    public var albumsPaired: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched != .title } }
     /// Existing albums matched by title alone: nothing is added to them
     /// unless the owner confirms this list for this account and this run.
-    var albumsTitleMatched: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched == .title } }
+    public var albumsTitleMatched: [ReplicatePlanAlbum] { albums.filter { !$0.creates && $0.held == nil && $0.matched == .title } }
     /// Every album the planner held back, whatever the reason.
-    var albumsHeld: [ReplicatePlanAlbum] { albums.filter { $0.held != nil } }
+    public var albumsHeld: [ReplicatePlanAlbum] { albums.filter { $0.held != nil } }
     /// Albums left alone because they hold other people's photos, so they are shared.
-    var albumsHeldShared: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetShared } }
+    public var albumsHeldShared: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetShared } }
     /// Reference albums not created because an album without a title on the target may be the same one.
-    var albumsHeldUntitled: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetUntitled } }
+    public var albumsHeldUntitled: [ReplicatePlanAlbum] { albums.filter { $0.held == .targetUntitled } }
     /// Held for a reason a newer bridge sent: still held, and said so, never read as free to create or fill.
-    var albumsHeldUnknown: [ReplicatePlanAlbum] { albums.filter { $0.held == .other } }
-    var albumsToFill: [ReplicatePlanAlbum] { albumsPaired + albumsTitleMatched }
+    public var albumsHeldUnknown: [ReplicatePlanAlbum] { albums.filter { $0.held == .other } }
+    public var albumsToFill: [ReplicatePlanAlbum] { albumsPaired + albumsTitleMatched }
     /// What a confirmation covers: ids, never titles, since two albums may share one.
-    var titleMatchedIDs: Set<String> { Set(albumsTitleMatched.compactMap(\.target)) }
+    public var titleMatchedIDs: Set<String> { Set(albumsTitleMatched.compactMap(\.target)) }
 
     /// Items the warning sheet lists, and the number a confirmation covers.
-    var removalCount: Int { removalsUnlisted ? 0 : removals.trash.count }
-    var hasWork: Bool { !summary.isEmpty }
+    public var removalCount: Int { removalsUnlisted ? 0 : removals.trash.count }
+    public var hasWork: Bool { !summary.isEmpty }
+
+    public init(summary: ReplicatePlanSummary, skipped: ReplicatePlanSkipped, alarm: Bool, removals: ReplicateRemovals, removalsUnlisted: Bool = false, held: ReplicatePlanHeld = ReplicatePlanHeld(), albums: [ReplicatePlanAlbum] = [], albumsUnlisted: Bool = false) {
+        self.summary = summary
+        self.skipped = skipped
+        self.alarm = alarm
+        self.removals = removals
+        self.removalsUnlisted = removalsUnlisted
+        self.held = held
+        self.albums = albums
+        self.albumsUnlisted = albumsUnlisted
+    }
 }
 
-struct ReplicateFailedItem: Equatable {
-    var name: String
-    var message: String
+public struct ReplicateFailedItem: Equatable, Sendable {
+    public var name: String
+    public var message: String
+
+    public init(name: String, message: String) {
+        self.name = name
+        self.message = message
+    }
 }
 
 /// An album the bridge could not fill and went on without. The title is the
 /// owner's own text: on the page, never in the timeline.
-struct ReplicateFailedAlbum: Equatable {
-    var title: String
-    var message: String
+public struct ReplicateFailedAlbum: Equatable, Sendable {
+    public var title: String
+    public var message: String
+
+    public init(title: String, message: String) {
+        self.title = title
+        self.message = message
+    }
 }
 
-struct ReplicateTargetResult: Equatable {
-    var totals = ReplicateTotals()
+public struct ReplicateTargetResult: Equatable, Sendable {
+    public var totals = ReplicateTotals()
     /// What a fresh read and plan still find to do; nil if that read failed.
-    var left: ReplicatePlanSummary?
+    public var left: ReplicatePlanSummary?
     /// What the target charges for the items this run copied; nil if unread.
-    var charge: ReplicateCharge?
-    var failures: [ReplicateFailedItem] = []
-    var failedAlbums: [ReplicateFailedAlbum] = []
-    var removalsConfirmed = false
+    public var charge: ReplicateCharge?
+    public var failures: [ReplicateFailedItem] = []
+    public var failedAlbums: [ReplicateFailedAlbum] = []
+    public var removalsConfirmed = false
     /// The owner confirmed this target's removals, but after a rate-limit
     /// retry the new plan listed something they had not seen, so the target
     /// went on without removals.
-    var confirmationLapsed = false
+    public var confirmationLapsed = false
     /// The owner confirmed this target's albums matched by title, so they were filled.
-    var titleFillsConfirmed = false
+    public var titleFillsConfirmed = false
     /// Confirmed, but after a rate-limit retry the new plan matched an album
     /// the owner had not seen, so the target went on without title fills.
-    var titleFillsLapsed = false
+    public var titleFillsLapsed = false
     /// A try ended without `replicate_done` (a rate-limit hold or a failure), so
     /// some counts come from the events it sent and may be short: the read-back
     /// plan is the truth about what is left.
-    var countsAreLowerBound = false
+    public var countsAreLowerBound = false
     /// The account stopped being a target while the run was going (unticked in
     /// "Back up to", the choice of accounts changed, signed out): it was not
     /// touched from then on, and what was done before is counted above.
-    var leftOutDuringRun = false
+    public var leftOutDuringRun = false
 
     /// A count as it may be said, on the card and in the timeline: one that
     /// may be short is never a bare number, and a bare 0 least of all.
-    func countText(_ value: Int) -> String {
+    public func countText(_ value: Int) -> String {
         guard countsAreLowerBound else { return value.formatted() }
         return value > 0 ? "at least \(value.formatted())" : "not known"
     }
 
     /// Some try was sent with removals (a confirmation that lapsed on a retry
     /// had gone with the first), so there is a trash count to speak of.
-    var removalsSent: Bool { removalsConfirmed || confirmationLapsed || totals.trashed > 0 }
+    public var removalsSent: Bool { removalsConfirmed || confirmationLapsed || totals.trashed > 0 }
+
+    public init(totals: ReplicateTotals = ReplicateTotals(), left: ReplicatePlanSummary? = nil, charge: ReplicateCharge? = nil, failures: [ReplicateFailedItem] = [], failedAlbums: [ReplicateFailedAlbum] = [], removalsConfirmed: Bool = false, confirmationLapsed: Bool = false, titleFillsConfirmed: Bool = false, titleFillsLapsed: Bool = false, countsAreLowerBound: Bool = false, leftOutDuringRun: Bool = false) {
+        self.totals = totals
+        self.left = left
+        self.charge = charge
+        self.failures = failures
+        self.failedAlbums = failedAlbums
+        self.removalsConfirmed = removalsConfirmed
+        self.confirmationLapsed = confirmationLapsed
+        self.titleFillsConfirmed = titleFillsConfirmed
+        self.titleFillsLapsed = titleFillsLapsed
+        self.countsAreLowerBound = countsAreLowerBound
+        self.leftOutDuringRun = leftOutDuringRun
+    }
 }
 
 /// Google asked the app to slow down: the run waits, then reads the target
 /// again and carries on with fewer threads.
-struct ReplicateHold: Equatable {
-    var until: Date
-    var retry: Int
-    var of: Int
+public struct ReplicateHold: Equatable, Sendable {
+    public var until: Date
+    public var retry: Int
+    public var of: Int
     /// The width the next try runs with.
-    var threads: Int
+    public var threads: Int
+
+    public init(until: Date, retry: Int, of: Int, threads: Int) {
+        self.until = until
+        self.retry = retry
+        self.of = of
+        self.threads = threads
+    }
 }
 
-struct ReplicateReadProgress: Equatable {
-    enum Step: Equatable { case reading, planning }
-    var step: Step
-    var account: String
-    var isReference: Bool
+public struct ReplicateReadProgress: Equatable, Sendable {
+    public enum Step: Equatable, Sendable { case reading, planning }
+    public var step: Step
+    public var account: String
+    public var isReference: Bool
     /// Position among the reads (or plans) of this preview.
-    var index: Int
-    var count: Int
-    var pages = 0
-    var items = 0
+    public var index: Int
+    public var count: Int
+    public var pages = 0
+    public var items = 0
     /// Google's 429 on a read: the same wait as during the apply, shown the same way.
-    var hold: ReplicateHold?
+    public var hold: ReplicateHold?
+
+    public init(step: Step, account: String, isReference: Bool, index: Int, count: Int, pages: Int = 0, items: Int = 0, hold: ReplicateHold? = nil) {
+        self.step = step
+        self.account = account
+        self.isReference = isReference
+        self.index = index
+        self.count = count
+        self.pages = pages
+        self.items = items
+        self.hold = hold
+    }
 }
 
-struct ReplicateApplyProgress: Equatable {
-    var account: String
-    var index: Int
-    var count: Int
-    var phase: ReplicatePhase = .copy
-    var done: Int64 = 0
-    var total: Int64 = 0
-    var bytesDown: Int64 = 0
-    var bytesUp: Int64 = 0
-    var rateDown: String?
-    var rateUp: String?
+public struct ReplicateApplyProgress: Equatable, Sendable {
+    public var account: String
+    public var index: Int
+    public var count: Int
+    public var phase: ReplicatePhase = .copy
+    public var done: Int64 = 0
+    public var total: Int64 = 0
+    public var bytesDown: Int64 = 0
+    public var bytesUp: Int64 = 0
+    public var rateDown: String?
+    public var rateUp: String?
     /// Downloads and uploads at once in the try now running.
-    var threads = 0
-    var hold: ReplicateHold?
+    public var threads = 0
+    public var hold: ReplicateHold?
     /// After the copy: the target is read again and planned once more.
-    var verifying = false
+    public var verifying = false
+
+    public init(account: String, index: Int, count: Int, phase: ReplicatePhase = .copy, done: Int64 = 0, total: Int64 = 0, bytesDown: Int64 = 0, bytesUp: Int64 = 0, rateDown: String? = nil, rateUp: String? = nil, threads: Int = 0, hold: ReplicateHold? = nil, verifying: Bool = false) {
+        self.account = account
+        self.index = index
+        self.count = count
+        self.phase = phase
+        self.done = done
+        self.total = total
+        self.bytesDown = bytesDown
+        self.bytesUp = bytesUp
+        self.rateDown = rateDown
+        self.rateUp = rateUp
+        self.threads = threads
+        self.hold = hold
+        self.verifying = verifying
+    }
 }
 
 /// Replicate (docs/REPLICATE.md): brings every other signed-in account in
@@ -205,23 +246,23 @@ struct ReplicateApplyProgress: Equatable {
 /// MessagesArchiveController: one object the section reads.
 @MainActor
 @Observable
-final class ReplicateController {
-    private(set) var state = ReplicateRunState()
-    private(set) var plans: [String: ReplicateTargetPlan] = [:]
-    private(set) var results: [String: ReplicateTargetResult] = [:]
+public final class ReplicateController {
+    public private(set) var state = ReplicateRunState()
+    public private(set) var plans: [String: ReplicateTargetPlan] = [:]
+    public private(set) var results: [String: ReplicateTargetResult] = [:]
     /// What each account's read found, by account id.
-    private(set) var reads: [String: SnapshotReport] = [:]
-    private(set) var reading: ReplicateReadProgress?
-    private(set) var applying: ReplicateApplyProgress?
+    public private(set) var reads: [String: SnapshotReport] = [:]
+    public private(set) var reading: ReplicateReadProgress?
+    public private(set) var applying: ReplicateApplyProgress?
     /// Why the last run did not go through, in words for the page.
-    private(set) var notice: String?
-    var scopes = ReplicateScopes()
+    public private(set) var notice: String?
+    public var scopes = ReplicateScopes()
 
     @ObservationIgnored private unowned let host: any ReplicateHost
     @ObservationIgnored private let store: ReplicateStore
     @ObservationIgnored private let bridge: any ReplicateBridge
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private let sleep: (TimeInterval) async -> Void
+    @ObservationIgnored private let sleep: @MainActor (TimeInterval) async -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var stopRequested = false
     @ObservationIgnored private var meter = ReplicateRateMeter()
@@ -229,14 +270,14 @@ final class ReplicateController {
     private static let failureListLimit = 200
     private static let failedAlbumListLimit = 100
     /// Rate-limit holds one target may sit through before the run fails.
-    static let rateLimitRetries = 3
+    public static let rateLimitRetries = 3
 
     @ObservationIgnored private var accountWrites: AnyCancellable?
 
     /// `now` and `sleep` are the clock a rate-limit hold waits on; a test moves
     /// them instead of waiting a minute.
-    init(host: any ReplicateHost, store: ReplicateStore, bridge: any ReplicateBridge, now: @escaping () -> Date = Date.init,
-         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
+    public init(host: any ReplicateHost, store: ReplicateStore, bridge: any ReplicateBridge, now: @escaping () -> Date = Date.init,
+         sleep: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.host = host
         self.store = store
         self.bridge = bridge
@@ -250,9 +291,9 @@ final class ReplicateController {
 
     // MARK: - What the page reads
 
-    var isRunning: Bool { state.isRunning }
+    public var isRunning: Bool { state.isRunning }
 
-    var eligibility: ReplicateEligibility.Result {
+    public var eligibility: ReplicateEligibility.Result {
         ReplicateEligibility.evaluate(accounts: host.replicateAccounts, credentials: host.replicateCredentialAccounts,
                                       chosen: host.replicateReferenceChoice, backupChoice: host.replicateBackupChoice,
                                       switchedOff: host.replicateTargetsOff)
@@ -260,30 +301,30 @@ final class ReplicateController {
 
     /// The "Replicate to this account" switch. Not while running: a run holds
     /// the targets it began with.
-    func setTarget(_ id: String, on: Bool) {
+    public func setTarget(_ id: String, on: Bool) {
         guard !isRunning else { return }
         if on { host.replicateTargetsOff.remove(id) } else { host.replicateTargetsOff.insert(id) }
     }
 
-    func isTargetOn(_ id: String) -> Bool { !host.replicateTargetsOff.contains(id) }
+    public func isTargetOn(_ id: String) -> Bool { !host.replicateTargetsOff.contains(id) }
 
-    var accounts: [BackupAccount] { host.replicateAccounts }
+    public var accounts: [BackupAccount] { host.replicateAccounts }
 
     /// Why Replicate cannot start now, in words for the page; nil when it can.
-    var busyNotice: String? { host.replicateBusyWith.map { "\($0) is running. Replicate can start when it ends." } }
+    public var busyNotice: String? { host.replicateBusyWith.map { "\($0) is running. Replicate can start when it ends." } }
 
-    var canPreview: Bool {
+    public var canPreview: Bool {
         state.canPreview && host.replicateBusyWith == nil && eligibility.blocked == nil
     }
 
     /// A sheet's confirming action is heard only while the previewed plan is on screen.
-    var canConfirm: Bool { state.phase == .planned }
+    public var canConfirm: Bool { state.phase == .planned }
 
-    var canReplicate: Bool {
+    public var canReplicate: Bool {
         state.canApply && host.replicateBusyWith == nil && eligibility.targets.contains { plans[$0.id]?.hasWork == true }
     }
 
-    func title(of id: String) -> String {
+    public func title(of id: String) -> String {
         host.replicateAccounts.first { $0.id == id }?.title ?? "Google account"
     }
 
@@ -291,7 +332,7 @@ final class ReplicateController {
 
     /// The account the others follow, remembered across launches. Not while
     /// running; a plan made for another reference is dropped.
-    func chooseReference(_ id: String) {
+    public func chooseReference(_ id: String) {
         guard !isRunning, host.replicateAccounts.contains(where: { $0.id == id }) else { return }
         guard host.replicateReferenceChoice != id else { return }
         host.replicateReferenceChoice = id
@@ -299,30 +340,30 @@ final class ReplicateController {
     }
 
     /// The warning sheet's confirming action: this target's removals run.
-    func confirmRemovals(for target: String) {
+    public func confirmRemovals(for target: String) {
         guard plans[target]?.removalsUnlisted == false else { return }
         state.confirmRemovals(target: target)
     }
 
-    func withdrawRemovals(for target: String) {
+    public func withdrawRemovals(for target: String) {
         state.withdrawConfirmation(target: target)
     }
 
-    func removalsConfirmed(for target: String) -> Bool { state.confirmsRemovals(for: target) }
+    public func removalsConfirmed(for target: String) -> Bool { state.confirmsRemovals(for: target) }
 
     /// The albums sheet's confirming action: this target's albums matched by
     /// title are filled in this run. Never when the plan file could not be read,
     /// since then no title was listed.
-    func confirmTitleFills(for target: String) {
+    public func confirmTitleFills(for target: String) {
         guard plans[target]?.albumsUnlisted == false else { return }
         state.confirmTitleFills(target: target)
     }
 
-    func withdrawTitleFills(for target: String) {
+    public func withdrawTitleFills(for target: String) {
         state.withdrawTitleFills(target: target)
     }
 
-    func titleFillsConfirmed(for target: String) -> Bool { state.confirmsTitleFills(for: target) }
+    public func titleFillsConfirmed(for target: String) -> Bool { state.confirmsTitleFills(for: target) }
 
     private func discardPlan() {
         plans = [:]
@@ -338,7 +379,7 @@ final class ReplicateController {
     /// snapshot files it was made from: a plan kept past such a write can
     /// create a second album of a title the run just made. A run that finds
     /// nothing to write says nothing, so it leaves a review alone.
-    func accountWriteStarting() {
+    public func accountWriteStarting() {
         guard state.phase == .planned else { return }
         discardPlan()
         notice = "A backup ran since the preview. Preview again."
@@ -346,7 +387,7 @@ final class ReplicateController {
 
     // MARK: - Preview
 
-    func preview() {
+    public func preview() {
         guard task == nil, state.canPreview else { return }
         if let busy = busyNotice {
             notice = busy
@@ -447,7 +488,7 @@ final class ReplicateController {
     }
 
     /// Counts only: the titles are the owner's own text and stay on the page.
-    static func heldAlbumsNote(shared: Int, untitled: Int, unknown: Int) -> String {
+    public static func heldAlbumsNote(shared: Int, untitled: Int, unknown: Int) -> String {
         func albums(_ count: Int) -> String { "\(count) album\(count == 1 ? "" : "s")" }
         var parts: [String] = []
         if shared > 0 { parts.append("\(shared) shared album\(shared == 1 ? "" : "s") left alone") }
@@ -458,7 +499,7 @@ final class ReplicateController {
 
     // MARK: - Replicate
 
-    func replicate() {
+    public func replicate() {
         guard task == nil, state.canApply else { return }
         if let busy = busyNotice {
             notice = busy
@@ -647,7 +688,6 @@ final class ReplicateController {
             copied[party.id] = uploaded
             // An apply that exits 0 without its result is not a success: what it did is not known.
             if let failure = failure(of: outcome, needing: done ?? (nothingLeft ? ReplicateTotals() : nil)) { return end(failure) }
-            let t = result.totals
             host.log(.replicate, "Replicate to \(party.mask): \(Self.timelineCounts(result))", problem: false)
         }
 
@@ -776,7 +816,7 @@ final class ReplicateController {
     }
 
     /// Returns when the run in flight has ended; tests wait on it.
-    func waitUntilIdle() async {
+    public func waitUntilIdle() async {
         await task?.value
     }
 
@@ -785,7 +825,7 @@ final class ReplicateController {
     /// Ends the bridge child cleanly: it finishes what Google confirmed and
     /// reports `stopped`. A stopped run is started again with Preview, which
     /// plans against the ledger the bridge kept.
-    func stop() {
+    public func stop() {
         guard isRunning else { return }
         stopRequested = true
         bridge.terminate()
@@ -794,7 +834,7 @@ final class ReplicateController {
     /// An account was removed: its pairing records are kept without album
     /// titles for when it is added again, and the files of a plan on screen,
     /// which hold titles and names, are deleted with the plan.
-    func forget(account id: String) {
+    public func forget(account id: String) {
         let ledgers = store.stripLedgers(of: id, among: host.replicateAccounts.map(\.id))
         if state.phase == .planned {
             discardPlan()
@@ -813,7 +853,7 @@ final class ReplicateController {
     /// Files a run left behind (a quit or crash between Preview and
     /// Replicate): removed when nothing is running. A plan on screen is kept,
     /// unless the app is quitting, which ends it.
-    func discardLeftovers(atQuit: Bool = false) {
+    public func discardLeftovers(atQuit: Bool = false) {
         guard !isRunning || atQuit, atQuit || state.phase != .planned, store.hasRunFiles else { return }
         store.finishRun()
     }
@@ -888,7 +928,7 @@ final class ReplicateController {
         store.finishRun()
     }
 
-    static func describe(_ kind: FatalKind, _ message: String) -> String {
+    public static func describe(_ kind: FatalKind, _ message: String) -> String {
         switch kind {
         case .auth: "Google refused an account (\(message)). Sign in again in Settings > Account."
         case .network: "Google could not be reached (\(message)). Start Replicate again to continue."
@@ -915,10 +955,10 @@ final class ReplicateController {
     // MARK: - Fixture
 
     #if DEBUG
-    enum FixtureStage { case idle, planned, finished }
+    public enum FixtureStage { case idle, planned, finished }
 
     /// Snapshot fixtures only: a state to draw, without a bridge or a file.
-    func applyFixture(stage: FixtureStage, plans: [String: ReplicateTargetPlan] = [:], results: [String: ReplicateTargetResult] = [:],
+    public func applyFixture(stage: FixtureStage, plans: [String: ReplicateTargetPlan] = [:], results: [String: ReplicateTargetResult] = [:],
                       reads: [String: SnapshotReport] = [:], confirm: [String] = [], confirmTitleFills: [String] = [], running: ReplicateApplyProgress? = nil) {
         state = ReplicateRunState()
         self.plans = plans
@@ -943,36 +983,4 @@ final class ReplicateController {
         state.finish()
     }
     #endif
-}
-
-extension AppModel: ReplicateHost {
-    var replicateAccounts: [BackupAccount] { accounts }
-    var replicateCredentialAccounts: Set<String> { credentialAccounts }
-    func replicateCredential(for id: String) -> String? { credential(for: id) }
-
-    /// Kept in the settings blob (an optional field older settings lack).
-    var replicateReferenceChoice: String? {
-        get { settings.replicateReference }
-        set { settings.replicateReference = newValue }
-    }
-
-    var replicateBackupChoice: AccountsChoice { accountsChoice }
-
-    var replicateTargetsOff: Set<String> {
-        get { Set(settings.replicateTargetsOff) }
-        set { settings.replicateTargetsOff = newValue.sorted() }
-    }
-
-    /// The owner wants the whole uplink and downlink: Automatic sends the
-    /// width a backup ramps up to (UploadParallelism.automaticCap), not the
-    /// width it starts at, because Replicate has no climb of its own; a
-    /// number chosen in Settings is sent as chosen.
-    var replicateThreads: Int { settings.parallelUploadCap }
-
-    var replicateBusyWith: String? {
-        if isBackingUp { return "A backup" }
-        if iCloud.isRunning { return "An iCloud import" }
-        if isMessagesScanning { return "A Messages scan" }
-        return nil
-    }
 }
