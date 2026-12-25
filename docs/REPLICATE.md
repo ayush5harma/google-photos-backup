@@ -533,6 +533,11 @@ command.
   back can propose trashing an item the reference dropped while it was away
   (still only once the removals are confirmed).
 
+### On Windows
+
+[REFERENCE.md](REFERENCE.md#replicate-on-windows) lists where the Windows page
+differs from the Mac's.
+
 ### On Android
 
 The Android app sends the same three commands in process (`android_bridge.replicate`,
@@ -559,10 +564,31 @@ What differs:
   album ids and a short hash of each address. A ledger that cannot be rewritten
   is deleted.
 
+### On iOS
+
+The iPhone and iPad app has a **Replicate** tab. The controller, its rules and
+the page's wording are the Mac's own (`PhotosBackupCore`), and it sends the same
+three commands to the same Python engine, run inside the app. It has not been
+run on a real iPhone or against a real account. What differs:
+
+- The app has to stay open. iOS suspends an app that is not in front and
+  Replicate asks for no background time, so leaving the app pauses a run, which
+  may then fail or be ended with the app. The screen stays awake while a preview
+  or a run is going. A run the app was closed under is reported as unfinished at
+  the next launch, with nothing claimed about it.
+- `max_temp_bytes` is 512 MiB, less when the device is short of space (never
+  into the last 1 GB, but at least 64 MiB); one larger file still goes, alone.
+- `threads` is 8, as many as a backup sends to one account from a phone.
+- "When to back up" does not apply to Replicate. On a metered connection the
+  page says so before a run.
+- Replicate and a backup never run at the same time: no backup starts, from the
+  app, a shortcut, the background task or Choose Photos, and an account cannot
+  be removed while a run is going. A backup's first upload or album change
+  discards the previewed plan; the app's own client announces each such call.
+- Snapshots, plans and ledgers are under `Application Support/<bundle id>/Replicate/`
+  in the app's container, kept out of iCloud and computer backups.
+
 ## Not in this version
 
 - Taking an item out of an album on a target.
 - Restoring something from a target's trash.
-- iOS screens (the bridge commands are shared). Windows and Android have the
-  page; [REFERENCE.md](REFERENCE.md#replicate-on-windows) lists where the
-  Windows one differs from the Mac.

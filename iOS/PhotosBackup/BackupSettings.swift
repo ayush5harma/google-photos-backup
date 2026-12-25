@@ -17,6 +17,15 @@ struct BackupSettings: Codable, Equatable {
     var notifyAboutProblems = true
     var onboardingCompleted = false
 
+    // Replicate, in the Mac's names: the account the others follow, and those
+    // whose "Replicate to this account" switch is off (on by default, so an
+    // account added later takes part).
+    var replicateReference: String?
+    var replicateTargetsOff: [String] = []
+    /// A preview or a run is going. Still set at launch, it was cut off.
+    var replicateRunUnfinished = false
+    var replicateInterrupted = false
+
     // When to hold uploads, in the Mac's names. On iPhone,
     // pauseOnExpensiveNetwork is "Wi-Fi only" (cellular and hotspots are
     // expensive paths) and pauseOnBattery is "Only while charging".
@@ -31,6 +40,7 @@ struct BackupSettings: Codable, Equatable {
         case quality, mirrorAlbums, automatic, reuploadEdits
         case notifyWhenFinished, notifyAboutProblems, onboardingCompleted
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
+        case replicateReference, replicateTargetsOff, replicateRunUnfinished, replicateInterrupted
     }
 
     /// Every key optional: a blob from an older build, or with a key added
@@ -52,6 +62,10 @@ struct BackupSettings: Codable, Equatable {
         pauseInLowDataMode = try value(.pauseInLowDataMode, pauseInLowDataMode)
         pauseOnBattery = try value(.pauseOnBattery, pauseOnBattery)
         pauseInLowPowerMode = try value(.pauseInLowPowerMode, pauseInLowPowerMode)
+        replicateReference = try values.decodeIfPresent(String.self, forKey: .replicateReference)
+        replicateTargetsOff = try value(.replicateTargetsOff, replicateTargetsOff)
+        replicateRunUnfinished = try value(.replicateRunUnfinished, replicateRunUnfinished)
+        replicateInterrupted = try value(.replicateInterrupted, replicateInterrupted)
     }
 
     var conditionFlags: ConditionFlags {

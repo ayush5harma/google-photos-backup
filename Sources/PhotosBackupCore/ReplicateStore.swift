@@ -13,9 +13,13 @@ public struct ReplicateStore: Sendable {
     public static let folderName = "Replicate"
 
     public let directory: URL
+    /// The phone keeps the folder out of iCloud and computer backups, which
+    /// would otherwise carry album titles and file names off the device.
+    private let excludedFromBackup: Bool
 
-    public init(supportDirectory: URL) {
+    public init(supportDirectory: URL, excludedFromBackup: Bool = false) {
         directory = supportDirectory.appendingPathComponent(Self.folderName, isDirectory: true)
+        self.excludedFromBackup = excludedFromBackup
     }
 
     /// Where the bridge puts the files it downloads before an upload.
@@ -111,6 +115,18 @@ public struct ReplicateStore: Sendable {
             try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             // A folder that already existed keeps its mode through createDirectory.
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            // Data Protection: what the engine creates inside inherits the
+            // class. Not `.complete`, which would take the files away from a
+            // run the moment the phone is locked.
+            #if os(iOS)
+            try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: folder.path)
+            #endif
+        }
+        if excludedFromBackup {
+            var folder = directory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
         }
     }
 

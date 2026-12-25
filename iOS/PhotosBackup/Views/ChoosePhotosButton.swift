@@ -20,7 +20,7 @@ struct ChoosePhotosButton: View {
             Label(preparing ? "Preparing\u{2026}" : "Choose Photos", systemImage: "photo.badge.plus")
         }
         .buttonStyle(TintedButtonStyle(color: .accentColor))
-        .disabled(!model.canReadPhotos || preparing)
+        .disabled(!model.canReadPhotos || preparing || model.isReplicating)
         .accessibilityHint("Backs up the photos and videos you pick, once")
         .onChange(of: selection) { _, items in
             guard !items.isEmpty else { return }

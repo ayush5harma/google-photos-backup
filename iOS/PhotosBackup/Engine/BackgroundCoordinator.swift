@@ -14,8 +14,9 @@ import UIKit
 /// - Automatic backups: a processing task (network required, external power
 ///   only with "Only while charging"), scheduled when the app goes to the
 ///   background, that runs a pass and saves when iOS takes the time back.
-/// - The screen stays awake only during a run the person started while the
-///   app is in front.
+/// - The screen stays awake only during a run the person started, or a
+///   Replicate, while the app is in front. Replicate gets no background time:
+///   iOS suspends it with the app.
 ///
 /// Task identifiers are read from Info.plist at run time: sideloading tools
 /// re-sign the app under another bundle id and rewrite them (technique from
@@ -156,6 +157,11 @@ final class BackgroundCoordinator: BackupRunObserver {
         processingTask.setTaskCompleted(success: success)
     }
 
+    /// A preview or a Replicate started or ended.
+    func replicateRunningChanged() {
+        updateIdleTimer()
+    }
+
     // MARK: - Runs
 
     func runStarted(personStarted: Bool) {
@@ -191,7 +197,8 @@ final class BackgroundCoordinator: BackupRunObserver {
     }
 
     private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = personStarted && isActive && (model?.status.isActive ?? false)
+        let backingUp = personStarted && (model?.status.isActive ?? false)
+        UIApplication.shared.isIdleTimerDisabled = isActive && (backingUp || (model?.isReplicating ?? false))
     }
 
     // MARK: - Before iOS 26

@@ -817,8 +817,9 @@ shortcuts.
   would do by hand. Whether an album is shared is read from Google's record
   of the album; one whose state cannot be read stops album creation on that
   account.
-- Replicate has a page on Mac, Windows and Android; iOS has none. The Windows
-  and Android ones have not been run on a device or against a real account.
+- Replicate has a page in every app. The Windows, Android and iOS ones have not
+  been run on a device or against a real account. On iOS the app has to stay
+  open for the length of a run ([REPLICATE.md](REPLICATE.md#on-ios)).
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original
   quality, no account-storage use in Google Photos, and matching downloaded
