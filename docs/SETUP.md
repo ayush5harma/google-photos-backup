@@ -4,12 +4,14 @@ For downloads and a quick start, see the [README](../README.md).
 
 ## Set up on macOS
 
+The Mac app needs macOS 14 or later. Download the DMG for your Mac (arm64 for Apple silicon, x86_64 for Intel) from the [latest release](https://github.com/ayush5harma/google-photos-backup/releases/latest), open it and drag **Photos Backup** to Applications. The app is signed ad hoc and not notarized: if macOS blocks it, choose **System Settings > Privacy & Security > Open Anyway** after checking that you trust the download.
+
 1. Open **Photos Backup.app** and follow the welcome guide. Grant Photos access so the app can read the library and albums you want to back up.
 2. Choose **Sign In with Google**. Sign in on Google's page inside the app and complete the consent step. Photos Backup stores the resulting credential in your macOS login Keychain.
 3. Choose **All Photos** for the whole library, or select albums in **Albums**. You can change the selection later. Photos kept only in iCloud are downloaded by Photos when the app exports them.
 4. Choose **Back Up Now** in the window or menu bar panel. The menu bar shows progress, and **Activity** shows recent runs and failed items. Leave the app running for automatic backups; **Settings > General > Open at login** can start it when you sign in to your Mac.
 
-Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; it never deletes media from your Mac or Google Photos. Edited photos can be uploaded again, so Google Photos may contain both versions.
+Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; a backup never deletes media from your Mac or Google Photos ([Replicate](REPLICATE.md) can move items to the Google Photos trash after you confirm). Edited photos can be uploaded again, so Google Photos may contain both versions.
 
 ## Automatic backups on Windows
 
@@ -24,7 +26,7 @@ the [reference](REFERENCE.md#automatic-backups-on-windows).
 
 ## iCloud Photos backup
 
-The macOS app and Windows preview include an iCloud Photos source. You do not need to be signed in to iCloud in macOS System Settings or have iCloud for Windows installed.
+The macOS and Windows apps include an iCloud Photos source. You do not need to be signed in to iCloud in macOS System Settings or have iCloud for Windows installed.
 
 1. Connect your destination Google account in the app.
 2. Open **iCloud Photos**, enter your Apple Account, and follow the sign-in prompts. Enter your password in the app and complete Apple's verification code prompt when requested. Use a trusted-device code, or select a masked trusted phone number and choose **Send Text Message** for SMS verification.
@@ -39,11 +41,11 @@ The macOS menu bar has a separate **iCloud Photos** card with progress and start
 
 Apple session material is stored in macOS Keychain or encrypted with Windows DPAPI. Passwords and verification codes are passed to the bundled helper through a pipe and are not saved by the form. The helper uses a private temporary cookie directory while running; a forced termination can leave it until the next helper launch cleans it up.
 
-This integration currently copies media and retains the iCloud originals. Upload completion alone is not a safe basis for reclaiming iCloud storage.
+A backup copies media and keeps the iCloud originals; the only exception is the experimental reclaim below. Upload completion alone is not a safe basis for reclaiming iCloud storage.
 
 ### Verified iCloud reclaim (experimental, since v0.5.0)
 
-iCloud backup stays copy-only by default. Reclaim is a separate, opt-in action: review a manual preview, or explicitly confirm an automatic run of no more than 100 assets. Before an asset is moved, the app freshly downloads every original component from iCloud, reads the uploaded original back from Google Photos, and compares SHA-256 hashes and byte counts. A changed source, failed verification, or uncertain deletion leaves the source retained.
+iCloud backup stays copy-only by default, on the Mac and Windows alike. Reclaim is a separate, opt-in action: review a manual preview, or explicitly confirm an automatic run of no more than 100 assets. Before an asset is moved, the app freshly downloads every original component from iCloud, reads the uploaded original back from Google Photos, and compares SHA-256 hashes and byte counts. A changed source, failed verification, or uncertain deletion leaves the source retained.
 
 A successful reclaim moves the item to **Recently Deleted**; it does not permanently purge it, guarantee immediate iCloud storage recovery, or avoid propagation to devices sharing that iCloud Photos library. Review the preview and Recently Deleted consequence carefully. Validation of synthetic iCloud reclaim synchronization is still pending.
 
@@ -76,6 +78,6 @@ Use **Check for Updates** in the app (Mac: **Settings > Advanced** or the app me
 
 - [Windows setup](../Windows/README.md#set-up-and-back-up)
 - [Android setup and builds](../Android/README.md)
-- [iPhone and iPad setup and builds (preview)](../iOS/README.md)
+- [iPhone and iPad setup and builds](../iOS/README.md)
 - [Messages, automation and settings](REFERENCE.md)
 - [Project credits](../ACKNOWLEDGEMENTS.md)
