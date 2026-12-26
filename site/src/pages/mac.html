@@ -1,5 +1,5 @@
 title: Photos Backup for Mac
-description: Install and use Photos Backup on macOS: Apple Photos albums, several Google accounts, iCloud Photos, Messages, connected devices, automatic backups and every setting.
+description: Install and use Photos Backup on macOS: Apple Photos albums, several Google accounts, Replicate, iCloud Photos, Messages, connected devices and automatic backups.
 ---
 <div class="wrap">
   <div class="page-head">
@@ -85,6 +85,13 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       </picture>
       <figcaption>Settings > Account with the choice of accounts.</figcaption>
     </figure>
+
+    <h2 id="replicate">Replicate</h2>
+    <p>The <strong>Replicate</strong> section takes one Google account as the reference and brings your other signed-in accounts in line with it: the same photos, albums, archive and favourites, copied at Original quality.</p>
+    <ul>
+      <li><strong>Preview</strong> only reads. Nothing is copied until you choose <strong>Replicate</strong>; albums matched only by title and anything moved to the trash each need their own confirmation.</li>
+      <li>The Mac app has run it against real accounts with one reference and three targets (December 2026). The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md">Replicate notes</a> say what is still not measured.</li>
+    </ul>
 
     <h2 id="albums">Albums and what is never put back</h2>
     <p>With <strong>Recreate my albums in Google Photos</strong> on (the default), each of your own albums becomes a Google Photos album of the same name. Smart albums and All Photos only upload their items. Photos Backup cannot see what you take out of a Google album, so it never re-adds a member it once added: <strong>photos you remove from a Google album are never put back</strong>. If more than 25 photos are about to be added to an album that already exists, the app waits for you to add or skip them.</p>

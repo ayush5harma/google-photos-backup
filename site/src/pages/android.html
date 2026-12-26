@@ -22,7 +22,7 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
       </ol>
     </div>
     <figure class="shot phone">
-      <img src="assets/android-overview-dark.png" alt="The Android backup screen in dark mode with a full-width Start backup button and no account connected">
+      <img src="assets/android-overview-dark.png" alt="The Android backup screen in dark mode with a demo account, two selected files and a full-width Start backup button">
       <figcaption>The Android app, dark mode, with demo data.</figcaption>
     </figure>
   </div>
@@ -50,7 +50,7 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
 
     <h2 id="limits">Good to know</h2>
     <ul>
-      <li>Nothing runs in the background unless automatic backups are on. Android's foreground-service limits and some phones' battery savers can stop a long backup. If it stops, start it again: confirmed items are kept and Google's hash check skips what it already has.</li>
+      <li>Nothing starts by itself unless automatic backups are on. Android's foreground-service limits and some phones' battery savers can stop a long backup. If it stops, start it again: confirmed items are kept and Google's hash check skips what it already has.</li>
       <li>Cancel stops later items from starting. Uploads already in flight can still finish at Google; they are found on the next run.</li>
       <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
       <li>The Android version can trail the desktop version, because the APK is signed outside the automated build.</li>
@@ -60,6 +60,6 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
     <p><strong>Settings > About your connection > Check for updates.</strong> The app hands the new APK to Android's own installer, which asks you first. Android needs <strong>Install unknown apps</strong> allowed for Photos Backup once. Details on the <a href="updating.html#android">Updating</a> page.</p>
 
     <h2 id="data">Where your data is</h2>
-    <p>The Google credential is encrypted with a non-exportable Android Keystore key and stored where Android does not back it up. Screens that show a credential block screenshots. Disconnecting clears the account and the local history. See <a href="privacy.html#android">Privacy and security</a>.</p>
+    <p>The Google credential is encrypted with a non-exportable Android Keystore key and stored where Android does not back it up. Screens that show a credential block screenshots. <strong>Remove account</strong> deletes that account's credential and records. See <a href="privacy.html#android">Privacy and security</a>.</p>
   </div>
 </div>
