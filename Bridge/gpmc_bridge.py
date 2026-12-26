@@ -430,11 +430,20 @@ def _event(event_type: str, /, **fields: Any) -> Event:
     return {"type": event_type, "v": PROTOCOL_VERSION, **fields}
 
 
+def _is_cut_body(error: BaseException) -> bool:
+    """An answer whose body stopped before its end, which requests raises as
+    ChunkedEncodingError: a broken chunk under any urllib3, and under urllib3 2
+    also a body shorter than its Content-Length (measured 2026-12-26 against a
+    local server; 1.26.20 hands that one over as a short read instead)."""
+    return any(cls.__name__ == "ChunkedEncodingError" for cls in type(error).__mro__)
+
+
 def _is_network_error(error: BaseException) -> bool:
     # requests.ConnectionError and requests.Timeout, matched by name so the
     # bridge does not import requests before it is needed; the builtin
-    # ConnectionError (an OSError) matches too.
-    return any(cls.__name__ in ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout") for cls in type(error).__mro__)
+    # ConnectionError (an OSError) matches too. A body cut short is the
+    # connection failing as well, and is not a ConnectionError to requests.
+    return _is_cut_body(error) or any(cls.__name__ in ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout") for cls in type(error).__mro__)
 
 
 # Google said no to the credential itself; anything else (an overloaded or
@@ -1419,8 +1428,9 @@ def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Cal
                         if max_bytes is not None and count > max_bytes:
                             raise ValueError("original download exceeds the expected size")
                         sink(chunk)
-                    # The bundled urllib3 does not enforce Content-Length, so a
-                    # connection cut mid-file ends as a short read. With `whole`
+                    # urllib3 1.26 (the Mac and Windows bundles) does not enforce
+                    # Content-Length, so a connection cut mid-file ends as a short
+                    # read; urllib3 2 (iOS, Android) raises, handled below. With `whole`
                     # that is a transfer to try again, told apart from a file
                     # that is simply another file by the length Google declared.
                     # Identity is asked for; an answer encoded all the same declares
@@ -1440,6 +1450,8 @@ def _stream_url(client: Any, url: str, sink: Callable[[bytes], None], check: Cal
         # ValueError too, and quotes the URL.
         if type(error) in (ValueError, DownloadFailed):
             raise
+        if _is_cut_body(error):
+            raise DownloadFailed("the download ended before the whole file arrived", retryable=True) from None
         raise DownloadFailed("original download failed", retryable=_is_network_error(error)) from None
     return count
 

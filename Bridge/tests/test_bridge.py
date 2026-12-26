@@ -755,6 +755,19 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(code, gpmc_bridge.EXIT_NETWORK)
         self.assertEqual(events[0]["kind"], "network")
 
+    def test_an_answer_cut_short_is_a_network_failure(self):
+        # requests' ChunkedEncodingError is not one of its ConnectionErrors;
+        # under urllib3 2 it is also what a body shorter than its
+        # Content-Length raises.
+        class ChunkedEncodingError(OSError):
+            pass
+
+        code, events, _ = run({"command": "upload", "auth_data": AUTH, "items": items("a.jpg")},
+                              factory_error=ChunkedEncodingError("Connection broken: IncompleteRead"))
+
+        self.assertEqual(code, gpmc_bridge.EXIT_NETWORK)
+        self.assertEqual(events[0]["kind"], "network")
+
 
 class OtherCommandTests(unittest.TestCase):
     def test_check_auth_reports_the_account(self):
