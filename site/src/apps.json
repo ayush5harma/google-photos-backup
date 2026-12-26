@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.11.1",
+          "buildVersion": "41",
+          "date": "2026-12-26",
+          "localizedDescription": "The Replicate engine's network libraries move to urllib3 2.8.1 and requests 2.33.0, which clears the published security advisories against the versions 0.11.0 carried. A download cut off part-way now says so in one clear message. No other change.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.11.1/Photos-Backup-0.11.1-iOS.ipa",
+          "size": 16034940,
+          "sha256": "606a9540b86d8ac1b8aabf28db98eedbefc2d52a56eea62f78a2aa1609495598",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.11.0",
           "buildVersion": "40",
           "date": "2026-12-26",
