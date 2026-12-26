@@ -7,6 +7,10 @@ optionally uploads the photos and videos from Messages, and optionally keeps a
 readable archive of your Messages on this Mac. A menu bar panel keeps backups
 visible and running after the window is closed.
 
+This reference is mostly about the Mac app; where Windows and Android differ,
+it says so. The [Windows](../Windows/README.md), [Android](../Android/README.md)
+and [iOS](../iOS/README.md) guides cover the other apps.
+
 The uploading is done by [gpmc](https://github.com/xob0t/gpmc) (xob0t, MIT),
 a client for Google Photos' reverse-engineered mobile API. Google determines
 storage accounting and can change it. See [ACKNOWLEDGEMENTS.md](../ACKNOWLEDGEMENTS.md)
@@ -29,8 +33,10 @@ for all upstream projects.
   to the uploader over a pipe, never in argv or the environment, where other
   processes of yours could read it. Treat it like a password: never paste it
   into an issue or a log.
-- **One way, upload only.** Deleting a photo on the Mac does not delete it from
-  Google Photos, and nothing comes back down from Google.
+- **A backup is one way, upload only.** Deleting a photo on the Mac does not
+  delete it from Google Photos, and nothing comes back down to the Mac.
+  [Replicate](#replicate) is different: it copies between your Google accounts
+  and, when you confirm, moves items to a target account's trash.
 
 ## Media sources added in v0.5.0
 
@@ -123,7 +129,7 @@ run on a device.
 
 ## Retries, rate limits and conditions
 
-These rules follow the iOS app and apply to every run.
+These rules apply to every run.
 
 **Retries.** A failed item is classified from Google's answer. HTTP 408 and 5xx
 and network failures are retryable; other 4xx answers and anything unrecognised
@@ -489,8 +495,8 @@ For most users, download the macOS arm64 or x86_64 DMG from the
 The prebuilt app requires macOS 14 or later and needs no developer tools.
 Open the DMG, drag **Photos Backup.app** to Applications, eject the image, and
 open the app. Each release publishes Apple silicon and Intel DMGs, two Windows
-installers and `SHA256SUMS.txt`, and an Android APK when Android has a new
-signed version; source builds also create ZIP archives. The macOS app is signed ad hoc and is not notarized. If macOS blocks it, use **System Settings
+installers, an unsigned iOS IPA and `SHA256SUMS.txt`, and an Android APK when
+Android has a new signed version; source builds also create ZIP archives. The macOS app is signed ad hoc and is not notarized. If macOS blocks it, use **System Settings
 > Privacy & Security > Open Anyway** after checking that you trust the download.
 
 Building from source requires macOS 14 or later, Xcode 26 or later (Xcode or
@@ -527,7 +533,9 @@ startup choices. **Settings > General > Show Welcome Guide** reopens it.
 
 ## Updating
 
-Check for Updates is in all three apps and is always manual: nothing contacts
+Check for Updates is in the Mac, Windows and Android apps and is always manual
+(the [iOS app](../iOS/README.md#install) updates through the tool that signed
+it): nothing contacts
 GitHub until you ask, there is no check at launch and no background job.
 
 | Platform | Where | What an update does |
@@ -536,7 +544,7 @@ GitHub until you ask, there is no check at launch and no background job.
 | Windows | **Settings > About** | **Update and Restart** downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
 | Android | **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
 
-In every app:
+In those three apps:
 
 - Only stable releases are offered, tagged exactly `v<major>.<minor>.<patch>`.
   Drafts, pre-releases and previews (such as `v0.6.1-preview.2`) are ignored,

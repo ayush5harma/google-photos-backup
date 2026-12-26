@@ -1,5 +1,8 @@
 # Architecture
 
+This page describes the Mac app. The other apps are covered under
+[Other platforms](#other-platforms).
+
 Photos Backup is a native SwiftUI app that discovers selected PhotoKit albums,
 stages export material privately, and drives Google Photos uploads through the
 bundled gpmc bridge. It can also back up Messages media the same way and write
@@ -123,6 +126,17 @@ storage accounting are external dependencies.
 The Messages scanner, the archive and the private staging area are
 intentionally separate from the Photos permission boundary. See the
 [reference](REFERENCE.md#messages-media) before enabling either Messages feature.
+
+## Other platforms
+
+| App | Where | Uploading |
+| --- | --- | --- |
+| Windows (WinUI 3) | `Windows/` | a `gpmc_bridge.py` process, as on the Mac |
+| Android (Kotlin, Compose) | `Android/` | the same script inside the app, through Chaquopy |
+| iPhone and iPad (SwiftUI) | `iOS/`, sharing `Sources/PhotosBackupCore` | a native Swift client in the core for backups; the bridge in an embedded CPython for Replicate only |
+
+See the [Windows](../Windows/README.md), [Android](../Android/README.md) and
+[iOS](../iOS/README.md) guides, and [REPLICATE.md](REPLICATE.md).
 
 ## Messages media scan lifecycle
 

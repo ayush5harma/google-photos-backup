@@ -15,7 +15,8 @@ backup records, the planner, the timeline and history, the diagnostic report,
 ## What it does
 
 - Backs up the albums you choose (All Photos, smart albums, your own albums)
-  to one or several Google accounts at the same time. Each photo is exported
+  to one or several Google accounts at the same time, with up to 8 uploads at
+  once for each account. Each photo is exported
   from Photos once, hashed, and sent to every account that needs it; Google
   is asked first whether it already has the bytes, uploads are committed 20
   at a time, and nothing is recorded as backed up until Google returns a

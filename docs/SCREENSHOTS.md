@@ -38,6 +38,10 @@ Images narrower than that, such as the menu bar panel, are used as rendered.
 
 ## Published set
 
+The iOS, Android and Windows images were rendered before those apps had
+Replicate, so they do not show its tab or page. Replace them the next time each
+is rendered.
+
 | File | Shows | Fixture render |
 | --- | --- | --- |
 | `menu-bar-panel-light.png` | The panel when everything is backed up | `menubar-up-to-date-light` |
