@@ -41,6 +41,9 @@ def _answer(path):
 class _Server:
     def __init__(self):
         self.listener = socket.create_server(("127.0.0.1", 0))
+        # Closing a listener does not wake an accept() on every system; a
+        # short timeout lets the thread see the close.
+        self.listener.settimeout(0.2)
         self.port = self.listener.getsockname()[1]
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
@@ -49,9 +52,12 @@ class _Server:
         while True:
             try:
                 connection, _ = self.listener.accept()
+            except TimeoutError:
+                continue
             except OSError:
                 return
             with connection:
+                connection.settimeout(10)
                 request = b""
                 while b"\r\n\r\n" not in request:
                     more = connection.recv(65536)
