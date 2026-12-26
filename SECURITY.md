@@ -26,6 +26,13 @@ but a way to leak or misuse the credential on your device is.
   Android it is encrypted with a non-exportable Android Keystore key, kept
   where Android does not back it up, and the screens that show it block
   screenshots.
+- **The iPhone and iPad credential.** It is stored in the iOS Keychain on the
+  device only. Backups use it from a Swift client inside the app; Replicate
+  passes it to the Python engine running inside the same process.
+- **Replicate's files.** On every platform, account listings and plans, which
+  name files and albums, are kept on the device and removed when a run ends.
+  The record of what was paired stays, with album titles until either account
+  of a pair is removed.
 - **The Messages archive.** When you turn it on, the app writes private message
   text, attachments and dated copies of Messages' own database to a folder you
   choose (default `~/Messages Archive`). Folders are created 0700 and
@@ -38,12 +45,15 @@ but a way to leak or misuse the credential on your device is.
 
 ## Updates
 
-Check for Updates in each app is manual and only talks to GitHub. The download
+Check for Updates in the Mac, Windows and Android apps is manual and only talks
+to GitHub. The download
 is taken from this project's GitHub release over HTTPS and compared with the
 SHA-256 that GitHub lists for the file before anything is installed. That
 protects against a damaged or swapped download; it is the same trust as
 downloading the file from the release page yourself, because Mac and Windows
 releases carry no developer-certificate signature. Android accepts only an APK
-signed with the key the installed app already has. See [Updating](docs/REFERENCE.md#updating).
+signed with the key the installed app already has. The iOS IPA is unsigned and is
+updated by the tool that signs it; see
+[iOS install](iOS/README.md#install). See [Updating](docs/REFERENCE.md#updating).
 
 The uploader is an unofficial Google Photos client; see the README.
