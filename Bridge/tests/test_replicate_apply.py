@@ -283,6 +283,26 @@ class CopyTests(ApplyCase):
         self.assertNotIn("signed", json.dumps(events))
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_body_cut_short_is_retryable_however_requests_reports_it(self):
+        # urllib3 2 (iOS, Android) raises where 1.26 hands over a short read,
+        # and requests calls it ChunkedEncodingError, which is not one of its
+        # ConnectionErrors. Same wording as the short read, and nothing of the
+        # provider's text.
+        self.src.add_item("a.jpg")
+
+        class ChunkedEncodingError(OSError):
+            pass
+
+        def cut():
+            raise ChunkedEncodingError("Connection broken: IncompleteRead(4 bytes read, 4 more expected) https://lh3.googleusercontent.com/dl/x?secret=signed")
+
+        self.source.on_chunk = cut
+        _, events = self.apply(self.prepare())
+        (failed,) = of_type(events, "replicate_item_failed")
+        self.assertEqual((failed["message"], failed["retryable"]), ("the download ended before the whole file arrived", True))
+        self.assertNotIn("signed", json.dumps(events))
+        self.assertEqual(self.leftovers(), [])
+
 
 class RateLimitTests(ApplyCase):
     def check_rate_limit(self, code, events):
