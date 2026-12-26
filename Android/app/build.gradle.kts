@@ -75,7 +75,11 @@ chaquopy {
         pip {
             install("gpmc==0.9.0")
             install("bbpb==1.4.2")
-            install("requests==2.32.5")
+            install("requests==2.33.0")
+            // Not named before 0.11.1, so each build took the newest urllib3
+            // PyPI had (2.8.1 in the 0.11.0 APK). Held to iOS's pin
+            // (iOS/Python/requirements.txt).
+            install("urllib3==2.8.1")
             install("rich==14.2.0")
         }
     }

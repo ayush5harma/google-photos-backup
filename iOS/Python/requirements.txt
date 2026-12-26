@@ -4,19 +4,19 @@
 # publishes. scripts/fetch-ios-python.sh installs exactly these.
 # How to change one: iOS/README.md (Build) and docs/dependency-updates.md.
 #
-# urllib3 stays on 1.26.20, what the Mac app bundles (icloudpd pins it): the
-# engine was measured against it (see Bridge/gpmc_bridge.py). Under urllib3 2
-# a download cut short is reported as not retryable.
+# urllib3 is 2.x here and on Android; the Mac and Windows bundle 1.26.20,
+# which icloudpd pins. The engine is tested against both: the two differ in
+# how a download cut short arrives (Bridge/tests/test_cut_download_real_requests.py).
 gpmc==0.9.0 \
     --hash=sha256:19c148d41cab331115575854c1b5c2236f62d2619bfb08b34c5cb0a48bdca79c
 bbpb==1.4.2 \
     --hash=sha256:ca5ae8c820a12616f0f33b5647d9889515b751ace5820741213fd3f85c7485c0
-requests==2.32.5 \
-    --hash=sha256:2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6
+requests==2.33.0 \
+    --hash=sha256:3324635456fa185245e24865e810cecec7b4caf933d7eb133dcde67d48cee69b
 rich==14.2.0 \
     --hash=sha256:76bc51fe2e57d2b1be1f96c524b890b816e334ab4c1e45888799bfaab0021edd
-urllib3==1.26.20 \
-    --hash=sha256:0ed14ccfbf1c30a9072c7ca157e4319b70d65f623e91e7b32fadb2853431016e
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435
 charset-normalizer==3.5.3 \
     --hash=sha256:96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132
 idna==3.22 \
