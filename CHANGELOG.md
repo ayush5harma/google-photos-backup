@@ -2,6 +2,14 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.11.1 (2026-12-26)
+
+- iPhone and iPad: the Replicate engine's network libraries move to urllib3 2.8.1 and requests 2.33.0. The versions 0.11.0 carried (urllib3 1.26.20 and requests 2.32.5) have eight published security advisories between them, about decompression, proxies, redirects and temporary files. None is known to be reachable from the app, which talks only to Google.
+- Android: requests moves to 2.33.0, and urllib3 is now fixed at 2.8.1 at build time. Before, each build took whatever urllib3 was newest; the 0.11.0 APK already carried 2.8.1.
+- Replicate, every app: a download that is cut off part-way is tried again on the next run. Before, a cut that the network library reports as a broken transfer was recorded as a copy that cannot be retried. That was every cut download on Android and, on the other apps, a cut in an answer sent in chunks.
+- Mac and Windows: still bundle urllib3 1.26.20 and requests 2.32.3, because the iCloud library requires exactly those. They get the retry fix, not the newer libraries.
+- Tested with the real network libraries against a local server that cuts the transfer, on both urllib3 lines, and in the iOS Simulator. Not run on a phone or against a real account, like 0.11.0.
+
 ## 0.11.0 (2026-12-26)
 
 - iPhone and iPad: **Replicate**, in a new tab. Pick one Google account as the reference and the app brings the others in line with it, after a preview, with separate confirmations for albums matched by title and for anything moved to the trash. It is the Mac's engine, run inside the app, and the Mac's controller, so it follows the same rules. Keep the app open for the whole run: iOS suspends an app that is not in front. Backups and Replicate never run at the same time.
