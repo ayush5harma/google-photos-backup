@@ -2,7 +2,17 @@
 
 A native Kotlin / Compose app for explicitly selected photos and videos. Connect Google Photos, choose **Select media** (Android's private photo picker, which needs no permission) or **Device folders** (accessible MediaStore folders, mirrored as Google Photos albums; this asks for photo and video access, and with partial access only the media you granted appears), review the list, and tap **Start backup**. [Automatic backups](#automatic-backups) are off until you switch them on; without them nothing uploads that you did not start. There is no scan of the whole camera roll and no iCloud integration. Backup, Activity, Replicate and Settings support light/dark appearance and use the shared app artwork.
 
-Download `Photos-Backup-0.6.4-Android.apk` and verify it with `SHA256SUMS.txt` from the [v0.6.4 release](https://github.com/ayush5harma/google-photos-backup/releases/tag/v0.6.4). It is signed with the same key as 0.5.0, so it installs over 0.5.0 as an update. The app uses the unofficial [gpmc](https://github.com/xob0t/gpmc) API; Google can change authentication, upload behavior, or storage accounting at any time.
+The app uses the unofficial [gpmc](https://github.com/xob0t/gpmc) API; Google can change authentication, upload behavior, or storage accounting at any time.
+
+## Install
+
+It needs Android 8 or later on an arm64 or x86_64 device; there is no 32-bit build.
+
+1. Download `Photos-Backup-<version>-Android.apk` from the [latest release](https://github.com/ayush5harma/google-photos-backup/releases/latest) and, if you like, check it against that release's `SHA256SUMS.txt`. It is signed with the same key as every earlier APK, so it installs over them as an update.
+2. Open it on the phone. If Android asks, allow your browser or file manager to install apps.
+3. Tap **Connect Google Photos** and sign in, choose media, and tap **Start backup**.
+
+APKs from 0.10.0 on can [update themselves](#updating).
 
 ## Several Google accounts
 
@@ -75,7 +85,9 @@ The checksum is the one GitHub publishes for the release, so it protects against
 
 ## Preview
 
-<img src="../docs/android-overview-dark.png" alt="Android backup overview in dark mode with no account connected" width="320">
+<img src="../docs/android-overview-dark.png" alt="Android backup overview in dark mode with a demo account and two selected files" width="320">
+
+This image predates the Replicate tab and automatic backups.
 
 ## Build
 
@@ -118,7 +130,7 @@ Host unit tests check the account store (the upgrade from one account, adding, s
 ./gradlew connectedDebugAndroidTest
 ```
 
-Run that command only on an explicitly authorized test device: the tests clear this app's local accounts and queue and never use personal media or Google credentials. Real Google sign-in and one explicitly selected photo/video still require a live acceptance test by a person with a Google account.
+Run that command only on an explicitly authorized test device: the tests clear this app's local accounts and queue and never use personal media or Google credentials. They do not cover a real Google sign-in or upload, which takes a live check by a person with a Google account.
 
 On 2026-10-16, the release APK installed and launched on a physical Android device (API 37). Eight device tests passed, including the real bundled engine import, synthetic upload/failure/cancellation, account isolation, interrupted persistence, and cancelled sign-in validation. The adaptive launcher icon and a real Google sign-in/upload were checked on-device.
 

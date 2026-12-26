@@ -15,7 +15,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
       <li><strong>Your media goes only to your Google account.</strong> The iCloud source also talks to Apple to download your originals. There are no analytics and no telemetry.</li>
       <li><strong>History and logs stay on your device.</strong></li>
       <li><strong>Nothing contacts GitHub until you choose Check for Updates.</strong></li>
-      <li><strong>The apps make copies.</strong> They never delete from your device or from Google Photos.</li>
+      <li><strong>A backup only makes copies.</strong> It never deletes from your device or from Google Photos. Two features can remove things, after you confirm: Replicate can move photos on a target account to the Google Photos trash, and the experimental iCloud clean-up on Mac and Windows, off by default, can move items to iCloud Recently Deleted.</li>
     </ul>
 
     <h2 id="credential">The Google credential is a password</h2>
@@ -29,7 +29,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
         <tr><td>Mac</td><td>Login Keychain, readable on this device only after the first unlock. Handed to the uploader over a pipe. One keychain item per account.</td></tr>
         <tr><td>Windows</td><td>Encrypted with DPAPI for your Windows account. Sent to the uploader on standard input. Disconnecting removes it.</td></tr>
         <tr><td>Android</td><td>AES-GCM encrypted with a non-exportable Android Keystore key, kept where Android does not back it up. The sign-in web view allows only Google's hosts, rejects invalid certificates and has no script bridge. Screens that show a credential block screenshots. App cloud backup and device transfer are disabled.</td></tr>
-        <tr><td>iPhone and iPad</td><td>The iOS Keychain, on this device only, one item per account. There is no separate uploader process: the app talks to Google itself.</td></tr>
+        <tr><td>iPhone and iPad</td><td>The iOS Keychain, on this device only, one item per account. There is no separate uploader process: the app talks to Google itself for backups, and runs the Replicate engine inside itself.</td></tr>
       </tbody>
     </table></div>
 
@@ -38,6 +38,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
       <thead><tr><th>To</th><th>What</th><th>When</th></tr></thead>
       <tbody>
         <tr><td>Google</td><td>The photos and videos you back up, their capture dates, and album names if mirroring is on</td><td>During a backup</td></tr>
+        <tr><td>Google</td><td>Photos and videos copied from your reference account to your other accounts, with album names, archive and favourite marks</td><td>Only when you use Replicate</td></tr>
         <tr><td>Apple</td><td>Your Apple Account sign-in, to download originals</td><td>Only with the iCloud Photos source, on Mac and Windows</td></tr>
         <tr><td>GitHub</td><td>A request for the release list, and the update file</td><td>Only when you choose Check for Updates, then Update</td></tr>
       </tbody>

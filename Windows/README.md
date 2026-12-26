@@ -75,13 +75,13 @@ The **Replicate** page works between Google accounts instead of from this PC: pi
 
 Replicate and a backup never run at the same time. It has not yet run on Windows against a real account, so try it on one target first. The rules are in the [reference](../docs/REFERENCE.md#replicate-on-windows) and the [design](../docs/REPLICATE.md).
 
-Only confirmed uploads enter the local resume state. A later run skips unchanged, confirmed files and retries pending files and album updates; edited files may upload again. Overlapping folder selections are deduplicated. The app uploads copies and does not delete source files or Google Photos media.
+Only confirmed uploads enter the local resume state. A later run skips unchanged, confirmed files and retries pending files and album updates; edited files may upload again. Overlapping folder selections are deduplicated. A backup uploads copies and does not delete source files or Google Photos media. The exceptions are ones you confirm: [Replicate](#replicate) removals, and the opt-in [iCloud clean-up](#icloud-photos).
 
 ### Upload speed
 
 A backup runs one uploader process for the whole run, so Python's start-up, the Google sign-in, and connections to Google are paid once rather than for every batch. In **Settings**, **Choose parallel uploads automatically** starts with 4 uploads at once and adds one each time a measurement (at least 24 MB and 4 seconds of uploads) shows that is at least 10% faster, never more than 32; if every upload adds the same speed, one more adds less than 10% past 10 at once, so expect the climb to stop around there unless the line is the limit sooner. One slower measurement is repeated before it ends the climb. When Google asks the app to slow down, it halves the number, and repeated server errors take one off; either holds for the rest of the backup. Turn it off to use exactly the number you choose for every batch. **Items per batch** (5-100, default 50) sets how many files go in one request to the uploader. The run view shows the upload speed, the estimated time left, and how many uploads are going at once. Upload quality is never changed by these settings: Original quality always uses gpmc's Pixel XL mode.
 
-This preview does not yet provide Windows Photos library integration or the macOS Messages features.
+This preview does not yet provide Windows Photos library integration or the macOS Messages features, and it adds new files to a folder's album without the review the Mac asks for above 25 photos.
 
 ## Windows verification
 
@@ -122,4 +122,4 @@ uv run --no-project --python 3.13 python -B -m unittest discover -s Bridge/tests
 
 The Windows preview includes an iCloud Photos source. Connect Google first, then open **iCloud Photos** and follow the Apple Account password and verification-code prompts. An iCloud for Windows installation or existing Windows iCloud sign-in is not required. Expired sessions return you to sign-in rather than silently reporting success.
 
-With several Google accounts, iCloud Photos goes to the primary one. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup). This version retains the iCloud originals; automatic source deletion is not enabled.
+With several Google accounts, iCloud Photos goes to the primary one. A backup keeps the iCloud originals. An experimental clean-up, off by default, can move up to 100 items at a time to iCloud Recently Deleted after checking the Google copy byte for byte, once you have confirmed it. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup).

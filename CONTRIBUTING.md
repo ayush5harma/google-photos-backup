@@ -3,7 +3,8 @@
 Start with a focused issue for substantial changes. Include your operating system version,
 app commit, reproduction steps using sample media, and expected behavior. Never
 attach credentials, personal photos, Messages databases, or unredacted logs.
-Report vulnerabilities through [SECURITY.md](SECURITY.md).
+Report vulnerabilities through [SECURITY.md](SECURITY.md). Everyone taking part
+follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Development
 
@@ -11,14 +12,30 @@ Each app builds and tests on its own platform. Use the one you are changing.
 
 | App | You need | Build | Test |
 | --- | --- | --- | --- |
-| macOS | macOS 14+, Xcode 26 or later, [uv](https://docs.astral.sh/uv/) | `swift build`, or `scripts/build-app.sh --identity -` for a complete app | `swift test` and `python3 -B -m unittest discover -s Bridge/tests` |
+| macOS | macOS 14+, Xcode 26 or later (CI uses 26.3), [uv](https://docs.astral.sh/uv/) | `swift build`, or `scripts/build-app.sh --identity -` for a complete app | `swift test` and `python3 -B -m unittest discover -s Bridge/tests` |
 | Windows | Windows x64 or ARM64, PowerShell 7, .NET 10 SDK, WinUI build tools, uv, Inno Setup 6 | `./scripts/build-windows.ps1 -Architecture x64` | `dotnet test Windows/GooglePhotosBackup.Core.Tests/GooglePhotosBackup.Core.Tests.csproj -c Release` (also runs on macOS and Linux) |
 | Android | Java 17, Android SDK platform 36, a host Python 3.11 | `./gradlew assembleDebug` in `Android/` | `./gradlew testDebugUnitTest lintDebug` and `python3 -m unittest discover -s tests -v` in `Android/` |
+| iOS | macOS with Xcode 26 or later and a `python3` with pip; `ffmpeg` for the end-to-end run | `scripts/build-ios.sh --simulator`, or `scripts/build-ios.sh` for the unsigned IPA | `scripts/fetch-ios-python.sh`, `python3 -B -m unittest discover -s iOS/Python/tests`, `swift test`, then `scripts/ios-e2e.sh` |
 
 The Python dependencies of the desktop uploader are pinned in
 `Bridge/requirements.txt`; a complete Mac app also needs uv to fetch them. The
-full Windows and Android steps are in [Windows development](Windows/README.md#build-on-windows)
-and [Android build](Android/README.md#build).
+full steps are in [Windows development](Windows/README.md#build-on-windows),
+[Android build](Android/README.md#build) and
+[iOS build](iOS/README.md#build-from-source).
+
+Some bridge tests are skipped unless the real `gpmc` is installed. CI runs the
+suite a second time against the pinned packages; to do the same:
+
+```sh
+dir="$(mktemp -d)"
+uv python install 3.13
+uv pip install --python 3.13 --target "$dir" -r Bridge/requirements.txt
+GPMC_SITE_PACKAGES="$dir" uv run --python 3.13 --no-project python -m unittest discover -s Bridge/tests
+```
+
+For changes to `scripts/` or the website, also run
+`python3 -B -m unittest discover -s scripts/tests` and
+`python3 scripts/build-site.py`.
 
 `scripts/build-app.sh --identity -` builds an ad-hoc-signed app under `build/`;
 it does not install it. Do not run an installer or a real backup merely to
@@ -32,7 +49,7 @@ Google account, and none of them needs one.
 | Swift tests | `swift test` | Core rules: retry, rate limit, conditions, edit detection, history, timeline, report, links, status line, the Messages archive writer and decoding, the planner, the bridge protocol |
 | Bridge tests | `python3 -B -m unittest discover -s Bridge/tests` | The line protocol against a fake gpmc client, and real bridge runs against `Tests/E2E/fake_gpmc` |
 | .NET tests | `dotnet test Windows/GooglePhotosBackup.Core.Tests/...` | The Windows core library, including the update checker and downloader; the Replicate tests also run the real bridge against the fake Google, with `python3` (`python` on Windows) from `PATH` |
-| Android tests | `./gradlew testDebugUnitTest` in `Android/` | Navigation, the update checker, parallelism, the staging window and the speed meter; the instrumented tests (`connectedDebugAndroidTest`) need a device you are happy to wipe the app's data on |
+| Android tests | `./gradlew testDebugUnitTest` in `Android/` | Accounts, the queue, automatic backups, Replicate, the update checker and parallelism; the instrumented tests (`connectedDebugAndroidTest`) need a device you are happy to wipe the app's data on |
 | Fixture screenshots | `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <out> [groups]` | Renders every screen from made-up data; groups are `sections`, `settings`, `onboarding`, `menubar`, `links` and `replicate` |
 | End-to-end | `scripts/e2e.py --app <bundle>` | The real app and the real bridge against a fake Google |
 | iOS end-to-end | `scripts/ios-e2e.sh` | The iOS app in a throwaway simulator, through its native client, against `Tests/E2E/fake_google_photos.py` (needs `ffmpeg`) |

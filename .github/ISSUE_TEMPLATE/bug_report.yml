@@ -28,7 +28,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Include macOS, app or repository version, and backup source where relevant.
+      description: Include the platform and its version (macOS, Windows, Android or iOS), the app version or commit, and the backup source where relevant.
     validations:
       required: true
   - type: textarea
