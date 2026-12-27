@@ -23,7 +23,9 @@ import org.junit.rules.TemporaryFolder
  * Downloads a released APK (49 MB) with the app's own network code, logs each request, goes on
  * from what was kept after a failure as a tap on Update would, and prints the speed. The JVM
  * tries only the first address of a name where Android tries each, so a connect failure can
- * repeat here that a phone would get past.
+ * repeat here that a phone would get past: on 2026-12-27 one of the download host's four
+ * addresses never connected from the owner's link and a second failed now and then, and all
+ * three runs that day ended in connect timeouts.
  */
 class UpdateDownloadLiveTest {
     @get:Rule val folder = TemporaryFolder()
