@@ -30,6 +30,23 @@ public sealed class AppPreferences
     /// again, so a restart does not ask Google with the refused sign-in again.</summary>
     public List<string> AccountsNeedingSignIn { get; set; } = [];
 
+    /// <summary>2026-12-27: off, nothing contacts GitHub until Check for Updates is pressed.</summary>
+    public bool CheckForUpdatesAutomatically { get; set; } = true;
+    /// <summary>The last automatic check, not a press of the button.</summary>
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+    public bool LastUpdateCheckFailed { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
+    /// <summary>The newer version the last check found, so the next opening can offer it again.</summary>
+    public string? FoundUpdateVersion { get; set; }
+
+    /// <summary>The file exists but could not be read, so what is here is defaults, not what was chosen.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LoadFailed { get; set; }
+
+    /// <summary>Not after a failed load: the file may well have said no.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChecksAutomatically => CheckForUpdatesAutomatically && !LoadFailed;
+
     [System.Text.Json.Serialization.JsonIgnore]
     public ConditionFlags ConditionFlags => new(PauseOnMeteredNetwork, PauseOnBattery, PauseOnBatterySaver);
 

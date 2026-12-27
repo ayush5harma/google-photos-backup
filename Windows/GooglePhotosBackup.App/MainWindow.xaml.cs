@@ -58,6 +58,8 @@ public sealed partial class MainWindow : Window
 
         if (smokeTest)
         {
+            // 2026-12-27: asks nothing; only records whether activation would have started a check.
+            Activated += (_, args) => ActivationCountedAsOpening |= OpenedByPerson(args);
             // 2026-10-15: CI fixtures construct the actual window without touching user state or network.
             // 2026-10-15: RenderTargetBitmap omits Mica; an opaque fixture brush preserves readable navigation in CI PNGs.
             Navigation.Background = new SolidColorBrush(Navigation.ActualTheme == ElementTheme.Dark
@@ -105,6 +107,7 @@ public sealed partial class MainWindow : Window
         InitializeICloud();
         InitializeReplicate();
         InitializeAutomatic();
+        InitializeUpdateChecks();
         RefreshControls();
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
@@ -444,10 +447,11 @@ public sealed partial class MainWindow : Window
         if (navigate) Navigation.SelectedItem = Navigation.MenuItems[0];
     }
 
-    public async Task SaveScreenshotAsync(string path)
+    /// <param name="element">What to draw, the window's content by default; a dialog is not part of that.</param>
+    public async Task SaveScreenshotAsync(string path, UIElement? element = null)
     {
         var bitmap = new RenderTargetBitmap();
-        await bitmap.RenderAsync((UIElement)Content);
+        await bitmap.RenderAsync(element ?? (UIElement)Content);
         if (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0)
             throw new InvalidOperationException("The window did not render.");
         var buffer = await bitmap.GetPixelsAsync();

@@ -299,6 +299,31 @@ public sealed class UpdateCheckerTests
         Assert.Contains("larger than expected", failed.Message);
     }
 
+    /// <summary>Headers at once, then nothing: HttpClient's own timeout no longer counts by then.</summary>
+    [Fact]
+    public async Task ABodyThatStallsIsAFailureWithAReasonNotAWaitForEver()
+    {
+        using var http = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = new StreamContent(new StalledStream()) }));
+
+        var check = UpdateChecker.CheckAsync(http, Running, "x64", CancellationToken.None, TimeSpan.FromMilliseconds(200));
+        var failed = Assert.IsType<UpdateCheckFailed>(await check.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("did not answer in time", failed.Message);
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
     [Fact]
     public async Task ACanceledCheckThrowsInsteadOfReportingAFailure()
     {

@@ -63,10 +63,14 @@ public sealed record UpToDate(AppVersion Current)
     : UpdateCheckResult($"Photos Backup {Current} is the newest version.");
 
 /// <summary>A newer stable release exists. <see cref="Installer"/> is null when no installer could be verified.</summary>
-public sealed record UpdateAvailable(AppVersion Latest, string ReleaseUrl, UpdateInstaller? Installer)
+public sealed record UpdateAvailable(AppVersion Latest, string ReleaseUrl, UpdateInstaller? Installer, WhatsNew Notes)
     : UpdateCheckResult(Installer is null
         ? $"Photos Backup {Latest} is available, but its release has no installer this app can verify. Open the release page to download it yourself."
-        : $"Photos Backup {Latest} is available.");
+        : $"Photos Backup {Latest} is available.")
+{
+    /// <summary>Where the dialog's page button goes: cut notes have their rest on the list of releases.</summary>
+    public string NotesPageUrl => Notes.Cut ? UpdateChecker.ReleaseListPageUrl : ReleaseUrl;
+}
 
 public sealed record UpdateCheckFailed(string Reason)
     : UpdateCheckResult($"The update check failed: {Reason}");
@@ -76,8 +80,12 @@ public static class UpdateChecker
     public const string Repository = "ayush5harma/google-photos-backup";
     public const string ReleasesUrl = "https://api.github.com/repos/" + Repository + "/releases?per_page=30";
 
+    public const string ReleaseListPageUrl = "https://github.com/" + Repository + "/releases";
+    private static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(30);
+
     // Thirty releases with their asset lists measured well under 1 MB; the cap only stops a runaway answer.
     private const int MaxAnswerBytes = 5 * 1024 * 1024;
+    private const int ReleasesPerAnswer = 30; // the per_page of ReleasesUrl
     private const string DigestPrefix = "sha256:";
 
     /// <summary>"x64" or "arm64" for this process; an x64 app on an ARM64 PC keeps updating with x64.</summary>
@@ -109,22 +117,25 @@ public static class UpdateChecker
     }
 
     public static async Task<UpdateCheckResult> CheckAsync(HttpClient http, AppVersion current, string architecture,
-        CancellationToken ct)
+        CancellationToken ct, TimeSpan? limit = null)
     {
         ArgumentNullException.ThrowIfNull(http);
         try
         {
+            // 2026-12-27: covers the body too. HttpClient's own timeout stops counting once the headers are in.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(limit ?? RequestLimit);
             using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesUrl);
             // GitHub's API refuses requests that carry no User-Agent.
             request.Headers.UserAgent.ParseAdd("GooglePhotosBackup-Windows/" + current);
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
                 return new UpdateCheckFailed("GitHub is limiting requests from this connection right now. Try again in a few minutes.");
             if (!response.IsSuccessStatusCode)
                 return new UpdateCheckFailed($"GitHub answered with status {(int)response.StatusCode}.");
-            var body = await ReadLimitedAsync(response.Content, ct);
+            var body = await ReadLimitedAsync(response.Content, deadline.Token);
             return body is null
                 ? new UpdateCheckFailed("GitHub's answer was larger than expected.")
                 : Evaluate(body, current, architecture);
@@ -154,6 +165,9 @@ public static class UpdateChecker
             var found = false;
             var latest = default(AppVersion);
             var latestRelease = default(JsonElement);
+            // 2026-12-27: every newer release's notes, so that skipping a version does not lose what it said.
+            var newer = new List<ReleaseNote>();
+            var reachedCurrent = false;
             foreach (var release in document.RootElement.EnumerateArray())
             {
                 if (release.ValueKind != JsonValueKind.Object) continue;
@@ -161,6 +175,9 @@ public static class UpdateChecker
                 if (!IsFalse(release, "draft") || !IsFalse(release, "prerelease")) continue;
                 if (!release.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String
                     || !AppVersion.TryParseTag(tag.GetString(), out var version)) continue;
+                if (version > current)
+                    newer.Add(new ReleaseNote(version, Published(release), StringProperty(release, "body") ?? ""));
+                else reachedCurrent = true;
                 if (found && !(version > latest)) continue;
                 found = true;
                 latest = version;
@@ -168,7 +185,9 @@ public static class UpdateChecker
             }
             if (!found) return new UpdateCheckFailed("GitHub lists no release of Photos Backup.");
             if (!(latest > current)) return new UpToDate(current);
-            return new UpdateAvailable(latest, ReleasePageUrl(latest), FindInstaller(latestRelease, latest, architecture));
+            var mayBeShort = !reachedCurrent && document.RootElement.GetArrayLength() >= ReleasesPerAnswer;
+            return new UpdateAvailable(latest, ReleasePageUrl(latest), FindInstaller(latestRelease, latest, architecture),
+                ReleaseNotes.Gather(newer, latest, mayBeShort));
         }
     }
 
@@ -188,6 +207,10 @@ public static class UpdateChecker
         }
         return null;
     }
+
+    private static DateTimeOffset? Published(JsonElement release) =>
+        release.TryGetProperty("published_at", out var value) && value.ValueKind == JsonValueKind.String
+        && value.TryGetDateTimeOffset(out var published) ? published : null;
 
     private static bool IsFalse(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.False;
