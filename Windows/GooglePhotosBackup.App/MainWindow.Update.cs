@@ -116,7 +116,7 @@ public sealed partial class MainWindow
     private async Task CheckForUpdatesAutomaticallyAsync()
     {
         if (_checkingAutomatically || _checkingForUpdate || _installingUpdate || _quitting || _currentVersion is not { } current
-            || !UpdateSchedule.IsDue(_preferences.CheckForUpdatesAutomatically, _preferences.LastUpdateCheck,
+            || !UpdateSchedule.IsDue(_preferences.ChecksAutomatically, _preferences.LastUpdateCheck,
                 _preferences.LastUpdateCheckFailed, _restoreUpdateOffer, DateTimeOffset.UtcNow)) return;
         _checkingAutomatically = true;
         var manualChecks = _manualChecks;

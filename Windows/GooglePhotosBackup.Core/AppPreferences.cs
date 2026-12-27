@@ -39,6 +39,14 @@ public sealed class AppPreferences
     /// <summary>The newer version the last check found, so the next opening can offer it again.</summary>
     public string? FoundUpdateVersion { get; set; }
 
+    /// <summary>The file exists but could not be read, so what is here is defaults, not what was chosen.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LoadFailed { get; set; }
+
+    /// <summary>Not after a failed load: the file may well have said no.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChecksAutomatically => CheckForUpdatesAutomatically && !LoadFailed;
+
     [System.Text.Json.Serialization.JsonIgnore]
     public ConditionFlags ConditionFlags => new(PauseOnMeteredNetwork, PauseOnBattery, PauseOnBatterySaver);
 

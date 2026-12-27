@@ -23,7 +23,7 @@ public sealed class PreferencesFile(string path)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             _unreadable = true;
-            return new AppPreferences();
+            return new AppPreferences { LoadFailed = true };
         }
     }
 
