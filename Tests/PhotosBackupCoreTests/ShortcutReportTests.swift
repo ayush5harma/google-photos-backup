@@ -43,4 +43,10 @@ private func run(uploaded: Int = 0, existing: Int = 0, failed: Int = 0, outcome:
         #expect(!RunTrigger.shortcut.overridesConditions)
         #expect(RunTrigger.shortcut.title == "Back Up Photos shortcut")
     }
+
+    @Test func aBacklogTooLargeForTheActionSaysNothingWasSent() {
+        let answer = ShortcutReport.tooMuch(waiting: 40)
+        #expect(answer.hasPrefix("Nothing was sent yet: 40 items"))
+        #expect(ShortcutReport.tooMuch(waiting: 1).contains("1 item is"))
+    }
 }

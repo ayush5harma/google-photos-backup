@@ -215,6 +215,16 @@ import, an iCloud backup or reclaim, a sign-in or connection check, Replicate, a
 update being installed, or a question waiting on screen. It starts when that
 ends.
 
+**When** (**Through the day** by default, which is the above) can instead be
+every 3, 6 or 12 hours, or once a day at a chosen time. Then each of those
+triggers starts a run only if one is due. The time is set when you choose and
+moved on each time an automatic run starts, and one that has passed stays due,
+also past midnight, until a run starts. A run that fails is tried twice more
+before it waits for the next time. For these choices the app registers a task in
+Task Scheduler under **Photos Backup** that starts it in the notification area,
+as the signed-in user and only while that user is signed in; the task is removed
+with the choice, with automatic backups and by the uninstaller.
+
 **The notification area.** While automatic backups are on, closing the window
 leaves the app running as an icon next to the clock. Its menu shows what it is
 doing and has **Back up now**, **Pause** or **Resume**, **Open** and **Quit**.
@@ -587,6 +597,11 @@ Nothing is downloaded or installed until you press **Update**.
 | macOS | The banner; **Settings > Advanced**; **Check for Updates...** in the app menu | **Update** in the banner, or **Update and Relaunch** in Settings, downloads the disk image for this Mac's architecture, checks it, copies the app out, moves the running copy to the Trash, puts the new one in its place and reopens it. |
 | Windows | The banner; **Settings > About** | **Update** in the banner, or **Update and Restart** in Settings, downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
 | Android | The banner; **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
+
+The Mac app downloads the disk image over up to eight connections, because
+GitHub's download host limits each one. A download that is interrupted goes on
+from where it stopped at the next **Update**, unless it is more than a week old,
+a newer release is offered, or macOS has cleared its temporary folder.
 
 In those three apps:
 

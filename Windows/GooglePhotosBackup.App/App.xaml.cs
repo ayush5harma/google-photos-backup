@@ -117,6 +117,12 @@ public partial class App : Application
         // What the uninstaller runs, so that an app sitting in the notification area lets its files go.
         var quit = arguments.Contains("--quit", StringComparer.OrdinalIgnoreCase);
         var background = StartupCommand.IsBackground(arguments);
+        // Neither the sign-in entry nor the scheduled task may open the app in the middle of an update.
+        if (background && Mutex.TryOpenExisting(StartupCommand.SetupMutex, out var setup))
+        {
+            setup.Dispose();
+            Environment.Exit(0);
+        }
         try
         {
             var store = new LocalStore();

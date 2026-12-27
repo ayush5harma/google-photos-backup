@@ -38,6 +38,15 @@ extension AppEnvironment {
 /// - PHOTOS_BACKUP_E2E_BACKGROUND_TASK=1|refresh, PHOTOS_BACKUP_E2E_SCHEDULE=
 ///   <word> (BackupSchedule as stored) and PHOTOS_BACKUP_E2E_SHORTCUT=1 act
 ///   from App.init (simulateLaunchIfAsked).
+/// - PHOTOS_BACKUP_E2E_QUIET=1 keeps the launch itself from starting a run,
+///   so that what the stand-in task does is all that happens.
+/// - PHOTOS_BACKUP_E2E_EXPIRE_AFTER=<seconds> has the stand-in task's time
+///   taken back that long after it was handed over.
+/// - PHOTOS_BACKUP_E2E_JOIN=1 starts Back Up Now before the intent, and
+///   PHOTOS_BACKUP_E2E_STOP=1 taps Stop after its answer.
+/// - PHOTOS_BACKUP_E2E_NETWORK=stale-wifi|stale-cellular has the intent wake
+///   the app remembering that network while the path is now the other one.
+/// - PHOTOS_BACKUP_E2E_NO_CREDENTIAL=1 leaves no account a run can use.
 /// - PHOTOS_BACKUP_E2E_REPLICATE=1 drives the Replicate engine inside the app
 ///   (Engine/E2EReplicateHook.swift) and nothing else.
 @MainActor
@@ -54,7 +63,7 @@ enum E2EHooks {
             return true
         }
         // The intent's run must be the only one this launch starts.
-        if value("PHOTOS_BACKUP_E2E_SHORTCUT") == "1" { return true }
+        if value("PHOTOS_BACKUP_E2E_SHORTCUT") == "1" || value("PHOTOS_BACKUP_E2E_QUIET") == "1" { return true }
         let email = value("PHOTOS_BACKUP_E2E_ACCOUNT")
         let album = value("PHOTOS_BACKUP_E2E_ALBUM")
         let run = value("PHOTOS_BACKUP_E2E_RUN") == "1"
@@ -152,20 +161,42 @@ enum E2EHooks {
             }
         }
         switch value("PHOTOS_BACKUP_E2E_BACKGROUND_TASK") {
-        case "1": coordinator.handle(StandInTask())
-        case "refresh": coordinator.handleRefresh(StandInTask())
+        case "1": hand(StandInTask()) { coordinator.handle($0) }
+        case "refresh": hand(StandInTask()) { coordinator.handleRefresh($0) }
         default: break
         }
         if value("PHOTOS_BACKUP_E2E_SHORTCUT") == "1" {
             Task {
+                if let stale = value("PHOTOS_BACKUP_E2E_NETWORK") { await remember(stale, in: model) }
+                if value("PHOTOS_BACKUP_E2E_JOIN") == "1" { model.backUpNow(to: .chosen, trigger: .manual) }
                 do {
                     let result = try await BackUpPhotosIntent().perform()
                     model.log(.app, "E2E: shortcut answered: \(result.value ?? "nothing")")
                 } catch {
                     model.log(.app, "E2E: shortcut failed: \(error.localizedDescription)", problem: true)
                 }
+                if value("PHOTOS_BACKUP_E2E_STOP") == "1" { model.stop() }
             }
         }
+    }
+
+    private static func hand(_ task: StandInTask, to handler: (StandInTask) -> Void) {
+        handler(task)
+        guard let seconds = value("PHOTOS_BACKUP_E2E_EXPIRE_AFTER").flatMap(Int.init) else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            task.expirationHandler?()
+        }
+    }
+
+    /// The app as it wakes from suspension: what it last heard is `stale`.
+    private static func remember(_ stale: String, in model: AppModel) async {
+        // The real monitor's first word first, so that it cannot overwrite.
+        for _ in 0..<50 where model.conditions.network == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        let wifi = NetworkConditions(online: true, expensive: false, constrained: false, interface: .wifi)
+        let cellular = NetworkConditions(online: true, expensive: true, constrained: false, interface: .cellular)
+        model.conditions.use(network: stale == "stale-wifi" ? wifi : cellular, power: model.conditions.power)
+        model.conditions.reportForTesting = stale == "stale-wifi" ? cellular : wifi
     }
 
     private final class StandInTask: BackgroundProcessingTask {

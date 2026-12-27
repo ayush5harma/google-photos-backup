@@ -77,6 +77,7 @@ import Testing
             progress(0.5)
             let copy = root.appendingPathComponent("download-\(UUID().uuidString).dmg")
             try FileManager.default.copyItem(at: file, to: copy)
+            try Data("{}".utf8).write(to: AppUpdateFiles.record(for: copy))
             return copy
         }
         installer.trash = { bundle in
@@ -96,6 +97,10 @@ import Testing
 
     private func marker(of bundle: URL) -> String? {
         try? String(contentsOf: bundle.appendingPathComponent("Contents/Resources/marker.txt"), encoding: .utf8)
+    }
+
+    private func downloaded() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("download-") }
     }
 
     private func leftovers() throws -> [String] {
@@ -147,7 +152,7 @@ import Testing
         #expect(try mountedTestImages().isEmpty, "the image is unmounted")
         #expect(steps.all == [.downloading(0), .downloading(0.5), .verifying, .installing])
         let downloads = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("download-") }
-        #expect(downloads.isEmpty, "the downloaded image is removed")
+        #expect(downloads.isEmpty, "the downloaded image and its record are removed")
     }
 
     @Test func aDownloadThatDoesNotMatchItsChecksumChangesNothing() async throws {
@@ -158,6 +163,7 @@ import Testing
             try await installer(serving: image.file).install(version: "0.7.0", asset: wrong, replacing: installed)
         }
         try expectUnchanged()
+        #expect(try downloaded().isEmpty, "a mismatch deletes the file and its record")
     }
 
     @Test func anImageHoldingAnotherAppOrVersionOrNoAppChangesNothing() async throws {
@@ -232,6 +238,7 @@ import Testing
             try await installer(serving: image.file).install(version: "0.7.0", asset: image.asset, replacing: installed, stillIdle: { false })
         }
         try expectUnchanged()
+        #expect(try downloaded().count == 2, "kept with its record, so the next Update does not download it again")
     }
 
     @Test func whenTheOldVersionCannotBeMovedNothingChanges() async throws {

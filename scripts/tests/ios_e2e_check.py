@@ -143,7 +143,9 @@ def main() -> int:
             minutes = [int(message.split(" in ")[1].split()[0]) for message in asked]
             check(len(minutes) == 1 and 660 < minutes[0] <= 720, f"the next run is asked for about 12 hours out ({minutes} min)")
         if args.scenario == "shortcut":
-            check(latest.get("trigger") == "shortcut" and latest.get("uploaded") == 1,
+            # Stored as "automation" with a key of its own, so that an older
+            # build can still read the history (RunRecord).
+            check(latest.get("shortcut") is True and latest.get("uploaded") == 1,
                   f"the intent's run sent the held photo ({latest.get('trigger')}, {latest.get('uploaded')})")
             answers = [event["message"] for event in events if "E2E: shortcut answered" in event["message"]]
             check(len(answers) == 1 and "Sent 1 item" in answers[0], f"the intent says what it sent ({answers})")

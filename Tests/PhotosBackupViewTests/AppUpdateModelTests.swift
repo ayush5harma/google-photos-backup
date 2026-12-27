@@ -49,6 +49,27 @@ import Testing
         #expect(server.downloads.isEmpty, "nothing is downloaded without a click")
     }
 
+    @Test func aCheckThatAnswersSaysWhichDownloadIsStillWanted() async {
+        defer { cleanUp() }
+        let kept = Gathered()
+        var source = AppUpdateModel.Source()
+        source.running = "0.11.1"
+        let server = server
+        source.load = { _ in try server.answer() }
+        source.tidy = { kept.add($0) }
+        let model = AppUpdateModel(source: source, defaults: defaults)
+
+        server.releases = ["0.12.0"]
+        await model.check()
+        server.status = 403
+        await model.check()
+        server.status = 200
+        server.releases = ["0.11.1"]
+        await model.checkIfDue(now: now)
+
+        #expect(kept.all == [server.digest, nil], "a failed check removes nothing")
+    }
+
     @Test func theNextStartAsksAgainForAnUpdateStillWaiting() async {
         defer { cleanUp() }
         server.releases = ["0.12.0"]
@@ -455,6 +476,13 @@ import Testing
         #expect(model.installFailure == "The update could not be downloaded: stopped by the test")
         #expect(model.banner?.version == "0.12.0", "the offer stays, to try again")
     }
+}
+
+private final class Gathered: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String?] = []
+    func add(_ value: String?) { lock.withLock { values.append(value) } }
+    var all: [String?] { lock.withLock { values } }
 }
 
 /// What the canned GitHub answers, and what was asked of it.

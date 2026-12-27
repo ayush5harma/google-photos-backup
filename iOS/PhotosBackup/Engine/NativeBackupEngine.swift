@@ -120,6 +120,9 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var announced = false
     @ObservationIgnored private var limitedNoted = false
     @ObservationIgnored private var expired = false
+    /// iOS took the time while the run was still meant to be going: not
+    /// after a Stop or a Pause.
+    @ObservationIgnored private var cutShort = false
     @ObservationIgnored private var unstartedReason: String?
     @ObservationIgnored private var lastLoggedFailure: [String: String] = [:]
     /// The hold each account last announced, so each new one is logged once.
@@ -290,6 +293,7 @@ final class NativeBackupEngine: BackupEngine {
     /// Picks wait for the next run; nobody asked for them to be dropped.
     func expire() {
         guard task != nil else { return }
+        if status.phase != .stopping, status.phase != .pausing, status.phase != .paused { cutShort = true }
         expired = true
         pickedSinceStart = false
         albumsAfter = []
@@ -307,6 +311,7 @@ final class NativeBackupEngine: BackupEngine {
         self.trigger = trigger
         overridesConditions = overridingConditions
         expired = false
+        cutShort = false
         lowOnSpace = false
         // A run over the albums plans every selected item afresh, so the last
         // run's failures are not this one's (review finding 9). No pass plans
@@ -324,10 +329,6 @@ final class NativeBackupEngine: BackupEngine {
         status.phase = .running
         status.lastError = nil
         observer?.runStarted(personStarted: overridingConditions)
-        if takesAlbums {
-            let schedule = model.settings.schedule
-            model.updateScheduleMarks { $0.started(trigger, at: Date(), schedule: schedule) }
-        }
         task = Task { [weak self] in
             guard let self else { return }
             await self.run()
@@ -350,6 +351,12 @@ final class NativeBackupEngine: BackupEngine {
             unstartedReason = "Sign in with Google in Settings to start backing up."
             status.lastError = unstartedReason
             return
+        }
+        // Only now: a run with no account to send to leaves a backup that is
+        // due still due, as on Android.
+        if takesAlbums {
+            let trigger = trigger, schedule = model.settings.schedule
+            model.updateScheduleMarks { $0.started(trigger, at: Date(), schedule: schedule) }
         }
         for lane in lanes { await lane.upload.runStarted() }
         if model.photosStatus == .limited, !limitedNoted {
@@ -384,7 +391,7 @@ final class NativeBackupEngine: BackupEngine {
         let quality = model.settings.quality
         return accounts.compactMap { account in
             let record = RunRecord(kind: .photos, trigger: trigger, conditions: model.conditions.summary)
-            guard let authData = model.credential(for: account.id),
+            guard let authData = usableCredential(for: account.id),
                   let credential = try? GooglePhotosCredential(authData: authData) else {
                 model.log(.account, "\(account.title) has no usable sign-in on this device; sign in again in Settings.", problem: true)
                 return nil
@@ -395,6 +402,37 @@ final class NativeBackupEngine: BackupEngine {
             return EngineLane(account: account.id, title: account.title, upload: upload, client: client,
                               isPrimary: account.id == model.primaryAccount?.id, record: record)
         }
+    }
+
+    func backlogSizes() -> [Int64] {
+        let albums = model.albums.map(\.snapshot), settings = model.settings, selection = model.state.selectedAlbumIDs
+        var wanted: [[String]] = []
+        for account in model.targetAccounts {
+            var ids = Set<String>()
+            var state = model.record(of: account.id) ?? BackupState()
+            state.selectedAlbumIDs = selection
+            let steps = BackupPlanner.plan(picked: picks.plan(for: account.id, excluding: []), state: state, batchSize: Self.batchSize)
+                + BackupPlanner.plan(albums: albums, state: state, mirrorAlbums: settings.mirrorAlbums, batchSize: Self.batchSize,
+                                     reuploadEdits: settings.reuploadEdits, uploadsHidden: account.id == model.primaryAccount?.id)
+            for step in steps {
+                switch step {
+                case let .upload(_, _, assets), let .reupload(assets): ids.formUnion(assets)
+                case .addToAlbum: break
+                }
+            }
+            wanted.append(Array(ids))
+        }
+        let all = Set(wanted.flatMap { $0 })
+        // Too many to fit whatever their sizes: not worth asking Photos.
+        guard all.count <= ShortWindow.itemLimit else { return Array(repeating: 0, count: all.count) }
+        return ShortWindow.cost(wanted, sizes: AssetExporter.likelySizes(of: Array(all), picked: pickedFiles))
+    }
+
+    private func usableCredential(for account: String) -> String? {
+        #if DEBUG
+        if E2EHooks.value("PHOTOS_BACKUP_E2E_NO_CREDENTIAL") == "1" { return nil }
+        #endif
+        return model.credential(for: account)
     }
 
     /// One account's pass, as the Mac plans it: its picks first, then the
@@ -988,10 +1026,15 @@ final class NativeBackupEngine: BackupEngine {
             }
             finished(record, account: lane.account)
         }
-        // Ended while a condition holds, a backup goes again once it clears;
-        // one iOS only cut off waits for the next time, as on Android.
-        if takesAlbums, expired, model.conditions.blocking(for: model.settings) != nil {
-            model.updateScheduleMarks { $0.owe(at: Date()) }
+        // A run iOS cut off is owed: a batch is recorded only once all of it
+        // is up, so waiting for the next time could repeat that every day.
+        if takesAlbums, !lanes.isEmpty {
+            let cutShort = cutShort
+            // Not one account's run, nor one that stopped early: what every
+            // account was owed has not gone.
+            let settled = stopping || (destination == .chosen && !lanes.contains(where: \.halted))
+            model.updateScheduleMarks { cutShort ? $0.cutOff(at: Date()) : $0.ended(settled: settled) }
+            if !cutShort, settled { model.releaseHold() }
         }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
         // What is backed up, or failed and listed for Retry, is picked no more.

@@ -39,6 +39,9 @@ LicenseFile={#BundleDir}\LICENSE
 ; [Run] entry below, which happens only when the updater asks.
 CloseApplications=yes
 RestartApplications=no
+; A hidden start (--background) leaves at once while this is held
+; (StartupCommand.SetupMutex).
+SetupMutex=GooglePhotosBackupSetup
 
 [InstallDelete]
 ; Replace bundled providers on upgrade, including when switching architectures.
@@ -57,6 +60,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; With automatic backups on, the app may be in the notification area holding its
 ; files: ask it to quit, and wait, before removing them.
 Filename: "{app}\GooglePhotosBackup.exe"; Parameters: "--quit"; RunOnceId: "QuitApp"; Flags: skipifdoesntexist
+; The task a timed "When" makes (ScheduledTask.NameFor names it). After the app
+; has quit, which may renew it. With no such task schtasks fails, unseen.
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""Photos Backup\Scheduled backup for {username}"" /f"; RunOnceId: "RemoveScheduledTask"; Flags: runhidden
 
 [Icons]
 Name: "{group}\Google Photos Backup"; Filename: "{app}\GooglePhotosBackup.exe"
