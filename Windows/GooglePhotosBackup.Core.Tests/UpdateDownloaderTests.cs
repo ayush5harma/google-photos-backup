@@ -132,7 +132,8 @@ public sealed class UpdateDownloaderTests : IDisposable
     {
         using var http = Client(_ => throw new HttpRequestException("reset"));
         var failed = Assert.IsType<UpdateDownloadFailed>(
-            await UpdateDownloader.DownloadAndVerifyAsync(http, Installer(), null, CancellationToken.None, _root));
+            await UpdateDownloader.DownloadAndVerifyAsync(http, Installer(), null, CancellationToken.None, _root,
+                timing: new UpdateDownloadTiming { Wait = (_, _) => Task.CompletedTask }));
         Assert.Contains("could not be reached", failed.Message);
         Assert.Empty(Leftovers());
     }
@@ -182,19 +183,14 @@ public sealed class UpdateDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task DiscardRemovesOnlyAFolderTheDownloaderMade()
+    public async Task OnlyARecordInAFolderTheDownloaderMadeIsForgotten()
     {
-        using var http = Serving();
-        var verified = Assert.IsType<UpdateVerified>(
-            await UpdateDownloader.DownloadAndVerifyAsync(http, Installer(), null, CancellationToken.None, _root));
         var elsewhere = Directory.CreateDirectory(Path.Combine(_root, "keep-me"));
-        var file = Path.Combine(elsewhere.FullName, "important.txt");
-        File.WriteAllText(file, "x");
+        var record = Path.Combine(elsewhere.FullName, "download.json");
+        File.WriteAllText(record, "x");
 
-        UpdateDownloader.Discard(file);
-        Assert.True(File.Exists(file));
-        UpdateDownloader.Discard(verified.InstallerPath);
-        Assert.False(File.Exists(verified.InstallerPath));
-        Assert.False(Directory.Exists(Path.GetDirectoryName(verified.InstallerPath)));
+        UpdateDownloader.InstallerStarted(Path.Combine(elsewhere.FullName, "Setup.exe"));
+
+        Assert.True(File.Exists(record));
     }
 }
