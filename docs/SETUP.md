@@ -72,7 +72,7 @@ See [Automatic backups](../Android/README.md#automatic-backups) for what starts 
 
 ## Updating
 
-Use **Check for Updates** in the app (Mac: **Settings > Advanced** or the app menu; Windows: **Settings > About**; Android: **Settings > About your connection**). It is manual and only offers stable releases. Details, and what an update cannot promise, are in the [reference](REFERENCE.md#updating).
+The Mac, Windows and Android apps look for a newer version when you open them, at most once a day, and offer it in a banner with **What's New**, **Update** and **Later**. Nothing installs until you press **Update**. **Check for Updates** asks at once, and **Check for updates automatically** beside it turns the daily check off (Mac: **Settings > Advanced** or the app menu; Windows: **Settings > About**; Android: **Settings > About your connection**). Only stable releases are offered. Details, and what an update cannot promise, are in the [reference](REFERENCE.md#updating).
 
 ## More help
 

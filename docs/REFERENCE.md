@@ -533,16 +533,38 @@ startup choices. **Settings > General > Show Welcome Guide** reopens it.
 
 ## Updating
 
-Check for Updates is in the Mac, Windows and Android apps and is always manual
-(the [iOS app](../iOS/README.md#install) updates through the tool that signed
-it): nothing contacts
-GitHub until you ask, there is no check at launch and no background job.
+The Mac, Windows and Android apps update themselves (the
+[iOS app](../iOS/README.md#install) updates through the tool that signed it).
+Nothing is downloaded or installed until you press **Update**.
+
+- **When the app looks.** When you open it or bring it to the front, if the
+  last automatic check was more than 24 hours ago (at least an hour after one
+  that failed, which shows nothing). At a fresh start it also looks while an
+  update you have neither installed nor skipped is waiting. There is no
+  background job: an app nobody opens asks nothing, and that includes a Mac
+  app started at login and a Windows app started hidden in the notification
+  area, until you bring it up.
+- **Turning it off.** **Check for updates automatically**, beside **Check for
+  Updates**, is on by default. With it off, nothing contacts GitHub until you
+  press **Check for Updates**.
+- **The offer.** A newer version appears in a banner at the top of the window
+  with **What's New**, **Update** and **Later**. **Later** hides it until the
+  app is next started, or until a later daily check finds the update again. **Skip This Version**, in
+  What's New, hides it until a newer version exists; Check for Updates still
+  shows it.
+- **What's New.** The notes of every stable release the update brings, newest
+  first, shown inside the app as plain text: no web view, no images, no links
+  that open by themselves. Past 20,000 characters (on Mac and Windows also 2,000 lines) the oldest
+  notes are left out and the releases page has the rest.
+- **If the app's settings cannot be read**, it makes no automatic check, and a
+  check you ask for records nothing, so a damaged file is never replaced by
+  defaults on its own.
 
 | Platform | Where | What an update does |
 | --- | --- | --- |
-| macOS | **Settings > Advanced**, or **Check for Updates...** in the app menu | **Update and Relaunch** downloads the disk image for this Mac's architecture, checks it, copies the app out, moves the running copy to the Trash, puts the new one in its place and reopens it. |
-| Windows | **Settings > About** | **Update and Restart** downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
-| Android | **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
+| macOS | The banner; **Settings > Advanced**; **Check for Updates...** in the app menu | **Update** in the banner, or **Update and Relaunch** in Settings, downloads the disk image for this Mac's architecture, checks it, copies the app out, moves the running copy to the Trash, puts the new one in its place and reopens it. |
+| Windows | The banner; **Settings > About** | **Update** in the banner, or **Update and Restart** in Settings, downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
+| Android | The banner; **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
 
 In those three apps:
 
@@ -553,10 +575,10 @@ In those three apps:
   installed, its SHA-256 is compared with the digest GitHub lists for that
   file. A mismatch deletes the download and installs nothing. If a release has
   no file the app can check, it offers only the release page.
-- **What's New** opens the release page.
 - An update is refused while a backup runs, because replacing the app would pull
   the bundled uploader out from under it. Stop or finish the backup first.
-  Windows stops an automatic run for the update instead.
+  Windows stops an automatic run for the update instead. Android also refuses
+  while a sign-in or Replicate is in progress.
 
 Platform details:
 

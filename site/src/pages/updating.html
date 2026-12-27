@@ -1,11 +1,11 @@
 title: Updating Photos Backup
-description: How Check for Updates works on Mac, Windows and Android, and how the iOS app updates through Eider: manual, stable releases only, checked against GitHub's SHA-256, and the honest limits of an unsigned app.
+description: How Check for Updates works on Mac, Windows and Android, and how the iOS app updates through Eider: a daily check you can turn off, nothing installed without your say, stable releases only, checked against GitHub's SHA-256, and the honest limits of an unsigned app.
 ---
 <div class="wrap">
   <div class="page-head">
     <p class="eyebrow">Updating</p>
     <h1>Check for Updates</h1>
-    <p class="lede">The Mac, Windows and Android apps can update themselves from this project's GitHub releases. You always start it: nothing contacts GitHub until you ask.</p>
+    <p class="lede">The Mac, Windows and Android apps can update themselves from this project's GitHub releases. They look for a newer version when you open them, at most once a day, and nothing is downloaded or installed until you press Update.</p>
   </div>
 
   <div class="prose">
@@ -13,17 +13,19 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
     <div class="table-scroll"><table>
       <thead><tr><th>Platform</th><th>Where</th><th>What the update does</th></tr></thead>
       <tbody>
-        <tr><td>Mac</td><td><strong>Settings > Advanced</strong>, or <strong>Check for Updates...</strong> in the app menu</td><td><strong>Update and Relaunch</strong> swaps the app and reopens it. The old copy goes to the Trash.</td></tr>
-        <tr><td>Windows</td><td><strong>Settings > About</strong></td><td><strong>Update and Restart</strong> runs the installer and reopens the app.</td></tr>
-        <tr><td>Android</td><td><strong>Settings > About your connection</strong></td><td><strong>Update</strong> hands the APK to Android's own installer.</td></tr>
+        <tr><td>Mac</td><td>The banner, <strong>Settings > Advanced</strong>, or <strong>Check for Updates...</strong> in the app menu</td><td><strong>Update and Relaunch</strong> swaps the app and reopens it. The old copy goes to the Trash.</td></tr>
+        <tr><td>Windows</td><td>The banner, or <strong>Settings > About</strong></td><td><strong>Update and Restart</strong> runs the installer and reopens the app.</td></tr>
+        <tr><td>Android</td><td>The banner, or <strong>Settings > About your connection</strong></td><td><strong>Update</strong> hands the APK to Android's own installer.</td></tr>
         <tr><td>iPhone and iPad</td><td><a href="https://github.com/ayush5harma/eider">Eider</a>'s <strong>Updates</strong> tab, not the app itself</td><td><strong>Update</strong> in Eider signs the new IPA and installs it over the old one.</td></tr>
       </tbody>
     </table></div>
-    <p><strong>What's New</strong> opens the release page for the version on offer.</p>
+    <p>A newer version appears in a banner at the top of the window with <strong>What's New</strong>, <strong>Update</strong> and <strong>Later</strong>. <strong>What's New</strong> shows, inside the app, the notes of every release the update brings.</p>
 
     <h2 id="rules">The rules, on Mac, Windows and Android</h2>
     <ul>
-      <li><strong>Manual.</strong> There is no check at launch and no background job.</li>
+      <li><strong>A daily check you can turn off.</strong> The app asks GitHub for the release list when you open it or bring it to the front, if the last automatic check was more than 24 hours ago, and at a fresh start while an update you have neither installed nor skipped is waiting. A failed check shows nothing. There is no background job. Turn off <strong>Check for updates automatically</strong>, beside Check for Updates, and nothing contacts GitHub until you ask.</li>
+      <li><strong>Your say, every time.</strong> Nothing is downloaded or installed until you press Update. <strong>Later</strong> hides the offer until the app is next started, or until a later daily check finds the update again; <strong>Skip This Version</strong>, in What's New, hides it until a newer version exists.</li>
+      <li><strong>Release notes as plain text.</strong> What's New shows them with no web view, no images and no links that open by themselves. Past 20,000 characters the oldest notes are left out and the releases page has the rest.</li>
       <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
       <li><strong>Taken from this project's GitHub release.</strong> The download comes over HTTPS from GitHub's release files.</li>
       <li><strong>Checked before it is used.</strong> The app compares the download's SHA-256 with the digest GitHub lists for that file. If they differ, the download is deleted and nothing is installed. If a release carries no file the app can check, it offers only the release page.</li>

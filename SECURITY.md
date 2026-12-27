@@ -45,8 +45,13 @@ but a way to leak or misuse the credential on your device is.
 
 ## Updates
 
-Check for Updates in the Mac, Windows and Android apps is manual and only talks
-to GitHub. The download
+The Mac, Windows and Android apps look for an update only on GitHub: when you
+choose Check for Updates, and, unless you turn off **Check for updates
+automatically**, when you open the app (at most once a day, or at each start
+while an update is waiting). That request carries no account or device
+detail. Release notes are shown as plain text: no web view, no images, no
+links that open by themselves. Nothing is downloaded or installed until you
+press Update. The download
 is taken from this project's GitHub release over HTTPS and compared with the
 SHA-256 that GitHub lists for the file before anything is installed. That
 protects against a damaged or swapped download; it is the same trust as
