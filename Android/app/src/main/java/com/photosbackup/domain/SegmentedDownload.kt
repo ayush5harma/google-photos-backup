@@ -10,7 +10,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -122,7 +124,11 @@ class SegmentedDownload(
         }
     }
 
-    /** For a host that will not give ranges, where there is nothing to resume from. */
+    /**
+     * For a host that will not give ranges. It writes beside the part file, which keeps what it
+     * holds until a whole file has passed: one answer without ranges, late in a download, is no
+     * reason to lose it.
+     */
     private fun inOneStream(
         part: File,
         sidecar: File,
@@ -131,7 +137,7 @@ class SegmentedDownload(
         progress: Progress,
         onVerifying: () -> Unit,
     ) {
-        sidecar.delete()
+        val whole = File(part.path + ".whole")
         source.open(null).use { response ->
             if (response.status != 200) throw UpdateException("GitHub answered with error ${response.status}.")
             if (response.length > cap) throw tooLarge()
@@ -143,9 +149,19 @@ class SegmentedDownload(
                     }
                 }
             var total = 0L
-            UpdateDownload.store(body, part, sha256, cap, { total = it; progress.report(it) }, onVerifying)
+            try {
+                UpdateDownload.store(body, whole, sha256, cap, { total = it; progress.report(it) }, onVerifying)
+            } catch (error: UpdateException) {
+                if (error.message == UpdateDownload.MISMATCH) {
+                    part.delete()
+                    sidecar.delete()
+                }
+                throw error
+            }
             progress.report(total, always = true)
         }
+        sidecar.delete()
+        if (!whole.renameTo(part)) throw IOException("The update could not be saved.")
     }
 
     /**
@@ -171,21 +187,21 @@ class SegmentedDownload(
         save()
         var savedAt = nanos()
         progress.report(snapshot().sum(), always = true)
-        val threads =
-            ranges.indices
-                .filter { counts.get(it) < ranges[it].last - ranges[it].first + 1 }
-                .map { index ->
-                    thread(name = "update-part-$index") {
-                        try {
-                            fetch(part, ranges[index], size, index, counts, halt)
-                        } catch (error: Throwable) {
-                            // The first failure is the reason; the rest follow from stopping.
-                            failure.compareAndSet(null, error)
-                            halt.now()
+        try {
+            val threads =
+                ranges.indices
+                    .filter { counts.get(it) < ranges[it].last - ranges[it].first + 1 }
+                    .map { index ->
+                        thread(name = "update-part-$index") {
+                            try {
+                                fetch(part, ranges[index], size, index, counts, halt)
+                            } catch (error: Throwable) {
+                                // The first failure is the reason; what follows a stop is not one.
+                                if (!halt.set) failure.compareAndSet(null, error)
+                                halt.now()
+                            }
                         }
                     }
-                }
-        try {
             while (!halt.set && !stopped()) {
                 val running = threads.firstOrNull { it.isAlive } ?: break
                 running.join(WATCH_MILLIS)
@@ -197,9 +213,8 @@ class SegmentedDownload(
             }
         } finally {
             // Closing the connections ends reads that would otherwise wait out their timeout.
-            // No thread is left writing the file when this returns.
+            // No thread writes the file once this returns.
             halt.close()
-            threads.forEach { it.join() }
             runCatching { save() }
         }
         failure.get()?.let { throw it }
@@ -289,33 +304,40 @@ class SegmentedDownload(
     /** Tells the part threads to stop, and ends the requests they are waiting on. */
     private class Halt {
         private val latch = CountDownLatch(1)
+        private val lock = ReentrantLock()
+        private val dropped = lock.newCondition()
+        /** The answers being read, each by a thread that may be writing. */
         private val open = mutableSetOf<DownloadResponse>()
         val set get() = latch.count == 0L
 
         fun now() = latch.countDown()
 
         /** False, having closed it, when the download is already stopping. */
-        @Synchronized
-        fun watch(response: DownloadResponse): Boolean {
-            if (set) {
-                runCatching { response.close() }
-                return false
+        fun watch(response: DownloadResponse): Boolean =
+            lock.withLock {
+                if (set) runCatching { response.close() } else open += response
+                !set
             }
-            open += response
-            return true
-        }
 
         fun drop(response: DownloadResponse) {
-            synchronized(this) { open -= response }
             runCatching { response.close() }
+            lock.withLock {
+                open -= response
+                dropped.signalAll()
+            }
         }
 
+        /**
+         * Returns once no thread can still write. A thread that is still connecting cannot be
+         * interrupted and is not waited for: its answer is closed unread.
+         */
         fun close() {
-            val waiting = synchronized(this) {
+            val reading = lock.withLock {
                 now()
                 open.toList()
             }
-            waiting.forEach { runCatching { it.close() } }
+            reading.forEach { runCatching { it.close() } }
+            lock.withLock { while (open.isNotEmpty()) dropped.await() }
         }
 
         fun await(millis: Long) = latch.await(millis, TimeUnit.MILLISECONDS)

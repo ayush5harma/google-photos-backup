@@ -391,4 +391,73 @@ class SegmentedDownloadTest {
         assertEquals(listOf(400L), have())
         assertEquals(1, host.asked.size)
     }
+
+    @Test
+    fun aStopStaysTheReasonWhateverClosingTheConnectionThrows() {
+        val host = FakeHost(content(MIB))
+        val closed = CountDownLatch(1)
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        host.answer = { _, range ->
+            val stalled = host.cut(range!!, 400) {
+                stop.set(true)
+                check(closed.await(20, TimeUnit.SECONDS))
+                // A stream closed under a read need not answer with an IOException.
+                throw IllegalStateException("closed")
+            }
+            host.part(range, stalled.body) { closed.countDown() }
+        }
+
+        val error = assertThrows(UpdateException::class.java) { download(host, stopped = stop::get) }
+
+        assertEquals("The download was stopped.", error.message)
+    }
+
+    @Test
+    fun aStopDoesNotWaitForARequestThatHasNotAnswered() {
+        val host = FakeHost(content(2 * MIB))
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        val answer = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        val connecting = CountDownLatch(1)
+        host.answer = { _, range ->
+            if (range!!.first == 0L) {
+                check(connecting.await(20, TimeUnit.SECONDS))
+                stop.set(true)
+                null
+            } else {
+                // A connection still being made, which nothing can interrupt.
+                connecting.countDown()
+                check(answer.await(20, TimeUnit.SECONDS))
+                host.part(range, host.honest(range).body) { answered.countDown() }
+            }
+        }
+
+        assertThrows(UpdateException::class.java) { download(host, stopped = stop::get) }
+        val kept = part.length()
+        val record = sidecar.readText()
+
+        // Answered late, it is closed unread.
+        answer.countDown()
+        assertTrue(answered.await(20, TimeUnit.SECONDS))
+        assertEquals(kept, part.length())
+        assertEquals(record, sidecar.readText())
+    }
+
+    @Test
+    fun aLateAnswerWithoutRangesKeepsThePartUntilTheWholeFileIsIn() {
+        val host = FakeHost(content(2 * MIB))
+        part.writeBytes(host.file.copyOf(MIB))
+        sidecar(sha256(host.file), host.file.size, MIB.toLong(), 0)
+        host.answer = { _, range ->
+            if (range != null) host.honest(null)
+            else host.cut(0L..<host.file.size.toLong(), 10) { throw IOException("reset") }
+                .let { DownloadResponse(200, null, host.file.size.toLong(), it.body) }
+        }
+
+        assertThrows(IOException::class.java) { download(host) }
+
+        assertArrayEquals(host.file.copyOf(MIB), part.readBytes())
+        assertEquals(listOf(MIB.toLong(), 0L), have())
+        assertEquals(setOf("download.part", "download.json"), folder.root.list()!!.toSet())
+    }
 }

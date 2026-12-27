@@ -237,7 +237,8 @@ object UpdateController {
                     onVerifying = { mutable.value = UpdateUi.Verifying(update.version) },
                 )
             ready(update.version, apk)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            // An Error too, such as no memory for a thread, or the state would stay Downloading.
             val message =
                 when (error) {
                     is UpdateException -> error.message ?: "The download failed."
