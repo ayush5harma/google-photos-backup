@@ -26,7 +26,11 @@ Unlike the Mac: the accounts take turns instead of uploading side by side, there
 
 ## Automatic backups
 
-**Settings > Automatic backups > Back up automatically**, off by default. A run is asked for about once an hour (Android picks the moment), when Android reports new or changed photos or videos (after 20 seconds of quiet, at most 2 minutes), when you open the app, and when you switch it on, change a condition, add a folder or sign in.
+**Settings > Automatic backups > Back up automatically**, off by default. **When** is **Through the day** by default: a run is asked for about once an hour (Android picks the moment), when Android reports new or changed photos or videos (after 20 seconds of quiet, at most 2 minutes), when you open the app, and when you switch it on, change a condition, add a folder or sign in.
+
+**Every 3, 6 or 12 hours** and **Once a day at** a time you pick ask for a run only when one is due. The next time is set when you choose, and moved on each time an automatic run starts: that many hours after the start, or the next time it is that time of day. Choosing an interval with no run in that long asks for one at once; choosing a time of day that has passed waits for tomorrow. A time that passes without a run starting (Android held the timer back, the phone was off, the conditions did not hold, or an earlier run was still going) stays due, also past midnight, until a run starts; missed times do not add up. New photos wait, and opening the app or changing a setting starts a run only if one is due. Changing **When** lets a running backup finish. Android may run later than the time, especially in battery saver.
+
+A run Android cuts off after about ten minutes continues at the next scheduled time, so for a large backlog set the app's battery use to **Unrestricted**. A longer gap gathers more new photos into one run, so the limit of 25 below is reached more often. A run you start is never held back by the schedule and does not count as the scheduled run.
 
 **What it sends.** Everything listed on the Backup tab that an included account does not have yet, without asking again, plus new items in the folders under **Folders checked for new items**: the ones you added with **Device folders**. **Stop watching** ends the looking and keeps what is listed. Removing an item of a watched folder keeps it off the list until you add the folder again. Items picked with **Select media** are sent, but nothing new is looked for. There is no whole-library choice. With access to selected photos only, Android never shows the app new ones.
 
@@ -46,7 +50,7 @@ The request that makes a folder's album is sent once. If it ends without an answ
 
 **What Android allows.** A run is an ordinary background job that Android ends after about ten minutes, unless it may show a progress notification as a foreground service. Android 12 and later allows that from the background only if you set the app's battery use to **Unrestricted** (**Open app settings** in the same card; the app does not ask for the exemption itself), or while the app is on screen. Android 15 and later also limits `dataSync` foreground services to 6 hours in 24 while the app stays in the background. A run cut off by any of this is not an error: confirmed items are kept, and the rest continues 15 minutes later at the earliest. What was uploading then goes to the end of the queue, so that a file too long for a background run does not hold up the rest. An upload starts from the beginning each time, so such a file needs the app on screen or battery use set to **Unrestricted**. With battery use set to **Restricted**, Android runs nothing and the card says so. Some phones' own battery savers go further than Android's rules.
 
-**Reboot and update.** WorkManager schedules its jobs again after a reboot, including the watch for new photos, which Android cannot keep itself. After an app update the app re-arms both.
+**Reboot, update and clock.** WorkManager schedules its jobs again after a reboot, including the watch for new photos, which Android cannot keep itself. After an app update, and after a change of the clock or time zone, the app re-arms them.
 
 A photo deleted from the phone, or moved out of the watched folders, keeps what Google confirmed and is not waited for by an account that never got it.
 
@@ -56,7 +60,7 @@ Differences from the Mac and iPhone: watched folders in place of a library or al
 
 Known limits: being offline at sign-in, or Google answering the request for a new album with 400 or 403, leaves that album waiting for review although nothing was made. The same bytes listed in two folders whose shared upload an album refused are both sent again without the hash check, within the same two-upload limit.
 
-Not verified: none of this has run on a phone or an emulator. The content trigger, the re-arming, the foreground service rules, MediaStore's version string and the notifications rest on Android's documentation and on reading WorkManager 2.10.1. How Google answers for a deleted album or photo was measured with the Mac app, not from Android, and nothing here measured what an upload without the hash check returns for bytes Google already holds (the Mac app relies on it the same way).
+Not verified: none of this has run on a phone or an emulator. The content trigger, the schedule's timing, the time picker, the re-arming, the foreground service rules, MediaStore's version string and the notifications rest on Android's documentation and on reading WorkManager 2.10.1. How Google answers for a deleted album or photo was measured with the Mac app, not from Android, and nothing here measured what an upload without the hash check returns for bytes Google already holds (the Mac app relies on it the same way).
 
 ## Replicate
 

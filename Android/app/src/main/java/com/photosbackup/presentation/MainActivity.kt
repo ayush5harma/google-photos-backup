@@ -339,7 +339,9 @@ class MainActivity : ComponentActivity() {
                                 store.addHeld(held.account, held.folderId)
                                 if (state.automatic.enabled)
                                     AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
-                                else store.update { it.copy(notice = "They go into the album with your next backup.") }
+                                // A timed schedule may not run for hours.
+                                if (!state.automatic.enabled || state.automatic.schedule.timed)
+                                    store.update { it.copy(notice = "They go into the album with your next backup.") }
                             },
                             onSkip = { store.skipHeld(held.account, held.folderId) },
                         )
@@ -434,9 +436,10 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onChange = { changed ->
                                     if (changed.enabled && !state.automatic.enabled) askToNotify()
-                                    store.update { it.copy(automatic = changed) }
-                                    AutomaticSchedule.sync(this@MainActivity)
-                                    AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
+                                    val rescheduled = changed.schedule != state.automatic.schedule
+                                    // Refused, with a notice, over a queue that could not be read.
+                                    if (runCatching { store.chooseAutomatic(changed) }.isSuccess)
+                                        AutomaticSchedule.changedLater(this@MainActivity, rescheduled)
                                 },
                                 onStopWatching = { store.stopWatching(it.id) },
                                 onAllowMedia = { mediaAccess.launch(mediaPermissions()) },

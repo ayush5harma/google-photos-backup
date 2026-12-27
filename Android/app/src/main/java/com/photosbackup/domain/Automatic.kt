@@ -7,6 +7,7 @@ data class AutomaticSettings(
     val onlyWhileCharging: Boolean = false,
     /** Android's nearest to the iPhone's "Pause in Low Power Mode". */
     val notWhenBatteryLow: Boolean = true,
+    val schedule: BackupSchedule = BackupSchedule(),
 )
 
 data class DeviceConditions(
