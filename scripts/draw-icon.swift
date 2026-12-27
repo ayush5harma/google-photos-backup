@@ -304,8 +304,10 @@ write(opaquePNG(render(size: 1024, dark: true, style: .fullBleed)), "\(iosAssets
 // Assets.car. An ICNS has no notion of appearance, so with the ICNS alone
 // Finder, Stage Manager and a Dock tile of the app when it is not running
 // showed the white tile in dark mode (reported 2026-12-27). The tile is the
-// package's fill, the same two gradients as the drawn tile, and the mark is
-// its one layer.
+// package's fill, in the drawn tile's colours (the drawn dark tile reaches
+// black at 70% of its height and has a sheen on top; the package's runs to
+// the lower edge and leaves the edge and shine to the system), and the mark
+// is its one layer.
 let iconPackage = "docs/AppIcon.icon"
 try? FileManager.default.createDirectory(at: root.appendingPathComponent("\(iconPackage)/Assets"), withIntermediateDirectories: true)
 write(png(render(size: 1024, dark: false, style: .layer)), "\(iconPackage)/Assets/mark.png")

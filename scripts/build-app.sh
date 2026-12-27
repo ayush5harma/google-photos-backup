@@ -104,31 +104,39 @@ rm -rf "$(dirname "$ICONSET")"
 # the Dock tile of an app that is not running showed the white tile while the
 # system's icons were dark (reported 2026-12-27). macOS 26 and later read the
 # icon from Assets.car instead, where the Icon Composer package gives it a
-# light and a dark form; the ICNS stays for macOS 14 and 15. actool comes with
-# Xcode, not with the Command Line Tools, so without it the build keeps the
-# ICNS alone and says so. REQUIRE_APPEARANCE_ICON=1 turns that into a failure:
-# a release must not ship without the dark form.
+# light and a dark form. The catalog also holds light bitmaps that actool
+# renders for older systems, which may prefer them to the ICNS: not looked at
+# on macOS 14 or 15. actool comes with Xcode, not with the Command Line Tools,
+# so without it the build keeps the ICNS alone and says so.
+# REQUIRE_APPEARANCE_ICON=1 turns that into a failure with the reason shown; a
+# release is also stopped by scripts/verify-app.py, which wants the dark form.
 ICON_NAME_ENTRY=""
 CAR="$(mktemp -d)"
-if xcrun --find actool >/dev/null 2>&1 \
-  && xcrun actool "$ROOT/docs/AppIcon.icon" --compile "$CAR" \
-       --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon \
-       --output-partial-info-plist "$CAR/partial.plist" \
-       --output-format human-readable-text --errors >"$CAR/actool.log" 2>&1 \
-  && [ -s "$CAR/Assets.car" ] \
-  && xcrun assetutil --info "$CAR/Assets.car" >"$CAR/info.json" 2>/dev/null \
-  && grep -q NSAppearanceNameDarkAqua "$CAR/info.json"; then
+trap 'rm -rf "$CAR"' EXIT
+icon_catalog() {
+  xcrun --find actool >/dev/null 2>&1 || { echo "actool not found (it comes with Xcode)"; return 1; }
+  xcrun actool "$ROOT/docs/AppIcon.icon" --compile "$CAR" \
+    --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon \
+    --output-partial-info-plist "$CAR/partial.plist" \
+    --output-format human-readable-text --errors >"$CAR/actool.log" 2>&1 \
+    || { echo "actool could not compile docs/AppIcon.icon:"; tail -n 20 "$CAR/actool.log"; return 1; }
+  [ -s "$CAR/Assets.car" ] || { echo "actool wrote no Assets.car"; return 1; }
+  # Not a pipe into grep -q: under pipefail the early close fails the line.
+  xcrun assetutil --info "$CAR/Assets.car" >"$CAR/info.json" 2>/dev/null \
+    || { echo "assetutil could not read the compiled catalog"; return 1; }
+  grep -q NSAppearanceNameDarkAqua "$CAR/info.json" \
+    || { echo "the compiled catalog has no dark form"; return 1; }
+}
+if ICON_REASON="$(icon_catalog)"; then
   cp "$CAR/Assets.car" "$RESOURCES/Assets.car"
   ICON_NAME_ENTRY="<key>CFBundleIconName</key><string>AppIcon</string>"
   say "Icon follows the system's icon style (Assets.car)"
 elif [ "${REQUIRE_APPEARANCE_ICON:-0}" = 1 ]; then
-  echo "build-app: actool could not compile docs/AppIcon.icon with a dark form" >&2
-  tail -n 20 "$CAR/actool.log" >&2 2>/dev/null || true
+  printf 'build-app: no icon with a dark form: %s\n' "$ICON_REASON" >&2
   exit 1
 else
-  say "No actool that reads docs/AppIcon.icon: the icon stays light in Finder"
+  say "The icon stays light in Finder: $ICON_REASON"
 fi
-rm -rf "$CAR"
 
 cat >"$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

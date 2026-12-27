@@ -4,9 +4,9 @@ What changed in each release, newest first. Downloads and full notes are on the 
 
 ## 0.12.1 (2026-12-27)
 
-- Mac: the app's icon now follows the icon style chosen in System Settings in every place. With the style set to Dark, Finder, Stage Manager and the Dock tile of the app when it was not running showed the white tile; only the running app's Dock tile was dark. On macOS 26 and later the system now draws the icon itself, light or dark, and the app no longer sets its own Dock image there. macOS 14 and 15 are unchanged.
+- Mac: the app's icon now follows the icon style chosen in System Settings. With the style set to Dark, Finder, Stage Manager and the Dock tile of the app when it was not running showed the white tile; only the running app's Dock tile was dark, because the app drew that one itself. On macOS 26 and later the bundle now carries a light and a dark icon that the system draws, and the app no longer sets its own Dock image there: the running app's Dock tile follows the icon style, where before it followed the light or dark appearance.
 - Windows, Android and iOS: no change beyond the version number.
-- Tested: on macOS 27.4 with the icon style set to Dark, the system gives the dark tile for the new build and the white tile for 0.11.1. Not looked at by hand on macOS 14, 15 or 26, nor with the Clear and Tinted styles.
+- Tested: on macOS 27.4 with the icon style set to Dark, the icon the system hands out for the app (what Finder draws) is the dark tile for the new build, built locally and by the release workflow, and the white tile for 0.11.1. Not looked at: the Dock and Stage Manager themselves, the Clear and Tinted styles, and macOS 14, 15 and 26, where Finder may now show the system's rendering of the light tile in place of the old file.
 
 ## 0.12.0 (2026-12-27)
 
