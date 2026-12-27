@@ -177,6 +177,7 @@ try {
             if ($UIReport.replicatePageRendered -ne $true) { throw 'The Replicate page failed its native UI check.' }
             if ($UIReport.stopSignalDelivered -ne $true) { throw 'Replicate''s Stop signal did not reach a bundled Python process.' }
             if ($UIReport.updateOfferRendered -ne $true) { throw 'The update banner or its What''s new dialog failed their native UI check.' }
+            if ($UIReport.activationCountedAsOpening -ne $true) { throw 'Activating the window did not count as opening it, so no update check would start.' }
             $Automatic = $UIReport.automatic
             if ($Automatic.SettingsRendered -ne $true) { throw 'The automatic backup settings failed their native UI check.' }
             if ($Automatic.PowerAndWindowHooked -ne $true) { throw 'Windows refused the power or window message registrations.' }

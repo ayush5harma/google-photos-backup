@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 namespace GooglePhotosBackup.Core;
 
 /// <summary>One release's notes as GitHub holds them: remote text, only ever shown as text.</summary>
-public sealed record ReleaseNote(AppVersion Version, DateTimeOffset? Published, string Body);
+public sealed record ReleaseNote(AppVersion Version, DateTimeOffset? Published, string Body)
+{
+    public IReadOnlyList<NoteLine> Lines { get; init; } = [];
+}
 
 /// <summary>The releases newer than the running one, newest first. <see cref="Cut"/>: not all of it is here.</summary>
 public sealed record WhatsNew(IReadOnlyList<ReleaseNote> Releases, bool Cut);
@@ -12,27 +15,41 @@ public sealed record WhatsNew(IReadOnlyList<ReleaseNote> Releases, bool Cut);
 public static class ReleaseNotes
 {
     public const int MaxCharacters = 20_000;
-    public const string CutLine = "The notes are cut here. Open the release page for the rest.";
+    public const int MaxBlocks = 2_000;
+    public const string CutLine = "The notes are cut here. The releases page has the rest.";
 
+    /// <summary>The releases the update brings, newest first: up to <paramref name="offered"/>, at most
+    /// <see cref="MaxCharacters"/> characters and <see cref="MaxBlocks"/> blocks of them.</summary>
     /// <param name="listMayBeShort">The answer did not reach back to the running version.</param>
-    public static WhatsNew Gather(IEnumerable<ReleaseNote> newer, bool listMayBeShort)
+    public static WhatsNew Gather(IEnumerable<ReleaseNote> newer, AppVersion offered, bool listMayBeShort)
     {
         var releases = new List<ReleaseNote>();
-        var left = MaxCharacters;
+        var characters = MaxCharacters;
+        var blocks = MaxBlocks;
         var cut = listMayBeShort;
-        foreach (var note in newer.OrderByDescending(note => note.Version))
+        foreach (var note in newer.Where(note => !(note.Version > offered)).OrderByDescending(note => note.Version))
         {
-            if (note.Body.Length <= left)
+            // Counted as shown, where a tab is four spaces.
+            var body = note.Body.Replace("\t", "    ");
+            var whole = body.Length <= characters;
+            if (!whole)
             {
-                releases.Add(note);
-                left -= note.Body.Length;
-                continue;
+                // Half of a surrogate pair is not a character.
+                var length = characters > 0 && char.IsHighSurrogate(body[characters - 1]) ? characters - 1 : characters;
+                body = body[..length];
             }
-            // Half of a surrogate pair is not a character.
-            var length = left > 0 && char.IsHighSurrogate(note.Body[left - 1]) ? left - 1 : left;
-            if (length > 0) releases.Add(note with { Body = note.Body[..length] });
-            cut = true;
-            break;
+            var lines = ReleaseNotesMarkdown.Parse(body);
+            var drawn = lines.Count > blocks ? [.. lines.Take(blocks)] : lines;
+            var complete = whole && drawn.Count == lines.Count;
+            // With nothing of it left to draw, a bare heading would say it had no notes.
+            if (complete || drawn.Count > 0) releases.Add(note with { Body = body, Lines = drawn });
+            if (!complete)
+            {
+                cut = true;
+                break;
+            }
+            characters -= body.Length;
+            blocks -= drawn.Count;
         }
         return new WhatsNew(releases, cut);
     }
@@ -55,15 +72,6 @@ public static partial class ReleaseNotesMarkdown
     // How far a link may nest inside a link's text: a badge is one level.
     private const int MaxDepth = 4;
 
-    [GeneratedRegex("<!--.*?-->", RegexOptions.Singleline)]
-    private static partial Regex Comment();
-
-    [GeneratedRegex(@"^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?$")]
-    private static partial Regex Heading();
-
-    [GeneratedRegex(@"^( *)[-*+]\s+(.*)$")]
-    private static partial Regex Bullet();
-
     [GeneratedRegex(@"^\s*\d{1,9}[.)]\s")]
     private static partial Regex Numbered();
 
@@ -79,7 +87,7 @@ public static partial class ReleaseNotesMarkdown
         var text = new StringBuilder();
         var kind = NoteLineKind.Paragraph;
         var depth = 0;
-        var fenced = false;
+        string? fence = null;
 
         void Close()
         {
@@ -96,31 +104,38 @@ public static partial class ReleaseNotesMarkdown
             text.Append(first.Trim());
         }
 
-        foreach (var raw in Comment().Replace(markdown.ReplaceLineEndings("\n"), "").Split('\n'))
+        foreach (var raw in WithoutComments(markdown.ReplaceLineEndings("\n")).Split('\n'))
         {
             var line = raw.Replace("\t", "    ").TrimEnd();
             var start = line.TrimStart();
-            if (start.StartsWith("```", StringComparison.Ordinal) || start.StartsWith("~~~", StringComparison.Ordinal))
+            if (fence is not null)
+            {
+                // Only the bare marker closes a block.
+                if (start == fence) fence = null;
+                else lines.Add(new NoteLine(NoteLineKind.Code, [new NoteRun(line, Code: true)]));
+                continue;
+            }
+            if (Fence(start) is { } opened)
             {
                 Close();
-                fenced = !fenced;
+                fence = opened;
                 continue;
             }
-            if (fenced)
+            if (start.StartsWith('>'))
             {
-                lines.Add(new NoteLine(NoteLineKind.Code, [new NoteRun(line, Code: true)]));
-                continue;
+                var quote = 0;
+                while (quote < start.Length && (start[quote] == '>' || char.IsWhiteSpace(start[quote]))) quote++;
+                line = start = start[quote..];
             }
-            while (start.StartsWith('>')) start = line = start[1..].TrimStart();
 
             if (start.Length == 0 || Rule().IsMatch(line) || LinkDefinition().IsMatch(line)) Close();
-            else if (Heading().Match(line) is { Success: true } heading)
+            else if (HeadingText(line) is { } title)
             {
-                Open(NoteLineKind.Heading, heading.Groups[1].Value);
+                Open(NoteLineKind.Heading, title);
                 Close();
             }
-            else if (Bullet().Match(line) is { Success: true } bullet)
-                Open(NoteLineKind.Bullet, bullet.Groups[2].Value, Math.Min(bullet.Groups[1].Length / 2, 3));
+            else if (BulletText(line, out var indent) is { } item)
+                Open(NoteLineKind.Bullet, item, Math.Min(indent / 2, 3));
             else if (start.StartsWith('|'))
             {
                 // A table is not drawn; its rows at least stay apart.
@@ -135,6 +150,56 @@ public static partial class ReleaseNotesMarkdown
         return lines;
     }
 
+    // The three below read by hand: a pattern that can backtrack takes seconds on a long hostile line.
+
+    private static string WithoutComments(string text)
+    {
+        var kept = new StringBuilder();
+        var from = 0;
+        for (var open = text.IndexOf("<!--", StringComparison.Ordinal); open >= 0;
+             open = text.IndexOf("<!--", from, StringComparison.Ordinal))
+        {
+            var close = text.IndexOf("-->", open + 4, StringComparison.Ordinal);
+            // One that never closes is shown as typed.
+            if (close < 0) break;
+            kept.Append(text, from, open - from);
+            from = close + 3;
+        }
+        return kept.Append(text, from, text.Length - from).ToString();
+    }
+
+    /// <summary>Three backticks or tildes and at most a language word; "```code``` is new" is inline code.</summary>
+    private static string? Fence(string start)
+    {
+        if (!start.StartsWith("```", StringComparison.Ordinal) && !start.StartsWith("~~~", StringComparison.Ordinal))
+            return null;
+        foreach (var character in start.AsSpan(3).Trim())
+            if (char.IsWhiteSpace(character) || character is '`' or '~') return null;
+        return start[..3];
+    }
+
+    /// <summary>Up to three spaces, one to six "#", a space; closing "#" count only after a space.</summary>
+    private static string? HeadingText(string line)
+    {
+        var indent = 0;
+        while (indent < 3 && indent < line.Length && line[indent] == ' ') indent++;
+        var marks = indent;
+        while (marks < line.Length && line[marks] == '#') marks++;
+        if (marks - indent is 0 or > 6 || marks >= line.Length || !char.IsWhiteSpace(line[marks])) return null;
+        var title = line[marks..].Trim();
+        var end = title.Length;
+        while (end > 0 && title[end - 1] == '#') end--;
+        return end < title.Length && (end == 0 || char.IsWhiteSpace(title[end - 1])) ? title[..end].TrimEnd() : title;
+    }
+
+    private static string? BulletText(string line, out int indent)
+    {
+        indent = 0;
+        while (indent < line.Length && line[indent] == ' ') indent++;
+        return indent + 1 < line.Length && line[indent] is '-' or '*' or '+' && char.IsWhiteSpace(line[indent + 1])
+            ? line[(indent + 1)..].Trim() : null;
+    }
+
     private static List<NoteRun> Inline(string text)
     {
         var runs = new List<NoteRun>();
@@ -146,6 +211,11 @@ public static partial class ReleaseNotesMarkdown
     {
         var plain = new StringBuilder();
         string? marker = null;
+        // Where brackets close and where the last closing bold marker is, found once for the whole text.
+        var brackets = Pairs(text, '[', ']');
+        var parentheses = Pairs(text, '(', ')');
+        var lastStars = LastClosing(text, '*');
+        var lastUnderscores = LastClosing(text, '_');
 
         void Add(string value, bool code)
         {
@@ -189,7 +259,9 @@ public static partial class ReleaseNotesMarkdown
                 Add(code, true);
                 at = end + ticks;
             }
-            else if (Marker(text, at) is { } found && (marker == found ? Closes(text, at) : marker is null && Opens(text, at)))
+            else if (Marker(text, at) is { } found && (marker == found
+                ? Closes(text, at)
+                : marker is null && Opens(text, at, found == "**" ? lastStars : lastUnderscores)))
             {
                 Flush();
                 marker = marker is null ? found : null;
@@ -201,7 +273,7 @@ public static partial class ReleaseNotesMarkdown
                 at += address.Length + 2;
             }
             else if ((character == '[' || (character == '!' && at + 1 < text.Length && text[at + 1] == '['))
-                && depth < MaxDepth && Link(text, character == '!' ? at + 1 : at) is var (label, after))
+                && depth < MaxDepth && Link(text, character == '!' ? at + 1 : at, brackets, parentheses) is var (label, after))
             {
                 Flush();
                 Inline(label, bold || marker is not null, depth + 1, runs);
@@ -220,16 +292,17 @@ public static partial class ReleaseNotesMarkdown
         at + 1 >= text.Length || text[at + 1] != text[at] ? null
         : text[at] == '*' ? "**" : text[at] == '_' ? "__" : null;
 
-    // Text must follow, the closing marker must exist, and "__" inside a word is part of the word.
-    private static bool Opens(string text, int at)
+    // Text must follow, a closing marker must exist further on, and "__" inside a word is part of the word.
+    private static bool Opens(string text, int at, int lastClosing) =>
+        at + 2 < text.Length && !char.IsWhiteSpace(text[at + 2])
+        && !(text[at] == '_' && at > 0 && char.IsLetterOrDigit(text[at - 1]))
+        && lastClosing >= at + 3;
+
+    private static int LastClosing(string text, char mark)
     {
-        if (at + 2 >= text.Length || char.IsWhiteSpace(text[at + 2])) return false;
-        if (text[at] == '_' && at > 0 && char.IsLetterOrDigit(text[at - 1])) return false;
-        var marker = text.Substring(at, 2);
-        for (var end = text.IndexOf(marker, at + 3, StringComparison.Ordinal); end >= 0;
-             end = text.IndexOf(marker, end + 1, StringComparison.Ordinal))
-            if (Closes(text, end)) return true;
-        return false;
+        for (var at = text.Length - 2; at > 0; at--)
+            if (text[at] == mark && text[at + 1] == mark && Closes(text, at)) return at;
+        return -1;
     }
 
     private static bool Closes(string text, int at) =>
@@ -256,36 +329,39 @@ public static partial class ReleaseNotesMarkdown
 
     private static string? Autolink(string text, int at)
     {
-        var end = text.IndexOf('>', at + 1);
-        if (end < 0) return null;
-        var address = text[(at + 1)..end];
-        return (address.StartsWith("https://", StringComparison.Ordinal) || address.StartsWith("http://", StringComparison.Ordinal))
-            && !address.Any(char.IsWhiteSpace) ? address : null;
+        var end = at + 1;
+        while (end < text.Length && text[end] is not ('<' or '>') && !char.IsWhiteSpace(text[end])) end++;
+        if (end >= text.Length || text[end] != '>') return null;
+        var address = text.AsSpan(at + 1, end - at - 1);
+        return address.StartsWith("https://") || address.StartsWith("http://") ? address.ToString() : null;
     }
 
     /// <summary>"[text](address)" or "[text][reference]" starting at <paramref name="open"/>: the text, and where
     /// the link ends.</summary>
-    private static (string Label, int After)? Link(string text, int open)
+    private static (string Label, int After)? Link(string text, int open, int[] brackets, int[] parentheses)
     {
-        var close = Matching(text, open, '[', ']');
+        var close = brackets[open];
         if (close < 0 || close + 1 >= text.Length) return null;
         var end = text[close + 1] switch
         {
-            '(' => Matching(text, close + 1, '(', ')'),
-            '[' => Matching(text, close + 1, '[', ']'),
+            '(' => parentheses[close + 1],
+            '[' => brackets[close + 1],
             _ => -1
         };
         return end < 0 ? null : (text[(open + 1)..close], end + 1);
     }
 
-    private static int Matching(string text, int open, char opening, char closing)
+    /// <summary>For each opening character, where it is closed, or -1.</summary>
+    private static int[] Pairs(string text, char opening, char closing)
     {
-        var level = 0;
-        for (var at = open; at < text.Length; at++)
+        var closedAt = new int[text.Length];
+        Array.Fill(closedAt, -1);
+        var open = new Stack<int>();
+        for (var at = 0; at < text.Length; at++)
         {
-            if (text[at] == opening) level++;
-            else if (text[at] == closing && --level == 0) return at;
+            if (text[at] == opening) open.Push(at);
+            else if (text[at] == closing && open.Count > 0) closedAt[open.Pop()] = at;
         }
-        return -1;
+        return closedAt;
     }
 }

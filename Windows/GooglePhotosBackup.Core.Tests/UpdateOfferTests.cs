@@ -78,17 +78,6 @@ public sealed class UpdateOfferTests
     public void ASkippedVersionStaysSkippedUntilANewerOneExists(string? skipped, bool expected) =>
         Assert.Equal(expected, UpdateOffer.IsSkipped(Newer, skipped));
 
-    [Theory]
-    [InlineData(null, false, false, true)]
-    [InlineData("0.12.0", false, false, false)]
-    [InlineData("0.12.0", true, false, true)]
-    [InlineData("0.11.9", false, false, true)]
-    [InlineData(null, false, true, false)]
-    [InlineData(null, true, true, false)]
-    public void TheBannerHonoursSkipAndLaterAndAManualCheckShowsASkippedVersion(
-        string? skipped, bool askedByPerson, bool later, bool shown) =>
-        Assert.Equal(shown, UpdateOffer.ShowsBanner(Newer, skipped, askedByPerson, later));
-
     [Fact]
     public void AnAutomaticCheckRecordsItsTimeAndWhatItFound()
     {
@@ -136,5 +125,103 @@ public sealed class UpdateOfferTests
         Assert.Equal(Ago(30), preferences.LastUpdateCheck);
         Assert.False(preferences.LastUpdateCheckFailed);
         Assert.Equal("0.12.0", preferences.FoundUpdateVersion);
+    }
+
+    // The banner
+
+    private static readonly AppVersion Newest = new(0, 13, 0);
+
+    [Fact]
+    public void ADailyCheckThatFindsTheUpdateAgainEndsLater()
+    {
+        var banner = new UpdateBannerState();
+        Assert.True(banner.AutomaticCheckEnded(Available(Newer), null));
+        banner.Later();
+        Assert.False(banner.Shows(null));
+
+        Assert.True(banner.AutomaticCheckEnded(Available(Newer), null));
+
+        Assert.True(banner.Shows(null));
+    }
+
+    [Fact]
+    public void LaterStaysThroughChecksThatFindNothingToSay()
+    {
+        var banner = new UpdateBannerState();
+        banner.AutomaticCheckEnded(Available(Newer), null);
+        banner.Later();
+
+        Assert.False(banner.AutomaticCheckEnded(new UpdateCheckFailed("offline"), null));
+        banner.ManualCheckEnded(new UpdateCheckFailed("offline"));
+
+        Assert.False(banner.Shows(null));
+    }
+
+    [Fact]
+    public void SkipWinsOverTheDailyCheckUntilANewerVersionExists()
+    {
+        var banner = new UpdateBannerState();
+        banner.AutomaticCheckEnded(Available(Newer), null);
+        banner.Skip();
+        Assert.False(banner.Shows("0.12.0"));
+
+        Assert.False(banner.AutomaticCheckEnded(Available(Newer), "0.12.0"));
+        Assert.False(banner.Shows("0.12.0"));
+
+        Assert.True(banner.AutomaticCheckEnded(Available(Newest), "0.12.0"));
+        Assert.True(banner.Shows("0.12.0"));
+    }
+
+    [Fact]
+    public void AManualCheckShowsASkippedVersionOnlyUntilLater()
+    {
+        var banner = new UpdateBannerState();
+        banner.ManualCheckEnded(Available(Newer));
+        Assert.True(banner.Shows("0.12.0"));
+
+        banner.Later();
+        Assert.False(banner.Shows("0.12.0"));
+        banner.AutomaticCheckEnded(Available(Newer), "0.12.0");
+
+        Assert.False(banner.Shows("0.12.0"));
+    }
+
+    [Fact]
+    public void AFailedManualCheckKeepsTheOfferOnScreen()
+    {
+        var banner = new UpdateBannerState();
+        banner.AutomaticCheckEnded(Available(Newer), null);
+
+        banner.ManualCheckEnded(new UpdateCheckFailed("offline"));
+
+        Assert.Equal(Newer, banner.Offer?.Latest);
+        Assert.True(banner.Shows(null));
+    }
+
+    [Fact]
+    public void AFailedManualCheckDoesNotBringBackASkippedVersion()
+    {
+        var banner = new UpdateBannerState();
+        banner.ManualCheckEnded(Available(Newer));
+        banner.Skip();
+
+        banner.ManualCheckEnded(new UpdateCheckFailed("offline"));
+
+        Assert.False(banner.Shows("0.12.0"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACheckThatFindsNothingNewerTakesTheOfferDown(bool automatic)
+    {
+        var banner = new UpdateBannerState();
+        banner.ManualCheckEnded(Available(Newer));
+
+        if (automatic) banner.AutomaticCheckEnded(new UpToDate(Running), null);
+        else banner.ManualCheckEnded(new UpToDate(Running));
+
+        Assert.Null(banner.Offer);
+        Assert.False(banner.Shows(null));
     }
 }

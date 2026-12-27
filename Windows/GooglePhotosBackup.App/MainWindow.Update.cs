@@ -17,14 +17,12 @@ public sealed partial class MainWindow
     private const string NoInstallerMessage =
         "Its release has no installer this app can verify. Open the release page from What's new to download it yourself.";
     private AppVersion? _currentVersion;
-    private UpdateAvailable? _availableUpdate;
+    private readonly UpdateBannerState _updates = new();
     private bool _checkingForUpdate;
     private bool _checkingAutomatically;
     private int _manualChecks;
     private bool _installingUpdate;
     private bool _stagingDeviceMedia;
-    private bool _updateAskedFor;
-    private bool _updateLater;
     private bool _restoreUpdateOffer;
     private string _updateBannerStatus = "";
     private ContentDialog? _whatsNewDialog;
@@ -48,9 +46,14 @@ public sealed partial class MainWindow
         // A start into the notification area is never activated, so nothing is asked until the window is opened.
         Activated += (_, args) =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated) CheckForUpdatesAutomatically();
+            if (OpenedByPerson(args)) CheckForUpdatesAutomatically();
         };
     }
+
+    /// <summary>A right click on the notification icon makes even the hidden window the foreground one; only a
+    /// window that can be seen has been opened.</summary>
+    private bool OpenedByPerson(WindowActivatedEventArgs args) =>
+        args.WindowActivationState != WindowActivationState.Deactivated && AppWindow.IsVisible;
 
     private void ShowUpdateSwitch()
     {
@@ -77,12 +80,40 @@ public sealed partial class MainWindow
 
     private static async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var http = new HttpClient();
         return await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
     }
 
-    /// <summary>Silent unless there is something newer to offer.</summary>
+    // 2026-12-27: each handler below is async void, where anything that gets out (at start, or after the window has
+    // closed) ends the app.
+
     private async void CheckForUpdatesAutomatically()
+    {
+        try { await CheckForUpdatesAutomaticallyAsync(); }
+        catch (Exception) { }
+    }
+
+    private async void CheckForUpdates_Click(object sender, RoutedEventArgs args)
+    {
+        try { await CheckForUpdatesAsync(); }
+        catch (Exception) { }
+    }
+
+    private async void UpdateInstall_Click(object sender, RoutedEventArgs args)
+    {
+        try { await InstallUpdateAsync(); }
+        catch (Exception) { }
+    }
+
+    private async void WhatsNew_Click(object sender, RoutedEventArgs args)
+    {
+        try { await ShowWhatsNewAsync(); }
+        // WinUI allows one dialog at a time and throws for a second.
+        catch (Exception) { }
+    }
+
+    /// <summary>Silent unless there is something newer to offer.</summary>
+    private async Task CheckForUpdatesAutomaticallyAsync()
     {
         if (_checkingAutomatically || _checkingForUpdate || _installingUpdate || _quitting || _currentVersion is not { } current
             || !UpdateSchedule.IsDue(_preferences.CheckForUpdatesAutomatically, _preferences.LastUpdateCheck,
@@ -102,55 +133,51 @@ public sealed partial class MainWindow
             SaveUpdateState();
             if (result is UpdateCheckFailed) return;
             _restoreUpdateOffer = false;
-            if (result is UpdateAvailable found)
-            {
-                if (UpdateOffer.IsSkipped(found.Latest, _preferences.SkippedUpdateVersion)) return;
-                UpdateStatusText.Text = found.Message;
-            }
-            else if (_availableUpdate is not null) UpdateStatusText.Text = "";
-            _availableUpdate = result as UpdateAvailable;
+            var offered = _updates.Offer;
+            if (!_updates.AutomaticCheckEnded(result, _preferences.SkippedUpdateVersion)) return;
+            if (result is UpdateAvailable found) UpdateStatusText.Text = found.Message;
+            else if (offered is not null) UpdateStatusText.Text = "";
             _updateBannerStatus = "";
             RefreshUpdateControls();
         }
         finally { _checkingAutomatically = false; }
     }
 
-    private async void CheckForUpdates_Click(object sender, RoutedEventArgs args)
+    private async Task CheckForUpdatesAsync()
     {
         if (_checkingForUpdate || _installingUpdate) return;
-        _availableUpdate = null;
-        _updateBannerStatus = "";
         if (_currentVersion is not { } current)
         {
             UpdateStatusText.Text = "This copy of Photos Backup does not know its own version, so it cannot compare. Download the latest installer from GitHub.";
-            RefreshUpdateControls();
             return;
         }
         _checkingForUpdate = true;
         _manualChecks++;
-        // Asked for by hand: a skipped version, or one put off until later, is shown again.
-        _updateAskedFor = true;
-        _updateLater = false;
         ShowUpdateProgress(null);
         UpdateStatusText.Text = "Checking for updates";
         RefreshUpdateControls();
         try
         {
             var result = await AskGitHubAsync(current);
-            _availableUpdate = result as UpdateAvailable;
+            // A failed check leaves an offer already on screen where it is.
+            _updates.ManualCheckEnded(result);
             UpdateStatusText.Text = result.Message;
             UpdateOffer.Record(_preferences, result, DateTimeOffset.UtcNow, automatic: false);
-            if (result is not UpdateCheckFailed) _restoreUpdateOffer = false;
+            if (result is not UpdateCheckFailed)
+            {
+                _restoreUpdateOffer = false;
+                _updateBannerStatus = "";
+            }
             SaveUpdateState();
         }
         catch (Exception) { UpdateStatusText.Text = "The update check failed unexpectedly. Try again."; }
         finally { _checkingForUpdate = false; RefreshUpdateControls(); }
     }
 
-    private async void UpdateInstall_Click(object sender, RoutedEventArgs args)
+    private async Task InstallUpdateAsync()
     {
         if (_checkingForUpdate || _installingUpdate
-            || _availableUpdate is not { } update || update.Installer is not { } installer) return;
+            || _updates.Offer is not { } update || update.Installer is not { } installer) return;
         if (UpdateBlockedByWork()) { ShowInstallStatus(UpdateBlockedMessage); return; }
         _installingUpdate = true;
         ShowUpdateProgress(null);
@@ -193,15 +220,7 @@ public sealed partial class MainWindow
 
     private void UpdateLater_Click(object sender, RoutedEventArgs args)
     {
-        _updateLater = true;
-        RefreshUpdateBanner();
-    }
-
-    /// <summary>"Later" lasts until the app is next opened, and a window brought back from the notification area has
-    /// been opened.</summary>
-    private void OfferUpdateAgainWhenReopened()
-    {
-        _updateLater = false;
+        _updates.Later();
         RefreshUpdateBanner();
     }
 
@@ -209,43 +228,37 @@ public sealed partial class MainWindow
     {
         if (_loadingSettings || _store is null) return;
         _preferences.CheckForUpdatesAutomatically = UpdateAutomaticToggle.IsOn;
-        SavePreferences();
+        SaveUpdateState();
     }
 
-    /// <summary>Not SavePreferences, which raises a notice and moves to Overview: a background check shows nothing.
-    /// </summary>
-    private void SaveUpdateState()
-    {
-        try { _store?.SavePreferences(_preferences); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    /// <summary>Not SavePreferences: that one raises a notice and moves to Overview, and it would write over a
+    /// settings file that could not be read.</summary>
+    private void SaveUpdateState() => _store?.SaveUpdateState(_preferences);
 
-    private async void WhatsNew_Click(object sender, RoutedEventArgs args)
+    private async Task ShowWhatsNewAsync()
     {
-        if (_availableUpdate is not { } update || _whatsNewDialog is not null) return;
+        if (_updates.Offer is not { } update || _whatsNewDialog is not null) return;
         try
         {
             var answer = await (_whatsNewDialog = WhatsNewDialog(update)).ShowAsync();
             if (answer == ContentDialogResult.Primary) OpenReleasePage(update);
             else if (answer == ContentDialogResult.Secondary) SkipUpdate(update);
         }
-        // WinUI allows one dialog at a time and throws for a second.
-        catch (Exception) { }
         finally { _whatsNewDialog = null; }
     }
 
     private void SkipUpdate(UpdateAvailable update)
     {
         _preferences.SkippedUpdateVersion = update.Latest.ToString();
-        _updateAskedFor = false;
-        SavePreferences();
+        _updates.Skip();
+        SaveUpdateState();
         RefreshUpdateBanner();
     }
 
     private void OpenReleasePage(UpdateAvailable update)
     {
-        try { Process.Start(new ProcessStartInfo(update.ReleaseUrl) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception) { ShowInstallStatus($"The release page could not be opened. It is at {update.ReleaseUrl}"); }
+        try { Process.Start(new ProcessStartInfo(update.NotesPageUrl) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception) { ShowInstallStatus($"The release page could not be opened. It is at {update.NotesPageUrl}"); }
     }
 
     private ContentDialog WhatsNewDialog(UpdateAvailable update) => new()
@@ -265,9 +278,8 @@ public sealed partial class MainWindow
         {
             panel.Children.Add(Heading(release.Published is { } published
                 ? $"Version {release.Version}, {published.LocalDateTime:d}" : $"Version {release.Version}"));
-            var lines = ReleaseNotesMarkdown.Parse(release.Body);
-            if (lines.Count == 0) panel.Children.Add(Wrapped("No notes were written for this release.", faint: true));
-            foreach (var line in lines) panel.Children.Add(NoteText(line));
+            if (release.Lines.Count == 0) panel.Children.Add(Wrapped("No notes were written for this release.", faint: true));
+            foreach (var line in release.Lines) panel.Children.Add(NoteText(line));
         }
         if (notes.Cut) panel.Children.Add(Strong(ReleaseNotes.CutLine));
         return panel;
@@ -331,9 +343,9 @@ public sealed partial class MainWindow
     {
         var working = _checkingForUpdate || _installingUpdate;
         CheckUpdatesButton.IsEnabled = !working;
-        UpdateInstallButton.Visibility = _availableUpdate?.Installer is not null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInstallButton.Visibility = _updates.Offer?.Installer is not null ? Visibility.Visible : Visibility.Collapsed;
         UpdateInstallButton.IsEnabled = !working;
-        WhatsNewButton.Visibility = _availableUpdate is not null ? Visibility.Visible : Visibility.Collapsed;
+        WhatsNewButton.Visibility = _updates.Offer is not null ? Visibility.Visible : Visibility.Collapsed;
         WhatsNewButton.IsEnabled = !_installingUpdate;
         UpdateProgressBar.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
         RefreshUpdateBanner();
@@ -341,7 +353,7 @@ public sealed partial class MainWindow
 
     private void RefreshUpdateBanner()
     {
-        if (_availableUpdate is not { } update)
+        if (_updates.Offer is not { } update)
         {
             UpdateBanner.IsOpen = false;
             return;
@@ -355,11 +367,14 @@ public sealed partial class MainWindow
         BannerUpdateButton.IsEnabled = !_installingUpdate && !_checkingForUpdate;
         BannerWhatsNewButton.IsEnabled = !_installingUpdate;
         BannerLaterButton.IsEnabled = !_installingUpdate;
-        UpdateBanner.IsOpen = UpdateOffer.ShowsBanner(update.Latest, _preferences.SkippedUpdateVersion, _updateAskedFor,
-            _updateLater);
+        UpdateBanner.IsOpen = _updates.Shows(_preferences.SkippedUpdateVersion);
     }
 
     // CI
+
+    /// <summary>Whether activating the window counted as opening it: <see cref="OpenedByPerson"/> depends on the
+    /// window being visible by then, which only a real window shows.</summary>
+    public bool ActivationCountedAsOpening { get; private set; }
 
     /// <summary>The CI window check: the banner draws for a fixture release, and What's new opens with its notes.
     /// </summary>
@@ -372,10 +387,10 @@ public sealed partial class MainWindow
         if (_currentVersion is not { } current
             || UpdateChecker.Evaluate(releases, current, UpdateChecker.CurrentArchitecture()) is not UpdateAvailable found)
             return false;
-        _availableUpdate = found with
+        _updates.ManualCheckEnded(found with
         {
             Installer = new UpdateInstaller("fixture.exe", "https://github.com/fixture.exe", new string('0', 64), 0)
-        };
+        });
         try
         {
             RefreshUpdateControls();
@@ -386,7 +401,7 @@ public sealed partial class MainWindow
             if (screenshotDirectory is not null)
                 await SaveScreenshotAsync(Path.Combine(screenshotDirectory, "ui-smoke-update.png"));
 
-            var dialog = _whatsNewDialog = WhatsNewDialog(_availableUpdate);
+            var dialog = _whatsNewDialog = WhatsNewDialog(_updates.Offer!);
             var shown = dialog.ShowAsync();
             await Task.Delay(500);
             var notes = (StackPanel)((ScrollViewer)dialog.Content).Content;
@@ -400,7 +415,7 @@ public sealed partial class MainWindow
         finally
         {
             _whatsNewDialog = null;
-            _availableUpdate = null;
+            _updates.ManualCheckEnded(new UpToDate(current));
             RefreshUpdateControls();
         }
     }

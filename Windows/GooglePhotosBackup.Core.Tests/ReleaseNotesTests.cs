@@ -25,11 +25,13 @@ public sealed class ReleaseNotesTests
         return Assert.IsType<UpdateAvailable>(UpdateChecker.Evaluate(json, Running, "x64")).Notes;
     }
 
-    private static ReleaseNote Note(string version, string body)
+    private static AppVersion Version(string version)
     {
         Assert.True(AppVersion.TryParse(version, out var parsed));
-        return new ReleaseNote(parsed, null, body);
+        return parsed;
     }
+
+    private static ReleaseNote Note(string version, string body) => new(Version(version), null, body);
 
     [Fact]
     public void EveryStableReleaseNewerThanTheRunningOneIsListedNewestFirst()
@@ -65,7 +67,7 @@ public sealed class ReleaseNotesTests
     [Fact]
     public void NotesUpToTheLimitAreKeptWhole()
     {
-        var notes = ReleaseNotes.Gather([Note("0.8.0", new string('a', 12_000)), Note("0.7.0", new string('b', 8_000))], false);
+        var notes = ReleaseNotes.Gather([Note("0.8.0", new string('a', 12_000)), Note("0.7.0", new string('b', 8_000))], Version("0.8.0"), false);
 
         Assert.Equal(20_000, notes.Releases.Sum(note => note.Body.Length));
         Assert.False(notes.Cut);
@@ -75,7 +77,8 @@ public sealed class ReleaseNotesTests
     public void TheTotalIsCutAtTwentyThousandCharactersFromTheOldestEnd()
     {
         var notes = ReleaseNotes.Gather(
-            [Note("0.7.0", new string('c', 500)), Note("0.9.0", new string('a', 15_000)), Note("0.8.0", new string('b', 6_000))], false);
+            [Note("0.7.0", new string('c', 500)), Note("0.9.0", new string('a', 15_000)), Note("0.8.0", new string('b', 6_000))],
+            Version("0.9.0"), false);
 
         Assert.True(notes.Cut);
         Assert.Equal(["0.9.0", "0.8.0"], notes.Releases.Select(note => note.Version.ToString()));
@@ -85,7 +88,7 @@ public sealed class ReleaseNotesTests
     [Fact]
     public void AReleaseThatNoLongerFitsAtAllIsNotListedAndTheCutIsSaid()
     {
-        var notes = ReleaseNotes.Gather([Note("0.8.0", new string('a', 20_000)), Note("0.7.0", "b")], false);
+        var notes = ReleaseNotes.Gather([Note("0.8.0", new string('a', 20_000)), Note("0.7.0", "b")], Version("0.8.0"), false);
 
         Assert.True(notes.Cut);
         Assert.Equal("0.8.0", Assert.Single(notes.Releases).Version.ToString());
@@ -97,7 +100,7 @@ public sealed class ReleaseNotesTests
         // U+1F4F7 is two UTF-16 units, and the limit falls between them.
         var body = new string('a', 19_999) + "\U0001F4F7" + "tail";
 
-        var notes = ReleaseNotes.Gather([Note("0.8.0", body)], false);
+        var notes = ReleaseNotes.Gather([Note("0.8.0", body)], Version("0.8.0"), false);
 
         Assert.True(notes.Cut);
         Assert.Equal(new string('a', 19_999), Assert.Single(notes.Releases).Body);
@@ -118,7 +121,115 @@ public sealed class ReleaseNotesTests
         Assert.False(Notes(short_).Cut);
     }
 
+    [Fact]
+    public void OnlyTheReleasesTheUpdateBringsAreListed()
+    {
+        var notes = ReleaseNotes.Gather([Note("0.9.0", "after"), Note("0.8.0", "offered"), Note("0.7.0", "between")],
+            Version("0.8.0"), false);
+
+        Assert.Equal(["0.8.0", "0.7.0"], notes.Releases.Select(note => note.Version.ToString()));
+        Assert.False(notes.Cut);
+    }
+
+    [Fact]
+    public void TabsCountAsTheSpacesTheyAreShownAs()
+    {
+        var notes = ReleaseNotes.Gather([Note("0.8.0", "a" + new string('\t', 10_000) + "b")], Version("0.8.0"), false);
+
+        Assert.True(notes.Cut);
+        Assert.Equal(20_000, Assert.Single(notes.Releases).Body.Length);
+        Assert.DoesNotContain('\t', notes.Releases[0].Body);
+    }
+
+    [Fact]
+    public void NoMoreThanTwoThousandBlocksAreDrawnAcrossReleases()
+    {
+        var body = string.Concat(Enumerable.Repeat("a\n\n", 1_500));
+
+        var notes = ReleaseNotes.Gather([Note("0.8.0", body), Note("0.7.0", body), Note("0.6.0", "b")], Version("0.8.0"), false);
+
+        Assert.True(notes.Cut);
+        Assert.Equal([1_500, 500], notes.Releases.Select(note => note.Lines.Count));
+    }
+
+    [Fact]
+    public void ExactlyTwoThousandBlocksAreNotCut()
+    {
+        var notes = ReleaseNotes.Gather([Note("0.8.0", string.Concat(Enumerable.Repeat("a\n\n", 2_000)))], Version("0.8.0"), false);
+
+        Assert.False(notes.Cut);
+        Assert.Equal(2_000, Assert.Single(notes.Releases).Lines.Count);
+    }
+
+    [Fact]
+    public void TheCutIsSaidInTheWordsEveryAppUses() =>
+        Assert.Equal("The notes are cut here. The releases page has the rest.", ReleaseNotes.CutLine);
+
+    [Fact]
+    public void CutNotesLeadToTheReleasesListAndWholeOnesToTheOfferedRelease()
+    {
+        static UpdateAvailable Offer(bool cut) => new(new AppVersion(0, 8, 0),
+            UpdateChecker.ReleasePageUrl(new AppVersion(0, 8, 0)), null, new WhatsNew([], cut));
+
+        Assert.Equal("https://github.com/ayush5harma/google-photos-backup/releases", Offer(true).NotesPageUrl);
+        Assert.Equal("https://github.com/ayush5harma/google-photos-backup/releases/tag/v0.8.0", Offer(false).NotesPageUrl);
+    }
+
     // Markdown
+
+    [Theory]
+    [InlineData("```code``` is new")]
+    [InlineData("```code```")]
+    [InlineData("``` two words")]
+    public void OnlyABareFenceWithAtMostALanguageOpensABlock(string first)
+    {
+        var lines = ReleaseNotesMarkdown.Parse(first + "\n\n**after**");
+
+        Assert.DoesNotContain(lines, line => line.Kind == NoteLineKind.Code);
+        Assert.Equal(new NoteRun("after", Bold: true), lines[^1].Runs[^1]);
+    }
+
+    [Theory]
+    [InlineData("```")]
+    [InlineData("```sh")]
+    [InlineData("  ``` c# ")]
+    [InlineData("~~~text")]
+    public void AFenceLineStillOpensABlock(string fence)
+    {
+        var closing = fence.TrimStart()[..3];
+
+        Assert.Equal("Code:`x **y**`\nParagraph:z", Read($"{fence}\nx **y**\n{closing}\nz"));
+    }
+
+    private static string Long(string unit) => string.Concat(Enumerable.Repeat(unit, 200_000 / unit.Length));
+
+    /// <summary>Ten times the size the app ever reads, so that anything that grows with the square shows.</summary>
+    public static TheoryData<string, string> Hostile => new()
+    {
+        { "heading with a long gap", "## a" + new string(' ', 200_000) + "x" },
+        { "heading with many gaps", "## " + Long("a    ") + "x" },
+        { "bullet with a long gap", "- " + new string(' ', 200_000) + "x" },
+        { "nested quotes", new string('>', 200_000) + "x" },
+        { "open brackets", new string('[', 200_000) },
+        { "open links", Long("[a](") },
+        { "angle brackets", new string('<', 200_000) + ">" },
+        { "open comments", Long("<!--") },
+        { "bold that never closes", Long("**a ") },
+        { "underscores that never close", Long("__a ") },
+        { "rules that are not", Long("- ") + "x" },
+        { "many code spans in a row", Long("`a`") },
+        { "many links in a row", Long("[a](u)") },
+        { "ticks that never pair", string.Concat(Enumerable.Range(1, 600).Select(ticks => new string('`', ticks) + "a")) },
+    };
+
+    [Theory]
+    [MemberData(nameof(Hostile))]
+    public void HostileNotesAreReadInNoTime(string name, string markdown)
+    {
+        var read = Task.Run(() => ReleaseNotesMarkdown.Parse(markdown));
+
+        Assert.True(read.Wait(TimeSpan.FromSeconds(3)), name);
+    }
 
     private static string Shown(IReadOnlyList<NoteLine> lines) => string.Join("\n", lines.Select(line =>
         $"{line.Kind}{(line.Depth > 0 ? line.Depth.ToString() : "")}:" + string.Concat(line.Runs.Select(run =>

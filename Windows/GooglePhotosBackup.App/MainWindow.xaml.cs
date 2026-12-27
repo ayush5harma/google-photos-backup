@@ -58,6 +58,8 @@ public sealed partial class MainWindow : Window
 
         if (smokeTest)
         {
+            // 2026-12-27: asks nothing; only records whether activation would have started a check.
+            Activated += (_, args) => ActivationCountedAsOpening |= OpenedByPerson(args);
             // 2026-10-15: CI fixtures construct the actual window without touching user state or network.
             // 2026-10-15: RenderTargetBitmap omits Mica; an opaque fixture brush preserves readable navigation in CI PNGs.
             Navigation.Background = new SolidColorBrush(Navigation.ActualTheme == ElementTheme.Dark

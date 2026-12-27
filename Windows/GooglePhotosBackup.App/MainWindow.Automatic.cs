@@ -210,7 +210,6 @@ public sealed partial class MainWindow : IAutomaticHost
         args.Cancel = true;
         ClearICloudPendingSignIn();
         sender.Hide();
-        OfferUpdateAgainWhenReopened();
     }
 
     private nint WindowProcedure(nint window, uint message, nint wParam, nint lParam, nuint id, nuint data)

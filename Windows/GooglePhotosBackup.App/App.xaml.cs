@@ -83,6 +83,7 @@ public partial class App : Application
                     {
                         status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, accountsPageRendered,
                         replicatePageRendered, stopSignalDelivered, updateOfferRendered, automatic,
+                        activationCountedAsOpening = window.ActivationCountedAsOpening,
                         lightIconSource, darkIconSource,
                         navigationCollapsed, navigationReopened, collapsedScreenshot, versionText = window.ShownVersionText
                     }));
