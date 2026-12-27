@@ -121,8 +121,18 @@ function Stop-App {
     Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
 }
 
-# On the installed copy: the hidden start at sign-in, one instance, --quit, and an uninstall with the app running
-# that also removes the sign-in entry. No account is signed in, so nothing is uploaded or asked of Google.
+# The task a timed backup makes for this user (ScheduledTask.NameFor); null when there is none.
+function Get-BackupTask {
+    $Xml = & "$env:SystemRoot/System32/schtasks.exe" /query /tn "Photos Backup\Scheduled backup for $env:USERNAME" /xml 2>$null
+    $Found = $LASTEXITCODE -eq 0
+    # Not being there is an answer, and must not become the exit code of the build step.
+    $global:LASTEXITCODE = 0
+    if ($Found) { $Xml -join "`n" }
+}
+
+# On the installed copy: the hidden start at sign-in, one instance, --quit, the scheduled task of a timed backup, and an
+# uninstall with the app running that also removes the sign-in entry and the task. No account is signed in and no folder
+# chosen, so nothing is uploaded or asked of Google.
 function Test-AppLifecycle {
     Stop-App
     # Automatic backups are switched on only where there are no settings yet, so a developer's own are never touched.
@@ -134,7 +144,7 @@ function Test-AppLifecycle {
     $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $Previous = (Get-Item -Path $RunKey).GetValue('GooglePhotosBackup')
     New-Item -ItemType Directory -Force -Path (Split-Path $Settings -Parent) | Out-Null
-    '{"AutomaticBackups":true}' | Set-Content -Encoding utf8 $Settings
+    '{"AutomaticBackups":true,"BackupEvery":"TwelveHours"}' | Set-Content -Encoding utf8 $Settings
     try {
         $First = Start-App @('--background')
         if ($First.WaitForExit(10000)) { throw "The hidden start ended by itself with exit code $($First.ExitCode)." }
@@ -145,6 +155,31 @@ function Test-AppLifecycle {
         $Quit = Start-App @('--quit')
         if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The running app could not be asked to quit.' }
         if (-not $First.WaitForExit(10000)) { throw 'The app did not quit when asked.' }
+
+        $Task = Get-BackupTask
+        if (-not $Task) { throw 'A timed backup left no scheduled task after Quit.' }
+        $Command = "<Command>$(Join-Path $Installed 'GooglePhotosBackup.exe')</Command>"
+        if (-not $Task.Contains($Command) -or -not $Task.Contains('<Arguments>--background</Arguments>')) {
+            throw "The scheduled task does not start this app in the background: $Task"
+        }
+        # Whether Windows then starts the app is recorded rather than enforced: the task runs only in a session its
+        # user is signed in to, which a runner need not have.
+        & "$env:SystemRoot/System32/schtasks.exe" /run /tn "Photos Backup\Scheduled backup for $env:USERNAME" | Out-Null
+        $global:LASTEXITCODE = 0
+        $Scheduled = $null
+        for ($Attempt = 0; $Attempt -lt 20 -and -not $Scheduled; $Attempt++) {
+            Start-Sleep -Seconds 1
+            $Scheduled = Get-Process GooglePhotosBackup -ErrorAction SilentlyContinue | Select-Object -First 1
+        }
+        $TaskStart = 'not observed within 20 seconds'
+        if ($Scheduled) {
+            # It renews its own task as it starts, which must not end it.
+            Start-Sleep -Seconds 10
+            if ($Scheduled.HasExited) { throw 'The app the scheduled task started did not stay running.' }
+            $TaskStart = 'observed, and still running 10 seconds later'
+            $Quit = Start-App @('--quit')
+            if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The app the task started could not be asked to quit.' }
+        }
 
         $Running = Start-App @('--background')
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
@@ -158,19 +193,28 @@ function Test-AppLifecycle {
             if ($Attempt -eq 19) { throw 'The uninstaller left the sign-in entry behind.' }
             Start-Sleep -Milliseconds 500
         }
+        for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
+            if (-not (Get-BackupTask)) { break }
+            if ($Attempt -eq 19) { throw 'The uninstaller left the scheduled task behind.' }
+            Start-Sleep -Milliseconds 500
+        }
         [ordered]@{
             hiddenStartStaysRunning = $true; secondStartHandsOver = $true; quitSwitch = $true
             uninstallClosesRunningApp = $true; uninstallRemovesSignInEntry = $true
+            scheduledTaskOutlivesQuit = $true; uninstallRemovesScheduledTask = $true; scheduledTaskStart = $TaskStart
         } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'lifecycle.json')
     } finally {
         Stop-App
         Remove-Item $Settings -ErrorAction SilentlyContinue
+        & "$env:SystemRoot/System32/schtasks.exe" /delete /tn "Photos Backup\Scheduled backup for $env:USERNAME" /f 2>$null | Out-Null
+        $global:LASTEXITCODE = 0
         if ($null -ne $Previous) { Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value $Previous }
         else { Remove-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -ErrorAction SilentlyContinue }
     }
 }
 
-$Installed = Join-Path ([System.IO.Path]::GetTempPath()) ('google-photos-backup-install-' + [guid]::NewGuid().ToString('N'))
+# With spaces, so that every command line naming the installed app is exercised with them.
+$Installed = Join-Path ([System.IO.Path]::GetTempPath()) ('google photos backup install ' + [guid]::NewGuid().ToString('N'))
 $Uninstalled = $false
 try {
     Invoke-Setup $Installer @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS', "/DIR=$Installed")
