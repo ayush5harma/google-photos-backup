@@ -35,6 +35,7 @@ import com.photosbackup.presentation.PillNavigation
 import com.photosbackup.presentation.PillTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,7 +99,10 @@ class PillNavigationTest {
             val layout = layouts.single()
             assertEquals("${tab.label} stays on one line", 1, layout.lineCount)
             assertFalse("${tab.label} is not cut off", layout.isLineEllipsized(0))
-            assertFalse("${tab.label} is not clipped", layout.didOverflowWidth)
+            // Not `didOverflowWidth`: an unwrapped paragraph is laid out wider than the text it
+            // holds, so that reads true for a name that fits. The drawn line is what counts.
+            val drawn = layout.getLineRight(0) - layout.getLineLeft(0)
+            assertTrue("${tab.label} fits the width it was given", drawn <= layout.size.width + 1f)
         }
     }
 }

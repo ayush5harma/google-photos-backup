@@ -508,10 +508,26 @@ data class BackupState(
     }
 
     /** Takes an item off the list, for good if its folder is watched. */
+    /**
+     * Adds what the person picked, leaving out what is already listed. The line under the count
+     * says how many of them were new, which is all it ever meant.
+     */
+    fun withPicked(picked: List<MediaItem>): BackupState {
+        val fresh = picked.filter { new -> items.none { it.uri == new.uri } }.distinctBy { it.uri }
+        return copy(
+            items = items + fresh,
+            notice =
+                if (fresh.isEmpty()) "Already in the list."
+                else "${fresh.size} selected. Start when you're ready.",
+        )
+    }
+
     fun withoutItem(id: String): BackupState {
         val item = items.firstOrNull { it.id == id } ?: return this
         return copy(
             items = items - item,
+            // Whatever the line said was about the list before this removal.
+            notice = "",
             dismissed =
                 if (folders.none { it.id == item.folderId }) dismissed
                 // A row with no uri has no number of its own: the file is told by name and size.

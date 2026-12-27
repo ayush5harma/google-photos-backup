@@ -57,9 +57,8 @@ fun PillNavigation(
     modifier: Modifier = Modifier,
 ) {
     val page = MaterialTheme.colorScheme.background
-    // On a 320 dp phone a tab leaves about 62 dp for its name, which holds "Replicate" at 13 dp
-    // and no larger. So the names follow the text size setting up to there and stop, as a tab
-    // bar's do on other systems, instead of being cut off at the larger sizes.
+    // Four names share the width of a small phone, so they follow the text size setting up to
+    // 13 dp and stop there, as a tab bar's do on other systems, instead of being cut off.
     val labelSize = with(LocalDensity.current) { minOf(12.sp.toDp(), 13.dp).toSp() }
     Box(
         modifier
@@ -101,7 +100,10 @@ fun PillNavigation(
                             label = "pill tab content",
                         )
                     Column(
-                        Modifier.weight(1f)
+                        // Room by the length of the name, not in equal shares: on a 320 dp phone
+                        // an equal share cut "Replicate" off at the largest text size
+                        // (PillNavigationTest on a Pixel 9 Pro, 2026-12-28).
+                        Modifier.weight(tab.label.length + 2f)
                             .clip(CircleShape)
                             .background(container)
                             .selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) })
