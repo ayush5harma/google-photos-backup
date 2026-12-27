@@ -28,7 +28,12 @@
 #      and Add Them puts them in;
 #   5. Choose Photos on a fresh app with automatic backups off: two library
 #      photos and one item PhotoKit cannot see go up, with no album;
-#   6. Replicate's engine inside the app: `version`, a plan over two made-up
+#   6. the other ways a backup starts, on a fresh app: a stand-in app
+#      refresh task uploads one new photo; with "Every 12 hours" chosen,
+#      neither the processing task nor the launch uploads the next one, and
+#      the request asked for is about 12 hours out; the "Back Up Photos"
+#      intent's perform then uploads it and says so;
+#   7. Replicate's engine inside the app: `version`, a plan over two made-up
 #      libraries and a stop part-way through another, with the system log
 #      read for any file name or album title. It asks nothing of any server.
 #
@@ -359,7 +364,69 @@ sleep 2
 check picked picked
 stop_server
 
-# 6. Replicate: CPython, the standard library with ssl, gpmc with requests and
+# 6. What starts a backup besides a launch and the processing task, on a fresh
+# app with no album of the script's. The hooks call what iOS would call: the
+# simulator cannot submit a task request or run a Shortcuts automation.
+HOOK_PICK=""
+HOOK_RUN=1
+fresh schedule
+launch_with_photos
+wait_for_runs 1
+sleep 2
+uploads="$(curl -fsS "http://127.0.0.1:$PORT/_state" | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)["library"]))')"
+
+# A cold launch with no scene's hooks: $1 is the stand-in task (1, refresh or
+# empty), $2 the schedule to set first, $3 runs the intent.
+launch_quietly() {
+  xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+  SIMCTL_CHILD_PHOTOS_BACKUP_GOOGLE_ENDPOINT="http://127.0.0.1:$PORT" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_BACKGROUND_TASK="$1" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_SCHEDULE="$2" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_SHORTCUT="$3" \
+    xcrun simctl launch "$UDID" "$BUNDLE_ID" >/dev/null
+}
+
+# Waits until the timeline has more than `before` lines containing `text`.
+event_count() {
+  python3 -I - "$(support_dir)/events.json" "$1" <<'PY' 2>/dev/null || echo 0
+import json, sys
+events = json.load(open(sys.argv[1]))
+events = events["events"] if isinstance(events, dict) else events
+print(sum(1 for event in events if sys.argv[2] in event.get("message", "")))
+PY
+}
+
+wait_for_event() {
+  local text="$1" before="$2" waited=0
+  while [ "$(event_count "$text")" -le "$before" ]; do
+    [ "$waited" -lt "$RUN_TIMEOUT" ] || { say "no new '$text' line after ${RUN_TIMEOUT}s"; exit 1; }
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+add_photos 60 1
+launch_quietly refresh "" ""
+wait_for_runs 2
+sleep 2
+check refresh schedule --uploads $((uploads + 1)) --runs 2
+
+add_photos 61 1
+completed="$(event_count "background task completed")"
+launch_quietly 1 "every-12" ""
+wait_for_event "background task completed" "$completed"
+# The launch's own automatic run comes after the task's; give it time to be
+# held before reading that nothing ran.
+sleep 8
+check held schedule --uploads $((uploads + 1)) --runs 2
+
+launch_quietly "" "" 1
+wait_for_event "E2E: shortcut answered" 0
+sleep 2
+check shortcut schedule --uploads $((uploads + 2)) --runs 3
+stop_server
+
+# 7. Replicate: CPython, the standard library with ssl, gpmc with requests and
 # blackboxprotobuf, and replicate.py all load inside the app. The snapshot
 # files come from the fake library the bridge tests use.
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
