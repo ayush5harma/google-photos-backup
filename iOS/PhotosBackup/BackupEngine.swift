@@ -83,6 +83,9 @@ protocol BackupEngine: AnyObject {
     /// While takesOnlyPicks: a backup over the albums to follow the picks,
     /// without resuming them.
     func backUpAfterPicks(to destination: BackupDestination)
+    /// The likely size of each item a run started now would send, for a
+    /// window too short for much (ShortWindow).
+    func backlogSizes() -> [Int64]
     /// Drops what waits for an account being removed.
     func forget(account: String)
     /// Whether the run in progress (or paused) goes to this account.
@@ -115,6 +118,7 @@ final class FixtureBackupEngine: BackupEngine {
     func backUp(picked targets: [PickTarget], files: [String: URL]) { status.phase = .running }
     var takesOnlyPicks: Bool { false }
     func backUpAfterPicks(to destination: BackupDestination) {}
+    func backlogSizes() -> [Int64] { [] }
     func forget(account: String) {}
     func isSending(to account: String) -> Bool { false }
     func stopAndWait() async { status.phase = .idle }

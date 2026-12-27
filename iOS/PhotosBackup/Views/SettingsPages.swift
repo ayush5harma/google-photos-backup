@@ -1,8 +1,11 @@
+import AppIntents
 import PhotosBackupCore
 import SwiftUI
 
 struct BackupSettingsView: View {
     @Environment(AppModel.self) private var model
+    /// "Once a day at" before its time is confirmed.
+    @State private var draft = ScheduleDraft()
 
     var body: some View {
         @Bindable var model = model
@@ -27,14 +30,104 @@ struct BackupSettingsView: View {
             }
             Section {
                 Toggle("Back up automatically", isOn: $model.settings.automatic)
+                if model.settings.automatic {
+                    Picker("When", selection: pickedSchedule) {
+                        ForEach(scheduleChoices, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    if case let .daily(hour, minute) = shownSchedule {
+                        DatePicker("Time", selection: dailyTime(hour, minute), displayedComponents: .hourAndMinute)
+                    }
+                    if draft.pending != nil {
+                        Button("Save This Time") {
+                            if let choice = draft.confirm() { model.settings.schedule = choice }
+                        }
+                    }
+                    NavigationLink("Run at an exact time or when charging", value: SettingsPage.exactTime)
+                }
+            } footer: {
+                Text(scheduleNote)
+            }
+            Section {
                 Toggle("Recreate my albums in Google Photos", isOn: $model.settings.mirrorAlbums)
                 Toggle("Back up edits again", isOn: $model.settings.reuploadEdits)
             } footer: {
-                Text("Automatic backups run when Photos changes and when iOS gives the app time in the background. Edited photos are uploaded again as edited, the way Google Photos would back them up.")
+                Text("Edited photos are uploaded again as edited, the way Google Photos would back them up.")
             }
         }
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var shownSchedule: BackupSchedule { draft.shown(saved: model.settings.schedule) }
+
+    private var pickedSchedule: Binding<BackupSchedule> {
+        Binding { shownSchedule } set: { pick($0) }
+    }
+
+    private func pick(_ choice: BackupSchedule) {
+        if let save = draft.pick(choice, saved: model.settings.schedule) { model.settings.schedule = save }
+    }
+
+    /// The daily choice carries its time, so the one shown is the one picked.
+    private var scheduleChoices: [BackupSchedule] {
+        let daily: BackupSchedule = if case .daily = shownSchedule { shownSchedule }
+            else { .daily(hour: 22, minute: 0) }
+        return [.throughTheDay] + BackupSchedule.intervals.map { .every(hours: $0) } + [daily]
+    }
+
+    private func dailyTime(_ hour: Int, _ minute: Int) -> Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            pick(.daily(hour: parts.hour ?? hour, minute: parts.minute ?? minute))
+        }
+    }
+
+    /// What starts a backup, and what iOS does with a time it is asked for.
+    private var scheduleNote: String {
+        guard model.settings.automatic else { return "Photos Backup backs up only when you tap Back Up Now." }
+        let due = switch shownSchedule {
+        case .throughTheDay: "Backs up when Photos changes while the app is open, and when iOS gives it time in the background."
+        case let .every(hours): "A backup is due \(hours) hours after the last automatic one started. It runs when iOS gives the app time or you open it; a new photo alone starts nothing."
+        case .daily: "A backup is due at this time each day, and stays due until one runs, when iOS gives the app time or you open it; a new photo alone starts nothing."
+        }
+        let cutOff = shownSchedule == .throughTheDay ? ""
+            : " A backup iOS cuts off carries on when iOS next gives the app time or you open it."
+        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + cutOff + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
+    }
+}
+
+/// How to have Shortcuts start a backup: the one thing about "When" that iOS
+/// lets no app do for itself.
+struct ExactTimeView: View {
+    var body: some View {
+        Form {
+            Section {
+                Text("Needed only for a backup at an exact time, or when the charger is connected. The schedule under Backup works without it. iOS lets no app set this up, so you make it in Shortcuts.")
+            }
+            Section("In the Shortcuts app") {
+                step(1, "Open Shortcuts, go to Automation and add a new automation.")
+                step(2, "Choose Time of Day and set the time, or Charger and Is Connected. Choose Run Immediately, so that it does not ask before running.")
+                step(3, "Choose the action Back Up Photos, from Photos Backup.")
+            }
+            Section {
+                ShortcutsLink()
+                    .frame(maxWidth: .infinity)
+            } footer: {
+                Text("The action keeps to Back up automatically and When to Back Up, and says what it sent. iOS gives it about 30 seconds; a longer backup goes on only for as long as iOS allows.")
+            }
+        }
+        .navigationTitle("Exact Time or Charging")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: "\(number).circle.fill")
+        }
     }
 }
 

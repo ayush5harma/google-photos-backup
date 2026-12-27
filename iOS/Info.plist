@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>io.github.ayush5harma.PhotosBackup.backup</string>
+		<string>io.github.ayush5harma.PhotosBackup.refresh</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).continued-backup.*</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
@@ -51,6 +52,7 @@
 	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>processing</string>
 	</array>
 	<key>UILaunchScreen</key>

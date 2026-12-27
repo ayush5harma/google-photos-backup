@@ -11,7 +11,9 @@ It keeps an in-memory library, so a second run dedupes by hash. Standard
 library only; binds 127.0.0.1 and nothing else. Each request is logged as
 one JSON line: path, method, query, headers without Authorization, status
 and a decoded summary of the body. GET /_state answers the library and the
-albums as JSON, for a test to check what was committed.
+albums as JSON, for a test to check what was committed; GET
+/_set?put_delay=SECONDS holds every later upload answer that long, for a test
+that has to catch a run part-way.
 """
 
 from __future__ import annotations
@@ -140,6 +142,7 @@ class FakeGooglePhotos:
         self.fail_batch = fail_batch
         self.rate_limit_left = rate_limit_first
         self.counter = 0
+        self.put_delay = 0.0
         self.log_file = open(log_path, "a", encoding="utf-8") if log_path else None
 
     @staticmethod
@@ -307,7 +310,10 @@ def make_handler(fake: FakeGooglePhotos) -> type[BaseHTTPRequestHandler]:
             return self.headers.get("Authorization") == f"Bearer {BEARER}"
 
         def do_GET(self) -> None:  # noqa: N802
-            if urlsplit(self.path).path == "/_state":
+            if urlsplit(self.path).path == "/_set":
+                fake.put_delay = float((parse_qs(urlsplit(self.path).query).get("put_delay") or ["0"])[0])
+                self.answer(200, b"", {}, {"put_delay": fake.put_delay})
+            elif urlsplit(self.path).path == "/_state":
                 self.answer(200, json.dumps(fake.state()).encode(), {}, {})
             else:
                 self.answer(404, b"", {}, {"error": "no such path"})
@@ -338,7 +344,11 @@ def make_handler(fake: FakeGooglePhotos) -> type[BaseHTTPRequestHandler]:
             elif not self.authorized():
                 self.answer(401, b"", {}, {"error": "no bearer"})
             else:
-                self.answer(*fake.put(upload_id, body))
+                time.sleep(fake.put_delay)
+                try:
+                    self.answer(*fake.put(upload_id, body))
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True  # the app gave the upload up
 
     return Handler
 

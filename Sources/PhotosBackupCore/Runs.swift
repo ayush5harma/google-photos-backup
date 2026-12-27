@@ -5,6 +5,9 @@ import Foundation
 public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     case launch, timer, libraryChange, wake, conditions
     case manual, picker, albumSelected, signIn, automation, retry, schedule
+    /// iOS: the "Back Up Photos" action, from a Shortcuts automation or Siri.
+    /// Automatic (conditions hold it), unlike a link.
+    case shortcut
     /// iOS: a run the system gave the app time for (BGProcessingTask).
     case background
 
@@ -23,6 +26,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
         case .retry: "Retry"
         case .schedule: "Daily schedule"
         case .background: "In the background"
+        case .shortcut: "Back Up Photos shortcut"
         }
     }
 
@@ -30,7 +34,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     /// notification, a run someone started is watched already.
     public var isAutomatic: Bool {
         switch self {
-        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background: true
+        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .shortcut: true
         case .manual, .picker, .albumSelected, .signIn, .automation, .retry: false
         }
     }
@@ -41,7 +45,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     public var overridesConditions: Bool {
         switch self {
         case .manual, .picker, .retry, .automation: true
-        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .albumSelected, .signIn: false
+        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .shortcut, .albumSelected, .signIn: false
         }
     }
 }
@@ -105,6 +109,50 @@ public struct RunRecord: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var duration: TimeInterval? { finishedAt.map { $0.timeIntervalSince(startedAt) } }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, trigger, startedAt, finishedAt, uploaded, existing, failed, bytes, outcome, conditions, account
+        case shortcut
+    }
+
+    /// The history is one array, so a trigger a build does not know loses it
+    /// all to that build (RecordStore sets the file aside). "shortcut" is
+    /// therefore stored as "automation", which builds up to 2026-12-28 know,
+    /// with a key of its own that they ignore; and a trigger from a later
+    /// build reads as "automation" here.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(RunKind.self, forKey: .kind)
+        let known = RunTrigger(rawValue: try values.decode(String.self, forKey: .trigger)) ?? .automation
+        trigger = try values.decodeIfPresent(Bool.self, forKey: .shortcut) == true ? .shortcut : known
+        startedAt = try values.decode(Date.self, forKey: .startedAt)
+        finishedAt = try values.decodeIfPresent(Date.self, forKey: .finishedAt)
+        uploaded = try values.decode(Int.self, forKey: .uploaded)
+        existing = try values.decode(Int.self, forKey: .existing)
+        failed = try values.decode(Int.self, forKey: .failed)
+        bytes = try values.decode(Int64.self, forKey: .bytes)
+        outcome = try values.decodeIfPresent(RunOutcome.self, forKey: .outcome)
+        conditions = try values.decodeIfPresent(String.self, forKey: .conditions)
+        account = try values.decodeIfPresent(String.self, forKey: .account)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(kind, forKey: .kind)
+        try values.encode(trigger == .shortcut ? RunTrigger.automation : trigger, forKey: .trigger)
+        if trigger == .shortcut { try values.encode(true, forKey: .shortcut) }
+        try values.encode(startedAt, forKey: .startedAt)
+        try values.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try values.encode(uploaded, forKey: .uploaded)
+        try values.encode(existing, forKey: .existing)
+        try values.encode(failed, forKey: .failed)
+        try values.encode(bytes, forKey: .bytes)
+        try values.encodeIfPresent(outcome, forKey: .outcome)
+        try values.encodeIfPresent(conditions, forKey: .conditions)
+        try values.encodeIfPresent(account, forKey: .account)
+    }
 }
 
 /// Why a run is holding instead of uploading. The run stays alive and

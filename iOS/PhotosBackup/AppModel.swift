@@ -34,6 +34,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 enum SettingsPage: Hashable {
     case account(String)
     case backup
+    case exactTime
     case whenToBackUp
     case notifications
     case advanced
@@ -78,6 +79,8 @@ final class AppModel {
     @ObservationIgnored var isInFront = true
     /// An automatic run a condition held back; conditionsChanged starts it.
     @ObservationIgnored private var automaticRunHeld = false
+    /// The trigger of a held run that "When" must still let through.
+    @ObservationIgnored private var heldTrigger: RunTrigger?
 
     @ObservationIgnored private let accountsStore: AccountsStore
     @ObservationIgnored private let keychain = Keychain(service: AppEnvironment.keychainService)
@@ -137,6 +140,17 @@ final class AppModel {
             let turnedOn = (settings.notifyWhenFinished && !oldValue.notifyWhenFinished)
                 || (settings.notifyAboutProblems && !oldValue.notifyAboutProblems)
             if turnedOn { Task { await notifier.requestAuthorization() } }
+            // The time kept was the old choice's. It is kept again at once:
+            // a time of day first worked out after it passed would wait a day.
+            if settings.schedule != oldValue.schedule || (oldValue.automatic && !settings.automatic) {
+                updateScheduleMarks { $0.forget() }
+            }
+            if settings.automatic, settings.schedule != oldValue.schedule || !oldValue.automatic { keepScheduleSlot() }
+            // What a background request asks for has changed.
+            if settings.automatic != oldValue.automatic || settings.schedule != oldValue.schedule
+                || settings.pauseOnBattery != oldValue.pauseOnBattery {
+                BackgroundCoordinator.shared.scheduleProcessing()
+            }
         }
     }
     private(set) var connectState: ConnectState = .idle
@@ -185,6 +199,9 @@ final class AppModel {
             // no scene, so the root view's .task (launch) may never run, or
             // run after the task's handler (review finding 1). The handler
             // needs the model and the monitor from the first moment.
+            // A run still marked as going belonged to a process that died
+            // with it, and is owed; no run can be going in this one yet.
+            updateScheduleMarks { $0.cutOff(at: Date()) }
             BackgroundCoordinator.shared.attach(self)
             conditions.onChange = { [weak self] in self?.conditionsChanged() }
             conditions.start()
@@ -477,6 +494,9 @@ final class AppModel {
     /// needs a person looking. Background execution is set up in init.
     func launch() async {
         guard !isFixture else { return }
+        // A scene connected while iOS has the app in the background: opening
+        // it later is a return to the front.
+        if UIApplication.shared.applicationState == .background { isInFront = false }
         log(.app, "Launched")
         await notifier.refresh()
         library.onChange = { [weak self] in self?.libraryChanged() }
@@ -495,9 +515,46 @@ final class AppModel {
     /// The scene came to the front or left it.
     func sceneChanged(active: Bool) {
         guard !isFixture else { return }
+        // Not the return from a banner or Control Center, which only made the
+        // scene inactive.
+        let returned = active && !isInFront
         isInFront = active
         BackgroundCoordinator.shared.sceneChanged(active: active)
         if active { Task { await refreshPhotosStatus() } }
+        // In a timed choice nothing but iOS would start a backup that came due
+        // while the app was away. A paused one stays paused.
+        if returned, settings.schedule != .throughTheDay, status.phase != .paused,
+           !BackgroundCoordinator.shared.isAwaitingRun {
+            Task {
+                if !status.isActive { await conditions.refreshNetwork() }
+                if isInFront { automaticRun(trigger: .launch) }
+            }
+        }
+    }
+
+    // MARK: - Schedule
+
+    /// What "When" is measured against. Its own key: writing it must not run
+    /// the settings' didSet, and Clear Activity must not make a backup due.
+    var scheduleMarks: ScheduleMarks {
+        AppEnvironment.defaults.data(forKey: Self.scheduleMarksKey)
+            .flatMap { try? JSONDecoder().decode(ScheduleMarks.self, from: $0) } ?? ScheduleMarks()
+    }
+    private static let scheduleMarksKey = "scheduleMarks"
+
+    /// Works out the time "When" waits for and keeps it, so that one which
+    /// passes with the app closed is still known.
+    func keepScheduleSlot() {
+        let schedule = settings.schedule
+        updateScheduleMarks { $0.keep(schedule, now: Date()) }
+    }
+
+    /// A run that takes the albums started or has to go again, or "When" changed.
+    func updateScheduleMarks(_ change: (inout ScheduleMarks) -> Void) {
+        guard !isFixture else { return }
+        var marks = scheduleMarks
+        change(&marks)
+        AppEnvironment.defaults.set(try? JSONEncoder().encode(marks), forKey: Self.scheduleMarksKey)
     }
 
     /// The processing task's run: an automatic one, held by the same
@@ -557,10 +614,29 @@ final class AppModel {
     /// first network report on every launch must not start one of its own.
     /// A background task waiting for its run gets it, under its own trigger.
     private func conditionsChanged() {
-        guard automaticRunHeld || BackgroundCoordinator.shared.isAwaitingRun,
-              conditions.blocking(for: settings) == nil else { return }
+        // Not for a refresh task: it decides for itself what it may start.
+        let awaited = BackgroundCoordinator.shared.processingAwaitsRun
+        // Nor while a short window is being looked at: it may refuse what a
+        // report would otherwise start.
+        guard !BackgroundCoordinator.shared.isDeciding else { return }
+        guard automaticRunHeld || awaited, conditions.blocking(for: settings) == nil else { return }
         automaticRunHeld = false
-        automaticRun(trigger: BackgroundCoordinator.shared.isAwaitingRun ? .background : .conditions)
+        let held = heldTrigger
+        heldTrigger = nil
+        // A held action's run may start with the app in the background, long
+        // after the action answered: its limit still applies.
+        if held == .shortcut, !BackgroundCoordinator.shared.mayStartLate() { return }
+        // The held trigger first: "When" would refuse a processing task's.
+        automaticRun(trigger: held ?? (awaited ? .background : .conditions))
+    }
+
+    /// A backup got through: nothing that was held is still wanted.
+    func releaseHold() { heldTrigger = nil }
+
+    /// A run refused for now that the next report which allows it starts.
+    func holdAutomaticRun(_ trigger: RunTrigger) {
+        automaticRunHeld = true
+        heldTrigger = trigger
     }
 
     var selectedAlbums: [LibraryAlbum] { albums.filter { state.selectedAlbumIDs.contains($0.id) } }
@@ -740,13 +816,16 @@ final class AppModel {
     }
 
     /// An automatic run: only with automatic backups on, someone signed in,
-    /// Photos readable and nothing holding it.
+    /// Photos readable, one due by "When" and nothing holding it.
     func automaticRun(trigger: RunTrigger) {
         // A run of picks alone takes no albums, so one asked for now follows
         // it; but an automatic request must not undo a Pause or Stop.
         let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
         guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
               !status.isActive || followsPicks else { return }
+        keepScheduleSlot()
+        let marks = scheduleMarks
+        guard settings.schedule.allows(trigger, now: Date(), lastRun: marks.lastRun, aimedAt: marks.aimedAt) else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
@@ -807,6 +886,9 @@ final class AppModel {
     func stop() {
         stopRequests += 1
         engine.stop()
+        // Stop also lets go of a backup that was still owed.
+        heldTrigger = nil
+        updateScheduleMarks { $0.ended() }
     }
     func retryFailed() { engine.retryFailed() }
 
@@ -832,6 +914,7 @@ final class AppModel {
             .init("Quality", settings.quality.title),
             .init("Recreate albums", onOff(settings.mirrorAlbums)),
             .init("Back up automatically", onOff(settings.automatic)),
+            .init("When", settings.schedule.reportValue),
             .init("Upload edited photos again", onOff(settings.reuploadEdits)),
             .init("Wi-Fi only", onOff(settings.pauseOnExpensiveNetwork)),
             .init("Pause in Low Data Mode", onOff(settings.pauseInLowDataMode)),
