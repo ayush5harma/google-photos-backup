@@ -14,6 +14,7 @@ struct AdvancedSettingsTab: View {
     private static let gotohp = URL(string: "https://github.com/xob0t/gotohp")!
 
     var body: some View {
+        @Bindable var updates = model.updates
         Form {
             Section {
                 if let usage {
@@ -57,6 +58,8 @@ struct AdvancedSettingsTab: View {
             Section {
                 LabeledContent("Version", value: Self.version)
                 UpdateRow()
+                // 2026-12-27: off means GitHub hears nothing until the button is pressed.
+                Toggle("Check for updates automatically", isOn: $updates.checksAutomatically)
                 LabeledContent("Uploader", value: model.runtimeDescription)
                 LabeledContent("Upload engine") {
                     Link("gpmc by xob0t", destination: Self.gpmc)
@@ -69,7 +72,7 @@ struct AdvancedSettingsTab: View {
                 Text("About")
             }
         }
-        .settingsForm(height: 660)
+        .settingsForm(height: 700)
         .task { usage = await model.diagnostics.usage() }
     }
 
@@ -115,6 +118,7 @@ struct AdvancedSettingsTab: View {
 /// Check for Updates and what came of it, under the version it compares with.
 private struct UpdateRow: View {
     @Environment(AppModel.self) private var model
+    @State private var reading: AppUpdateOffer?
 
     var body: some View {
         let updates = model.updates
@@ -129,6 +133,12 @@ private struct UpdateRow: View {
             }
         }
         .accessibilityIdentifier("settings.updates")
+        .sheet(item: $reading) { WhatsNewSheet(offer: $0, skip: updates.skip) }
+        // An update can be started from the main window while these notes are
+        // open; a sheet left up can also make AppKit refuse the relaunch.
+        .onChange(of: updates.isWorking) { _, working in
+            if working { reading = nil }
+        }
     }
 
     @ViewBuilder
@@ -136,33 +146,14 @@ private struct UpdateRow: View {
         switch phase {
         case .idle:
             Text("Updates").foregroundStyle(.secondary)
-        case .checking:
-            working("Checking for updates...")
         case .upToDate(let version):
             Label("Photos Backup \(version) is the newest version", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         case .available(let version, _, _):
             Label("Photos Backup \(version) is available", systemImage: "arrow.down.circle")
-        case .downloading(let fraction):
-            if let fraction {
-                ProgressView(value: fraction) { Text("Downloading...") }.frame(maxWidth: 220)
-            } else {
-                working("Downloading...")
-            }
-        case .verifying:
-            working("Checking the download...")
-        case .installing:
-            working("Installing...")
-        case .installed(let version):
-            working("Opening Photos Backup \(version)...")
-        case .failed(let message):
+        case .checking, .downloading, .verifying, .installing, .installed:
+            UpdateProgress(phase: phase)
+        case .failed(let message), .relaunchFailed(let message):
             Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func working(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text(text).foregroundStyle(.secondary)
         }
     }
 
@@ -170,28 +161,19 @@ private struct UpdateRow: View {
     private func buttons(_ updates: AppUpdateModel) -> some View {
         switch updates.phase {
         case .available(_, let page, let canInstall):
-            Link("What's New", destination: page)
+            Button("What's New") { reading = updates.offer }
             if canInstall {
-                Button("Update and Relaunch") { update(updates) }
+                Button("Update and Relaunch") { model.updateAndRelaunch() }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("settings.updates.install")
             } else {
                 Link("Open the Release", destination: page)
             }
-        case .checking, .downloading, .verifying, .installing, .installed:
+        case .checking, .downloading, .verifying, .installing, .installed, .relaunchFailed:
             EmptyView()
         case .idle, .upToDate, .failed:
             Button("Check for Updates") { Task { await updates.check() } }
                 .accessibilityIdentifier("settings.updates.check")
-        }
-    }
-
-    private func update(_ updates: AppUpdateModel) {
-        Task {
-            guard await updates.install(busy: { model.hasRunningWork }) else { return }
-            AppRelauncher.relaunch { message in
-                model.updates.report(failure: message)
-            }
         }
     }
 }

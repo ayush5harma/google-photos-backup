@@ -124,7 +124,11 @@ run_update() {
   local env_args=(--env "PHOTOS_BACKUP_SANDBOX=$sandbox")
   for pair in "$@"; do env_args+=(--env "$pair"); done
   mkdir -p "$sandbox"; rm -f "$status"
-  open -n -g "${env_args[@]}" "$copy" --args --update-now "$status"
+  # -ApplePersistenceIgnoreState: a copy killed at an earlier run leaves macOS
+  # asking, in a modal alert nobody sees, whether to reopen its windows; the
+  # copy then never reaches the hook (every check failed with "no status
+  # after 180 s", on main as well, 2026-12-27).
+  open -n -g "${env_args[@]}" "$copy" --args --update-now "$status" -ApplePersistenceIgnoreState YES
   OLD_PID=""
   for _ in $(seq 1 50); do
     OLD_PID="$(pids_of "$copy" | head -1)"
