@@ -107,9 +107,9 @@ final class ScheduleAgent {
             state = .notInstalled
             return
         }
-        // Registered again after an update or a move: the app is signed ad
-        // hoc, so launchd may hold the job to the build it was registered
-        // from. A precaution; not tried with launchd.
+        // Registered again after an update or a move. SMAppService.h (read
+        // 2026-12-28): once an app updates an agent's plist or executable it
+        // "must be re-registered or it may not launch", unregistered first.
         let stamp = "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "") \(url.path)"
         do {
             if service.status == .enabled, ScheduleStore.registeredFrom != stamp { try await service.unregister() }
