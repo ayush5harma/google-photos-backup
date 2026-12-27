@@ -3,6 +3,7 @@ package com.photosbackup.domain
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -56,7 +57,9 @@ sealed interface UpdateCheck {
     ) : Newer
 }
 
-class UpdateException(message: String, cause: Throwable? = null) : IOException(message, cause)
+/** [final] when asking again cannot help: a refusal, or an answer that must not be used. */
+class UpdateException(message: String, cause: Throwable? = null, val final: Boolean = false) :
+    IOException(message, cause)
 
 /**
  * Reads GitHub's release list and decides whether a newer Android APK exists.
@@ -167,6 +170,24 @@ class UpdateChecker(
 /** Streams an APK to disk and keeps it only if it is the file GitHub lists. */
 object UpdateDownload {
     const val SIZE_CAP = 300L * 1024 * 1024
+    const val MISMATCH = "The download does not match the checksum GitHub lists, so it was discarded."
+
+    /** The SHA-256 of [input], hashed as it goes to [out] where there is one. */
+    fun copyAndHash(input: InputStream, out: OutputStream? = null): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+            out?.write(buffer, 0, n)
+        }
+        return digest.digest().hex()
+    }
+
+    fun sha256(file: File): String = file.inputStream().use { copyAndHash(it) }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
     /**
      * Writes [input] to [target] and checks its SHA-256 against [expectedSha256]
@@ -197,9 +218,9 @@ object UpdateDownload {
                 }
             }
             onVerifying()
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            val actual = digest.digest().hex()
             if (!actual.equals(expectedSha256, ignoreCase = true))
-                throw UpdateException("The download does not match the checksum GitHub lists, so it was discarded.")
+                throw UpdateException(MISMATCH)
         } catch (error: Throwable) {
             target.delete()
             throw error
