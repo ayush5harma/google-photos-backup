@@ -101,6 +101,29 @@ finish first, so a stop cannot leave a duplicate album behind. Quitting the app
 mid-batch stops the same way before it exits. While a run is uploading, the app
 holds off idle sleep; it lets the Mac sleep again while a run waits.
 
+**When**, under that switch in **Settings > General**, chooses the times on the
+Mac. **Through the day**, the default, is what is described above. With **Every
+3 hours**, **Every 6 hours**, **Every 12 hours** or **Once a day at** a time you
+save, a backup starts only when one is due: new photos, a wake, a launch or a
+cleared condition start nothing earlier, a time that passed is made up once,
+and **Back Up Now** never waits and does not count. A choice that is already
+due when you make it starts then.
+
+For the timed choices only, and only while an account is signed in, the app
+registers an agent kept inside its bundle, so that a backup also starts after
+**Quit** or after a restart without **Open at login**. macOS lists it as Photos
+Backup under **System Settings > General > Login Items & Extensions > App
+Background Activity**, where you can switch it off. Every quarter hour it runs a
+check that shows nothing and ends at once; only when a backup is due and the app
+is not running does it open the app, hidden, which then stays in the menu bar.
+So a closed app can start up to 15 minutes after the time. An app that was
+opened and could not start the backup closes again and is not opened for an
+hour. Choosing **Through the day**, turning automatic backups off or signing out
+removes the agent. If you drag the app to the Trash, the next check removes it;
+if you empty the Trash first, turn off any Photos Backup entry left in that
+list. The agent runs only while you are logged in, and has not been tried on a
+Mac yet.
+
 ### Automatic backups on Android
 
 Off by default, under **Settings > Automatic backups**. A run is asked for about
