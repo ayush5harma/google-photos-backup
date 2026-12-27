@@ -79,6 +79,16 @@ public sealed partial class MainWindow : IAutomaticHost
         _conditions = new SystemConditions(WindowHandle, () => DispatcherQueue.TryEnqueue(ReadConditions));
         AppWindow.Closing += Window_Closing;
 
+        ShowAutomaticSettings();
+
+        // Before the scheduler is switched on, so its first run already respects them.
+        ReadConditions();
+        // Once the window is built: a run must not start from inside its constructor.
+        DispatcherQueue.TryEnqueue(ApplyAutomatic);
+    }
+
+    private void ShowAutomaticSettings()
+    {
         var loading = _loadingSettings;
         _loadingSettings = true;
         AutomaticToggle.IsOn = _preferences.AutomaticBackups;
@@ -90,11 +100,6 @@ public sealed partial class MainWindow : IAutomaticHost
         NotifyProblemsToggle.IsOn = _preferences.NotifyAboutProblems;
         ShowSavedSchedule();
         _loadingSettings = loading;
-
-        // Before the scheduler is switched on, so its first run already respects them.
-        ReadConditions();
-        // Once the window is built: a run must not start from inside its constructor.
-        DispatcherQueue.TryEnqueue(ApplyAutomatic);
     }
 
     private void CloseAutomatic()

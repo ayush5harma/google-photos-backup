@@ -48,6 +48,11 @@ internal sealed class LocalStore
 
     public void SavePreferences(AppPreferences preferences) => _preferences.Save(preferences);
 
+    public string SettingsFile => Path.Combine(Root, "settings.json");
+
+    /// <summary>See <see cref="PreferencesFile.StartOver"/>.</summary>
+    public StartedOver? StartOverPreferences(DateTimeOffset now) => _preferences.StartOver(now, DeviceStagingDirectory);
+
     /// <summary>See <see cref="PreferencesFile.SaveUpdateState"/>.</summary>
     public void SaveUpdateState(AppPreferences preferences) => _preferences.SaveUpdateState(preferences);
 

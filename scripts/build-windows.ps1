@@ -130,6 +130,26 @@ function Get-BackupTask {
     if ($Found) { $Xml -join "`n" }
 }
 
+# Presses a button in the app's window the way a screen reader would.
+function Invoke-AppButton($Process, [string]$Name) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $Named = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+        $Process.Refresh()
+        if ($Process.MainWindowHandle -ne 0) {
+            $Window = [System.Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
+            $Button = $Window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $Named)
+            if ($Button) {
+                $Button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return
+            }
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "No button named '$Name' appeared."
+}
+
 # On the installed copy: the hidden start at sign-in, one instance, --quit, the scheduled task of a timed backup, and an
 # uninstall with the app running that also removes the sign-in entry and the task. No account is signed in and no folder
 # chosen, so nothing is uploaded or asked of Google.
@@ -206,10 +226,30 @@ function Test-AppLifecycle {
         if ((Get-FileHash $Settings).Hash -ne $Before) { throw 'Unreadable settings were written over.' }
         if ((Get-Item -Path $RunKey).GetValue('GooglePhotosBackup') -ne $Entry) { throw 'Unreadable settings removed the sign-in entry.' }
         if (-not (Get-BackupTask)) { throw 'Unreadable settings removed the scheduled task.' }
+
+        # The way out, pressed: the file is kept under another name, new settings are written, and only then do the
+        # sign-in entry and the task follow them, which are off.
+        $Broken = Start-App @()
+        Invoke-AppButton $Broken 'Start With New Settings'
+        for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
+            if (-not (Get-BackupTask) -and $null -eq (Get-Item -Path $RunKey).GetValue('GooglePhotosBackup')) { break }
+            if ($Attempt -eq 19) { throw 'New settings left the sign-in entry or the scheduled task behind.' }
+            Start-Sleep -Milliseconds 500
+        }
+        $Kept = @(Get-ChildItem (Split-Path $Settings -Parent) -Filter 'settings unreadable *.json')
+        if ($Kept.Count -ne 1 -or (Get-FileHash $Kept[0].FullName).Hash -ne $Before) {
+            throw 'The unreadable settings file was not kept as it was.'
+        }
+        if ((Get-Content -Raw $Settings | ConvertFrom-Json).AutomaticBackups -ne $false) { throw 'New settings were not written.' }
+        $Quit = Start-App @('--quit')
+        if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The app could not be asked to quit after starting over.' }
+        if (-not $Broken.WaitForExit(30000)) { throw 'The app did not quit after starting over.' }
+        $Kept | Remove-Item
         [System.IO.File]::WriteAllText($Settings, $Readable)
 
         $Running = Start-App @('--background')
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
+        if (-not (Get-BackupTask)) { throw 'No scheduled task for the uninstall check to remove.' }
         Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
         Invoke-Setup (Join-Path $Installed 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
         # The cleanup below must not run it again: unins000.exe can still be on disk for a moment.
@@ -230,6 +270,7 @@ function Test-AppLifecycle {
             uninstallClosesRunningApp = $true; uninstallRemovesSignInEntry = $true
             scheduledTaskOutlivesQuit = $true; uninstallRemovesScheduledTask = $true; scheduledTaskStart = $TaskStart
             hiddenStartLeavesDuringSetup = $true; unreadableSettingsChangeNothing = $true
+            startWithNewSettingsKeepsTheOldFile = $true
         } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'lifecycle.json')
     } finally {
         Stop-App
