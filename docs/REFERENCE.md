@@ -556,8 +556,8 @@ Nothing is downloaded or installed until you press **Update**.
   first, shown inside the app as plain text: no web view, no images, no links
   that open by themselves. Past 20,000 characters (on Mac and Windows also 2,000 lines) the oldest
   notes are left out and the releases page has the rest.
-- **If the app's settings cannot be read**, it makes no automatic check and
-  writes nothing about updates, so a damaged file is never replaced by
+- **If the app's settings cannot be read**, it makes no automatic check, and a
+  check you ask for records nothing, so a damaged file is never replaced by
   defaults on its own.
 
 | Platform | Where | What an update does |
