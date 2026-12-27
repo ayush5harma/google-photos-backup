@@ -46,6 +46,8 @@ jobs:
           swift test
           python3 -B -m unittest discover -s Bridge/tests
       - name: Build native app with bundled Python
+        env:
+          REQUIRE_APPEARANCE_ICON: "1"
         run: scripts/build-app.sh --identity -
       - name: Verify and package relocated bundle
         env:

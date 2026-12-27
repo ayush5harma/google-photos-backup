@@ -15,6 +15,7 @@ swift scripts/draw-icon.swift
 | File | What it is |
 | --- | --- |
 | `docs/app-icon.png`, `docs/app-icon-dark.png` | 1024-pixel masters with a transparent margin, used by the macOS build, the README and the site |
+| `docs/AppIcon.icon` | the macOS icon as an Icon Composer package: the mark alone as its one layer (`Assets/mark.png`, `mark-dark.png`) over the tile's two fills, light and dark (`icon.json`) |
 | `Android/app/src/main/res/drawable/app_icon.png`, `drawable-night/app_icon.png` | the same tiles at 512 pixels, for the header inside the app |
 | `Android/app/src/main/res/drawable/launcher_mark.png`, `drawable-night/launcher_mark.png` | the mark alone, sized to stay inside the part of an adaptive icon that no launcher mask cuts |
 | `Windows/GooglePhotosBackup.App/Assets/app-icon.ico`, `app-icon-dark.ico` | 16, 24, 32, 48, 64, 128 and 256 pixels, each drawn at its own size with the tile out to the edge |
@@ -27,7 +28,8 @@ Do not edit those files by hand: change the script and run it again.
 
 The light tile is white and the dark tile is black. Each has its own tones for the same six hues: fuller on white, because pale facets vanish against a pale tile, and held back to 93% brightness on black, so the icon does not glare in a dark Dock or title bar. On white the tile's lower edge is drawn in, or it would melt into a white window.
 
-- macOS: the build turns the masters into `AppIcon-light.png`, `AppIcon-dark.png` and a full-resolution ICNS (`scripts/build-app.sh`, through `scripts/make-icon.swift`). Finder and the app before launch show the light one; the running app sets its Dock image from its effective appearance.
+- macOS 26 and later: the build compiles `docs/AppIcon.icon` into `Assets.car` (`scripts/build-app.sh`, with Xcode's `actool`), and the system draws the icon from it in the icon style chosen in System Settings, the same in Finder, Stage Manager and the Dock. The app does not set a Dock image of its own there. Until 0.12.0 the bundle had only an ICNS, which carries one appearance: Finder and Stage Manager showed the white tile beside dark system icons while the running app's Dock tile was dark (reported 2026-12-27). The system cuts the tile's shape and adds its own edge, so the package has no rim and no shadow; glass is off, because the facets carry their own drawn highlights.
+- macOS 14 and 15: the build also turns the masters into `AppIcon-light.png`, `AppIcon-dark.png` and a full-resolution ICNS (through `scripts/make-icon.swift`). Finder and the app before launch show the light one; the running app sets its Dock image from its effective appearance. The two PNGs are also what the app shows inside its own windows on every system.
 - Windows: Explorer and the executable use `app-icon.ico`; the title bar follows the window theme.
 - iOS: the asset catalog carries the light and the dark icon, and iOS picks by the Home Screen's appearance.
 - Android: the adaptive icon is the mark on `launcher_background`, light by day and black at night (`values/colors.xml` and `values-night/colors.xml`, with the matching mark in `drawable` and `drawable-night`).

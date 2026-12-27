@@ -169,6 +169,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateDockIcon() {
+        let catalogIcon = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") != nil
+            && Bundle.main.url(forResource: "Assets", withExtension: "car") != nil
+        guard AppIconRule.appDrawsDockIcon(
+            systemMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+            bundleNamesCatalogIcon: catalogIcon
+        ) else { return }
         let variant = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
         let icon = Bundle.main.url(forResource: "AppIcon-\(variant)", withExtension: "png")
             .flatMap { NSImage(contentsOf: $0) }
