@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.photosbackup.domain.AutomaticSettings
 import com.photosbackup.domain.Policy
 import com.photosbackup.domain.UpdateSettings
 import java.io.File
@@ -91,6 +92,20 @@ class Store internal constructor(
     @Synchronized
     fun updateSettings(): UpdateSettings =
         state.value.updates.let { if (unreadable) it.copy(automatic = false) else it }
+
+    /**
+     * The person's switches and schedule. Never over a queue that could not be read, as
+     * [recordUpdateCheck] (2026-12-27). A run owed under another schedule, or before the switch
+     * went off, is no longer owed.
+     */
+    @Synchronized
+    fun chooseAutomatic(settings: AutomaticSettings) {
+        check(!unreadable) { "The queue could not be read" }
+        update {
+            val forget = !settings.enabled || settings.schedule != it.automatic.schedule
+            it.copy(automatic = settings, marks = if (forget) it.marks.copy(owedAt = 0) else it.marks)
+        }
+    }
 
     fun skipUpdate(version: String) = recordUpdateCheck { it.copy(skipped = version) }
 

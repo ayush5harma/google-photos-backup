@@ -1,6 +1,8 @@
 package com.photosbackup.data
 
 import com.photosbackup.domain.AutomaticSettings
+import com.photosbackup.domain.BackupSchedule
+import com.photosbackup.domain.Every
 import com.photosbackup.domain.Policy
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.UpdateSettings
@@ -52,6 +54,10 @@ data class AutomaticMarks(
     val failureNotifiedAt: Long = 0,
     /** When the person was told Android cuts runs off; 0 again once everything is through. */
     val cutOffNotifiedAt: Long = 0,
+    /** When the last automatic run started: what [BackupSchedule] counts from. */
+    val lastStartedAt: Long = 0,
+    /** A run was due and has not started, or has to go again; 0 none. Only for timed choices. */
+    val owedAt: Long = 0,
 )
 
 /** What one account has of one queued item. Never carried over to another account. */
@@ -540,7 +546,9 @@ object QueueCodec {
                     .put("enabled", state.automatic.enabled)
                     .put("wifiOnly", state.automatic.wifiOnly)
                     .put("onlyWhileCharging", state.automatic.onlyWhileCharging)
-                    .put("notWhenBatteryLow", state.automatic.notWhenBatteryLow),
+                    .put("notWhenBatteryLow", state.automatic.notWhenBatteryLow)
+                    .put("every", state.automatic.schedule.every.name)
+                    .put("minuteOfDay", state.automatic.schedule.minuteOfDay),
             )
             .put(
                 "updates",
@@ -568,7 +576,9 @@ object QueueCodec {
                     .put("interruptedAt", state.marks.interruptedAt)
                     .put("foregroundRefusedAt", state.marks.foregroundRefusedAt)
                     .put("failureNotifiedAt", state.marks.failureNotifiedAt)
-                    .put("cutOffNotifiedAt", state.marks.cutOffNotifiedAt),
+                    .put("cutOffNotifiedAt", state.marks.cutOffNotifiedAt)
+                    .put("lastStartedAt", state.marks.lastStartedAt)
+                    .put("owedAt", state.marks.owedAt),
             )
             .put(
                 "accounts",
@@ -701,6 +711,13 @@ object QueueCodec {
                     automatic.optBoolean("wifiOnly", defaults.wifiOnly),
                     automatic.optBoolean("onlyWhileCharging", defaults.onlyWhileCharging),
                     automatic.optBoolean("notWhenBatteryLow", defaults.notWhenBatteryLow),
+                    // A value this version does not know costs that value alone.
+                    BackupSchedule(
+                        Every.entries.firstOrNull { it.name == automatic.optString("every") }
+                            ?: defaults.schedule.every,
+                        automatic.optInt("minuteOfDay", defaults.schedule.minuteOfDay)
+                            .takeIf { it in 0 until 24 * 60 } ?: defaults.schedule.minuteOfDay,
+                    ),
                 ),
             updates =
                 UpdateSettings(
@@ -726,6 +743,8 @@ object QueueCodec {
                     marks.optLong("foregroundRefusedAt"),
                     marks.optLong("failureNotifiedAt"),
                     marks.optLong("cutOffNotifiedAt"),
+                    marks.optLong("lastStartedAt"),
+                    marks.optLong("owedAt"),
                 ),
             quality = j.optString("quality", "original"),
             parallelUploads =

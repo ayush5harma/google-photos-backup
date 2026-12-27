@@ -2,6 +2,8 @@ package com.photosbackup
 
 import com.photosbackup.data.*
 import com.photosbackup.domain.AutomaticSettings
+import com.photosbackup.domain.BackupSchedule
+import com.photosbackup.domain.Every
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +42,73 @@ class AutomaticStoreTest {
         assertEquals(AutomaticSettings(), store.state.value.automatic)
         store.update { it.copy(automatic = it.automatic.copy(enabled = true, wifiOnly = false)) }
         assertEquals(AutomaticSettings(enabled = true, wifiOnly = false), open().state.value.automatic)
+    }
+
+    @Test
+    fun theScheduleAndWhatItRemembersAreKept() {
+        val schedule = BackupSchedule(Every.DAILY, 6 * 60 + 15)
+        store.chooseAutomatic(AutomaticSettings(enabled = true, schedule = schedule))
+        store.mark { it.copy(lastStartedAt = 1_000, owedAt = 2_000) }
+
+        val state = open().state.value
+
+        assertEquals(schedule, state.automatic.schedule)
+        assertEquals(1_000, state.marks.lastStartedAt)
+        assertEquals(2_000, state.marks.owedAt)
+    }
+
+    @Test
+    fun settingsFromBeforeTheChoiceRunThroughTheDay() {
+        store.chooseAutomatic(AutomaticSettings(enabled = true, schedule = BackupSchedule(Every.DAILY, 60)))
+        val old = JSONObject(QueueCodec.encode(store.state.value))
+        old.getJSONObject("automatic").apply {
+            remove("every")
+            remove("minuteOfDay")
+        }
+
+        val automatic = QueueCodec.decode(old.toString()).automatic
+
+        assertTrue(automatic.enabled)
+        assertEquals(BackupSchedule(), automatic.schedule)
+    }
+
+    @Test
+    fun aScheduleThisVersionDoesNotKnowCostsOnlyItself() {
+        store.chooseAutomatic(AutomaticSettings(enabled = true))
+        val newer = JSONObject(QueueCodec.encode(store.state.value))
+        newer.getJSONObject("automatic").put("every", "WEEKLY").put("minuteOfDay", 5_000)
+
+        val state = QueueCodec.decode(newer.toString())
+
+        assertEquals(BackupSchedule(), state.automatic.schedule)
+        assertEquals(1, state.accounts.size)
+    }
+
+    @Test
+    fun aQueueThatCouldNotBeReadIsNotReplacedByAChoiceOfSchedule() {
+        val broken = "not a queue".toByteArray()
+        files.get("queue.json").write(broken)
+        val reopened = open()
+
+        assertThrows(IllegalStateException::class.java) {
+            reopened.chooseAutomatic(AutomaticSettings(enabled = true))
+        }
+
+        assertArrayEquals(broken, files.get("queue.json").read())
+    }
+
+    @Test
+    fun aRunOwedUnderOneScheduleIsForgottenUnderAnother() {
+        val three = AutomaticSettings(enabled = true, schedule = BackupSchedule(Every.THREE_HOURS))
+        store.chooseAutomatic(three)
+        store.mark { it.copy(lastStartedAt = 1_000, owedAt = 2_000) }
+        store.chooseAutomatic(three.copy(wifiOnly = false))
+        assertEquals(2_000, store.state.value.marks.owedAt)
+
+        store.chooseAutomatic(three.copy(schedule = BackupSchedule(Every.DAILY, 60)))
+
+        assertEquals(0, store.state.value.marks.owedAt)
+        assertEquals(1_000, store.state.value.marks.lastStartedAt)
     }
 
     @Test
