@@ -569,6 +569,229 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.Null(_scheduler.Status.RetryAt);
     }
 
+    // The timed choices under "When". The clock starts at 2026-12-01 12:00 UTC.
+
+    private static readonly BackupSchedule ThreeHours = new(BackupEvery.ThreeHours);
+    private static DateTimeOffset Today(int hour, int minute = 0) => new(2026, 12, 1, hour, minute, 0, TimeSpan.Zero);
+    private static BackupSchedule DailyAt(int hour) => new(BackupEvery.Daily, hour * 60);
+
+    private void Configure(BackupSchedule? schedule, bool enabled = true) =>
+        _scheduler.Configure(enabled, new AppPreferences().ConditionFlags, schedule);
+
+    /// <summary>Switched on with that schedule and no earlier run: an interval runs at once.</summary>
+    private void TurnOnTimed(BackupSchedule schedule)
+    {
+        Configure(schedule);
+        _host.Complete();
+    }
+
+    [Fact]
+    public void ANewIntervalRunsAtOnceAndThenOnlyWhenItsTimeComes()
+    {
+        TurnOnTimed(ThreeHours);
+        Assert.Equal([AutomaticTrigger.SwitchedOn], _host.Runs);
+        Assert.Equal(Today(15), _scheduler.Status.NextRun);
+
+        Advance(TimeSpan.FromHours(3) - TimeSpan.FromSeconds(1));
+        Assert.Single(_host.Runs);
+        Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(2, _host.Runs.Count);
+    }
+
+    /// <summary>A time between two half hours: a timer aimed at it starts the run, not the half-hour look.</summary>
+    [Fact]
+    public void ATimedRunStartsAtItsTimeAndNotAtTheNextHalfHour()
+    {
+        Configure(new BackupSchedule(BackupEvery.Daily, 12 * 60 + 45));
+
+        Advance(TimeSpan.FromMinutes(45) - TimeSpan.FromSeconds(1));
+        Assert.Empty(_host.Runs);
+        Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal([AutomaticTrigger.Scheduled], _host.Runs);
+    }
+
+    [Fact]
+    public void ATimeOfDayAlreadyPassedTodayWaitsForTomorrow()
+    {
+        Configure(DailyAt(9));
+        Advance(TimeSpan.FromHours(20));
+        Assert.Empty(_host.Runs);
+        Advance(TimeSpan.FromHours(1));
+
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void AChangeInAFolderAWakeASignInOrAConditionClearingStartsNothingEarly()
+    {
+        Configure(DailyAt(18));
+
+        _scheduler.FolderChanged();
+        _scheduler.Woke();
+        _scheduler.ConditionsChanged(new NetworkConditions(Online: false), new PowerConditions());
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+        _scheduler.Request(AutomaticTrigger.SignedIn);
+        _scheduler.Pause();
+        _scheduler.Resume();
+        Advance(TimeSpan.FromHours(5));
+
+        Assert.Empty(_host.Runs);
+    }
+
+    [Fact]
+    public void ADueRunHeldOffByAConditionStartsWhenItClears()
+    {
+        Configure(DailyAt(13));
+        _scheduler.ConditionsChanged(new NetworkConditions(Metered: true), new PowerConditions());
+        Advance(TimeSpan.FromHours(14));
+        Assert.Empty(_host.Runs);
+
+        _scheduler.ConditionsChanged(new NetworkConditions(), new PowerConditions());
+        Advance(AutomaticScheduler.ConditionsSettle);
+
+        Assert.Single(_host.Runs);
+    }
+
+    /// <summary>A timer does not count the time a PC was asleep.</summary>
+    [Fact]
+    public void ATimeSleptThroughIsOwedOnWaking()
+    {
+        Configure(DailyAt(13));
+        _time.Jump(TimeSpan.FromHours(20));
+
+        _scheduler.Woke();
+        Advance(AutomaticScheduler.WakeDelay);
+
+        Assert.Equal([AutomaticTrigger.Wake], _host.Runs);
+    }
+
+    [Fact]
+    public void ATimeThatComesDuringARunIsRunAfterIt()
+    {
+        Configure(ThreeHours);
+        Advance(TimeSpan.FromHours(4));
+        Assert.Single(_host.Runs);
+
+        _host.Complete();
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.Scheduled], _host.Runs);
+    }
+
+    [Fact]
+    public void ARunThatFindsNothingStillMovesTheTime()
+    {
+        Configure(ThreeHours);
+
+        _host.Nothing();
+
+        Assert.Equal(Today(15), _scheduler.Status.NextRun);
+    }
+
+    [Fact]
+    public void ARunSomeoneStartedMovesNothing()
+    {
+        TurnOnTimed(ThreeHours);
+        Advance(TimeSpan.FromHours(1));
+
+        _scheduler.ManualRunFinished([new AccountResult("one@example.com", new BackupSummary(1, 0, 0, false), null)]);
+
+        Assert.Equal(Today(15), _scheduler.Status.NextRun);
+    }
+
+    [Fact]
+    public void ChangingWhenForgetsTheKeptTimeAndLetsTheRunningBackupFinish()
+    {
+        (DateTimeOffset? Last, DateTimeOffset? Next) kept = default;
+        _scheduler.ScheduleMarksChanged += (last, next) => kept = (last, next);
+        Configure(ThreeHours);
+
+        Configure(DailyAt(18));
+
+        Assert.False(_host.Token.IsCancellationRequested);
+        Assert.Equal((Today(12), Today(18)), kept);
+        _host.Complete();
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void BackToThroughTheDayRunsAtOnceAndEveryHalfHourAgain()
+    {
+        Configure(DailyAt(18));
+
+        Configure(new BackupSchedule());
+        _host.Complete();
+        Advance(TimeSpan.FromMinutes(30));
+
+        Assert.Equal([AutomaticTrigger.SwitchedOn, AutomaticTrigger.Timer], _host.Runs);
+        Assert.Null(_scheduler.Status.NextRun);
+    }
+
+    [Fact]
+    public void TurningItOffForgetsTheKeptTimeAndStopsItsTimer()
+    {
+        (DateTimeOffset? Last, DateTimeOffset? Next) kept = default;
+        _scheduler.ScheduleMarksChanged += (last, next) => kept = (last, next);
+        TurnOnTimed(ThreeHours);
+
+        Configure(ThreeHours, enabled: false);
+
+        Assert.Equal((Today(12), null), kept);
+        Assert.Equal(0, _time.ActiveTimers);
+    }
+
+    [Theory]
+    [InlineData(9, true)]
+    [InlineData(18, false)]
+    public void TheKeptTimeSurvivesARestart(int slotHour, bool runsAtOnce)
+    {
+        // As saved before the restart: once a day, last run yesterday, the slot today.
+        _scheduler.RestoreSchedule(DailyAt(slotHour), Today(slotHour).AddDays(-1), Today(slotHour));
+
+        Configure(DailyAt(slotHour));
+
+        Assert.Equal(runsAtOnce ? 1 : 0, _host.Runs.Count);
+        _host.Complete();
+        Advance(TimeSpan.FromHours(6));
+        Assert.Single(_host.Runs);
+    }
+
+    [Fact]
+    public void AFailedTimedRunIsTriedTwiceMoreAndThenWaitsForItsNextTime()
+    {
+        Configure(ThreeHours);
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        Assert.NotNull(_scheduler.Status.RetryAt);
+        Advance(TimeSpan.FromMinutes(1));
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(3, _host.Runs.Count);
+
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        Assert.Null(_scheduler.Status.RetryAt);
+        Advance(TimeSpan.FromHours(2));
+        Assert.Equal(3, _host.Runs.Count);
+        Advance(TimeSpan.FromHours(1));
+
+        Assert.Equal(4, _host.Runs.Count);
+        // The next time has its own tries.
+        _host.Fail(BackupCoordinator.GoogleUnreachable);
+        Assert.NotNull(_scheduler.Status.RetryAt);
+    }
+
+    [Fact]
+    public void AClockSetBackDoesNotHoldRunsLonger()
+    {
+        TurnOnTimed(ThreeHours);
+        _time.Jump(TimeSpan.FromDays(-2));
+
+        _scheduler.ClockChanged();
+
+        // The last start is now in the future, so it counts as none.
+        Assert.Equal(2, _host.Runs.Count);
+    }
+
     private sealed class Host : IAutomaticHost
     {
         private TaskCompletionSource<IReadOnlyList<AccountResult>?>? _run;

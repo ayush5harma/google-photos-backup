@@ -26,6 +26,15 @@ public sealed class AppPreferences
     public bool PauseOnBatterySaver { get; set; } = true;
     public bool NotifyWhenFinished { get; set; } = true;
     public bool NotifyAboutProblems { get; set; } = true;
+    /// <summary>"When" under automatic backups. Absent from older settings, which is through the day.</summary>
+    public BackupEvery BackupEvery { get; set; }
+    /// <summary>The time for "Once a day at", in minutes after local midnight.</summary>
+    public int BackupMinuteOfDay { get; set; } = BackupSchedule.DefaultMinuteOfDay;
+    /// <summary>When the last automatic run started, and the time a timed schedule waits for
+    /// (<see cref="BackupSchedule.Slot"/>): kept so that a restart neither loses a passed time nor repeats a run.
+    /// </summary>
+    public DateTimeOffset? LastAutomaticStart { get; set; }
+    public DateTimeOffset? NextScheduledRun { get; set; }
     /// <summary>References (never addresses) of the accounts automatic runs leave alone until they are signed in
     /// again, so a restart does not ask Google with the refused sign-in again.</summary>
     public List<string> AccountsNeedingSignIn { get; set; } = [];
@@ -48,6 +57,9 @@ public sealed class AppPreferences
     public bool ChecksAutomatically => CheckForUpdatesAutomatically && !LoadFailed;
 
     [System.Text.Json.Serialization.JsonIgnore]
+    public BackupSchedule Schedule => new(BackupEvery, BackupMinuteOfDay);
+
+    [System.Text.Json.Serialization.JsonIgnore]
     public ConditionFlags ConditionFlags => new(PauseOnMeteredNetwork, PauseOnBattery, PauseOnBatterySaver);
 
     /// <summary>A hand-edited or older settings file cannot start a run the coordinator would refuse.</summary>
@@ -57,6 +69,8 @@ public sealed class AppPreferences
         BatchSize = Math.Clamp(BatchSize, BackupOptions.MinimumChosenBatchSize, BackupOptions.MaximumBatchSize);
         ReplicateTargetsOff ??= [];
         AccountsNeedingSignIn ??= [];
+        if (!Enum.IsDefined(BackupEvery)) BackupEvery = BackupEvery.ThroughTheDay;
+        if (BackupMinuteOfDay is < 0 or >= 24 * 60) BackupMinuteOfDay = BackupSchedule.DefaultMinuteOfDay;
         return this;
     }
 }

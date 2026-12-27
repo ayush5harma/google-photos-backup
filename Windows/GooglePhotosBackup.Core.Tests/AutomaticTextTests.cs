@@ -6,6 +6,31 @@ namespace GooglePhotosBackup.Core.Tests;
 /// <summary>What the Settings page, the tray and the notifications say, in the Mac's words.</summary>
 public sealed class AutomaticTextTests
 {
+    private static AutomaticStatus Timed(DateTimeOffset? next) =>
+        new(true, false, false, null, null, false, Timed: true, NextRun: next);
+
+    [Fact]
+    public void ATimedScheduleSaysWhenTheNextRunIsAndNotThatFoldersAreWatched()
+    {
+        var next = new DateTimeOffset(2026, 12, 28, 22, 0, 0, TimeSpan.Zero);
+
+        Assert.Equal($"The next scheduled backup is at {next.ToLocalTime():t}.", AutomaticText.Detail(Timed(next)));
+        Assert.Equal("A scheduled backup is due and starts as soon as the app is free.",
+            AutomaticText.Detail(Timed(null)));
+    }
+
+    [Fact]
+    public void TheLineUnderWhenFitsTheChoiceAndWhetherWindowsTookTheTask()
+    {
+        var timed = new BackupSchedule(BackupEvery.SixHours);
+
+        Assert.Contains("every 30 minutes", AutomaticText.WhenNote(new BackupSchedule(), false, false));
+        Assert.Contains("starts the app", AutomaticText.WhenNote(timed, false, false));
+        Assert.Contains("would not create the scheduled task", AutomaticText.WhenNote(timed, false, true));
+        Assert.Equal("Pick a time. Nothing changes until you confirm it.",
+            AutomaticText.WhenNote(timed, pickingTime: true, taskFailed: false));
+    }
+
     private const string Secret = "someone@example.com";
 
     private readonly FakeTime _time = new();
