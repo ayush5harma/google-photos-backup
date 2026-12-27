@@ -78,10 +78,13 @@ public sealed partial class MainWindow
         (_runCancellation is not null && !_automaticRun) || _icloudRunCancellation is not null || _connecting || _icloudConnecting
         || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming || ReplicateRunning;
 
-    private static async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
+    private async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
     {
         using var http = new HttpClient();
-        return await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
+        var result = await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
+        // A check begun before Update was pressed must not remove the installer about to be started.
+        if (!_installingUpdate) UpdateDownloader.Prune(result);
+        return result;
     }
 
     // 2026-12-27: each handler below is async void, where anything that gets out (at start, or after the window has
@@ -183,36 +186,31 @@ public sealed partial class MainWindow
         ShowUpdateProgress(null);
         ShowInstallStatus($"Downloading Photos Backup {update.Latest}");
         RefreshUpdateControls();
-        string? installerPath = null;
         try
         {
             // The timeout covers the wait for GitHub's first answer; a stalled transfer is stopped by the downloader.
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+            using var http = new HttpClient(UpdateConnection.CreateHandler()) { Timeout = TimeSpan.FromSeconds(60) };
             var result = await UpdateDownloader.DownloadAndVerifyAsync(http, installer,
                 progress => DispatcherQueue.TryEnqueue(() => ShowDownloadProgress(update.Latest, progress)), CancellationToken.None);
             if (result is UpdateDownloadFailed failed) { ShowInstallStatus(failed.Message); return; }
-            installerPath = ((UpdateVerified)result).InstallerPath;
+            var installerPath = ((UpdateVerified)result).InstallerPath;
 
             // What it had confirmed is kept; no other starts while an update is installing.
             if (_scheduler is not null) await _scheduler.StopAsync();
             // A backup may have been started while the download ran; check again at the moment of no return.
-            if (UpdateBlockedByWork())
-            {
-                UpdateDownloader.Discard(installerPath);
-                ShowInstallStatus(UpdateBlockedMessage);
-                return;
-            }
+            // The verified download stays, so the next press does not fetch it again.
+            if (UpdateBlockedByWork()) { ShowInstallStatus(UpdateBlockedMessage); return; }
             ShowInstallStatus("Installing the update. Photos Backup will close and open again.");
             var start = new ProcessStartInfo(installerPath) { UseShellExecute = false };
             foreach (var argument in UpdateInstallerCommand.Arguments) start.ArgumentList.Add(argument);
             Process.Start(start)?.Dispose();
+            UpdateDownloader.InstallerStarted(installerPath);
             // The installer replaces this app's files, so the app must be gone before it gets far.
             _tray?.Dispose();
             Environment.Exit(0);
         }
         catch (Exception)
         {
-            if (installerPath is not null) UpdateDownloader.Discard(installerPath);
             ShowInstallStatus("The update could not be installed. Use What's New to download the installer yourself.");
         }
         finally { _installingUpdate = false; RefreshUpdateControls(); RefreshReplicate(); _scheduler?.Idle(); }
