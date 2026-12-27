@@ -133,7 +133,11 @@ source list, `scripts/ios-source.py`):
   parts about 224 KB/s). Each part and each retry starts from the original
   github.com address; only a 206 with the matching `Content-Range` is taken; a
   200 falls back to one stream without deleting the kept parts.
-- It runs as WorkManager foreground work with a notification. A plain
+- Windows follows the same download rules (`UpdateSegments.cs`,
+  `UpdateDownloader.cs`; `UpdateConnection.cs` gives each address of the host
+  6 s). Its whole-file SHA-256 runs at every press of Update, also for a file
+  kept from before.
+- On Android it runs as WorkManager foreground work with a notification. A plain
   in-process coroutine was frozen by Android about ten seconds after the app
   left the screen, and the download was lost.
 - A failed download keeps its part and resumes when the release's size and
