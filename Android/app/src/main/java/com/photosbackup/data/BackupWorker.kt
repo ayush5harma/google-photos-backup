@@ -318,6 +318,7 @@ open class BackupWorker(context: Context, params: WorkerParameters) : Worker(con
                     }
                 }
             }
+            CaptureStamp.stamp(applicationContext.contentResolver, item.uri.toUri(), temp)
             val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
             store.updateFor(generation) { state ->
                 state.copy(items = state.items.map { row ->
