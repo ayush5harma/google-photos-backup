@@ -68,6 +68,7 @@ public enum AppUpdateCheckError: Error, Equatable, CustomStringConvertible {
 public enum AppUpdateFeed {
     public static let releases = URL(string: "https://api.github.com/repos/ayush5harma/google-photos-backup/releases?per_page=30")!
     public static let latestPage = URL(string: "https://github.com/ayush5harma/google-photos-backup/releases/latest")!
+    public static let releasesPage = URL(string: "https://github.com/ayush5harma/google-photos-backup/releases")!
     /// Release files are served from here; an asset anywhere else is refused.
     public static let assetHost = "github.com"
 
@@ -114,13 +115,15 @@ public enum AppUpdateFeed {
         })
     }
 
-    /// 2026-12-27: what changed between the running version and the newest,
-    /// from the same answer the check reads.
-    public static func notes(_ list: Data, current: String) throws -> AppReleaseNotes {
+    /// 2026-12-27: what updating to `offered` brings, from the same answer the
+    /// check reads. A release above the one on offer is not listed.
+    public static func notes(_ list: Data, current: String, offered: String) throws -> AppReleaseNotes {
         let (running, releases) = try stable(list, current: current)
         var notes = AppReleaseNotes(releases: [], wasCut: false)
         var room = AppReleaseNotes.limit
-        for (version, release) in releases.filter({ $0.0 > running }).sorted(by: { $0.0 > $1.0 }) {
+        guard let newest = AppVersion(offered) else { return notes }
+        // Newest first, so a cut drops the oldest.
+        for (version, release) in releases.filter({ $0.0 > running && $0.0 <= newest }).sorted(by: { $0.0 > $1.0 }) {
             guard room > 0 else {
                 notes.wasCut = true
                 break

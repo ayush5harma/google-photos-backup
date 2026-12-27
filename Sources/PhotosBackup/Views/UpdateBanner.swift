@@ -147,7 +147,7 @@ struct WhatsNewSheet: View {
                     skip(offer.version)
                 }
                 Spacer()
-                Link("Open the Release", destination: offer.page)
+                Link("Open the Release", destination: offer.notesPage)
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
@@ -183,7 +183,7 @@ struct ReleaseNotesList: View {
                 }
             }
             if notes.wasCut {
-                Text("The notes are cut here. Open the release page for the rest.")
+                Text("The notes are cut here. The releases page has the rest.")
                     .foregroundStyle(.secondary)
             }
         }

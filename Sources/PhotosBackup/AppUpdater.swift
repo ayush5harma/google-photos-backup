@@ -347,7 +347,8 @@ final class AppUpdateModel {
     /// so only in Settings, and only when a person asked for it.
     private(set) var installFailure: String?
     private var preferences: AppUpdatePreferences {
-        didSet { defaults.set(try? JSONEncoder().encode(preferences), forKey: Self.key) }
+        // A write that fails leaves what was there: setting nil would erase it.
+        didSet { if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) } }
     }
     /// "Later": in memory, so it lasts until the app is next started.
     private var putOff: String?
@@ -395,8 +396,19 @@ final class AppUpdateModel {
     init(source: Source = .current, defaults: UserDefaults = AppEnvironment.defaults) {
         self.source = source
         self.defaults = defaults
-        preferences = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AppUpdatePreferences.self, from: $0) }
-            ?? AppUpdatePreferences()
+        preferences = Self.stored(in: defaults)
+    }
+
+    /// Something stored that cannot be read may have had the switch off, so it
+    /// reads as off: nothing is asked, or written, until the person says.
+    private static func stored(in defaults: UserDefaults) -> AppUpdatePreferences {
+        var fresh = AppUpdatePreferences()
+        guard defaults.object(forKey: key) != nil else { return fresh }
+        if let data = defaults.data(forKey: key), let read = try? JSONDecoder().decode(AppUpdatePreferences.self, from: data) {
+            return read
+        }
+        fresh.automatic = false
+        return fresh
     }
 
     /// The offer the main window puts at its top, if any.
@@ -498,7 +510,11 @@ final class AppUpdateModel {
         guard status == 200 else { throw AppUpdateRefused(status: status) }
         let check = try AppUpdateFeed.evaluate(data, current: source.running,
                                                assetScheme: source.assetScheme, assetHost: source.assetHost)
-        return (check, try AppUpdateFeed.notes(data, current: source.running))
+        var notes = AppReleaseNotes(releases: [], wasCut: false)
+        if case .available(let version, _, _) = check {
+            notes = try AppUpdateFeed.notes(data, current: source.running, offered: version)
+        }
+        return (check, notes)
     }
 
     /// Keeps what a check found, for the banner and the next launch, and says

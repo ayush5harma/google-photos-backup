@@ -206,6 +206,47 @@ import Testing
         #expect(server.asked == 2, "nothing is left waiting")
     }
 
+    @Test func theUpdateSettingsAreWrittenBesideOtherStoredStateNotOverIt() async {
+        defer { cleanUp() }
+        // Settings this copy cannot read must still be there for one that can.
+        let unreadable = Data("not settings".utf8)
+        defaults.set(unreadable, forKey: "settings")
+        server.releases = ["0.12.0"]
+        await model().checkIfDue(now: now)
+        #expect(defaults.data(forKey: "settings") == unreadable)
+        #expect(defaults.data(forKey: "updates") != nil)
+    }
+
+    @Test func unreadableUpdateSettingsAskNothingAndAreLeftAlone() async {
+        defer { cleanUp() }
+        // The switch may have been off; guessing "on" would ignore that.
+        let unreadable = Data("not settings".utf8)
+        defaults.set(unreadable, forKey: "updates")
+        server.releases = ["0.12.0"]
+        let model = model()
+        #expect(!model.checksAutomatically)
+        await model.checkIfDue(now: now)
+        #expect(server.asked == 0)
+        #expect(defaults.data(forKey: "updates") == unreadable)
+        model.checksAutomatically = true
+        await model.checkIfDue(now: now)
+        #expect(server.asked == 1)
+    }
+
+    @Test func aSaveThatFailsShowsNothingAndKeepsWhatWasStored() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        await model().checkIfDue(now: now)
+        let stored = defaults.data(forKey: "updates")
+        #expect(stored != nil)
+        // A time JSON cannot hold makes the write fail.
+        let model = model()
+        await model.checkIfDue(now: Date(timeIntervalSinceReferenceDate: .infinity))
+        #expect(server.asked == 2)
+        #expect(defaults.data(forKey: "updates") == stored)
+        #expect(model.installFailure == nil)
+    }
+
     @Test func aFailedManualCheckStillSaysSo() async {
         defer { cleanUp() }
         server.status = 403

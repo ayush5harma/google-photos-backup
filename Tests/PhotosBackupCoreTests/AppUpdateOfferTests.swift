@@ -160,7 +160,7 @@ import Testing
             Self.release("v0.11.1", body: "running"),
             Self.release("v0.12.0", body: nil, published: nil),
         ])
-        let notes = try AppUpdateFeed.notes(data, current: "0.11.1")
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.13.0")
         #expect(notes.releases.map(\.version) == ["0.13.0", "0.12.0"])
         #expect(notes.releases.map(\.body) == ["thirteen", ""])
         #expect(notes.releases.map(\.date) == [Date(timeIntervalSince1970: 1_799_143_200), nil])
@@ -169,7 +169,22 @@ import Testing
 
     @Test func upToDateHasNoNotes() throws {
         let data = try Self.list([Self.release("v0.11.1")])
-        #expect(try AppUpdateFeed.notes(data, current: "0.11.1") == AppReleaseNotes(releases: [], wasCut: false))
+        #expect(try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.11.1") == AppReleaseNotes(releases: [], wasCut: false))
+    }
+
+    @Test func onlyWhatTheUpdateBringsIsListed() throws {
+        let data = try Self.list([Self.release("v0.14.0"), Self.release("v0.13.0"), Self.release("v0.12.0")])
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.13.0")
+        #expect(notes.releases.map(\.version) == ["0.13.0", "0.12.0"])
+    }
+
+    @Test func cutNotesSendThePersonToEveryRelease() {
+        let page = URL(string: "https://github.com/ayush5harma/google-photos-backup/releases/tag/v0.13.0")!
+        func offer(cut: Bool) -> AppUpdateOffer {
+            AppUpdateOffer(version: "0.13.0", page: page, canInstall: true, notes: AppReleaseNotes(releases: [], wasCut: cut))
+        }
+        #expect(offer(cut: false).notesPage == page)
+        #expect(offer(cut: true).notesPage.absoluteString == "https://github.com/ayush5harma/google-photos-backup/releases")
     }
 
     @Test func theNotesAreCutAtTwentyThousandCharacters() throws {
@@ -179,7 +194,7 @@ import Testing
             Self.release("v0.13.0", body: String(repeating: "b", count: 12_000)),
             Self.release("v0.12.0", body: "never reached"),
         ])
-        let notes = try AppUpdateFeed.notes(data, current: "0.11.1")
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.14.0")
         #expect(notes.wasCut)
         #expect(notes.releases.map(\.version) == ["0.14.0", "0.13.0"])
         #expect(notes.releases.map(\.body.count) == [12_000, 8_000])
@@ -187,7 +202,7 @@ import Testing
 
     @Test func notesOfExactlyTheLimitAreNotCut() throws {
         let data = try Self.list([Self.release("v0.12.0", body: String(repeating: "a", count: 20_000))])
-        let notes = try AppUpdateFeed.notes(data, current: "0.11.1")
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.12.0")
         #expect(!notes.wasCut)
         #expect(notes.releases.first?.body.count == 20_000)
     }
@@ -195,17 +210,17 @@ import Testing
     @Test func theLimitCountsScalarsSoStackedMarksCannotGetPast() throws {
         // One character to a reader, 30,001 to the screen that draws it.
         let data = try Self.list([Self.release("v0.12.0", body: "e" + String(repeating: "\u{301}", count: 30_000))])
-        let notes = try AppUpdateFeed.notes(data, current: "0.11.1")
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.12.0")
         #expect(notes.wasCut)
         #expect(notes.releases.first?.body.unicodeScalars.count == 20_000)
     }
 
     @Test func whatCannotBeDecidedIsAnError() {
         #expect(throws: AppUpdateCheckError.noVersion("Development build")) {
-            try AppUpdateFeed.notes(Data("[]".utf8), current: "Development build")
+            try AppUpdateFeed.notes(Data("[]".utf8), current: "Development build", offered: "0.12.0")
         }
         #expect(throws: AppUpdateCheckError.unreadableList) {
-            try AppUpdateFeed.notes(Data("{}".utf8), current: "0.11.1")
+            try AppUpdateFeed.notes(Data("{}".utf8), current: "0.11.1", offered: "0.12.0")
         }
     }
 }
@@ -281,6 +296,18 @@ import Testing
         _ = ReleaseMarkdown.blocks(String(repeating: "[a](", count: 5_000))
         _ = ReleaseMarkdown.blocks(String(repeating: "`[**", count: 5_000))
         #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    /// U+2028 and U+0085 end a line to some pattern engines and not to others;
+    /// here a line of them is read once.
+    @Test func oneLongLineWithOtherLineBreaksDoesNotHang() {
+        let started = Date()
+        for separator in ["\u{2028}", "\u{85}"] {
+            for piece in ["[a", "**a", "<http://", "<!--", "`", "![", "# ", "- ", "1. "] {
+                _ = ReleaseMarkdown.blocks(String(repeating: piece + separator, count: 20_000 / (piece.count + 1)))
+            }
+        }
+        #expect(Date().timeIntervalSince(started) < 10)
     }
 
     /// One character can carry thousands of combining marks, and comparing it

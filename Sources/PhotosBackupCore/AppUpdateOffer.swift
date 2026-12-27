@@ -43,6 +43,9 @@ public struct AppUpdateOffer: Equatable, Sendable, Identifiable {
         (self.version, self.page, self.canInstall, self.notes) = (version, page, canInstall, notes)
     }
 
+    /// Where the notes' page button leads: every release once some were cut.
+    public var notesPage: URL { notes.wasCut ? AppUpdateFeed.releasesPage : page }
+
     /// Whether to put the offer in front of the person. "Skip This Version"
     /// gives way to a newer version or to their own check; "Later" gives way
     /// only to a newer version or the next launch.
@@ -283,7 +286,7 @@ public enum ReleaseMarkdown {
                 flush()
                 scan(link.label, closings: closings, bold: outer || opened, depth: depth + 1, into: &spans)
                 index = link.end
-            } else if character == "<", String(text[index...].prefix(9)).range(of: "^<https?://", options: .regularExpression) != nil,
+            } else if character == "<", ["<https://", "<http://"].contains(where: { String(text[index...].prefix(9)).hasPrefix($0) }),
                       let end = find(">", after: index) {
                 plain += String(text[(index + 1)..<end])
                 index = end + 1
