@@ -123,6 +123,7 @@ public partial class App : Application
             setup.Dispose();
             Environment.Exit(0);
         }
+        var launch = Launch.Window;
         try
         {
             var store = new LocalStore();
@@ -138,7 +139,8 @@ public partial class App : Application
             }
             // Nothing is running to quit. And with automatic backups off a hidden start would have nothing to do and
             // no icon to reach it by.
-            if (quit || (background && !store.LoadPreferences().AutomaticBackups)) Environment.Exit(0);
+            launch = StartupCommand.LaunchFor(background, store.LoadPreferences());
+            if (quit || launch == Launch.Exit) Environment.Exit(0);
         }
         catch (IOException) { Environment.Exit(1); return; }
         catch (UnauthorizedAccessException) { Environment.Exit(1); return; }
@@ -147,7 +149,7 @@ public partial class App : Application
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         _instance.Listen(() => dispatcher.TryEnqueue(main.ShowFromBackground), () => dispatcher.TryEnqueue(main.Quit));
         // Started at sign-in, the window stays closed until it is asked for.
-        if (!background) main.Activate();
+        if (launch == Launch.Window) main.Activate();
     }
 
     /// <summary>The upgrade from one account, with the real DPAPI and a fixture credential in a folder of its own:

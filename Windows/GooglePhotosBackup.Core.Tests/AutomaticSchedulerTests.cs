@@ -833,6 +833,46 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.Equal(Today(nextHour), kept.Next);
     }
 
+    /// <summary>Wired to the file as the window wires it: a manual run, an automatic one, an update stopping it and
+    /// the schedule's own times all have something to save.</summary>
+    [Fact]
+    public void NothingTheSchedulerRemembersIsWrittenOverUnreadableSettings()
+    {
+        var root = Directory.CreateTempSubdirectory("marks-").FullName;
+        try
+        {
+            var path = Path.Combine(root, "settings.json");
+            File.WriteAllText(path, "{ not json");
+            var file = new PreferencesFile(path);
+            var preferences = file.Load();
+            var told = 0;
+            _scheduler.SignInStopsChanged += stops =>
+            {
+                told++;
+                preferences.AccountsNeedingSignIn = [.. stops];
+                file.Save(preferences);
+            };
+            _scheduler.ScheduleMarksChanged += (lastStart, nextRun) =>
+            {
+                told++;
+                preferences.LastAutomaticStart = lastStart;
+                preferences.NextScheduledRun = nextRun;
+                file.SaveUpdateState(preferences);
+            };
+
+            _scheduler.ManualRunFinished([new("one@example.com", null, BackupCoordinator.SignInNeedsAttention)]);
+            Configure(ThreeHours);
+            _host.Complete(new AccountResult("two@example.com", null, BackupCoordinator.SignInNeedsAttention));
+            _time.Advance(TimeSpan.FromHours(3));
+            _ = _scheduler.StopAsync(stillDue: true);
+            _host.Complete();
+
+            Assert.True(told >= 4, $"Only {told} things were there to save.");
+            Assert.Equal("{ not json", File.ReadAllText(path));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private sealed class Host : IAutomaticHost
     {
         private TaskCompletionSource<IReadOnlyList<AccountResult>?>? _run;

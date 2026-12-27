@@ -79,6 +79,16 @@ public sealed partial class MainWindow : IAutomaticHost
         _conditions = new SystemConditions(WindowHandle, () => DispatcherQueue.TryEnqueue(ReadConditions));
         AppWindow.Closing += Window_Closing;
 
+        ShowAutomaticSettings();
+
+        // Before the scheduler is switched on, so its first run already respects them.
+        ReadConditions();
+        // Once the window is built: a run must not start from inside its constructor.
+        DispatcherQueue.TryEnqueue(ApplyAutomatic);
+    }
+
+    private void ShowAutomaticSettings()
+    {
         var loading = _loadingSettings;
         _loadingSettings = true;
         AutomaticToggle.IsOn = _preferences.AutomaticBackups;
@@ -90,11 +100,6 @@ public sealed partial class MainWindow : IAutomaticHost
         NotifyProblemsToggle.IsOn = _preferences.NotifyAboutProblems;
         ShowSavedSchedule();
         _loadingSettings = loading;
-
-        // Before the scheduler is switched on, so its first run already respects them.
-        ReadConditions();
-        // Once the window is built: a run must not start from inside its constructor.
-        DispatcherQueue.TryEnqueue(ApplyAutomatic);
     }
 
     private void CloseAutomatic()
@@ -115,7 +120,7 @@ public sealed partial class MainWindow : IAutomaticHost
         WatchFolders();
         _scheduler?.Configure(on, _preferences.ConditionFlags, _preferences.Schedule);
         _ = ApplyScheduledTaskAsync();
-        if (!StartupRegistration.Apply(on && _preferences.StartAtSignIn) && on && _preferences.StartAtSignIn)
+        if (StartupCommand.Wanted(_preferences) is { } atSignIn && !StartupRegistration.Apply(atSignIn) && atSignIn)
             ShowNotice("Opening at sign-in could not be set up for this copy of the app.", InfoBarSeverity.Warning,
                 navigate: false);
         RefreshControls();
@@ -142,7 +147,9 @@ public sealed partial class MainWindow : IAutomaticHost
         ScheduleTimePicker.Visibility = every == BackupEvery.Daily ? Visibility.Visible : Visibility.Collapsed;
         ScheduleNote.Text = AutomaticText.WhenNote(new BackupSchedule(every),
             pickingTime: every == BackupEvery.Daily && _preferences.BackupEvery != BackupEvery.Daily,
-            _scheduledTaskFailed);
+            _scheduledTaskFailed,
+            percentInPath: Environment.ProcessPath is { } executable && !ScheduledTask.CanStart(executable),
+            unsaved: _preferences.LoadFailed);
     }
 
     private void Schedule_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -194,7 +201,7 @@ public sealed partial class MainWindow : IAutomaticHost
         await _scheduledTaskTurn.WaitAsync();
         try
         {
-            var action = ScheduledTask.ActionFor(_preferences);
+            var action = ScheduledTask.ActionFor(_preferences, Environment.ProcessPath);
             var failed = false;
             var name = ScheduledTask.NameFor(Environment.UserName);
             if (action == ScheduledTaskAction.Remove) await ScheduledTaskRegistration.RemoveAsync(name);
