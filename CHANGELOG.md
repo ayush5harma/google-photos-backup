@@ -2,6 +2,18 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.12.0 (2026-12-27)
+
+- Mac, Windows and Android: the app now looks for a newer version when you open it or bring it to the front (a Mac app started at login, or a Windows app started hidden, waits until you bring it up), at most once a day, and offers it in a banner with **What's New**, **Update** and **Later**. Nothing is downloaded or installed until you press **Update**, and the download is checked against GitHub's SHA-256 as before.
+- **What's New** opens inside the app and shows the notes of every release the update brings, newest first, so someone two versions behind sees both. The notes are shown as plain text: no web view, no images, no links that open by themselves.
+- **Later** hides the offer until the app is next started, or until a later daily check finds the update again. **Skip This Version**, in What's New, hides it until a newer version exists; **Check for Updates** still shows it.
+- **This changes what the app contacts.** Until now nothing reached GitHub unless you pressed Check for Updates. Now the release list is asked for when you open the app: at most once a day, or at each start while an update you have neither installed nor skipped is waiting, and an hour after a check that failed. The request carries no account or device detail. **Check for updates automatically**, beside Check for Updates, turns it off (Mac: **Settings > Advanced**; Windows: **Settings > About**; Android: **Settings > About your connection**).
+- If the app's settings cannot be read, it makes no automatic check, and a check you ask for records nothing, so a damaged settings file is never replaced by defaults on its own.
+- Android: an update is also refused while a sign-in is in progress.
+- Copies up to 0.11.2 do not check by themselves: update them once with **Check for Updates**, and later versions will offer themselves.
+- iPhone and iPad: no change beyond the version number. The iOS app updates through Eider or your signing tool.
+- Tested by unit tests on all three platforms, by Windows CI drawing the banner and the What's New dialog, and on a Mac by the update end-to-end run (a sandboxed copy replaces itself from a release list on loopback, relaunches, and refuses a download with the wrong checksum). The banner and What's New were not exercised by hand on a Mac, a Windows PC or a phone before release.
+
 ## 0.11.2 (2026-12-27)
 
 - Android: every upload is now sent with the time the photo was taken, or, when the phone knows none, the time the file last changed. Before, it was sent with the time of the backup, so a photo with no capture time inside it (a screenshot, a picture saved from a chat, some videos) was filed under the day of the backup (#118). Google Photos is expected to use the capture time inside a photo when there is one, so those should not have been affected. Photos already uploaded keep the date they were given: a second backup does not send them again. You can change a photo's date in Google Photos itself.
