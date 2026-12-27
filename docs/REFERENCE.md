@@ -566,6 +566,11 @@ Nothing is downloaded or installed until you press **Update**.
 | Windows | The banner; **Settings > About** | **Update** in the banner, or **Update and Restart** in Settings, downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
 | Android | The banner; **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
 
+The Mac app downloads the disk image over up to eight connections, because
+GitHub's download host limits each one. A download that is interrupted goes on
+from where it stopped at the next **Update**, unless it is more than a week old,
+a newer release is offered, or macOS has cleared its temporary folder.
+
 In those three apps:
 
 - Only stable releases are offered, tagged exactly `v<major>.<minor>.<patch>`.
