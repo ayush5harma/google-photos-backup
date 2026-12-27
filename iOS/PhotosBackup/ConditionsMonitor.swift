@@ -17,6 +17,10 @@ final class ConditionsMonitor {
     private(set) var power = PowerConditions()
 
     @ObservationIgnored var onChange: (() -> Void)?
+    #if DEBUG
+    /// The E2E hook's "the path now is", for a wake with a stale memory.
+    @ObservationIgnored var reportForTesting: NetworkConditions?
+    #endif
     @ObservationIgnored private var monitor: NWPathMonitor?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -24,11 +28,7 @@ final class ConditionsMonitor {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let interface: NetworkInterface = path.usesInterfaceType(.wifi) ? .wifi
-                : path.usesInterfaceType(.cellular) ? .cellular
-                : path.usesInterfaceType(.wiredEthernet) ? .ethernet : .other
-            let conditions = NetworkConditions(online: path.status == .satisfied, expensive: path.isExpensive,
-                                               constrained: path.isConstrained, interface: interface)
+            let conditions = Self.conditions(of: path)
             Task { @MainActor in self?.update(network: conditions) }
         }
         monitor.start(queue: DispatchQueue(label: AppEnvironment.bundleID + ".conditions"))
@@ -43,6 +43,35 @@ final class ConditionsMonitor {
             })
         }
         readPower()
+    }
+
+    /// Reads the path afresh before a start in the background: what was last
+    /// heard may be from before a suspension, and a remembered "Wi-Fi" must
+    /// not be believed on mobile data. The cached value is dropped first, so
+    /// a report that comes after `bound` is still a change, which starts a
+    /// held run.
+    func refreshNetwork(within bound: Duration = .seconds(5)) async {
+        network = nil
+        #if DEBUG
+        if let reportForTesting { return update(network: reportForTesting) }
+        #endif
+        let probe = NWPathMonitor()
+        probe.pathUpdateHandler = { [weak self] path in
+            let conditions = Self.conditions(of: path)
+            probe.cancel()
+            Task { @MainActor in self?.update(network: conditions) }
+        }
+        probe.start(queue: DispatchQueue(label: AppEnvironment.bundleID + ".conditions.now"))
+        let deadline = ContinuousClock.now + bound
+        while network == nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    nonisolated private static func conditions(of path: NWPath) -> NetworkConditions {
+        let interface: NetworkInterface = path.usesInterfaceType(.wifi) ? .wifi
+            : path.usesInterfaceType(.cellular) ? .cellular
+            : path.usesInterfaceType(.wiredEthernet) ? .ethernet : .other
+        return NetworkConditions(online: path.status == .satisfied, expensive: path.isExpensive,
+                                 constrained: path.isConstrained, interface: interface)
     }
 
     /// Fixture mode: fixed conditions, no monitors.

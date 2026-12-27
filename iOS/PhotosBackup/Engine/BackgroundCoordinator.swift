@@ -20,7 +20,8 @@ import UIKit
 ///   while the device is idle and ends them when someone picks it up (Apple,
 ///   "BGProcessingTask", read 2026-12-27), which it does not do to refresh
 ///   tasks; those get up to 30 seconds ("Choosing Background Strategies for
-///   Your App"), so one sends a backlog of at most one commit batch.
+///   Your App"), so one sends only a backlog ShortWindow says fits.
+///   A run iOS cuts off is owed again (ScheduleMarks.cutOff).
 /// - The "Back Up Photos" action (runShortcut).
 /// - The screen stays awake only during a run the person started, or a
 ///   Replicate, while the app is in front. Replicate gets no background time:
@@ -65,13 +66,13 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// "LongRunningIntent", read 2026-12-27). That protocol, which extends the
     /// time, is iOS 27 and not in the SDK of the Xcode 26.3 CI builds with.
     private static let shortcutWait: Duration = .seconds(25)
-    /// How long a task launched before the network is reported waits for
-    /// NWPathMonitor's first update before deciding (finding 6).
-    private static let networkReportWait: Duration = .seconds(5)
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var personStarted = false
     private var isActive = true
     private var continued: AnyObject?
+    /// Short windows looking at what they may start.
+    private var deciding = 0
+    var isDeciding: Bool { deciding > 0 }
 
     init(info: [String: Any]? = Bundle.main.infoDictionary) {
         let permitted = info?["BGTaskSchedulerPermittedIdentifiers"] as? [String] ?? []
@@ -123,7 +124,8 @@ final class BackgroundCoordinator: BackupRunObserver {
 
     /// The next automatic backup in the background; iOS picks the moment.
     /// A request replaces the one already waiting under its identifier.
-    /// - Parameter soon: a backup is owed now, so no earliest start is asked.
+    /// - Parameter soon: ask for no earliest start; so is a timed backup that
+    ///   is owed, or an automatic run that is still going.
     func scheduleProcessing(soon: Bool = false) {
         guard registered, let processingID, let model else { return }
         guard model.settings.automatic else {
@@ -133,7 +135,14 @@ final class BackgroundCoordinator: BackupRunObserver {
             return
         }
         guard model.hasAuthData else { return }
-        let earliest = soon ? nil : requestDate(for: model)
+        let now = soon || model.scheduleMarks.wantsTimeNow(model.settings.schedule)
+        let earliest = now ? nil : requestDate(for: model)
+        #if DEBUG
+        if E2EHooks.value("PHOTOS_BACKUP_GOOGLE_ENDPOINT") != nil {
+            let when = earliest.map { "in \(Int(($0.timeIntervalSinceNow / 60).rounded())) min" } ?? "now"
+            model.log(.app, "E2E: processing asked for \(when)")
+        }
+        #endif
         let request = BGProcessingTaskRequest(identifier: processingID)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = model.settings.pauseOnBattery
@@ -174,36 +183,44 @@ final class BackgroundCoordinator: BackupRunObserver {
         }
         // A run of picks takes no albums: the backup this task is for is
         // queued behind it.
-        if !model.status.isActive || model.engine.takesOnlyPicks { model.backgroundRun() }
-        guard !model.status.isActive else { return }
-        guard model.conditions.network == nil else { return complete(id, success: true) }
-        // A cold launch reaches here before the path monitor has spoken, and
-        // an automatic run waits for it: give it a moment, then decide.
+        if model.status.isActive, !model.engine.takesOnlyPicks { return }
+        // The network is asked afresh: a cold launch has not heard of it yet
+        // (finding 6), and a warm one remembers where it fell asleep.
         // conditionsChanged may start the run meanwhile; the task owns it too.
         Task { @MainActor in
-            await self.waitForNetworkReport(model)
-            if !model.status.isActive { model.backgroundRun() }
+            // Not under a run of picks, which is reading the network now.
+            if !model.status.isActive { await model.conditions.refreshNetwork() }
+            // Expired while it was looking.
+            guard self.isOpen(id) else { return }
+            if !model.status.isActive || model.engine.takesOnlyPicks { model.backgroundRun() }
             if !model.status.isActive { self.complete(id, success: true) }
         }
     }
 
     /// The short second chance. A run already going needs nothing from it. It
-    /// starts one only for a backlog that fits one commit batch: what is sent
-    /// but not committed when the half minute ends is sent again next time.
+    /// starts one only for a backlog that fits the half minute by count and
+    /// bytes, and none after a run that was cut off (ShortWindow); a time that
+    /// is due stays due.
     func handleRefresh(_ task: any BackgroundProcessingTask) {
         scheduleProcessing()
         guard let model, !model.status.isActive else { return task.setTaskCompleted(success: true) }
         let id = open(task, isRefresh: true)
+        deciding += 1
         Task { @MainActor in
+            defer { self.deciding -= 1 }
             await model.reloadAlbums()
-            await self.waitForNetworkReport(model)
-            // Expired while it was looking.
-            guard self.openTasks.contains(where: { ObjectIdentifier($0.task) == id }) else { return }
-            if !model.status.isActive, (1...NativeBackupEngine.batchSize).contains(model.overallSummary.pending) {
+            await model.conditions.refreshNetwork()
+            guard self.isOpen(id) else { return }
+            if !model.status.isActive,
+               ShortWindow.refreshMayStart(model.engine.backlogSizes(), unfinished: model.scheduleMarks.unfinished) {
                 model.backgroundRun()
             }
             if !model.status.isActive { self.complete(id, success: true) }
         }
+    }
+
+    private func isOpen(_ id: ObjectIdentifier) -> Bool {
+        openTasks.contains { ObjectIdentifier($0.task) == id }
     }
 
     private func open(_ task: any BackgroundProcessingTask, isRefresh: Bool) -> ObjectIdentifier {
@@ -222,13 +239,6 @@ final class BackgroundCoordinator: BackupRunObserver {
                                                || UIApplication.shared.applicationState == .active)
         if !keptByAnother { model?.engine.expire() }
         complete(id, success: false)
-    }
-
-    private func waitForNetworkReport(_ model: AppModel) async {
-        let deadline = ContinuousClock.now + Self.networkReportWait
-        while model.conditions.network == nil, !model.status.isActive, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
     }
 
     // MARK: - The "Back Up Photos" action
@@ -255,28 +265,49 @@ final class BackgroundCoordinator: BackupRunObserver {
         // Given back here when no run came of it.
         defer { if !model.status.isActive { endBackgroundTask() } }
         if !model.status.isActive || model.engine.takesOnlyPicks {
-            // An app iOS woke for this may not have heard of the charger yet.
-            model.conditions.readPower()
-            await waitForNetworkReport(model)
-            if let reason = model.conditions.blocking(for: model.settings) {
-                return "Nothing was backed up: \(reason.title)."
-            }
-            Task { await model.reloadAlbums() }
-            model.automaticRun(trigger: .shortcut)
+            if let refusal = await startForShortcut(model) { return refusal }
         }
         while model.status.isActive, ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { break }
         }
         if model.status.isActive {
-            // The rest goes on for as long as the background time lasts, and
-            // is owed to the processing task, which can take minutes.
-            model.updateScheduleMarks { $0.owe(at: Date()) }
+            // The rest goes on for as long as the background time lasts; the
+            // processing task, which can take minutes, is asked for now in
+            // case iOS suspends the app. An automatic run that is cut off is
+            // owed by its own record; a run the action only joined is not.
             scheduleProcessing(soon: true)
             return ShortcutReport.unfinished(done: model.status.runDone, total: model.status.runTotal,
                                              waiting: model.status.waitReason)
         }
         let runs = model.diagnostics.runs.filter { $0.kind == .photos && ($0.finishedAt ?? .distantPast) >= started }
         return runs.isEmpty ? "Nothing was backed up." : ShortcutReport.finished(runs)
+    }
+
+    /// Starts the action's run; the answer when there is to be none.
+    private func startForShortcut(_ model: AppModel) async -> String? {
+        deciding += 1
+        defer { deciding -= 1 }
+        // An app iOS woke for this may not have heard of the charger or the
+        // network it is on now.
+        model.conditions.readPower()
+        if !model.status.isActive { await model.conditions.refreshNetwork() }
+        if let reason = model.conditions.blocking(for: model.settings) {
+            model.holdAutomaticRun(.shortcut)
+            return "Nothing was backed up: \(reason.title)."
+        }
+        await model.reloadAlbums()
+        // Not in front and with no longer task open, the action has about half
+        // a minute: more than that can hold is left to the processing task.
+        if UIApplication.shared.applicationState != .active, continued == nil, openTasks.allSatisfy(\.isRefresh) {
+            let sizes = model.engine.backlogSizes()
+            if !ShortWindow.fits(sizes) {
+                model.updateScheduleMarks { $0.owe(at: Date()) }
+                scheduleProcessing(soon: true)
+                return ShortcutReport.tooMuch(waiting: sizes.count)
+            }
+        }
+        model.automaticRun(trigger: .shortcut)
+        return nil
     }
 
     private func shortcutRefusal(_ model: AppModel) -> String? {

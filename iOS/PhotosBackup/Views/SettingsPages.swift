@@ -92,7 +92,9 @@ struct BackupSettingsView: View {
         case let .every(hours): "A backup is due \(hours) hours after the last automatic one started. It runs when iOS gives the app time or you open it; a new photo alone starts nothing."
         case .daily: "A backup is due at this time each day, and stays due until one runs, when iOS gives the app time or you open it; a new photo alone starts nothing."
         }
-        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
+        let cutOff = shownSchedule == .throughTheDay ? ""
+            : " A backup iOS cuts off carries on when iOS next gives the app time or you open it."
+        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + cutOff + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
     }
 }
 

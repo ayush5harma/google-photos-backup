@@ -1,6 +1,7 @@
 import Foundation
 import Photos
 import PhotosBackupCore
+import UniformTypeIdentifiers
 
 struct ExportedAsset: Equatable {
     let assetID: String
@@ -136,6 +137,26 @@ struct AssetExporter {
             } catch {
                 finished(id, .failure(ExportError(errorDescription: "Export failed: \(error.localizedDescription)")))
             }
+        }
+    }
+
+    /// The likely size of what would be exported for each of `assetIDs`, for
+    /// ShortWindow. One Photos no longer shows counts as its picker file, if
+    /// there is one, and is otherwise left out: a run sends nothing of it.
+    static func likelySizes(of assetIDs: [String], picked files: [String: URL]) -> [Int64] {
+        var assets: [String: PHAsset] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: lookup(includingHidden: true))
+            .enumerateObjects { asset, _, _ in assets[asset.localIdentifier] = asset }
+        return assetIDs.compactMap { id in
+            guard let asset = assets[id] else {
+                return files[id].flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.map(Int64.init)
+            }
+            let resources = PHAssetResource.assetResources(for: asset)
+            let kinds = resources.map(kind)
+            guard let chosen = ExportRendition.choose(media(asset.mediaType), among: kinds) else { return nil }
+            let raw = UTType(resources[chosen].uniformTypeIdentifier)?.conforms(to: .rawImage) == true
+            let size: ShortWindow.Media = asset.mediaType == .video ? .video : raw ? .raw : .photo
+            return ShortWindow.estimate(size, pixels: asset.pixelWidth * asset.pixelHeight, seconds: asset.duration)
         }
     }
 

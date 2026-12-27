@@ -79,6 +79,8 @@ final class AppModel {
     @ObservationIgnored var isInFront = true
     /// An automatic run a condition held back; conditionsChanged starts it.
     @ObservationIgnored private var automaticRunHeld = false
+    /// The trigger of a held run that "When" must still let through.
+    @ObservationIgnored private var heldTrigger: RunTrigger?
 
     @ObservationIgnored private let accountsStore: AccountsStore
     @ObservationIgnored private let keychain = Keychain(service: AppEnvironment.keychainService)
@@ -197,6 +199,9 @@ final class AppModel {
             // no scene, so the root view's .task (launch) may never run, or
             // run after the task's handler (review finding 1). The handler
             // needs the model and the monitor from the first moment.
+            // A run still marked as going belonged to a process that died
+            // with it, and is owed; no run can be going in this one yet.
+            updateScheduleMarks { $0.cutOff(at: Date()) }
             BackgroundCoordinator.shared.attach(self)
             conditions.onChange = { [weak self] in self?.conditionsChanged() }
             conditions.start()
@@ -520,7 +525,10 @@ final class AppModel {
         // while the app was away. A paused one stays paused.
         if returned, settings.schedule != .throughTheDay, status.phase != .paused,
            !BackgroundCoordinator.shared.isAwaitingRun {
-            automaticRun(trigger: .launch)
+            Task {
+                await conditions.refreshNetwork()
+                if isInFront { automaticRun(trigger: .launch) }
+            }
         }
     }
 
@@ -608,9 +616,20 @@ final class AppModel {
     private func conditionsChanged() {
         // Not for a refresh task: it decides for itself what it may start.
         let awaited = BackgroundCoordinator.shared.processingAwaitsRun
+        // Nor while a short window is being looked at: it may refuse what a
+        // report would otherwise start.
+        guard !BackgroundCoordinator.shared.isDeciding else { return }
         guard automaticRunHeld || awaited, conditions.blocking(for: settings) == nil else { return }
         automaticRunHeld = false
-        automaticRun(trigger: awaited ? .background : .conditions)
+        let held = heldTrigger
+        heldTrigger = nil
+        automaticRun(trigger: awaited ? .background : held ?? .conditions)
+    }
+
+    /// A run refused for now that the next report which allows it starts.
+    func holdAutomaticRun(_ trigger: RunTrigger) {
+        automaticRunHeld = true
+        heldTrigger = trigger
     }
 
     var selectedAlbums: [LibraryAlbum] { albums.filter { state.selectedAlbumIDs.contains($0.id) } }
@@ -860,6 +879,9 @@ final class AppModel {
     func stop() {
         stopRequests += 1
         engine.stop()
+        // Stop also lets go of a backup that was still owed.
+        heldTrigger = nil
+        updateScheduleMarks { $0.ended() }
     }
     func retryFailed() { engine.retryFailed() }
 
