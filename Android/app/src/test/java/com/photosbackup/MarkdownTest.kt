@@ -93,9 +93,15 @@ class MarkdownTest {
 
     @Test
     fun hostileNotesDoNotCrashTheScreen() {
+        // Java's "." stops at these two, which the line splitter leaves in the line.
+        val padded = " ".repeat(10_000) + "x".repeat(10_000)
+        val began = System.nanoTime()
+        for (end in listOf("\u2028", "\u0085")) for (mark in listOf("#", "-")) Markdown.blocks("$mark$padded${end}y")
         for (unit in listOf("[", "![", "[a](", "(", "**", "__", "`", "``x", "[[x]", "<", "\\", "> ", "- "))
             Markdown.blocks(unit.repeat(20_000 / unit.length))
         Markdown.blocks("[" + "[x] ".repeat(5_000))
         Markdown.blocks("[t](" + "(x)".repeat(6_000))
+        val millis = (System.nanoTime() - began) / 1_000_000
+        assertTrue("$millis ms", millis < 2_000)
     }
 }

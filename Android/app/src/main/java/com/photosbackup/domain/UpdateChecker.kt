@@ -36,6 +36,9 @@ sealed interface UpdateCheck {
         val version: String
         val releasePage: String
         val notes: WhatsNew
+        /** The page with what [notes] shows: the list of all releases once they are cut. */
+        val notesPage: String
+            get() = if (notes.cut) "https://github.com/${UpdateChecker.REPOSITORY}/releases" else releasePage
     }
 
     data class Available(
@@ -79,9 +82,9 @@ class UpdateChecker(
             }
         val newest = releases.firstOrNull { it.apkName in it.assetNames } ?: return UpdateCheck.UpToDate(running)
         if (newest.version <= current) return UpdateCheck.UpToDate(running)
-        // Every stable release since the running one, with an APK or not (2026-12-27).
-        val notes =
-            WhatsNew.of(releases.filter { it.version > current }.map { ReleaseNote(it.version.toString(), it.date, it.notes) })
+        // What the update brings (2026-12-27): after the running version, up to the one offered.
+        val brought = releases.filter { it.version > current && it.version <= newest.version }
+        val notes = WhatsNew.of(brought.map { ReleaseNote(it.version.toString(), it.date, it.notes) })
         val asset = newest.assets.first { it.name == newest.apkName }
         val page = releasePage(newest)
         val checked = checkedAsset(asset)

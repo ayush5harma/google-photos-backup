@@ -3,7 +3,10 @@ package com.photosbackup.domain
 /** One release's notes. [date] is yyyy-mm-dd, or empty; [text] is GitHub's Markdown, untrusted. */
 data class ReleaseNote(val version: String, val date: String, val text: String)
 
-/** The notes of the releases an update brings, newest first. */
+/**
+ * The notes of the releases an update brings, newest first: newer than the running version and no
+ * newer than the one offered.
+ */
 data class WhatsNew(val releases: List<ReleaseNote> = emptyList(), val cut: Boolean = false) {
     companion object {
         /** Characters of notes in all (2026-12-27): the text is remote and drawn on the screen. */

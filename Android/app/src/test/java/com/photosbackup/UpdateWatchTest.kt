@@ -32,7 +32,7 @@ class UpdateWatchTest {
                 releases
             },
             running = running,
-            settings = { store.state.value.updates },
+            settings = store::updateSettings,
             save = store::recordUpdateCheck,
             now = { clock },
         )
@@ -74,10 +74,49 @@ class UpdateWatchTest {
     }
 
     @Test
-    fun aCheckThatCannotBeRecordedIsNotMade() {
+    fun aCheckThatCannotBeRecordedIsNotRepeatedAtOnce() {
         files.failing += "queue.json"
-        assertNull(watch().onOpen(starting = false))
-        assertEquals(0, asked)
+        val watch = watch()
+        assertNotNull(watch.onOpen(starting = false))
+        clock += HOUR - 1
+        assertNull(watch.onOpen(starting = true))
+        assertEquals(1, asked)
+
+        clock += 1
+        assertNotNull(watch.onOpen(starting = false))
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun aSaveThatFailsLeavesARunAndTheNoticeAlone() {
+        store.update { it.copy(running = true, notice = "Uploading") }
+        files.failing += "queue.json"
+
+        watch().onOpen(starting = false)
+        offline = true
+        clock += 25 * HOUR
+        watch().onOpen(starting = false)
+
+        assertTrue(store.state.value.running)
+        assertEquals("Uploading", store.state.value.notice)
+    }
+
+    @Test
+    fun eachCheckSavesOnce() {
+        var saves = 0
+        files.whileWriting = { if (it == "queue.json") saves++ }
+
+        watch().onOpen(starting = false)
+        assertEquals(1, saves)
+
+        offline = true
+        clock += 25 * HOUR
+        watch().onOpen(starting = false)
+        assertEquals(2, saves)
+
+        offline = false
+        watch().ask()
+        assertEquals(3, saves)
     }
 
     @Test
@@ -89,7 +128,7 @@ class UpdateWatchTest {
             UpdateWatch(
                 fetch = { asked++; releases },
                 running = "0.11.0",
-                settings = { damaged.state.value.updates },
+                settings = damaged::updateSettings,
                 save = damaged::recordUpdateCheck,
                 now = { clock },
             )
@@ -142,6 +181,32 @@ class UpdateWatchTest {
     fun anAnswerThatCannotBeRememberedIsStillShown() {
         files.failing += "queue.json"
         assertNotNull(watch().ask())
+    }
+
+    /** A sign-in on file, then a queue that cannot be read: what [action] does must keep the file. */
+    private fun signInSurvives(action: (Store) -> Unit) {
+        store.connect(auth("a@example.com"))
+        val credential = store.state.value.accounts.single().credential
+        files.get("queue.json").write("not a queue".toByteArray())
+
+        runCatching { action(open()) }
+        // The next start deletes every credential a queue it can read does not name.
+        open()
+
+        assertTrue(credential in files.names())
+    }
+
+    @Test
+    fun skippingAVersionKeepsTheSignInsWhenTheQueueCannotBeRead() = signInSurvives { it.skipUpdate("0.12.0") }
+
+    @Test
+    fun theSwitchKeepsTheSignInsWhenTheQueueCannotBeRead() = signInSurvives { it.checkUpdatesAutomatically(false) }
+
+    @Test
+    fun skipAndTheSwitchAreSaved() {
+        store.skipUpdate("0.12.0")
+        store.checkUpdatesAutomatically(false)
+        assertEquals(UpdateSettings(automatic = false, skipped = "0.12.0"), open().state.value.updates)
     }
 
     @Test

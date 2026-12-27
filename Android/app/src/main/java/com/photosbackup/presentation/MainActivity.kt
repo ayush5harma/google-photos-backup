@@ -590,7 +590,7 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             UpdateSection(updates, state.updates.automatic) { on ->
-                                store.update { it.copy(updates = it.updates.copy(automatic = on)) }
+                                runCatching { store.checkUpdatesAutomatically(on) }
                             }
                         }
                     }

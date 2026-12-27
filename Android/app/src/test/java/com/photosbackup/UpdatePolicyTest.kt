@@ -1,6 +1,10 @@
 package com.photosbackup
 
+import com.photosbackup.domain.UpdateAsset
+import com.photosbackup.domain.UpdateCheck
+import com.photosbackup.domain.UpdateOffer
 import com.photosbackup.domain.UpdateSettings
+import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -94,5 +98,47 @@ class UpdatePolicyTest {
     fun laterHidesWhateverTheReasonItWasShown() {
         assertFalse(UpdateSettings().offers("0.12.0", asked = "", later = true))
         assertFalse(UpdateSettings().offers("0.12.0", asked = "0.12.0", later = true))
+    }
+
+    private fun release(version: String) =
+        UpdateCheck.Available(version, UpdateAsset("https://github.com/x/a.apk", "a".repeat(64), 1), "https://github.com/x")
+
+    private fun UpdateOffer.daily(result: UpdateCheck) = after(Result.success(result), byButton = false)
+
+    private val putOff = UpdateOffer(release("0.12.0"), later = true)
+
+    @Test
+    fun laterLastsUntilADailyCheckFindsANewerVersionAgain() {
+        assertNull(putOff.shown(UpdateSettings()))
+        assertEquals("0.12.0", putOff.daily(release("0.12.0")).shown(UpdateSettings())?.version)
+        assertEquals("0.13.0", putOff.daily(release("0.13.0")).shown(UpdateSettings())?.version)
+        // A check that failed found nothing.
+        assertEquals(putOff, putOff.after(Result.failure(IOException()), byButton = false))
+    }
+
+    @Test
+    fun skipWinsOverLaterAndTheDailyCheck() {
+        val skipped = UpdateSettings(skipped = "0.12.0")
+        // The button had shown it in spite of the skip, and then it was put off.
+        val asked = putOff.copy(asked = "0.12.0")
+        assertNull(asked.daily(release("0.12.0")).shown(skipped))
+        assertEquals("0.13.0", asked.daily(release("0.13.0")).shown(skipped)?.version)
+        // Still on screen from the button, a daily check leaves it there.
+        assertNotNull(asked.copy(later = false).daily(release("0.12.0")).shown(skipped))
+    }
+
+    @Test
+    fun aFailedPressOfTheButtonKeepsWhatIsOffered() {
+        val offer = UpdateOffer(release("0.12.0"), asked = "0.12.0")
+        val after = offer.after(Result.failure(IOException("offline")), byButton = true)
+        assertEquals(offer, after)
+        assertNotNull(after.shown(UpdateSettings()))
+    }
+
+    @Test
+    fun anAnswerWithNothingNewerWithdrawsTheOffer() {
+        val none = UpdateCheck.UpToDate("0.12.0")
+        assertNull(UpdateOffer(release("0.12.0")).daily(none).shown(UpdateSettings()))
+        assertNull(UpdateOffer(release("0.12.0")).after(Result.success(none), byButton = true).shown(UpdateSettings()))
     }
 }

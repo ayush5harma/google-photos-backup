@@ -13,8 +13,10 @@ object Markdown {
     data class Block(val kind: Kind, val spans: List<Span>, val depth: Int = 0)
 
     private val fence = Regex("""^\s*(```|~~~)""")
-    private val heading = Regex("""^\s{0,3}#{1,6}\s+(.*)$""")
-    private val bullet = Regex("""^(\s*)[-*+]\s+(.*)$""")
+    // The mark only: "." stops at U+2028 and U+0085, and a pattern that then had to reach the end
+    // of the line backtracked for seconds over a long one.
+    private val heading = Regex("""^\s{0,3}+#{1,6}+\s++""")
+    private val bullet = Regex("""^(\s*+)[-*+]\s++""")
     private val definition = Regex("""^\s{0,3}\[[^\]]+\]:\s""")
 
     // Possessive throughout: a backtracking group would overflow the stack on a long hostile line.
@@ -52,14 +54,14 @@ object Markdown {
         if (body.isBlank() || isRule(body) || definition.containsMatchIn(body)) return null
         var kind = Kind.TEXT
         var depth = 0
-        heading.matchEntire(body)?.let {
+        heading.find(body)?.let {
             kind = Kind.HEADING
-            body = withoutClosingHashes(it.groupValues[1])
+            body = withoutClosingHashes(body.substring(it.range.last + 1))
         }
-            ?: bullet.matchEntire(body)?.let {
+            ?: bullet.find(body)?.let {
                 kind = Kind.BULLET
                 depth = (it.groupValues[1].length / 2).coerceAtMost(3)
-                body = it.groupValues[2]
+                body = body.substring(it.range.last + 1)
             }
         val spans = Spans().also { inline(body.trim(), false, it) }.done()
         return if (spans.isEmpty()) null else Block(kind, spans, depth)

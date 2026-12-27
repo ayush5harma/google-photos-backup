@@ -57,13 +57,21 @@ class WhatsNewTest {
             result.notes.releases,
         )
         assertFalse(result.notes.cut)
+        assertEquals(result.releasePage, result.notesPage)
     }
 
     @Test
-    fun aStableReleaseWithoutAnApkStillHasItsNotesShown() {
-        val result = newer("0.10.0", release("0.11.0"), release("0.12.0", apk = false))
-        assertEquals("0.11.0", result.version)
-        assertEquals(listOf("0.12.0", "0.11.0"), result.notes.releases.map { it.version })
+    fun onlyTheReleasesTheUpdateBringsAreListed() {
+        val result =
+            newer(
+                "0.10.0",
+                release("0.11.0"),
+                release("0.11.5", apk = false),
+                release("0.12.0"),
+                release("0.13.0", apk = false),
+            )
+        assertEquals("0.12.0", result.version)
+        assertEquals(listOf("0.12.0", "0.11.5", "0.11.0"), result.notes.releases.map { it.version })
     }
 
     @Test
@@ -90,6 +98,8 @@ class WhatsNewTest {
             )
         assertTrue(result.notes.cut)
         assertEquals(listOf(9_000, 9_000, 2_000), result.notes.releases.map { it.text.length })
+        // One release's page does not have the other releases' notes.
+        assertEquals("https://github.com/ayush5harma/google-photos-backup/releases", result.notesPage)
     }
 
     @Test

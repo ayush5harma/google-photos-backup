@@ -16,11 +16,14 @@ class UpdateWatch(
     private val save: ((UpdateSettings) -> UpdateSettings) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    /** When a save last failed: the hour's wait holds even when it cannot be written. */
+    @Volatile private var unsaved = 0L
+
     /** The button: asks whatever the settings say, and is not timed. */
     fun ask(): UpdateCheck {
         val result = UpdateChecker(fetch).check(running)
         // So that a later start knows an update is waiting.
-        runCatching { save { it.copy(found = (result as? UpdateCheck.Newer)?.version.orEmpty()) } }
+        record { it.copy(found = found(result)) }
         return result
     }
 
@@ -31,14 +34,21 @@ class UpdateWatch(
     @Synchronized
     fun onOpen(starting: Boolean): UpdateCheck? {
         val began = now()
-        if (!settings().due(began, running, starting)) return null
+        val kept = settings()
+        if (!kept.copy(failedAt = maxOf(kept.failedAt, unsaved)).due(began, running, starting)) return null
         return try {
-            // Recorded before asking: a check that fails, or whose process dies, waits an hour,
-            // and one that cannot be recorded is not made.
-            save { it.copy(failedAt = began) }
-            ask().also { runCatching { save { it.copy(checkedAt = began, failedAt = 0) } } }
+            val result = UpdateChecker(fetch).check(running)
+            record { it.copy(found = found(result), checkedAt = began, failedAt = 0) }
+            result
         } catch (_: Exception) {
+            record { it.copy(failedAt = began) }
             null
         }
+    }
+
+    private fun found(result: UpdateCheck) = (result as? UpdateCheck.Newer)?.version.orEmpty()
+
+    private fun record(change: (UpdateSettings) -> UpdateSettings) {
+        runCatching { save(change) }.onFailure { unsaved = now() }
     }
 }

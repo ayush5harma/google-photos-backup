@@ -39,7 +39,7 @@ data class UpdateSettings(
 
     /**
      * Whether the banner shows [version]. [asked] is the version a press of the button found,
-     * which shows even when skipped; [later] hides either until the app is next started.
+     * which shows even when skipped; [later] hides either, see [UpdateOffer.later].
      */
     fun offers(version: String, asked: String, later: Boolean): Boolean {
         if (later) return false
@@ -51,5 +51,29 @@ data class UpdateSettings(
     private companion object {
         const val HOUR = 60 * 60 * 1000L
         const val DAY = 24 * HOUR
+    }
+}
+
+/** What the banner offers and what the person said to it. In memory only: a start forgets it. */
+data class UpdateOffer(
+    val release: UpdateCheck.Newer? = null,
+    /** "Later": until the next start, or until an automatic check finds a newer version again. */
+    val later: Boolean = false,
+    /** The version a press of the button found: shown even if skipped. */
+    val asked: String = "",
+) {
+    /** The release the banner shows, if it shows one. */
+    fun shown(settings: UpdateSettings) = release?.takeIf { settings.offers(it.version, asked, later) }
+
+    /** What a check leaves offered. One that failed changes nothing. */
+    fun after(check: Result<UpdateCheck>, byButton: Boolean): UpdateOffer {
+        val result = check.getOrNull() ?: return this
+        val found = result as? UpdateCheck.Newer
+        return when {
+            byButton -> UpdateOffer(found, asked = found?.version.orEmpty())
+            // "Later" ends here, and takes with it the button's claim to show a skipped version.
+            found != null && later -> UpdateOffer(found)
+            else -> copy(release = found)
+        }
     }
 }

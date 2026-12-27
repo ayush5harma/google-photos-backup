@@ -32,6 +32,7 @@ import com.photosbackup.data.UpdateController
 import com.photosbackup.data.UpdateUi
 import com.photosbackup.domain.Markdown
 import com.photosbackup.domain.UpdateCheck
+import com.photosbackup.domain.UpdateOffer
 import com.photosbackup.domain.UpdateSettings
 
 private const val NO_CHECKSUM =
@@ -40,7 +41,7 @@ private const val NO_CHECKSUM =
 /** What the banner and the Settings control share: one download, one install, one set of dialogs. */
 internal class Updates(
     val state: UpdateUi,
-    val offer: UpdateController.Offer,
+    val offer: UpdateOffer,
     /** Why the last tap did nothing. */
     val refusal: String?,
     val update: (UpdateCheck.Available) -> Unit,
@@ -121,7 +122,7 @@ internal fun rememberUpdates(backingUp: Boolean, replicating: Boolean, signingIn
                 },
             onPage = {
                 showNotes = false
-                openPage(release.releasePage)
+                openPage(release.notesPage)
             },
         )
 
@@ -192,8 +193,7 @@ private fun ProgressBar(state: UpdateUi) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UpdateBanner(updates: Updates, settings: UpdateSettings) {
-    val release = updates.offer.release ?: return
-    if (!settings.offers(release.version, updates.offer.asked, updates.offer.later)) return
+    val release = updates.offer.shown(settings) ?: return
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(
             Modifier
@@ -293,7 +293,7 @@ private fun ReleaseNotesDialog(
                     if (blocks.isEmpty()) item { Text("No notes for this release.") }
                     items(blocks) { NoteBlock(it) }
                 }
-                if (notes.cut) item { Text("The notes are cut here. Open the release page for the rest.") }
+                if (notes.cut) item { Text("The notes are cut here. The releases page has the rest.") }
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },

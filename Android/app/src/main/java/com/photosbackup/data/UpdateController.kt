@@ -11,6 +11,7 @@ import com.photosbackup.domain.UpdateCheck
 import com.photosbackup.domain.UpdateChecker
 import com.photosbackup.domain.UpdateDownload
 import com.photosbackup.domain.UpdateException
+import com.photosbackup.domain.UpdateOffer
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -66,16 +67,8 @@ object UpdateController {
     private var verified: File? = null
 
     /** What the banner offers (2026-12-27), apart from [state], which follows the button and the download. */
-    data class Offer(
-        val release: UpdateCheck.Newer? = null,
-        /** "Later", until the app is next started: it lasts as long as this process. */
-        val later: Boolean = false,
-        /** The version a press of the button found: shown even if skipped. */
-        val asked: String = "",
-    )
-
-    private val offered = MutableStateFlow(Offer())
-    val offer: StateFlow<Offer> = offered.asStateFlow()
+    private val offered = MutableStateFlow(UpdateOffer())
+    val offer: StateFlow<UpdateOffer> = offered.asStateFlow()
     private var watching: UpdateWatch? = null
     /** Set by the first opening in this process. */
     private var started = false
@@ -86,7 +79,7 @@ object UpdateController {
             ?: UpdateWatch(
                     fetch = { UpdateNetwork.get(UpdateChecker.RELEASES_URL) },
                     running = BuildConfig.VERSION_NAME,
-                    settings = { Store.get(app).state.value.updates },
+                    settings = Store.get(app)::updateSettings,
                     save = Store.get(app)::recordUpdateCheck,
                 )
                 .also { watching = it }
@@ -97,19 +90,20 @@ object UpdateController {
         started = true
         val app = context.applicationContext
         // Nothing uncaught may leave this scope: it would end the app.
-        scope.launch { runCatching { watch(app).onOpen(starting)?.let(::learn) } }
+        scope.launch {
+            runCatching {
+                val result = watch(app).onOpen(starting) ?: return@runCatching
+                offered.update { it.after(Result.success(result), byButton = false) }
+            }
+        }
     }
-
-    private fun learn(result: UpdateCheck) = offered.update { it.copy(release = result as? UpdateCheck.Newer) }
 
     fun later() = offered.update { it.copy(later = true) }
 
     /** "Skip this version" also withdraws a press of the button's claim to show it. */
     fun skip(context: Context, version: String) {
         offered.update { it.copy(asked = "") }
-        runCatching {
-            Store.get(context.applicationContext).update { it.copy(updates = it.updates.copy(skipped = version)) }
-        }
+        runCatching { Store.get(context.applicationContext).skipUpdate(version) }
     }
 
     /** The installer session waiting on the person's answer, so it can be dropped rather than left behind. */
@@ -151,10 +145,9 @@ object UpdateController {
         scope.launch {
             mutable.value =
                 try {
-                    val result = watch(app).ask()
-                    val release = result as? UpdateCheck.Newer
-                    offered.value = Offer(release, asked = release?.version.orEmpty())
-                    when (result) {
+                    val answer = runCatching { watch(app).ask() }
+                    offered.update { it.after(answer, byButton = true) }
+                    when (val result = answer.getOrThrow()) {
                         is UpdateCheck.UpToDate -> UpdateUi.UpToDate(result.version)
                         is UpdateCheck.Available ->
                             UpdateUi.Available(result.version, result.asset, result.releasePage)

@@ -56,8 +56,7 @@ class Store internal constructor(
         val next = change(state.value)
         val bytes = QueueCodec.encode(next).toByteArray()
         try {
-            file.write(bytes)
-            check(file.read().contentEquals(bytes)) { "Queue was not persisted" }
+            persist(next, bytes)
         } catch (e: Exception) {
             state.value =
                 state.value.copy(
@@ -66,20 +65,36 @@ class Store internal constructor(
                 )
             throw e
         }
+    }
+
+    private fun persist(next: BackupState, bytes: ByteArray) {
+        file.write(bytes)
+        check(file.read().contentEquals(bytes)) { "Queue was not persisted" }
         state.value = next
         unreadable = false
     }
 
     /**
-     * Writes what an update check is to remember (2026-12-27). Never over a queue that could not
-     * be read: opening the app would replace it with an empty one, and the next start would then
-     * delete the credential files that one no longer names.
+     * Writes what is kept about update checks (2026-12-27). Never over a queue that could not be
+     * read: that would replace it with an empty one, and the next start would then delete the
+     * credential files that one no longer names. And quietly: a failed write throws without the
+     * notice, or the end of a run, that [update] gives one.
      */
     @Synchronized
     fun recordUpdateCheck(change: (UpdateSettings) -> UpdateSettings) {
         check(!unreadable) { "The queue could not be read" }
-        update { it.copy(updates = change(it.updates)) }
+        val next = state.value.copy(updates = change(state.value.updates))
+        persist(next, QueueCodec.encode(next).toByteArray())
     }
+
+    /** With a queue that could not be read nothing can be recorded, so nothing is asked by itself. */
+    @Synchronized
+    fun updateSettings(): UpdateSettings =
+        state.value.updates.let { if (unreadable) it.copy(automatic = false) else it }
+
+    fun skipUpdate(version: String) = recordUpdateCheck { it.copy(skipped = version) }
+
+    fun checkUpdatesAutomatically(on: Boolean) = recordUpdateCheck { it.copy(automatic = on) }
 
     @Synchronized
     fun auth(generation: String, account: String): String {
