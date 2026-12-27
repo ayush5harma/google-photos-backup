@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -190,16 +191,22 @@ class MainActivity : ComponentActivity() {
             containerColor = MaterialTheme.colorScheme.background,
             topBar = { UpdateBanner(updates, state.updates) },
             bottomBar = {
-                PillNavigation(
-                    listOf(
-                        PillTab("Backup", Icons.Rounded.CloudUpload),
-                        PillTab("Activity", Icons.Rounded.History),
-                        PillTab("Replicate", Icons.Rounded.SyncAlt),
-                        PillTab("Settings", Icons.Rounded.Settings),
-                    ),
-                    selected = tab,
-                    onSelect = { tab = it },
-                )
+                // The page runs behind the pill, and scrolling a focused field into view
+                // stops at the page's edge, which is under it. With the keyboard up the pill
+                // goes, so the field being typed in (the sign-in data, for one) stays in sight.
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (!typing) {
+                    PillNavigation(
+                        listOf(
+                            PillTab("Backup", Icons.Rounded.CloudUpload),
+                            PillTab("Activity", Icons.Rounded.History),
+                            PillTab("Replicate", Icons.Rounded.SyncAlt),
+                            PillTab("Settings", Icons.Rounded.Settings),
+                        ),
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
+                }
             },
         ) { padding ->
             // The pill floats: the page scrolls behind it, and the room it takes is left at

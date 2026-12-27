@@ -31,10 +31,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** One destination of the bottom pill. */
 data class PillTab(val label: String, val icon: ImageVector)
@@ -55,6 +57,10 @@ fun PillNavigation(
     modifier: Modifier = Modifier,
 ) {
     val page = MaterialTheme.colorScheme.background
+    // On a 320 dp phone a tab leaves about 62 dp for its name, which holds "Replicate" at 13 dp
+    // and no larger. So the names follow the text size setting up to there and stop, as a tab
+    // bar's do on other systems, instead of being cut off at the larger sizes.
+    val labelSize = with(LocalDensity.current) { minOf(12.sp.toDp(), 13.dp).toSp() }
     Box(
         modifier
             .fillMaxWidth()
@@ -62,7 +68,7 @@ fun PillNavigation(
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
             )
-            .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 12.dp),
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -85,7 +91,8 @@ fun PillNavigation(
                     val primary = MaterialTheme.colorScheme.primary
                     val container by
                         animateColorAsState(
-                            if (on) primary.copy(alpha = 0.16f) else Color.Transparent,
+                            // 12 %: at 16 % the light theme's selected name fell just under 4.5:1.
+                            if (on) primary.copy(alpha = 0.12f) else Color.Transparent,
                             label = "pill tab container",
                         )
                     val content by
@@ -99,7 +106,7 @@ fun PillNavigation(
                             .background(container)
                             .selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) })
                             .heightIn(min = 56.dp)
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .padding(horizontal = 2.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -107,6 +114,8 @@ fun PillNavigation(
                         Text(
                             tab.label,
                             style = MaterialTheme.typography.labelMedium,
+                            fontSize = labelSize,
+                            softWrap = false,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                             color = content,
                             maxLines = 1,

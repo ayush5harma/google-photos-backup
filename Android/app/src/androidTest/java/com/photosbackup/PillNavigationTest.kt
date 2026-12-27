@@ -5,11 +5,17 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SyncAlt
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -19,12 +25,16 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.photosbackup.presentation.BackupTheme
 import com.photosbackup.presentation.PillNavigation
 import com.photosbackup.presentation.PillTab
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,5 +77,28 @@ class PillNavigationTest {
         compose.onNodeWithText("Replicate").assertIsNotSelected().performClick()
         compose.onNodeWithText("Replicate").assertIsSelected()
         compose.onNodeWithText("Backup").assertIsNotSelected()
+    }
+
+    @Test
+    fun everyNameStaysWholeOnASmallPhoneAtTheLargestTextSize() {
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2f)) {
+                BackupTheme {
+                    Box(Modifier.width(320.dp)) { PillNavigation(tabs, selected = 2, onSelect = {}) }
+                }
+            }
+        }
+
+        tabs.forEach { tab ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(tab.label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals("${tab.label} stays on one line", 1, layout.lineCount)
+            assertFalse("${tab.label} is not cut off", layout.isLineEllipsized(0))
+            assertFalse("${tab.label} is not clipped", layout.didOverflowWidth)
+        }
     }
 }
