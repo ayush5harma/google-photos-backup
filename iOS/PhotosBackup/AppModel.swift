@@ -526,7 +526,7 @@ final class AppModel {
         if returned, settings.schedule != .throughTheDay, status.phase != .paused,
            !BackgroundCoordinator.shared.isAwaitingRun {
             Task {
-                await conditions.refreshNetwork()
+                if !status.isActive { await conditions.refreshNetwork() }
                 if isInFront { automaticRun(trigger: .launch) }
             }
         }
@@ -623,8 +623,15 @@ final class AppModel {
         automaticRunHeld = false
         let held = heldTrigger
         heldTrigger = nil
-        automaticRun(trigger: awaited ? .background : held ?? .conditions)
+        // A held action's run may start with the app in the background, long
+        // after the action answered: its limit still applies.
+        if held == .shortcut, !BackgroundCoordinator.shared.mayStartLate() { return }
+        // The held trigger first: "When" would refuse a processing task's.
+        automaticRun(trigger: held ?? (awaited ? .background : .conditions))
     }
+
+    /// A backup got through: nothing that was held is still wanted.
+    func releaseHold() { heldTrigger = nil }
 
     /// A run refused for now that the next report which allows it starts.
     func holdAutomaticRun(_ trigger: RunTrigger) {

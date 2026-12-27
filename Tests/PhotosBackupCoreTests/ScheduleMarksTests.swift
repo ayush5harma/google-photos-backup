@@ -143,6 +143,31 @@ private func chosen(_ schedule: BackupSchedule, at date: Date) -> ScheduleMarks 
         #expect(marks.aimedAt == kept)
     }
 
+    /// "Changing the schedule while a run is going owes nothing new unless
+    /// the new choice is itself due."
+    @Test func aRunCutOffBeforeTheChoiceChangedOwesNothing() {
+        var marks = chosen(.every(hours: 3), at: at(1, 9))
+        marks.started(.background, at: at(1, 9), schedule: .every(hours: 3), calendar: calendar)
+        marks.forget()
+        marks.keep(night, now: at(1, 9, 5), calendar: calendar)
+        #expect(!marks.wantsTimeNow(night))
+        marks.cutOff(at: at(1, 9, 10))
+        #expect(marks.aimedAt == at(1, 23, 30))
+        // It was still cut off: a refresh task must not send it again.
+        #expect(marks.unfinished != nil)
+    }
+
+    /// A one-account run, or one that gave up offline, has not sent what
+    /// every account was owed.
+    @Test func aRunThatDidNotGetThroughLeavesWhatWasOwed() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.owe(at: at(1, 12))
+        marks.started(.manual, at: at(1, 12, 1), schedule: night, calendar: calendar)
+        marks.ended(settled: false)
+        #expect(marks.unfinished == nil)
+        #expect(due(night, at(1, 12, 2), marks))
+    }
+
     @Test func marksStoredByAnEarlierBuildStillRead() throws {
         let old = Data(#"{"lastRun":1000,"aimedAt":2000}"#.utf8)
         let marks = try JSONDecoder().decode(ScheduleMarks.self, from: old)

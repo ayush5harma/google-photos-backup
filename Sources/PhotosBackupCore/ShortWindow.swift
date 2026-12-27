@@ -27,6 +27,15 @@ public enum ShortWindow {
         }
     }
 
+    /// What each item costs a run: its size once for every account that
+    /// wants it, since each is sent its own copy.
+    /// - Parameter wanted: what each account would be sent.
+    public static func cost(_ wanted: [[String]], sizes: [String: Int64]) -> [Int64] {
+        var copies: [String: Int64] = [:]
+        for id in wanted.flatMap({ $0 }) { copies[id, default: 0] += 1 }
+        return copies.compactMap { id, count in sizes[id].map { $0 * count } }
+    }
+
     public static func fits(_ sizes: [Int64]) -> Bool {
         sizes.count <= itemLimit && sizes.reduce(0, +) <= byteBudget
     }

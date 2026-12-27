@@ -8,6 +8,7 @@ public struct ScheduleMarks: Codable, Equatable, Sendable {
     public private(set) var aimedAt: Date?
     /// What started the run over the albums that has not ended by itself:
     /// still set at launch, or after iOS took the time back, it was cut off.
+    /// Reads as a person's once a changed "When" has let go of it.
     public private(set) var unfinished: RunTrigger?
     /// The time a debt replaced, to go back to once something has run.
     private var debt: Debt?
@@ -27,9 +28,12 @@ public struct ScheduleMarks: Codable, Equatable, Sendable {
         debt = nil
     }
 
-    /// The run ended by itself, or the person stopped it: nothing is owed.
-    public mutating func ended() {
+    /// The run ended by itself, or the person stopped it.
+    /// - Parameter settled: it got through every account or was stopped, so
+    ///   nothing is owed any more.
+    public mutating func ended(settled: Bool = true) {
         unfinished = nil
+        guard settled else { return }
         if let debt { aimedAt = debt.slot }
         debt = nil
     }
@@ -55,6 +59,8 @@ public struct ScheduleMarks: Codable, Equatable, Sendable {
     public mutating func forget() {
         aimedAt = nil
         debt = nil
+        // A run from before the change owes nothing under the new choice.
+        if unfinished?.isAutomatic == true { unfinished = .manual }
     }
 
     /// A backup that has to go is due from now.

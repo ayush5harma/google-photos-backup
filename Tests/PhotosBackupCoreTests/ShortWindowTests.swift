@@ -25,6 +25,15 @@ import Testing
         #expect(!ShortWindow.fits([ShortWindow.byteBudget + 1]))
     }
 
+    /// Each account is sent its own copy: what counts is the bytes of all.
+    @Test func anItemCostsItsSizeForEveryAccountThatWantsIt() {
+        let sizes = ShortWindow.cost([["a", "b"], ["a"], ["a"]], sizes: ["a": 8_000_000, "b": 1_000_000])
+        #expect(sizes.sorted() == [1_000_000, 24_000_000])
+        #expect(!ShortWindow.fits(sizes))
+        // Gone from Photos: the run sends nothing of it.
+        #expect(ShortWindow.cost([["gone"]], sizes: [:]).isEmpty)
+    }
+
     @Test func aRefreshTaskStartsOnlyABacklogThatFits() {
         #expect(ShortWindow.refreshMayStart([photo], unfinished: nil))
         #expect(!ShortWindow.refreshMayStart([], unfinished: nil))

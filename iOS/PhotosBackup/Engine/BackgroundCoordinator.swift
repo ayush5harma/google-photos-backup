@@ -126,7 +126,10 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// A request replaces the one already waiting under its identifier.
     /// - Parameter soon: ask for no earliest start; so is a timed backup that
     ///   is owed, or an automatic run that is still going.
-    func scheduleProcessing(soon: Bool = false) {
+    /// - Parameter fromTask: asked by a task as it starts, which keeps the
+    ///   shortest wait: a wake that may start nothing must not ask for the
+    ///   next one at once.
+    func scheduleProcessing(soon: Bool = false, fromTask: Bool = false) {
         guard registered, let processingID, let model else { return }
         guard model.settings.automatic else {
             for id in [processingID, refreshID].compactMap({ $0 }) {
@@ -136,7 +139,8 @@ final class BackgroundCoordinator: BackupRunObserver {
         }
         guard model.hasAuthData else { return }
         let now = soon || model.scheduleMarks.wantsTimeNow(model.settings.schedule)
-        let earliest = now ? nil : requestDate(for: model)
+        let atOnce = fromTask ? Date().addingTimeInterval(BackupSchedule.shortestWait) : nil
+        let earliest = now ? atOnce : requestDate(for: model)
         #if DEBUG
         if E2EHooks.value("PHOTOS_BACKUP_GOOGLE_ENDPOINT") != nil {
             let when = earliest.map { "in \(Int(($0.timeIntervalSinceNow / 60).rounded())) min" } ?? "now"
@@ -173,7 +177,7 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// open until it ends or iOS takes the time back. The next one is
     /// scheduled first, whatever happens after.
     func handle(_ task: any BackgroundProcessingTask) {
-        scheduleProcessing()
+        scheduleProcessing(fromTask: true)
         let id = open(task, isRefresh: false)
         guard let model else {
             // Cannot happen since AppModel.init attaches itself; kept so a
@@ -202,14 +206,14 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// bytes, and none after a run that was cut off (ShortWindow); a time that
     /// is due stays due.
     func handleRefresh(_ task: any BackgroundProcessingTask) {
-        scheduleProcessing()
+        scheduleProcessing(fromTask: true)
         guard let model, !model.status.isActive else { return task.setTaskCompleted(success: true) }
         let id = open(task, isRefresh: true)
         deciding += 1
         Task { @MainActor in
             defer { self.deciding -= 1 }
             await model.reloadAlbums()
-            await model.conditions.refreshNetwork()
+            if !model.status.isActive { await model.conditions.refreshNetwork() }
             guard self.isOpen(id) else { return }
             if !model.status.isActive,
                ShortWindow.refreshMayStart(model.engine.backlogSizes(), unfinished: model.scheduleMarks.unfinished) {
@@ -290,24 +294,35 @@ final class BackgroundCoordinator: BackupRunObserver {
         // An app iOS woke for this may not have heard of the charger or the
         // network it is on now.
         model.conditions.readPower()
+        await model.reloadAlbums()
         if !model.status.isActive { await model.conditions.refreshNetwork() }
         if let reason = model.conditions.blocking(for: model.settings) {
             model.holdAutomaticRun(.shortcut)
             return "Nothing was backed up: \(reason.title)."
         }
-        await model.reloadAlbums()
-        // Not in front and with no longer task open, the action has about half
-        // a minute: more than that can hold is left to the processing task.
-        if UIApplication.shared.applicationState != .active, continued == nil, openTasks.allSatisfy(\.isRefresh) {
-            let sizes = model.engine.backlogSizes()
-            if !ShortWindow.fits(sizes) {
-                model.updateScheduleMarks { $0.owe(at: Date()) }
-                scheduleProcessing(soon: true)
-                return ShortcutReport.tooMuch(waiting: sizes.count)
-            }
-        }
+        if let waiting = leaveToLongerTurn(model) { return ShortcutReport.tooMuch(waiting: waiting) }
         model.automaticRun(trigger: .shortcut)
         return nil
+    }
+
+    /// Not in front and with no longer task open there is about half a minute:
+    /// more than that can hold is owed, and left to the processing task.
+    /// - Returns: how many items were left, or nil to go ahead.
+    private func leaveToLongerTurn(_ model: AppModel) -> Int? {
+        guard UIApplication.shared.applicationState != .active, continued == nil,
+              openTasks.allSatisfy(\.isRefresh) else { return nil }
+        let sizes = model.engine.backlogSizes()
+        guard !ShortWindow.fits(sizes) else { return nil }
+        model.updateScheduleMarks { $0.owe(at: Date()) }
+        scheduleProcessing(soon: true)
+        return sizes.count
+    }
+
+    /// Whether a held action's run may start now that the network allows it.
+    func mayStartLate() -> Bool {
+        guard let model, leaveToLongerTurn(model) == nil else { return false }
+        if UIApplication.shared.applicationState != .active { beginBackgroundTask() }
+        return true
     }
 
     private func shortcutRefusal(_ model: AppModel) -> String? {

@@ -17,6 +17,8 @@ final class ConditionsMonitor {
     private(set) var power = PowerConditions()
 
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Reports asked for by refreshNetwork that have arrived.
+    @ObservationIgnored private var probeAnswers = 0
     #if DEBUG
     /// The E2E hook's "the path now is", for a wake with a stale memory.
     @ObservationIgnored var reportForTesting: NetworkConditions?
@@ -55,15 +57,22 @@ final class ConditionsMonitor {
         #if DEBUG
         if let reportForTesting { return update(network: reportForTesting) }
         #endif
+        let answers = probeAnswers
         let probe = NWPathMonitor()
         probe.pathUpdateHandler = { [weak self] path in
             let conditions = Self.conditions(of: path)
             probe.cancel()
-            Task { @MainActor in self?.update(network: conditions) }
+            Task { @MainActor in
+                self?.probeAnswers += 1
+                self?.update(network: conditions)
+            }
         }
         probe.start(queue: DispatchQueue(label: AppEnvironment.bundleID + ".conditions.now"))
         let deadline = ContinuousClock.now + bound
-        while network == nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        while probeAnswers == answers, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        // Only the other monitor spoke, maybe with what it had queued: not
+        // to be believed either.
+        if probeAnswers == answers { network = nil }
     }
 
     nonisolated private static func conditions(of path: NWPath) -> NetworkConditions {

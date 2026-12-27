@@ -143,11 +143,11 @@ struct AssetExporter {
     /// The likely size of what would be exported for each of `assetIDs`, for
     /// ShortWindow. One Photos no longer shows counts as its picker file, if
     /// there is one, and is otherwise left out: a run sends nothing of it.
-    static func likelySizes(of assetIDs: [String], picked files: [String: URL]) -> [Int64] {
+    static func likelySizes(of assetIDs: [String], picked files: [String: URL]) -> [String: Int64] {
         var assets: [String: PHAsset] = [:]
         PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: lookup(includingHidden: true))
             .enumerateObjects { asset, _, _ in assets[asset.localIdentifier] = asset }
-        return assetIDs.compactMap { id in
+        let likely = { (id: String) -> Int64? in
             guard let asset = assets[id] else {
                 return files[id].flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.map(Int64.init)
             }
@@ -158,6 +158,7 @@ struct AssetExporter {
             let size: ShortWindow.Media = asset.mediaType == .video ? .video : raw ? .raw : .photo
             return ShortWindow.estimate(size, pixels: asset.pixelWidth * asset.pixelHeight, seconds: asset.duration)
         }
+        return Dictionary(assetIDs.compactMap { id in likely(id).map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Which of `assetIDs` PhotoKit will not hand this app even looking for

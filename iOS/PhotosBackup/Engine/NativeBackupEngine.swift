@@ -406,8 +406,9 @@ final class NativeBackupEngine: BackupEngine {
 
     func backlogSizes() -> [Int64] {
         let albums = model.albums.map(\.snapshot), settings = model.settings, selection = model.state.selectedAlbumIDs
-        var ids = Set<String>()
+        var wanted: [[String]] = []
         for account in model.targetAccounts {
+            var ids = Set<String>()
             var state = model.record(of: account.id) ?? BackupState()
             state.selectedAlbumIDs = selection
             let steps = BackupPlanner.plan(picked: picks.plan(for: account.id, excluding: []), state: state, batchSize: Self.batchSize)
@@ -419,10 +420,12 @@ final class NativeBackupEngine: BackupEngine {
                 case .addToAlbum: break
                 }
             }
+            wanted.append(Array(ids))
         }
+        let all = Set(wanted.flatMap { $0 })
         // Too many to fit whatever their sizes: not worth asking Photos.
-        guard ids.count <= ShortWindow.itemLimit else { return Array(repeating: 0, count: ids.count) }
-        return AssetExporter.likelySizes(of: Array(ids), picked: pickedFiles)
+        guard all.count <= ShortWindow.itemLimit else { return Array(repeating: 0, count: all.count) }
+        return ShortWindow.cost(wanted, sizes: AssetExporter.likelySizes(of: Array(all), picked: pickedFiles))
     }
 
     private func usableCredential(for account: String) -> String? {
@@ -1027,7 +1030,11 @@ final class NativeBackupEngine: BackupEngine {
         // is up, so waiting for the next time could repeat that every day.
         if takesAlbums, !lanes.isEmpty {
             let cutShort = cutShort
-            model.updateScheduleMarks { cutShort ? $0.cutOff(at: Date()) : $0.ended() }
+            // Not one account's run, nor one that stopped early: what every
+            // account was owed has not gone.
+            let settled = stopping || (destination == .chosen && !lanes.contains(where: \.halted))
+            model.updateScheduleMarks { cutShort ? $0.cutOff(at: Date()) : $0.ended(settled: settled) }
+            if !cutShort, settled { model.releaseHold() }
         }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
         // What is backed up, or failed and listed for Retry, is picked no more.
