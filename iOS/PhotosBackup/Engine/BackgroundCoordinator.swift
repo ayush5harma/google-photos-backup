@@ -253,6 +253,8 @@ final class BackgroundCoordinator: BackupRunObserver {
         // Given back here when no run came of it.
         defer { if !model.status.isActive { endBackgroundTask() } }
         if !model.status.isActive || model.engine.takesOnlyPicks {
+            // An app iOS woke for this may not have heard of the charger yet.
+            model.conditions.readPower()
             await waitForNetworkReport(model)
             if let reason = model.conditions.blocking(for: model.settings) {
                 return "Nothing was backed up: \(reason.title)."
@@ -362,7 +364,12 @@ final class BackgroundCoordinator: BackupRunObserver {
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Finish the backup in progress") {
             onMainNow {
                 let coordinator = BackgroundCoordinator.shared
-                coordinator.model?.engine.expire()
+                // A continued or processing task still holds the run: this
+                // time running out is not the run's (the Back Up Photos
+                // action takes it for a run it only joins too).
+                if coordinator.continued == nil, coordinator.openTasks.allSatisfy(\.isRefresh) {
+                    coordinator.model?.engine.expire()
+                }
                 coordinator.endBackgroundTask()
             }
         }

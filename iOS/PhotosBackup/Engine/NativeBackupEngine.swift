@@ -989,7 +989,7 @@ final class NativeBackupEngine: BackupEngine {
         if takesAlbums, expired {
             model.oweAlbumBackup()
         } else if takesAlbums, destination == .chosen, !stopping, !paused, !lanes.isEmpty, lanes.allSatisfy({ !$0.halted }) {
-            model.albumBackupCompleted()
+            model.albumBackupSettled()
         }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
         // What is backed up, or failed and listed for Retry, is picked no more.

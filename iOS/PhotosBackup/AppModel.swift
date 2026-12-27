@@ -483,6 +483,9 @@ final class AppModel {
     /// needs a person looking. Background execution is set up in init.
     func launch() async {
         guard !isFixture else { return }
+        // A scene connected while iOS has the app in the background: opening
+        // it later is a return to the front.
+        if UIApplication.shared.applicationState == .background { isInFront = false }
         log(.app, "Launched")
         await notifier.refresh()
         library.onChange = { [weak self] in self?.libraryChanged() }
@@ -509,7 +512,7 @@ final class AppModel {
         if active { Task { await refreshPhotosStatus() } }
         // In a timed choice nothing but iOS would start a backup that came due
         // while the app was away. A paused one stays paused.
-        if returned, settings.schedule != .throughTheDay, !automaticRunHeld, status.phase != .paused,
+        if returned, settings.schedule != .throughTheDay, status.phase != .paused,
            !BackgroundCoordinator.shared.isAwaitingRun {
             automaticRun(trigger: .launch)
         }
@@ -523,7 +526,9 @@ final class AppModel {
     var lastAlbumBackup: Date? { AppEnvironment.defaults.object(forKey: Self.lastAlbumBackupKey) as? Date }
     private static let lastAlbumBackupKey = "lastAlbumBackup"
 
-    func albumBackupCompleted() {
+    /// Gone through to the end, or stopped by the person: in a timed choice
+    /// nothing starts it again before the next one is due.
+    func albumBackupSettled() {
         guard !isFixture else { return }
         AppEnvironment.defaults.set(Date(), forKey: Self.lastAlbumBackupKey)
     }
@@ -840,6 +845,7 @@ final class AppModel {
     func pause() { engine.pause() }
     func resume() { engine.resume() }
     func stop() {
+        if !engine.takesOnlyPicks, status.isActive || status.phase == .paused { albumBackupSettled() }
         stopRequests += 1
         engine.stop()
     }

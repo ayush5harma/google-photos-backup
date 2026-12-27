@@ -60,7 +60,7 @@ final class ConditionsMonitor {
         return ConditionsEvaluator.summary(network: network, power: power)
     }
 
-    private func readPower() {
+    func readPower() {
         let state = UIDevice.current.batteryState
         // .unknown is the simulator (and monitoring off): treated as plugged
         // in, so a simulator never waits for a charger.
