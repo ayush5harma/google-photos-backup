@@ -759,8 +759,6 @@ final class BackupEngine {
             }
         }
         retryAccounts.removeAll { account in plans.contains { $0.account == account } }
-        // One that finds nothing to send counts as a start too.
-        if lanes.contains(where: takesAlbums) { model.noteRunStarted(trigger) }
         #if DEBUG
         mostAccountsSendingForTesting = 0
         #endif

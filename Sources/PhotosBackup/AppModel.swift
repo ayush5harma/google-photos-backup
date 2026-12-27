@@ -230,11 +230,13 @@ final class AppModel {
     @ObservationIgnored private var accountLibrary: AccountLibrary
     /// Signed-in accounts in run order; the first is the primary.
     private(set) var accounts: [BackupAccount] = [] {
-        // The agent exists only while an account is signed in.
+        // The agent exists only while an automatic run could send something.
         didSet { syncScheduleAgent() }
     }
     /// "Back up to": which accounts a backup that names none goes to.
-    private(set) var accountsChoice: AccountsChoice = .all
+    private(set) var accountsChoice: AccountsChoice = .all {
+        didSet { syncScheduleAgent() }
+    }
     /// Whose record `state` is and whose credential `authData` is: the
     /// account a run is going to, else the primary. It changes only while
     /// the engine is idle, so whatever a run confirms lands in its account.
@@ -272,7 +274,9 @@ final class AppModel {
     /// User albums with nothing to list (PhotoLibrary.Listing.unlisted):
     /// read only by the re-baseline, never shown.
     @ObservationIgnored private(set) var unlistedAlbums: [AlbumSnapshot] = []
-    private(set) var photosStatus: PHAuthorizationStatus
+    private(set) var photosStatus: PHAuthorizationStatus {
+        didSet { syncScheduleAgent() }
+    }
     var state: BackupState {
         didSet {
             summaryCache = nil
@@ -719,6 +723,9 @@ final class AppModel {
                 Task { @MainActor in self?.aimScheduleTimer() }
             }
         }
+        // A run that began while the app was still launching moved the time on
+        // before there was a timer to aim.
+        aimScheduleTimer()
         // A Mac that slept through the timer catches up shortly after waking,
         // once the network is back.
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -817,7 +824,7 @@ final class AppModel {
         updateScheduleMarks { $0.keep(schedule, now: Date()) }
     }
 
-    /// A run that takes the albums started (the engine says so).
+    /// A pass started (the runner says so), whatever it finds to send.
     func noteRunStarted(_ trigger: RunTrigger) {
         let schedule = settings.schedule
         updateScheduleMarks { $0.started(trigger, at: Date(), schedule: schedule) }
@@ -852,7 +859,8 @@ final class AppModel {
         // of day first worked out after it passed would wait a day.
         if changed || (old.automatic && !settings.automatic) { updateScheduleMarks { $0.forget() } }
         if settings.automatic, changed || !old.automatic { keepScheduleSlot() }
-        guard changed || settings.automatic != old.automatic || settings.onboardingCompleted != old.onboardingCompleted else { return }
+        guard changed || settings.automatic != old.automatic || settings.onboardingCompleted != old.onboardingCompleted
+            || settings.messagesMedia != old.messagesMedia else { return }
         syncScheduleAgent()
         // As the Android app does: a choice that is due as it is made starts.
         // A running backup is left to finish.
@@ -861,7 +869,16 @@ final class AppModel {
 
     private func syncScheduleAgent() {
         syncAgent?(ScheduledStart.isWanted(automatic: settings.automatic, schedule: settings.schedule,
-                                           onboardingCompleted: settings.onboardingCompleted, signedIn: hasAuthData))
+                                           onboardingCompleted: settings.onboardingCompleted, canBackUp: canBackUp))
+    }
+
+    /// Whether an automatic run has anything it could send: the albums to an
+    /// included account, which needs Photos access, or Messages media to the
+    /// primary.
+    private var canBackUp: Bool {
+        let albums = library.isAuthorized && !targetAccounts.isEmpty
+        let messages = settings.messagesMedia && runnableAccounts.contains { $0.id == primaryAccount?.id }
+        return albums || messages
     }
 
     /// Back Up Now: the accounts the choice includes, in turn, and Messages

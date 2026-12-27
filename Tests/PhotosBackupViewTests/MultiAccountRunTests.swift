@@ -1317,11 +1317,38 @@ final class MultiAccountRunTests: XCTestCase {
         XCTAssertEqual(passes, [.libraryChange, .schedule])
     }
 
+    /// Messages media alone is a pass that takes no album: it still moves the
+    /// time on, or it would start at every trigger.
+    func testADuePassThatCarriesOnlyMessagesCountsAsAStart() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.runner.turn = { _, trigger in passes.append(trigger) }
+        model.settings.messagesMedia = true
+        model.setIncluded(GoogleSignIn.normalizedEmail(Self.first), false)
+        model.settings.schedule = daily(hoursFromNow: 1)
+        model.updateScheduleMarks { $0.owe(at: Date().addingTimeInterval(-60)) }
+        model.automaticRun(trigger: .timer)
+        try await settle(model)
+        model.automaticRun(trigger: .timer)
+        try await settle(model)
+        XCTAssertEqual(passes, [.schedule])
+        XCTAssertNotNil(model.scheduleMarks.lastRun)
+    }
+
     func testTheAgentFollowsTheSettingsAndTheAccount() async throws {
         let model = try await scheduledModel { _ in }
         var wanted: [Bool] = []
         model.syncAgent = { wanted.append($0) }
+        // Messages media goes to the primary account without Photos access,
+        // which the test process does not have.
+        model.settings.messagesMedia = true
         model.settings.schedule = daily(hoursFromNow: 1)
+        XCTAssertEqual(wanted.last, true)
+        // Nothing an automatic run could send: an app opened for it could only close again.
+        model.settings.messagesMedia = false
+        model.setIncluded(GoogleSignIn.normalizedEmail(Self.first), false)
+        XCTAssertEqual(wanted.last, false, "no account takes the albums")
+        model.settings.messagesMedia = true
         XCTAssertEqual(wanted.last, true)
         model.settings.automatic = false
         XCTAssertEqual(wanted.last, false)

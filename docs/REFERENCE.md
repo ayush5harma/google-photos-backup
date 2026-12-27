@@ -118,11 +118,12 @@ check that shows nothing and ends at once; only when a backup is due and the app
 is not running does it open the app, hidden, which then stays in the menu bar.
 So a closed app can start up to 15 minutes after the time. An app that was
 opened and could not start the backup closes again and is not opened for an
-hour. Choosing **Through the day**, turning automatic backups off or signing out
-removes the agent. If you drag the app to the Trash, the next check removes it;
-if you empty the Trash first, turn off any Photos Backup entry left in that
-list. The agent runs only while you are logged in, and has not been tried on a
-Mac yet.
+hour. Choosing **Through the day**, turning automatic backups off, signing out or
+having nothing an automatic backup could send (no account included, no Photos
+access) removes the agent. A check that runs from the Trash is written to remove
+it too; if a Photos Backup entry stays in that list after you delete the app,
+switch it off there. The agent runs only while you are logged in, and none of
+this has been tried with launchd on a Mac yet.
 
 ### Automatic backups on Android
 

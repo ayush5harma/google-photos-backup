@@ -174,21 +174,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.notifier.onOpen = { section in AppRouter.shared.openMain(section: section) }
         model.notifier.activate()
         LoginItem.shared.refresh()
+        let opened = Date()
         Task {
             await model.launch()
             #if DEBUG
             await Snapshots.runIfRequested(model)
             #endif
-            if Self.openedByAgent { await quitIfNothingToDo() }
+            if Self.openedByAgent { await quitIfNothingToDo(since: opened) }
         }
     }
 
     /// Opened for a due backup that did not start (signed out, no Photos
     /// access): leave again. The wait covers the Messages archive, which
     /// starts a moment after launch, and the network's first answer.
-    private func quitIfNothingToDo() async {
+    private func quitIfNothingToDo(since opened: Date) async {
         try? await Task.sleep(for: .seconds(10))
-        guard ScheduledStart.quitsAgain(openedByAgent: true, personPresent: NSApp.isActive,
+        // A window left open is someone's, also after they switched away.
+        let present = NSApp.isActive || NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+        guard ScheduledStart.quitsAgain(openedByAgent: true, personPresent: present,
+                                        started: model.scheduleMarks.lastRun.map { $0 >= opened } ?? false,
                                         working: model.hasRunningWork || model.engine.phase == .paused,
                                         waiting: model.isDueRunHeld) else { return }
         model.log(.app, "Closed again: the backup that was due could not start")
@@ -253,6 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.cancelMessagesScan()
         model.archive.cancel()
+        // Also the rest of the pass, and the run a scheduled time would add to it.
+        model.runner.stop()
         guard isBusy, !quitting else { return .terminateNow }
         quitting = true
         model.engine.stop()

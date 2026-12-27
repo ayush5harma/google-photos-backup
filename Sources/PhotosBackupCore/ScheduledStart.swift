@@ -61,8 +61,11 @@ public enum ScheduledStart {
     public static let reopenWait: TimeInterval = 60 * 60
 
     /// Whether the agent should be registered.
-    public static func isWanted(automatic: Bool, schedule: BackupSchedule, onboardingCompleted: Bool, signedIn: Bool) -> Bool {
-        automatic && schedule.waitsForATime && onboardingCompleted && signedIn
+    /// - Parameter canBackUp: an automatic run would have something it could
+    ///   send to an account. Without it the app would be opened, find nothing
+    ///   it can do and close again, every hour.
+    public static func isWanted(automatic: Bool, schedule: BackupSchedule, onboardingCompleted: Bool, canBackUp: Bool) -> Bool {
+        automatic && schedule.waitsForATime && onboardingCompleted && canBackUp
     }
 
     public enum Action: Equatable, Sendable {
@@ -72,8 +75,9 @@ public enum ScheduledStart {
         case remove
     }
 
-    /// What the check knows. Sign-in is not here: reading the keychain from
-    /// the check could prompt, and the app removes the agent when signed out.
+    /// What the check knows. Accounts and Photos access are not here: reading
+    /// the keychain from the check could prompt, and the app removes the agent
+    /// when no backup could run.
     public struct Wake: Sendable {
         public var automatic: Bool
         public var schedule: BackupSchedule
@@ -98,7 +102,7 @@ public enum ScheduledStart {
 
     public static func action(_ wake: Wake, now: Date, calendar: Calendar = .current) -> Action {
         guard isWanted(automatic: wake.automatic, schedule: wake.schedule, onboardingCompleted: wake.onboardingCompleted,
-                       signedIn: true), !isInTrash(wake.bundlePath) else { return .remove }
+                       canBackUp: true), !isInTrash(wake.bundlePath) else { return .remove }
         // A running app aims a timer of its own; a second copy is never asked for.
         guard !wake.appRunning,
               let slot = wake.schedule.slot(now: now, lastRun: wake.marks.lastRun, aimedAt: wake.marks.aimedAt, calendar: calendar),
@@ -112,10 +116,12 @@ public enum ScheduledStart {
     /// Whether the app the agent opened leaves again.
     /// - Parameters:
     ///   - personPresent: the app was brought to the front meanwhile.
+    ///   - started: an automatic backup started since the app was opened.
     ///   - working: something is running.
     ///   - waiting: a due backup is held by a condition and starts when it clears.
-    public static func quitsAgain(openedByAgent: Bool, personPresent: Bool, working: Bool, waiting: Bool) -> Bool {
-        openedByAgent && !personPresent && !working && !waiting
+    public static func quitsAgain(openedByAgent: Bool, personPresent: Bool, started: Bool, working: Bool,
+                                  waiting: Bool) -> Bool {
+        openedByAgent && !personPresent && !started && !working && !waiting
     }
 
     static func isInTrash(_ path: String) -> Bool {

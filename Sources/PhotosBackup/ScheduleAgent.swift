@@ -113,8 +113,12 @@ final class ScheduleAgent {
         let stamp = "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "") \(url.path)"
         do {
             if service.status == .enabled, ScheduleStore.registeredFrom != stamp { try await service.unregister() }
-            if service.status != .enabled, service.status != .requiresApproval { try service.register() }
-            ScheduleStore.registeredFrom = stamp
+            if service.status != .enabled, service.status != .requiresApproval {
+                try service.register()
+                // Only what was registered just now: one switched off in Login
+                // Items through an update is registered again once it is on.
+                ScheduleStore.registeredFrom = stamp
+            }
             state = Self.state(of: service.status)
         } catch {
             // register() throws for a job the person has switched off too.

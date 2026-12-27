@@ -82,14 +82,14 @@ private func wake(_ schedule: BackupSchedule, automatic: Bool = true, onboarded:
 @Suite struct ScheduledStartTests {
     @Test(arguments: timed)
     func theAgentExistsOnlyForATimedChoiceThatCanRun(schedule: BackupSchedule) {
-        #expect(ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: true, signedIn: true))
-        #expect(!ScheduledStart.isWanted(automatic: false, schedule: schedule, onboardingCompleted: true, signedIn: true))
-        #expect(!ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: false, signedIn: true))
-        #expect(!ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: true, signedIn: false))
+        #expect(ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: true, canBackUp: true))
+        #expect(!ScheduledStart.isWanted(automatic: false, schedule: schedule, onboardingCompleted: true, canBackUp: true))
+        #expect(!ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: false, canBackUp: true))
+        #expect(!ScheduledStart.isWanted(automatic: true, schedule: schedule, onboardingCompleted: true, canBackUp: false))
     }
 
     @Test func throughTheDayHasNoAgent() {
-        #expect(!ScheduledStart.isWanted(automatic: true, schedule: .throughTheDay, onboardingCompleted: true, signedIn: true))
+        #expect(!ScheduledStart.isWanted(automatic: true, schedule: .throughTheDay, onboardingCompleted: true, canBackUp: true))
     }
 
     @Test func aDueBackupOpensTheAppAndNothingElseDoes() {
@@ -124,11 +124,18 @@ private func wake(_ schedule: BackupSchedule, automatic: Bool = true, onboarded:
     }
 
     @Test func theAppTheAgentOpenedQuitsOnlyWithNothingToDo() {
-        #expect(ScheduledStart.quitsAgain(openedByAgent: true, personPresent: false, working: false, waiting: false))
-        #expect(!ScheduledStart.quitsAgain(openedByAgent: false, personPresent: false, working: false, waiting: false))
-        #expect(!ScheduledStart.quitsAgain(openedByAgent: true, personPresent: true, working: false, waiting: false))
-        #expect(!ScheduledStart.quitsAgain(openedByAgent: true, personPresent: false, working: true, waiting: false))
-        #expect(!ScheduledStart.quitsAgain(openedByAgent: true, personPresent: false, working: false, waiting: true))
+        func quits(byAgent: Bool = true, person: Bool = false, started: Bool = false, working: Bool = false,
+                   waiting: Bool = false) -> Bool {
+            ScheduledStart.quitsAgain(openedByAgent: byAgent, personPresent: person, started: started,
+                                      working: working, waiting: waiting)
+        }
+        #expect(quits())
+        #expect(!quits(byAgent: false))
+        #expect(!quits(person: true))
+        // A backup that started and was over in a moment is not one that could not start.
+        #expect(!quits(started: true))
+        #expect(!quits(working: true))
+        #expect(!quits(waiting: true))
     }
 
     @Test func anAppThatMayNotStayWhereItIsIsNotRegistered() {
