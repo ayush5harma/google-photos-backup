@@ -1,40 +1,32 @@
 import Foundation
 
-/// What "When" is measured against, kept by each app. The Android app follows
-/// the same rule.
+/// What "When" is measured against, kept by each app.
 public struct ScheduleMarks: Codable, Equatable, Sendable {
-    /// When the last automatic run started. A run a person started does not
-    /// count as the scheduled one.
+    /// When the last automatic run started.
     public private(set) var lastRun: Date?
-    /// When the choice was last changed: a time of day already past then is
-    /// not owed.
-    public private(set) var chosen: Date?
-    /// A backup the system ended before it was through.
-    public private(set) var isCutShort = false
+    /// The time waited for; kept, so that one which passed is still known.
+    public private(set) var aimedAt: Date?
 
     public init() {}
 
-    /// A run that takes the albums started.
-    public mutating func started(_ trigger: RunTrigger, at date: Date) {
+    /// A run that takes the albums started; one that finds nothing to send
+    /// counts too. A run a person started does not count.
+    public mutating func started(_ trigger: RunTrigger, at date: Date, schedule: BackupSchedule,
+                                 calendar: Calendar = .current) {
         guard trigger.isAutomatic else { return }
         lastRun = date
-        isCutShort = false
+        aimedAt = schedule.after(date, calendar: calendar)
     }
 
-    public mutating func chose(at date: Date) {
-        chosen = date
-        isCutShort = false
+    public mutating func keep(_ schedule: BackupSchedule, now: Date, calendar: Calendar = .current) {
+        aimedAt = schedule.slot(now: now, lastRun: lastRun, aimedAt: aimedAt, calendar: calendar)
     }
 
-    public mutating func cutShort() { isCutShort = true }
+    /// "When" changed, or automatic backups were turned off.
+    public mutating func forget() { aimedAt = nil }
 
-    /// A backup went through to the end, or the person stopped it.
-    public mutating func finished() { isCutShort = false }
-
-    /// What BackupSchedule is given: nothing while a backup is cut short,
-    /// which makes it due.
-    public var countedRun: Date? { isCutShort ? nil : lastRun }
-    public var countedChoice: Date? { isCutShort ? nil : chosen }
+    /// A run that has to go again is due from now.
+    public mutating func owe(at date: Date) { aimedAt = date }
 }
 
 /// The "When" choice as picked and not yet saved. "Once a day at", and a

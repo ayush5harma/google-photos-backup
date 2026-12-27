@@ -22,65 +22,78 @@ public enum BackupSchedule: Hashable, Sendable {
         }
     }
 
-    public func isDue(now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Bool {
-        nextRun(after: now, lastRun: lastRun, chosen: chosen, calendar: calendar) <= now
-    }
-
-    /// When the next run is due; `now` when one is due already.
+    /// The one time a timed choice waits for. The Android app carries the
+    /// same rule (domain/BackupSchedule.kt, 2026-12-27), so a change here is
+    /// a change there.
+    ///
+    /// Set when the choice is made and moved on by each automatic run's
+    /// start. Once it has passed it stands until a run starts, also after
+    /// midnight, and missed times do not add up.
     /// - Parameters:
     ///   - lastRun: when the last automatic run started.
-    ///   - chosen: when this choice was made (ScheduleMarks).
-    ///
-    /// A time of day that passed with no run started since is owed until one
-    /// is, however late; missed days leave one run owed, not one each.
-    public func nextRun(after now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Date {
-        // A mark after `now` means the clock was set back. Counting from it
-        // would stop backups for as long as the clock had been wrong.
-        let lastRun = lastRun.flatMap { $0 <= now ? $0 : nil }
-        let chosen = chosen.flatMap { $0 <= now ? $0 : nil }
+    ///   - aimedAt: the time kept (ScheduleMarks).
+    /// - Returns: nil through the day, which waits for none.
+    public func slot(now: Date, lastRun: Date?, aimedAt: Date?, calendar: Calendar = .current) -> Date? {
+        guard self != .throughTheDay else { return nil }
+        // A start after `now` means the clock was set back, and counts as
+        // none: waiting on it would stop backups for as long as the clock had
+        // been wrong. A kept time still to come is worked out again.
+        let last = lastRun.flatMap { $0 <= now ? $0 : nil }
+        if let aimedAt, aimedAt <= now, last.map({ $0 <= aimedAt }) ?? true { return aimedAt }
         switch self {
         case .throughTheDay:
-            return now
+            return nil
         case let .every(hours):
-            guard let lastRun else { return now }
             // Elapsed time, not wall-clock time: a daylight-saving change
             // neither shortens nor stretches the interval.
-            return max(now, lastRun.addingTimeInterval(TimeInterval(hours) * 3600))
+            return last.map { max(now, $0.addingTimeInterval(TimeInterval(hours) * 3600)) } ?? now
         case let .daily(hour, minute):
-            // The times up to here are settled: run for, or past when chosen.
-            guard let settled = [lastRun, chosen].compactMap({ $0 }).max() else { return now }
             let today = calendar.startOfDay(for: now)
-            func occurrence(_ days: Int) -> Date {
+            func time(_ days: Int) -> Date {
                 let day = calendar.date(byAdding: .day, value: days, to: today) ?? today
-                // A time the clocks skip becomes the next there is; one they
-                // repeat counts the first time only.
+                // A time the clocks skip comes out as far past the gap as it
+                // was into it, and one they repeat as the first of the two.
                 return calendar.nextDate(after: day.addingTimeInterval(-1),
                                          matching: DateComponents(hour: hour, minute: minute, second: 0),
-                                         matchingPolicy: .nextTime, repeatedTimePolicy: .first) ?? day
+                                         matchingPolicy: .nextTimePreservingSmallerComponents,
+                                         repeatedTimePolicy: .first) ?? day
             }
-            let todays = occurrence(0)
-            if settled < (todays <= now ? todays : occurrence(-1)) { return now }
-            return todays > now ? todays : occurrence(1)
+            let todays = time(0)
+            return todays > now ? todays : time(1)
         }
     }
 
+    public func isDue(now: Date, lastRun: Date?, aimedAt: Date?, calendar: Calendar = .current) -> Bool {
+        slot(now: now, lastRun: lastRun, aimedAt: aimedAt, calendar: calendar).map { $0 <= now } ?? true
+    }
+
+    /// The earliest moment, `now` or later, at which a run is due.
+    public func nextRun(after now: Date, lastRun: Date?, aimedAt: Date?, calendar: Calendar = .current) -> Date {
+        slot(now: now, lastRun: lastRun, aimedAt: aimedAt, calendar: calendar).map { max(now, $0) } ?? now
+    }
+
+    /// The time to keep once an automatic run has started at `start`.
+    public func after(_ start: Date, calendar: Calendar = .current) -> Date? {
+        slot(now: start, lastRun: start, aimedAt: nil, calendar: calendar)
+    }
+
     /// The earliest start to ask of the system for the next background run.
-    public func requestDate(after now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Date {
-        let next = nextRun(after: now, lastRun: lastRun, chosen: chosen, calendar: calendar)
+    public func requestDate(after now: Date, lastRun: Date?, aimedAt: Date?, calendar: Calendar = .current) -> Date {
+        let next = nextRun(after: now, lastRun: lastRun, aimedAt: aimedAt, calendar: calendar)
         return next > now ? next : now.addingTimeInterval(Self.shortestWait)
     }
 
     /// Whether a run with this trigger may start. A run a person asked for,
     /// by hand or through an action they set up, is never held; in the timed
     /// choices a change in Photos starts nothing.
-    public func allows(_ trigger: RunTrigger, now: Date, lastRun: Date?, chosen: Date? = nil,
+    public func allows(_ trigger: RunTrigger, now: Date, lastRun: Date?, aimedAt: Date?,
                        calendar: Calendar = .current) -> Bool {
         guard self != .throughTheDay else { return true }
         switch trigger {
         case .manual, .picker, .albumSelected, .signIn, .automation, .retry, .shortcut: return true
         case .libraryChange: return false
         case .launch, .timer, .wake, .conditions, .schedule, .background:
-            return isDue(now: now, lastRun: lastRun, chosen: chosen, calendar: calendar)
+            return isDue(now: now, lastRun: lastRun, aimedAt: aimedAt, calendar: calendar)
         }
     }
 }
