@@ -142,7 +142,7 @@ import Testing
         server.releases = ["0.12.0"]
         let first = model()
         await first.checkIfDue(now: now)
-        first.skip()
+        first.skip("0.12.0")
         #expect(first.banner == nil)
         #expect(first.phase == .idle)
 
@@ -163,6 +163,34 @@ import Testing
         await later.checkIfDue(now: now.addingTimeInterval(50 * 3600))
         #expect(later.banner?.version == "0.13.0")
         #expect(later.banner?.notes.releases.map(\.version) == ["0.13.0", "0.12.0"])
+    }
+
+    @Test func skippingFromNotesLeftOpenSkipsTheVersionThatWasRead() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let model = model()
+        await model.checkIfDue(now: now)
+        // The 0.12.0 sheet stays open while a newer release is found.
+        server.releases = ["0.13.0", "0.12.0"]
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        model.skip("0.12.0")
+        #expect(model.banner?.version == "0.13.0")
+        #expect(model.phase == .available(version: "0.13.0", page: Server.page("0.13.0"), canInstall: true))
+    }
+
+    @Test func anOldInstallErrorDoesNotFollowANewerVersion() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let model = model()
+        await model.checkIfDue(now: now)
+        await model.install(busy: { true })
+        #expect(model.installFailure != nil)
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        #expect(model.installFailure != nil, "the same version keeps its error")
+        server.releases = ["0.13.0"]
+        await model.checkIfDue(now: now.addingTimeInterval(50 * 3600))
+        #expect(model.installFailure == nil)
+        #expect(model.phase == .available(version: "0.13.0", page: Server.page("0.13.0"), canInstall: true))
     }
 
     @Test func aWithdrawnReleaseIsNoLongerOffered() async {

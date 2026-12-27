@@ -349,7 +349,7 @@ final class AppUpdateModel {
     private var preferences: AppUpdatePreferences {
         didSet { defaults.set(try? JSONEncoder().encode(preferences), forKey: Self.key) }
     }
-    /// "Later": in memory, so it lasts until the app is next opened.
+    /// "Later": in memory, so it lasts until the app is next started.
     private var putOff: String?
     private var askedByPerson = false
     @ObservationIgnored private var download: (version: String, asset: AppUpdateAsset)?
@@ -416,8 +416,11 @@ final class AppUpdateModel {
         installFailure = nil
     }
 
-    func skip() {
-        preferences.skippedVersion = offer?.version
+    /// `version` is the one whose notes were read: a newer one found while
+    /// they were open is still news.
+    func skip(_ version: String) {
+        preferences.skippedVersion = version
+        guard version == offer?.version else { return }
         askedByPerson = false
         installFailure = nil
         if case .available = phase { phase = .idle }
@@ -469,7 +472,13 @@ final class AppUpdateModel {
         let found = try? await ask()
         preferences.checked(at: now, succeeded: found != nil)
         guard let found, before == asked, !isWorking else { return }
+        let previous = offer?.version
         let result = keep(found)
+        // Why an older version was not installed says nothing about this one.
+        if installFailure != nil, offer?.version != previous {
+            installFailure = nil
+            phase = .idle
+        }
         // Settings keeps what it was saying unless there is news for it: a
         // version on offer and not skipped, or one that is no longer there.
         let news = offer?.shows(running: source.running, skipped: preferences.skippedVersion,

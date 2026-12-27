@@ -282,4 +282,15 @@ import Testing
         _ = ReleaseMarkdown.blocks(String(repeating: "`[**", count: 5_000))
         #expect(Date().timeIntervalSince(started) < 5)
     }
+
+    /// One character can carry thousands of combining marks, and comparing it
+    /// costs that much every time.
+    @Test func stackedCombiningMarksDoNotHang() {
+        let heavy = "a" + String(repeating: "\u{301}", count: 8_000)
+        let started = Date()
+        _ = ReleaseMarkdown.blocks(String(repeating: "<http://", count: 240) + heavy)
+        _ = ReleaseMarkdown.blocks(String(repeating: "[", count: 1_900) + heavy)
+        _ = ReleaseMarkdown.blocks(String(repeating: "\u{e9}", count: 10_000) + String(repeating: "<!---->", count: 1_400))
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
 }

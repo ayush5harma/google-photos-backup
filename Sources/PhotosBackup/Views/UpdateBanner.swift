@@ -128,7 +128,7 @@ struct UpdateProgress: View {
 struct WhatsNewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let offer: AppUpdateOffer
-    let skip: () -> Void
+    let skip: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -144,7 +144,7 @@ struct WhatsNewSheet: View {
             HStack {
                 Button("Skip This Version") {
                     dismiss()
-                    skip()
+                    skip(offer.version)
                 }
                 Spacer()
                 Link("Open the Release", destination: offer.page)

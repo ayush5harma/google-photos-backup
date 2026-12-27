@@ -138,10 +138,7 @@ public enum ReleaseMarkdown {
     }
 
     public static func blocks(_ markdown: String) -> [Block] {
-        var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
-        while let start = text.range(of: "<!--"), let end = text.range(of: "-->", range: start.upperBound..<text.endIndex) {
-            text.removeSubrange(start.lowerBound..<end.upperBound)
-        }
+        let text = withoutComments(markdown.replacingOccurrences(of: "\r\n", with: "\n"))
         var blocks: [Block] = []
         // The paragraph or list item whose later lines may still be coming.
         var open: (item: (marker: String, depth: Int)?, text: String)?
@@ -188,6 +185,17 @@ public enum ReleaseMarkdown {
         // A cut can end the notes inside a fence.
         if let fence { blocks.append(.code(fence.joined(separator: "\n"))) }
         return blocks
+    }
+
+    /// HTML comments are not shown; one that is never closed stays as text.
+    private static func withoutComments(_ text: String) -> String {
+        var kept = ""
+        var rest = text[...]
+        while let start = rest.range(of: "<!--"), let end = rest.range(of: "-->", range: start.upperBound..<rest.endIndex) {
+            kept += rest[..<start.lowerBound]
+            rest = rest[end.upperBound...]
+        }
+        return kept + rest
     }
 
     private static func heading(_ line: String) -> (level: Int, text: String)? {
