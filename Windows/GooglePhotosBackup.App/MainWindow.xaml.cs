@@ -98,18 +98,64 @@ public sealed partial class MainWindow : Window
         ForgetClearedImports();
         _history.AddRange(_store.LoadHistory());
         RefreshHistory();
-        _loadingSettings = true;
-        QualityBox.SelectedIndex = _preferences.Quality switch { "saver" => 1, "quota" => 2, _ => 0 };
-        MirrorFoldersToggle.IsOn = _preferences.MirrorFolders;
-        _loadingSettings = false;
-        ShowUploadSettings(_preferences);
+        ShowBackupSettings();
         Closed += (_, _) => { CloseReplicate(); _runGeneration++; _runCancellation?.Cancel(); _icloudRunCancellation?.Cancel(); ClearICloudPendingSignIn(); _signInWindow?.Close(); CloseAutomatic(); };
         InitializeICloud();
         InitializeReplicate();
         InitializeAutomatic();
         InitializeUpdateChecks();
         RefreshControls();
+        if (_preferences.LoadFailed)
+        {
+            SettingsBar.Message = "Settings could not be read, so nothing you change is kept, and opening at sign-in and "
+                + "the scheduled task stay as they were. Quit Photos Backup and open it again. If this returns, repair "
+                + $"{_store.SettingsFile}, or start with new settings; the old file is kept.";
+            SettingsBar.IsOpen = true;
+        }
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
+    }
+
+    private void ShowBackupSettings()
+    {
+        _loadingSettings = true;
+        QualityBox.SelectedIndex = _preferences.Quality switch { "saver" => 1, "quota" => 2, _ => 0 };
+        MirrorFoldersToggle.IsOn = _preferences.MirrorFolders;
+        _loadingSettings = false;
+        ShowUploadSettings(_preferences);
+    }
+
+    /// <summary>Only ever pressed by a person: it gives up the settings that could not be read.</summary>
+    private void NewSettings_Click(object sender, RoutedEventArgs args)
+    {
+        if (_store is null || !_preferences.LoadFailed) return;
+        if (AccountsLocked || _stagingDeviceMedia)
+        {
+            SettingsBar.Message = "Wait for what is running to finish, then press Start With New Settings again.";
+            return;
+        }
+        if (_store.StartOverPreferences(DateTimeOffset.Now) is not { } started)
+        {
+            SettingsBar.Message = "The old settings file could not be moved, so nothing was changed. Close whatever is "
+                + $"using {_store.SettingsFile}, then press Start With New Settings again.";
+            return;
+        }
+        // The iCloud session is the one connected now, whatever the old file said.
+        started.Preferences.ICloudAccount = _preferences.ICloudAccount;
+        _preferences = started.Preferences;
+        _folders.Clear();
+        ShowBackupSettings();
+        ShowAutomaticSettings();
+        ShowUpdateSwitch();
+        _scheduler?.RestoreSchedule(_preferences.Schedule, null, null);
+        DiscardReplicatePlan();
+        // Written before anything outside the app is made to follow them.
+        SavePreferences();
+        ApplyAutomatic();
+        SettingsBar.Severity = InfoBarSeverity.Informational;
+        SettingsBar.Message = (started.KeptAs is { } kept ? $"New settings. The old file was kept as {kept}." : "New settings.")
+            + (started.KeptCopies is { } copies ? $" Device media that was waiting is in {copies}." : "");
+        NewSettingsButton.Visibility = Visibility.Collapsed;
+        SettingsBar.IsClosable = true;
     }
 
     private void UpdateWindowIcon()
@@ -166,6 +212,8 @@ public sealed partial class MainWindow : Window
     {
         if (_store is null) return;
         if (_runCancellation is not null) { ShowDeviceNotice("A backup is running. Add the media when it ends.", InfoBarSeverity.Informational); return; }
+        // The copy would be forgotten at the next start, and later deleted as delivered.
+        if (_preferences.LoadFailed) { ShowDeviceNotice("Settings could not be read, so media cannot be added until you start with new settings or Photos Backup can read them again.", InfoBarSeverity.Warning); return; }
         var selected = DeviceMediaList.SelectedItems.Cast<DeviceMediaItem>().ToArray();
         if (selected.Length == 0) { ShowDeviceNotice("Select one or more media files first.", InfoBarSeverity.Informational); return; }
         DiscardReplicatePlan();
@@ -242,7 +290,7 @@ public sealed partial class MainWindow : Window
         if (_runCancellation is not null || FoldersList.SelectedItem is not string selected) return;
         _folders.Remove(selected);
         if (_store is not null && selected.StartsWith(_store.DeviceStagingDirectory, StringComparison.OrdinalIgnoreCase))
-            new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
+            new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(_preferences.LoadFailed);
         SavePreferences();
         RefreshControls();
     }

@@ -20,10 +20,18 @@ public static class ScheduledTask
     /// scripts/windows-installer.iss names it again, to remove it.</summary>
     public static string NameFor(string userName) => $@"Photos Backup\Scheduled backup for {userName}";
 
-    public static ScheduledTaskAction ActionFor(AppPreferences preferences) =>
-        preferences.LoadFailed && !preferences.SavedSinceFailedLoad ? ScheduledTaskAction.LeaveAlone
-        : preferences.AutomaticBackups && preferences.Schedule.Timed ? ScheduledTaskAction.Register
+    /// <param name="executable">The running copy; one that <see cref="CanStart"/> refuses leaves no task, not even one
+    /// another copy made.</param>
+    public static ScheduledTaskAction ActionFor(AppPreferences preferences, string? executable = null) =>
+        preferences.LoadFailed ? ScheduledTaskAction.LeaveAlone
+        : preferences.AutomaticBackups && preferences.Schedule.Timed && (executable is null || CanStart(executable))
+            ? ScheduledTaskAction.Register
         : ScheduledTaskAction.Remove;
+
+    /// <summary>Task Scheduler replaces environment variables in an action's command (Microsoft's ExecAction
+    /// documentation), and neither its schema nor ExpandEnvironmentStrings documents a way to escape a percent sign
+    /// (read 2026-12-28). One alone names no variable.</summary>
+    public static bool CanStart(string executable) => executable.Count(character => character == '%') < 2;
 
     /// <param name="slot">The time the app is waiting for (<see cref="BackupSchedule.Slot"/>), which an interval is
     /// counted from.</param>
@@ -31,7 +39,8 @@ public static class ScheduledTask
     public static string? Xml(BackupSchedule schedule, DateTimeOffset? slot, DateTimeOffset now, TimeZoneInfo zone,
         string executable, string userSid)
     {
-        if (!schedule.Timed || executable.Length == 0 || executable.Contains('"')) return null;
+        if (!schedule.Timed || executable.Length == 0 || executable.Contains('"') || !CanStart(executable))
+            return null;
         var daily = schedule.Interval is null;
         var start = daily
             ? schedule.NextRun(now, null, null, zone)

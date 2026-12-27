@@ -52,10 +52,6 @@ public sealed class AppPreferences
     [System.Text.Json.Serialization.JsonIgnore]
     public bool LoadFailed { get; set; }
 
-    /// <summary>The person has since changed a setting, so the file now holds what is here.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool SavedSinceFailedLoad { get; set; }
-
     /// <summary>Not after a failed load: the file may well have said no.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ChecksAutomatically => CheckForUpdatesAutomatically && !LoadFailed;

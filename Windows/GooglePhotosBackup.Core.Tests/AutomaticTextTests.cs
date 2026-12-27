@@ -6,6 +6,18 @@ namespace GooglePhotosBackup.Core.Tests;
 /// <summary>What the Settings page, the tray and the notifications say, in the Mac's words.</summary>
 public sealed class AutomaticTextTests
 {
+    [Theory]
+    [InlineData(true, false, "two % signs")]
+    [InlineData(false, true, "could not be read")]
+    public void WhyNoScheduledTaskIsSaidPlainly(bool percentInPath, bool unsaved, string said)
+    {
+        var note = AutomaticText.WhenNote(new BackupSchedule(BackupEvery.SixHours), pickingTime: false,
+            taskFailed: false, percentInPath, unsaved);
+
+        Assert.Contains(said, note);
+        Assert.Contains("only while this app is running", note);
+    }
+
     private static AutomaticStatus Timed(DateTimeOffset? next) =>
         new(true, false, false, null, null, false, Timed: true, NextRun: next);
 

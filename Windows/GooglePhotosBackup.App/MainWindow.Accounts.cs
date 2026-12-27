@@ -266,7 +266,7 @@ public sealed partial class MainWindow
         if (imports.Count == 0) return message;
         foreach (var folder in imports) _folders.Remove(folder);
         SavePreferences();
-        try { new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(); }
+        try { new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(_preferences.LoadFailed); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { return message + " Waiting device imports were dropped, but their copies could not all be deleted from this PC."; }
         return message + " Device imports that were waiting were dropped; import them again to back them up. "

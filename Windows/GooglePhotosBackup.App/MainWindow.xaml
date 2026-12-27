@@ -53,6 +53,13 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <!-- 2026-12-27: above every page, and in the way of none. -->
+            <StackPanel>
+            <!-- 2026-12-28: its own bar, so no other notice can take the button away. -->
+            <InfoBar x:Name="SettingsBar" IsOpen="False" IsClosable="False" Severity="Warning" Margin="0,0,0,16">
+                <InfoBar.ActionButton>
+                    <Button x:Name="NewSettingsButton" Content="Start With New Settings" Click="NewSettings_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
             <InfoBar x:Name="UpdateBanner" IsOpen="False" IsClosable="False" Severity="Informational" Margin="0,0,0,16">
                 <StackPanel Spacing="8" Margin="0,0,16,12">
                     <TextBlock x:Name="UpdateBannerStatus" TextWrapping="Wrap" Visibility="Collapsed"
@@ -67,6 +74,7 @@
                     </StackPanel>
                 </StackPanel>
             </InfoBar>
+            </StackPanel>
             <ScrollViewer Grid.Row="1" x:Name="OverviewPage" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="24">
                     <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">

@@ -84,6 +84,20 @@ public sealed class DeviceMediaImportTests
         Assert.False(File.Exists(staged[0].Path));
     }
 
+    /// <summary>With the settings unread, which copies are still waiting is not known.</summary>
+    [Fact]
+    public void WithTheChosenFoldersUnreadNoStagedCopyIsDeleted()
+    {
+        var area = Directory.CreateTempSubdirectory("staged-").FullName;
+        var copy = Path.Combine(Directory.CreateDirectory(Path.Combine(area, "Camera")).FullName, "a.jpg");
+        File.WriteAllText(copy, "a");
+
+        new DeviceMediaStager(area).ClearCompleted(listUnread: true);
+
+        Assert.True(File.Exists(copy));
+        Directory.Delete(area, recursive: true);
+    }
+
     /// <summary>The copies are deleted once delivered. A folder left chosen after that would be missing for ever.
     /// </summary>
     [Fact]

@@ -100,9 +100,11 @@ public sealed class DeviceMediaStager(string root, long maximumBytes = 2L * 1024
         return folders.Where(folder => folder.StartsWith(staging, comparison) && !Directory.Exists(folder)).ToList();
     }
 
-    public void ClearCompleted()
+    /// <param name="listUnread">The chosen folders could not be read (<see cref="AppPreferences.LoadFailed"/>): a copy
+    /// that is still waiting cannot be told from a delivered one, so all of them stay.</param>
+    public void ClearCompleted(bool listUnread = false)
     {
-        if (!Directory.Exists(root)) return;
+        if (listUnread || !Directory.Exists(root)) return;
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
             try { File.Delete(file); } catch { }
         foreach (var directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(path => path.Length))
