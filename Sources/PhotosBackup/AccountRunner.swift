@@ -82,6 +82,7 @@ final class AccountRunner {
             await self?.run(messages: messages, to: destination, trigger: trigger)
             self?.task = nil
             self?.isRunning = false
+            if let self, !self.stopped { self.model.passEnded(trigger) }
         }
     }
 
@@ -124,6 +125,9 @@ final class AccountRunner {
         guard !turns.isEmpty else { return }
         let plans = turns.map { LanePlan(account: $0.account, photos: $0.photos, followsChoice: destination == .chosen) }
         let primaryTurn = turns.first { $0.account == model.primaryAccount?.id }
+        // Noted here rather than by the engine, so that a pass of Messages
+        // media alone, or one that finds nothing, moves the time on too.
+        if self.turn != nil || primaryTurn?.messages == true || model.library.isAuthorized { model.noteRunStarted(trigger) }
         model.engine.prepare(plans)
         if let hook = self.turn {
             hook(turns, trigger)

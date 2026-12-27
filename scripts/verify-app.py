@@ -28,6 +28,10 @@ def verify(app, architecture):
     catalog = contents / "Resources/Assets.car"
     assert catalog.is_file(), "No Assets.car"
     assert "NSAppearanceNameDarkAqua" in output("xcrun", "assetutil", "--info", str(catalog)), "The icon has no dark form"
+    # Without it "When" registers nothing and a quit app never backs up.
+    agent = contents / "Library/LaunchAgents/io.github.ayush5harma.PhotosBackup.schedule.plist"
+    with agent.open("rb") as handle:
+        assert (app / plistlib.load(handle)["BundleProgram"]).is_file(), "The schedule agent names no program"
     binaries = []
     for path in contents.rglob("*"):
         if path.is_file() and not path.is_symlink():

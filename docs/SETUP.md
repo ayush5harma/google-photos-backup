@@ -11,7 +11,7 @@ The Mac app needs macOS 14 or later. Download the DMG for your Mac (arm64 for Ap
 3. Choose **All Photos** for the whole library, or select albums in **Albums**. You can change the selection later. Photos kept only in iCloud are downloaded by Photos when the app exports them.
 4. Choose **Back Up Now** in the window or menu bar panel. The menu bar shows progress, and **Activity** shows recent runs and failed items. Leave the app running for automatic backups; **Settings > General > Open at login** can start it when you sign in to your Mac.
 
-Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; a backup never deletes media from your Mac or Google Photos ([Replicate](REPLICATE.md) can move items to the Google Photos trash after you confirm). Edited photos can be uploaded again, so Google Photos may contain both versions.
+Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. **Settings > General > When** can instead run them every 3, 6 or 12 hours, or once a day at a time you save; a timed backup starts while the app is running, and one that came due after **Quit** starts when you next open it ([details](REFERENCE.md)). You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; a backup never deletes media from your Mac or Google Photos ([Replicate](REPLICATE.md) can move items to the Google Photos trash after you confirm). Edited photos can be uploaded again, so Google Photos may contain both versions.
 
 ## Automatic backups on Windows
 
