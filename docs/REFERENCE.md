@@ -541,7 +541,9 @@ Nothing is downloaded or installed until you press **Update**.
   last automatic check was more than 24 hours ago (at least an hour after one
   that failed, which shows nothing). At a fresh start it also looks while an
   update you have neither installed nor skipped is waiting. There is no
-  background job: an app nobody opens asks nothing.
+  background job: an app nobody opens asks nothing, and that includes a Mac
+  app started at login and a Windows app started hidden in the notification
+  area, until you bring it up.
 - **Turning it off.** **Check for updates automatically**, beside **Check for
   Updates**, is on by default. With it off, nothing contacts GitHub until you
   press **Check for Updates**.
@@ -552,8 +554,8 @@ Nothing is downloaded or installed until you press **Update**.
   shows it.
 - **What's New.** The notes of every stable release the update brings, newest
   first, shown inside the app as plain text: no web view, no images, no links
-  that open by themselves. Past 20,000 characters the oldest notes are left
-  out and the releases page has the rest.
+  that open by themselves. Past 20,000 characters (on Mac and Windows also 2,000 lines) the oldest
+  notes are left out and the releases page has the rest.
 - **If the app's settings cannot be read**, it makes no automatic check and
   writes nothing about updates, so a damaged file is never replaced by
   defaults on its own.
