@@ -102,7 +102,7 @@ internal fun rememberUpdates(backingUp: Boolean, replicating: Boolean, signingIn
     // step that restarts the app, so it is checked again here.
     LaunchedEffect(state) {
         if (state is UpdateUi.Verified)
-            if (running != null) UpdateController.refuse(context, running) else UpdateController.install(context)
+            if (running != null) UpdateController.refuse(running) else UpdateController.install(context)
     }
 
     val updates = Updates(state, offer, refusal, ::begin, ::openPage) { showNotes = true }

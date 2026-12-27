@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.12.1",
+          "buildVersion": "46",
+          "date": "2026-12-27",
+          "localizedDescription": "No change to the iPhone and iPad app beyond the version number. This release fixes the Android update download and the Mac app icon.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.12.1/Photos-Backup-0.12.1-iOS.ipa",
+          "size": 16070726,
+          "sha256": "a45bfa50145b7f54d8f833082213d4fd4b42f895b6b427d1507244b59fd21f42",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.12.0",
           "buildVersion": "43",
           "date": "2026-12-27",
