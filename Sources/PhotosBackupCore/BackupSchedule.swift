@@ -22,23 +22,33 @@ public enum BackupSchedule: Hashable, Sendable {
         }
     }
 
-    public func isDue(now: Date, lastRun: Date?, calendar: Calendar = .current) -> Bool {
-        nextRun(after: now, lastRun: lastRun, calendar: calendar) <= now
+    public func isDue(now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Bool {
+        nextRun(after: now, lastRun: lastRun, chosen: chosen, calendar: calendar) <= now
     }
 
     /// When the next run is due; `now` when one is due already.
-    public func nextRun(after now: Date, lastRun: Date?, calendar: Calendar = .current) -> Date {
-        // A last run after `now` means the clock was set back. Counting from
-        // it would stop backups for as long as the clock had been wrong.
-        guard let lastRun, lastRun <= now else { return now }
+    /// - Parameters:
+    ///   - lastRun: when the last automatic run started.
+    ///   - chosen: when this choice was made (ScheduleMarks).
+    ///
+    /// A time of day that passed with no run started since is owed until one
+    /// is, however late; missed days leave one run owed, not one each.
+    public func nextRun(after now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Date {
+        // A mark after `now` means the clock was set back. Counting from it
+        // would stop backups for as long as the clock had been wrong.
+        let lastRun = lastRun.flatMap { $0 <= now ? $0 : nil }
+        let chosen = chosen.flatMap { $0 <= now ? $0 : nil }
         switch self {
         case .throughTheDay:
             return now
         case let .every(hours):
+            guard let lastRun else { return now }
             // Elapsed time, not wall-clock time: a daylight-saving change
             // neither shortens nor stretches the interval.
             return max(now, lastRun.addingTimeInterval(TimeInterval(hours) * 3600))
         case let .daily(hour, minute):
+            // The times up to here are settled: run for, or past when chosen.
+            guard let settled = [lastRun, chosen].compactMap({ $0 }).max() else { return now }
             let today = calendar.startOfDay(for: now)
             func occurrence(_ days: Int) -> Date {
                 let day = calendar.date(byAdding: .day, value: days, to: today) ?? today
@@ -49,27 +59,28 @@ public enum BackupSchedule: Hashable, Sendable {
                                          matchingPolicy: .nextTime, repeatedTimePolicy: .first) ?? day
             }
             let todays = occurrence(0)
-            if lastRun < (todays <= now ? todays : occurrence(-1)) { return now }
+            if settled < (todays <= now ? todays : occurrence(-1)) { return now }
             return todays > now ? todays : occurrence(1)
         }
     }
 
     /// The earliest start to ask of the system for the next background run.
-    public func requestDate(after now: Date, lastRun: Date?, calendar: Calendar = .current) -> Date {
-        let next = nextRun(after: now, lastRun: lastRun, calendar: calendar)
+    public func requestDate(after now: Date, lastRun: Date?, chosen: Date? = nil, calendar: Calendar = .current) -> Date {
+        let next = nextRun(after: now, lastRun: lastRun, chosen: chosen, calendar: calendar)
         return next > now ? next : now.addingTimeInterval(Self.shortestWait)
     }
 
     /// Whether a run with this trigger may start. A run a person asked for,
     /// by hand or through an action they set up, is never held; in the timed
     /// choices a change in Photos starts nothing.
-    public func allows(_ trigger: RunTrigger, now: Date, lastRun: Date?, calendar: Calendar = .current) -> Bool {
+    public func allows(_ trigger: RunTrigger, now: Date, lastRun: Date?, chosen: Date? = nil,
+                       calendar: Calendar = .current) -> Bool {
         guard self != .throughTheDay else { return true }
         switch trigger {
         case .manual, .picker, .albumSelected, .signIn, .automation, .retry, .shortcut: return true
         case .libraryChange: return false
         case .launch, .timer, .wake, .conditions, .schedule, .background:
-            return isDue(now: now, lastRun: lastRun, calendar: calendar)
+            return isDue(now: now, lastRun: lastRun, chosen: chosen, calendar: calendar)
         }
     }
 }
