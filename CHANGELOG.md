@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.11.2 (2026-12-27)
+
+- Android: a photo with no capture time inside it (a screenshot, a picture saved from a chat, some videos) is now filed in Google Photos under the day it was taken or last changed. Before, it was filed under the day of the backup (#118). Photos with a capture time inside them were never affected. Photos already uploaded keep the date they were given: a second backup does not change it, but **Edit date & time** in Google Photos does.
+- Windows: the iCloud Photos page no longer says "no source photo is deleted" above the switch that moves backed-up items to Recently Deleted. It now says the backup itself deletes nothing unless that option is on.
+- Mac, iPhone and iPad: no change beyond the version number.
+- Tested on a Pixel 9 Pro with Android 17, against the phone's own photo library: the copy the app uploads carries the old picture's time. Not uploaded to a real Google account in this test.
+
 ## 0.11.1 (2026-12-26)
 
 - iPhone and iPad: the Replicate engine's network libraries move to urllib3 2.8.1 and requests 2.33.0. The versions 0.11.0 carried (urllib3 1.26.20 and requests 2.32.5) have eight published security advisories between them, about decompression, proxies, redirects and temporary files. None is known to be reachable from the app, which talks only to Google.
