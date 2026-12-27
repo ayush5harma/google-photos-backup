@@ -938,7 +938,10 @@ def gated_client_type():
                 self.active += 1
                 self.most = max(self.most, self.active)
             try:
-                deadline = time.monotonic() + 2
+                # Long enough for a slow runner to start every worker: with 2 s
+                # a Windows x64 runner had 15 of 18 in flight (2026-12-27). The
+                # wait ends as soon as the target is reached, so a pass costs nothing.
+                deadline = time.monotonic() + 30
                 while not self.reached and time.monotonic() < deadline:
                     with self.lock:
                         if self.active >= self.target:

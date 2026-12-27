@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.11.2",
+          "buildVersion": "42",
+          "date": "2026-12-27",
+          "localizedDescription": "No change on iPhone and iPad beyond the version number. This release fixes the date Google Photos gives a photo with no capture time inside it when the Android app uploads it.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.11.2/Photos-Backup-0.11.2-iOS.ipa",
+          "size": 16034944,
+          "sha256": "0eef35af30c696c0142a3efb15a7dfb8efc44fbffc4b95d890cda650c95ce5a0",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.11.1",
           "buildVersion": "41",
           "date": "2026-12-26",

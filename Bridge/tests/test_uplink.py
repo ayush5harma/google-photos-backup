@@ -120,6 +120,14 @@ def answers(events):
     return out
 
 
+def per_item(events):
+    """Events grouped by the item they are about (None for the rest), each group in its own order."""
+    grouped = {}
+    for event in events:
+        grouped.setdefault(event.get("id"), []).append(event)
+    return grouped
+
+
 def upload(names, **extra):
     return {"command": "upload", "auth_data": AUTH, "items": items(*names), **extra}
 
@@ -197,7 +205,13 @@ class ServeTests(unittest.TestCase):
         request = upload(["a.jpg", "b.jpg"], album={"name": "Trip"})
         _, one_shot, _ = run(request, FakeClient(failing={"b.jpg"}))
         _, events, _ = serve([request], FakeClient(failing={"b.jpg"}))
-        self.assertEqual(answers(events), [(0, one_shot)])
+        (code, served), = answers(events)
+        self.assertEqual(code, 0)
+        # The commit that confirms one item runs on the batcher's thread, beside
+        # the next item's upload, so only the order within an item is fixed.
+        # Comparing the two whole lists failed on a Windows arm64 runner on
+        # 2026-12-27: asset-a's "item" and asset-b's "progress" had swapped.
+        self.assertEqual(per_item(served), per_item(one_shot))
 
     def test_a_line_that_is_not_a_request_is_refused_and_the_session_goes_on(self):
         code, events, _ = serve(["{not json", {"command": "serve"}, upload(["a.jpg"])], FakeClient())
