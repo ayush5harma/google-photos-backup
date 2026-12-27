@@ -86,7 +86,7 @@ struct AppUpdateDownload: Sendable {
                 return image
             } catch is NoRanges {}
         }
-        try await inOneStream(asset, to: image, meter: meter)
+        try await inOneStream(asset, size: size, to: image, meter: meter)
         // Kept after an update that could not be put in place, it is not asked for again.
         if let size {
             let have = SegmentedDownload.parts(of: size).map { $0.upperBound - $0.lowerBound }
@@ -153,15 +153,19 @@ struct AppUpdateDownload: Sendable {
     }
 
     /// For a host that will not give parts, and a release that lists no size.
-    private func inOneStream(_ asset: AppUpdateAsset, to image: URL, meter: Meter) async throws {
+    private func inOneStream(_ asset: AppUpdateAsset, size: Int64?, to image: URL, meter: Meter) async throws {
         let whole = AppUpdateFiles.wholeStream(for: image)
         try? FileManager.default.removeItem(at: whole)
         defer { try? FileManager.default.removeItem(at: whole) }
         let file = try PartFile(whole)
         defer { file.close() }
         let received = Total()
+        // A complete answer of another length (an error or a proxy's page) must
+        // not take the place of the parts.
+        let other = Refusal(reason: "the server sent something other than the update", retry: false)
         try await get(asset.url, range: nil, accept: { response in
             guard response.statusCode == 200 else { throw Refusal(reason: "the server answered \(response.statusCode)", retry: false) }
+            if let size, response.expectedContentLength >= 0, response.expectedContentLength != size { throw other }
             meter.expect(response.expectedContentLength)
         }, receive: { data in
             let at = received.value
@@ -169,6 +173,7 @@ struct AppUpdateDownload: Sendable {
             try file.write(data, at: at)
             meter.show(received.add(Int64(data.count)))
         })
+        if let size, received.value != size { throw other }
         meter.show(received.value, always: true)
         guard rename(whole.path, image.path) == 0 else { throw PartFile.failure() }
     }

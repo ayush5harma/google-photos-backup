@@ -72,7 +72,8 @@ private let mib: Int64 = 1 << 20
         #expect(resume(record("[11,0]"), onDisk: 10) == nil, "the file is shorter than the record says")
         #expect(resume(record("[0,5]"), onDisk: mib + 4) == nil)
         #expect(resume(record("[]", size: 0), size: 0) == nil)
-        let huge = 300 * mib + 1
+        #expect(DownloadRecord.cap == 300 * mib, "also the most that is downloaded")
+        let huge = DownloadRecord.cap + 1
         #expect(resume(record("[0,0,0,0,0,0,0,0]", size: huge), size: huge) == nil, "above the cap")
         #expect(resume(record("[5,7]") + String(repeating: " ", count: 5000)) == nil, "longer than any record written")
     }

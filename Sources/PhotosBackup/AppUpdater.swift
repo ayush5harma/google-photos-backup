@@ -60,8 +60,10 @@ struct AppUpdateInstaller: Sendable {
     static let bundleIdentifier = "io.github.ayush5harma.PhotosBackup"
     static let appName = "Photos Backup.app"
     static let workPrefix = ".photos-backup-update-"
-    /// Photos-Backup-0.6.4-macOS-arm64.dmg is 42 MB; the cap only stops a runaway answer.
-    static let maxBytes: Int64 = 600 * 1024 * 1024
+    /// Photos-Backup-0.6.4-macOS-arm64.dmg is 42 MB; the cap only stops a runaway
+    /// answer. The same as a resume record may name, so that nothing is
+    /// downloaded that could not be continued.
+    static let maxBytes = DownloadRecord.cap
 
     enum Step: Equatable, Sendable {
         case downloading(Double?)

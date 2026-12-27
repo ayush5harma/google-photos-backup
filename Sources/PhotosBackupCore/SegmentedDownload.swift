@@ -56,7 +56,7 @@ public enum SegmentedDownload {
 /// there.
 public struct DownloadRecord: Codable, Equatable, Sendable {
     /// No release file comes near this; a record naming more is not believed.
-    static let cap: Int64 = 300 * 1024 * 1024
+    public static let cap: Int64 = 300 * 1024 * 1024
 
     public var sha256: String
     public var size: Int64

@@ -284,6 +284,23 @@ private let mib = 1 << 20
         #expect(try names() == [image(file).lastPathComponent, AppUpdateFiles.record(for: image(file)).lastPathComponent])
     }
 
+    @Test func aWholeAnswerOfAnotherLengthDoesNotReplaceTheParts() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = Self.content(2 * mib)
+        try leave(file, have: [Int64(mib), 700])
+        let host = try await RangeHost.start(file)
+        defer { host.stop() }
+        // A proxy's or an error page, complete and with status 200.
+        host.answer = { _ in RangeHost.Reply(status: 200, body: Data("<html>Blocked</html>".utf8)) }
+
+        let reason = await failure { try await download(host.url, file) }
+
+        #expect(reason == "The update could not be downloaded: the server sent something other than the update")
+        #expect(have(file) == [Int64(mib), 700])
+        #expect(try Data(contentsOf: image(file)).prefix(mib + 700) == file.prefix(mib + 700))
+        #expect(try names() == [image(file).lastPathComponent, AppUpdateFiles.record(for: image(file)).lastPathComponent])
+    }
+
     @Test func anUnknownSizeIsReadInOneStream() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = Self.content(3 * mib)
@@ -304,7 +321,7 @@ private let mib = 1 << 20
 
         let reason = await failure { try await download(host.url, file, size: AppUpdateInstaller.maxBytes + 1) }
 
-        #expect(reason == "The update could not be downloaded: it is larger than 600 MB")
+        #expect(reason == "The update could not be downloaded: it is larger than 300 MB")
         #expect(host.asked.isEmpty)
     }
 
