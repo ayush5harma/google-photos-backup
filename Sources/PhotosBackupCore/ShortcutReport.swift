@@ -29,6 +29,12 @@ public enum ShortcutReport {
         return sentences.joined(separator: " ")
     }
 
+    /// The answer when the backlog cannot be sent in an action's time.
+    public static func tooMuch(waiting: Int) -> String {
+        "Nothing was sent yet: \(waiting) item\(waiting == 1 ? " is" : "s are") too much for the time Shortcuts gives. "
+            + "iOS was asked for a longer turn."
+    }
+
     /// The answer when the run outlasts the time an action has.
     public static func unfinished(done: Int, total: Int, waiting: WaitReason? = nil) -> String {
         let progress = total > 0 ? "\(done) of \(total) done so far. The rest carries on"
