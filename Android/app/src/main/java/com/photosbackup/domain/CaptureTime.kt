@@ -14,7 +14,14 @@ object CaptureTime {
     private const val FUTURE_SLACK_MILLIS = 24 * 60 * 60 * 1000L
 
     /**
-     * The first of these the device knows and that is not in the future, in milliseconds:
+     * 1 January 1971. Seconds handed over as milliseconds land in January 1970, as does a file
+     * whose time was never set; a scanned print dated 1975 is a real day (review, 2026-12-27).
+     */
+    private const val EARLIEST_MILLIS = 365 * 24 * 60 * 60 * 1000L
+
+    /**
+     * The first of these the device knows that is neither in the clock's first year nor in the
+     * future, in milliseconds:
      * when the photo was taken ([taken], MediaStore's DATE_TAKEN), when a document was last
      * changed ([documentModified], DocumentsContract's last_modified), when the library saw the
      * file last change ([modifiedSeconds], MediaStore's DATE_MODIFIED). Null when none is known:
@@ -23,5 +30,5 @@ object CaptureTime {
     fun millis(taken: Long?, documentModified: Long?, modifiedSeconds: Long?, now: Long): Long? =
         sequenceOf(taken, documentModified, modifiedSeconds?.let { it * 1000 })
             .filterNotNull()
-            .firstOrNull { it > 0 && it <= now + FUTURE_SLACK_MILLIS }
+            .firstOrNull { it >= EARLIEST_MILLIS && it <= now + FUTURE_SLACK_MILLIS }
 }

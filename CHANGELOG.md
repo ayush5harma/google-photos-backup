@@ -4,10 +4,10 @@ What changed in each release, newest first. Downloads and full notes are on the 
 
 ## 0.11.2 (2026-12-27)
 
-- Android: a photo with no capture time inside it (a screenshot, a picture saved from a chat, some videos) is now filed in Google Photos under the day it was taken or last changed. Before, it was filed under the day of the backup (#118). Photos with a capture time inside them were never affected. Photos already uploaded keep the date they were given: a second backup does not change it, but **Edit date & time** in Google Photos does.
+- Android: every upload is now sent with the time the photo was taken, or, when the phone knows none, the time the file last changed. Before, it was sent with the time of the backup, so a photo with no capture time inside it (a screenshot, a picture saved from a chat, some videos) was filed under the day of the backup (#118). Google Photos is expected to use the capture time inside a photo when there is one, so those should not have been affected. Photos already uploaded keep the date they were given: a second backup does not send them again. You can change a photo's date in Google Photos itself.
 - Windows: the iCloud Photos page no longer says "no source photo is deleted" above the switch that moves backed-up items to Recently Deleted. It now says the backup itself deletes nothing unless that option is on.
 - Mac, iPhone and iPad: no change beyond the version number.
-- Tested on a Pixel 9 Pro with Android 17, against the phone's own photo library: the copy the app uploads carries the old picture's time. Not uploaded to a real Google account in this test.
+- Tested on a Pixel 9 Pro with Android 17, against the phone's own photo library: the copy the app uploads carries the old picture's time. No upload to a real Google account was made in this test, so the date Google Photos then shows was not looked at.
 
 ## 0.11.1 (2026-12-26)
 

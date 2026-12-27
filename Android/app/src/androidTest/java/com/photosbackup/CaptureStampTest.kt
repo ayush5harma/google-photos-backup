@@ -1,5 +1,6 @@
 package com.photosbackup
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.media.MediaScannerConnection
@@ -61,15 +62,17 @@ class CaptureStampTest {
         MediaScannerConnection.scanFile(context, arrayOf(path), null) { _, _ -> scanned.countDown() }
         assertTrue("the library rescanned the file", scanned.await(30, TimeUnit.SECONDS))
 
-        val known = CaptureStamp.millis(resolver, uri)
+        // The app keeps the address DeviceLibrary builds: a row of the Files collection.
+        val listed = ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), ContentUris.parseId(uri))
+        val known = CaptureStamp.millis(resolver, listed)
         assertNotNull("the library knows a time for the picture", known)
         assertEquals(old / 1000, known!! / 1000)
 
         val copy = File.createTempFile("upload-", ".png", context.cacheDir)
         try {
-            resolver.openInputStream(uri)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
+            resolver.openInputStream(listed)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
             assertTrue("a fresh copy starts at the present", copy.lastModified() > old + 1000)
-            CaptureStamp.stamp(resolver, uri, copy)
+            CaptureStamp.stamp(resolver, listed, copy)
             // gpmc sends int(st_mtime): whole seconds.
             assertEquals(old / 1000, copy.lastModified() / 1000)
         } finally {
