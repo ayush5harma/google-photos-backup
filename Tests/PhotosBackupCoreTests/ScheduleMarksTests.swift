@@ -48,7 +48,8 @@ private func chosen(_ schedule: BackupSchedule, at date: Date) -> ScheduleMarks 
         var marks = chosen(night, at: at(1, 9))
         let before = marks
         marks.started(trigger, at: at(1, 23, 40), schedule: night, calendar: calendar)
-        #expect(marks == before)
+        #expect(marks.lastRun == before.lastRun)
+        #expect(marks.aimedAt == before.aimedAt)
         #expect(due(night, at(1, 23, 45), marks))
     }
 
@@ -75,9 +76,84 @@ private func chosen(_ schedule: BackupSchedule, at date: Date) -> ScheduleMarks 
         #expect(!due(night, at(1, 12, 3), marks))
     }
 
+    // MARK: - Runs that are cut off
+
+    @Test func anAutomaticRunIOSCutsOffIsStillOwed() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.started(.background, at: at(1, 23, 30), schedule: night, calendar: calendar)
+        #expect(!marks.wantsTimeNow(.throughTheDay))
+        marks.cutOff(at: at(1, 23, 31))
+        #expect(due(night, at(1, 23, 32), marks))
+        #expect(marks.wantsTimeNow(night))
+        // "Through the day" asks no sooner than it did before.
+        #expect(!marks.wantsTimeNow(.throughTheDay))
+        #expect(marks.unfinished == .background)
+    }
+
+    /// Suspended or killed with the run going: no expiry is heard, so the
+    /// request made on leaving the front must already ask for now.
+    @Test func anAutomaticRunStillGoingAsksForTimeNow() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.started(.launch, at: at(1, 23, 40), schedule: night, calendar: calendar)
+        #expect(marks.unfinished == .launch)
+        #expect(marks.wantsTimeNow(night))
+        marks.ended()
+        #expect(marks.unfinished == nil)
+        #expect(!marks.wantsTimeNow(night))
+        #expect(marks.aimedAt == at(2, 23, 30))
+    }
+
+    @Test(arguments: [RunTrigger.manual, .picker, .retry])
+    func aRunAPersonStartedOwesNothingWhenCutOff(trigger: RunTrigger) {
+        var marks = chosen(night, at: at(1, 9))
+        marks.started(trigger, at: at(1, 10), schedule: night, calendar: calendar)
+        #expect(marks.unfinished == trigger)
+        marks.cutOff(at: at(1, 10, 1))
+        #expect(marks.aimedAt == at(1, 23, 30))
+        #expect(!marks.wantsTimeNow(night))
+    }
+
+    // MARK: - Clearing what is owed
+
+    @Test func aRunThatEndsClearsWhatWasOwed() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.owe(at: at(1, 12))
+        #expect(due(night, at(1, 12, 1), marks))
+        // A person's run, or Stop.
+        marks.ended()
+        #expect(marks.aimedAt == at(1, 23, 30))
+        #expect(!due(night, at(1, 12, 2), marks))
+    }
+
+    @Test func owingTwiceStillClearsToTheTimeThatWasWaitedFor() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.owe(at: at(1, 12))
+        marks.owe(at: at(1, 13))
+        marks.ended()
+        #expect(marks.aimedAt == at(1, 23, 30))
+    }
+
+    @Test func aChangedChoiceForgetsWhatWasOwed() {
+        var marks = chosen(night, at: at(1, 9))
+        marks.owe(at: at(1, 12))
+        marks.forget()
+        marks.keep(.every(hours: 6), now: at(1, 12, 5), calendar: calendar)
+        let kept = marks.aimedAt
+        marks.ended()
+        #expect(marks.aimedAt == kept)
+    }
+
+    @Test func marksStoredByAnEarlierBuildStillRead() throws {
+        let old = Data(#"{"lastRun":1000,"aimedAt":2000}"#.utf8)
+        let marks = try JSONDecoder().decode(ScheduleMarks.self, from: old)
+        #expect(marks.aimedAt == Date(timeIntervalSinceReferenceDate: 2000))
+        #expect(marks.unfinished == nil)
+    }
+
     @Test func areStored() throws {
         var marks = chosen(night, at: at(1, 9))
         marks.started(.background, at: at(1, 10), schedule: night, calendar: calendar)
+        marks.cutOff(at: at(1, 10, 1))
         #expect(try JSONDecoder().decode(ScheduleMarks.self, from: JSONEncoder().encode(marks)) == marks)
     }
 

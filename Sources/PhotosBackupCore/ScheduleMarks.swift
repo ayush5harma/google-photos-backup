@@ -6,16 +6,45 @@ public struct ScheduleMarks: Codable, Equatable, Sendable {
     public private(set) var lastRun: Date?
     /// The time waited for; kept, so that one which passed is still known.
     public private(set) var aimedAt: Date?
+    /// What started the run over the albums that has not ended by itself:
+    /// still set at launch, or after iOS took the time back, it was cut off.
+    public private(set) var unfinished: RunTrigger?
+    /// The time a debt replaced, to go back to once something has run.
+    private var debt: Debt?
+
+    private struct Debt: Codable, Equatable, Sendable { var slot: Date? }
 
     public init() {}
 
     /// A run that takes the albums started; one that finds nothing to send
-    /// counts too. A run a person started does not count.
+    /// counts too. A run a person started does not move the time.
     public mutating func started(_ trigger: RunTrigger, at date: Date, schedule: BackupSchedule,
                                  calendar: Calendar = .current) {
+        unfinished = trigger
         guard trigger.isAutomatic else { return }
         lastRun = date
         aimedAt = schedule.after(date, calendar: calendar)
+        debt = nil
+    }
+
+    /// The run ended by itself, or the person stopped it: nothing is owed.
+    public mutating func ended() {
+        unfinished = nil
+        if let debt { aimedAt = debt.slot }
+        debt = nil
+    }
+
+    /// iOS took the time back, or the app died with the run going. An
+    /// automatic run is then due again; one a person started is not.
+    public mutating func cutOff(at date: Date) {
+        if unfinished?.isAutomatic == true { owe(at: date) }
+    }
+
+    /// Whether the next background request names no earliest time: a timed
+    /// backup is owed, or an automatic run is going that iOS may suspend
+    /// without saying so. "Through the day" asks as it always has.
+    public func wantsTimeNow(_ schedule: BackupSchedule) -> Bool {
+        schedule != .throughTheDay && (debt != nil || unfinished?.isAutomatic == true)
     }
 
     public mutating func keep(_ schedule: BackupSchedule, now: Date, calendar: Calendar = .current) {
@@ -23,10 +52,16 @@ public struct ScheduleMarks: Codable, Equatable, Sendable {
     }
 
     /// "When" changed, or automatic backups were turned off.
-    public mutating func forget() { aimedAt = nil }
+    public mutating func forget() {
+        aimedAt = nil
+        debt = nil
+    }
 
-    /// A run that has to go again is due from now.
-    public mutating func owe(at date: Date) { aimedAt = date }
+    /// A backup that has to go is due from now.
+    public mutating func owe(at date: Date) {
+        if debt == nil { debt = Debt(slot: aimedAt) }
+        aimedAt = date
+    }
 }
 
 /// The "When" choice as picked and not yet saved. "Once a day at", and a
