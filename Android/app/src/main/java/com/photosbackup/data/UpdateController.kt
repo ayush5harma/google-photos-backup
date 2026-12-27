@@ -6,16 +6,20 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import com.photosbackup.BuildConfig
+import com.photosbackup.domain.DownloadResponse
+import com.photosbackup.domain.DownloadSource
+import com.photosbackup.domain.SegmentedDownload
 import com.photosbackup.domain.UpdateAsset
 import com.photosbackup.domain.UpdateCheck
 import com.photosbackup.domain.UpdateChecker
-import com.photosbackup.domain.UpdateDownload
 import com.photosbackup.domain.UpdateException
+import com.photosbackup.domain.UpdateFiles
 import com.photosbackup.domain.UpdateOffer
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,17 +58,22 @@ sealed interface UpdateUi {
 /**
  * The update flow, kept in the process rather than in a screen so a rotation
  * does not cancel a download. Only the check starts by itself, when the app is
- * opened ([opened]); a download or an install takes the person's tap.
+ * opened ([opened]); a download or an install takes the person's tap. The
+ * download itself runs in [UpdateDownloadWorker], and [state] is what the
+ * screens read throughout.
  */
 object UpdateController {
     const val BACKUP_RUNNING = "Wait for the backup to finish, or stop it, then update."
     const val REPLICATE_RUNNING = "Wait for Replicate to finish, or stop it, then update."
     const val SIGN_IN_RUNNING = "Wait for the sign-in to finish, then update."
+    private const val FINISH_INSTALLING = "Open Photos Backup and tap Update to finish installing."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow<UpdateUi>(UpdateUi.Idle)
     val state: StateFlow<UpdateUi> = mutable.asStateFlow()
     private var verified: File? = null
+    /** The download the person tapped, until its worker takes it; WorkManager keeps only the token. */
+    private var job: Pair<String, UpdateUi.Available>? = null
 
     /** What the banner offers (2026-12-27), apart from [state], which follows the button and the download. */
     private val offered = MutableStateFlow(UpdateOffer())
@@ -91,6 +100,7 @@ object UpdateController {
         val app = context.applicationContext
         // Nothing uncaught may leave this scope: it would end the app.
         scope.launch {
+            runCatching { sweep(app) }
             runCatching {
                 val result = watch(app).onOpen(starting) ?: return@runCatching
                 offered.update { it.after(Result.success(result), byButton = false) }
@@ -130,10 +140,16 @@ object UpdateController {
         }
     }
 
-    private fun updatesDir(context: Context) = File(context.cacheDir, "updates")
+    private fun files(context: Context) = UpdateFiles(File(context.cacheDir, "updates"))
 
-    /** The backup started while the update downloaded: drop the file and say why. */
-    fun refuse(context: Context, reason: String) = finish(context.applicationContext, reason)
+    /** Drops leftovers older than a week, while nothing is using the folder. */
+    @Synchronized
+    private fun sweep(context: Context) {
+        if (!busy() && mutable.value !is UpdateUi.Installing) files(context).sweep(System.currentTimeMillis())
+    }
+
+    /** A backup or the like started while the update downloaded: say why; the APK stays for later. */
+    fun refuse(reason: String) = finish(reason)
 
     @Synchronized
     fun check(context: Context) {
@@ -147,7 +163,11 @@ object UpdateController {
                 try {
                     val answer = runCatching { watch(app).ask() }
                     offered.update { it.after(answer, byButton = true) }
-                    when (val result = answer.getOrThrow()) {
+                    val result = answer.getOrThrow()
+                    // What was downloaded of this release stays; a check that failed removes nothing.
+                    val found = result as? UpdateCheck.Available
+                    runCatching { files(app).keepOnly(found?.version, found?.asset) }
+                    when (result) {
                         is UpdateCheck.UpToDate -> UpdateUi.UpToDate(result.version)
                         is UpdateCheck.Available ->
                             UpdateUi.Available(result.version, result.asset, result.releasePage)
@@ -159,54 +179,78 @@ object UpdateController {
                 } catch (error: IOException) {
                     UpdateUi.Failed(UpdateNetwork.describe(error))
                 } finally {
-                    // Nothing downloaded earlier is needed once a new check runs.
-                    updatesDir(app).deleteRecursively()
+                    runCatching { files(app).sweep(System.currentTimeMillis()) }
                 }
         }
     }
 
+    /**
+     * The person's tap on Update. An APK verified earlier and never installed is used as it is;
+     * otherwise the download starts, or goes on from what an earlier try left.
+     */
     @Synchronized
     fun download(context: Context, update: UpdateUi.Available) {
         if (busy()) return
-        mutable.value = UpdateUi.Downloading(update.version, 0, update.asset.size.coerceAtLeast(0))
+        val total = update.asset.size.coerceAtLeast(0)
+        mutable.value = UpdateUi.Downloading(update.version, 0, total)
         val app = context.applicationContext
         scope.launch {
-            val dir = updatesDir(app)
-            dir.deleteRecursively()
-            dir.mkdirs()
-            // Only a file that passed the checksum gets the .apk name.
-            val part = File(dir, "download.part")
-            val apk = File(dir, "Photos-Backup-${update.version}-Android.apk")
             try {
-                val connection = UpdateNetwork.open(update.asset.url, "application/octet-stream")
-                try {
-                    val advertised = connection.contentLengthLong
-                    if (advertised > UpdateDownload.SIZE_CAP)
-                        throw UpdateException("The update is larger than this app accepts.")
-                    val total = if (advertised > 0) advertised else update.asset.size.coerceAtLeast(0)
-                    connection.inputStream.use { input ->
-                        UpdateDownload.store(
-                            input,
-                            part,
-                            update.asset.sha256,
-                            onProgress = { mutable.value = UpdateUi.Downloading(update.version, it, total) },
-                            onVerifying = { mutable.value = UpdateUi.Verifying(update.version) },
-                        )
-                    }
-                } finally {
-                    connection.disconnect()
+                val files = files(app)
+                files.sweep(System.currentTimeMillis())
+                if (files.apk(update.version).isFile) {
+                    mutable.value = UpdateUi.Verifying(update.version)
+                    val kept = files.verified(update.version, update.asset)
+                    if (kept != null) return@launch ready(update.version, kept)
                 }
-                if (!part.renameTo(apk)) throw IOException("The update could not be saved.")
-                verified = apk
-                mutable.value = UpdateUi.Verified(update.version)
-            } catch (error: UpdateException) {
-                dir.deleteRecursively()
-                mutable.value = UpdateUi.Failed(error.message ?: "The download failed.")
-            } catch (error: IOException) {
-                dir.deleteRecursively()
-                mutable.value = UpdateUi.Failed(UpdateNetwork.describe(error))
+                // Another release's leftovers go before this one's bytes arrive.
+                files.keepOnly(update.version, update.asset)
+                mutable.value =
+                    UpdateUi.Downloading(update.version, files.resumableBytes(update.asset), total)
+                val token = UUID.randomUUID().toString()
+                synchronized(this@UpdateController) { job = token to update }
+                UpdateDownloadWorker.start(app, token)
+            } catch (error: Exception) {
+                // Nothing uncaught may leave this scope: it would end the app.
+                mutable.value = UpdateUi.Failed("The download could not be started.")
             }
         }
+    }
+
+    /** The download behind [token], once; null in a process that never saw the tap. */
+    @Synchronized
+    internal fun claim(token: String): UpdateUi.Available? =
+        job?.takeIf { it.first == token }?.second?.also { job = null }
+
+    /** On the worker's thread, until the file is verified, the download fails or [stopped]. */
+    internal fun runDownload(context: Context, update: UpdateUi.Available, stopped: () -> Boolean) {
+        val files = files(context)
+        val total = update.asset.size.coerceAtLeast(0)
+        try {
+            val apk =
+                files.fetch(
+                    SegmentedDownload(UpdateNetwork.source(update.asset.url)),
+                    update.version,
+                    update.asset,
+                    stopped,
+                    onProgress = { mutable.value = UpdateUi.Downloading(update.version, it, total) },
+                    onVerifying = { mutable.value = UpdateUi.Verifying(update.version) },
+                )
+            ready(update.version, apk)
+        } catch (error: Exception) {
+            val message =
+                when (error) {
+                    is UpdateException -> error.message ?: "The download failed."
+                    is IOException -> UpdateNetwork.describe(error)
+                    else -> "The download failed."
+                }
+            mutable.value = UpdateUi.Failed(files.failure(message, update.asset))
+        }
+    }
+
+    private fun ready(version: String, apk: File) {
+        verified = apk
+        mutable.value = UpdateUi.Verified(version)
     }
 
     /**
@@ -234,7 +278,7 @@ object UpdateController {
                         }
                 val id = installer.createSession(params)
                 session = id
-                installer.openSession(id).use { session ->
+                val committed = installer.openSession(id).use { session ->
                     file.inputStream().use { input ->
                         session.openWrite("update.apk", 0, file.length()).use { out ->
                             input.copyTo(out)
@@ -248,7 +292,15 @@ object UpdateController {
                     val flags =
                         PendingIntent.FLAG_UPDATE_CURRENT or
                             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                    session.commit(PendingIntent.getBroadcast(app, id, result, flags).intentSender)
+                    // The person may have left during the copy, and Android shows no
+                    // confirm screen to an app that is not in front.
+                    AppVisibility.visible.also {
+                        if (it) session.commit(PendingIntent.getBroadcast(app, id, result, flags).intentSender)
+                    }
+                }
+                if (!committed) {
+                    abandonPending(app)
+                    finish(FINISH_INSTALLING)
                 }
             } catch (error: Exception) {
                 // IOException and SecurityException are the documented ones; the
@@ -256,38 +308,48 @@ object UpdateController {
                 // session, a session already sealed), and nothing uncaught may
                 // leave this scope: it would end the app.
                 abandonPending(app)
-                finish(app, "Android did not install the update: ${error.message ?: "it could not be handed over"}.")
+                finish("Android did not install the update: ${error.message ?: "it could not be handed over"}.")
             }
         }
     }
 
+    /**
+     * Whether an answer from the installer is still wanted. Dropping a session makes Android
+     * report it as aborted, which must not replace what was said when it was dropped. In a
+     * process started by the answer itself the state is Idle.
+     */
+    private fun awaitingInstall() =
+        mutable.value.let { it is UpdateUi.Installing || it is UpdateUi.Idle }
+
     internal fun installStatus(context: Context, status: Int, message: String?) {
-        when (status) {
-            PackageInstaller.STATUS_SUCCESS -> {
-                session = null
-                updatesDir(context).deleteRecursively()
-                mutable.value = UpdateUi.Idle
-            }
-            PackageInstaller.STATUS_FAILURE_ABORTED ->
-                finish(context, "The update was not confirmed, so nothing changed.")
-            else ->
-                finish(
-                    context,
-                    "Android did not install the update: ${message?.takeIf { it.isNotBlank() } ?: "no reason was given"}",
-                )
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            session = null
+            files(context).keepOnly(null, null)
+            mutable.value = UpdateUi.Idle
+            return
         }
+        if (!awaitingInstall()) return
+        finish(
+            if (status == PackageInstaller.STATUS_FAILURE_ABORTED)
+                "The update was not confirmed, so nothing changed."
+            else
+                "Android did not install the update: ${message?.takeIf { it.isNotBlank() } ?: "no reason was given"}"
+        )
     }
 
     /** The confirm screen could not be shown: drop the session and say so, rather than wait for an answer that cannot come. */
-    internal fun confirmNotShown(context: Context) {
+    internal fun confirmNotShown(context: Context, id: Int) {
+        if (!awaitingInstall()) return
+        // The session may be from a process that has since ended.
+        if (id >= 0) session = id
         abandonPending(context)
-        finish(context, "Android could not show its install screen. Keep Photos Backup open and try again.")
+        finish(FINISH_INSTALLING)
     }
 
-    private fun finish(context: Context, message: String) {
+    /** The verified APK stays in the folder, so that Update installs it without downloading it again. */
+    private fun finish(message: String) {
         session = null
         verified = null
-        updatesDir(context).deleteRecursively()
         mutable.value = UpdateUi.Failed(message)
     }
 }
@@ -321,35 +383,62 @@ internal object UpdateNetwork {
      * from its own storage host, so any https host is allowed after the first
      * hop; the checksum is what makes the bytes trustworthy.
      */
-    fun open(start: String, accept: String): HttpURLConnection {
+    fun open(start: String, accept: String, headers: Map<String, String> = emptyMap()): HttpURLConnection {
         var url = URL(start)
         repeat(MAX_REDIRECTS + 1) {
-            if (url.protocol != "https") throw UpdateException("GitHub sent the download to an address that is not secure.")
+            if (url.protocol != "https")
+                throw UpdateException("GitHub sent the download to an address that is not secure.", final = true)
             val connection = url.openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 20_000
             connection.readTimeout = 30_000
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "PhotosBackup-Android/${BuildConfig.VERSION_NAME}")
+            headers.forEach(connection::setRequestProperty)
             val code = connection.responseCode
             when (code) {
-                200 -> return connection
+                200, 206 -> return connection
                 301, 302, 303, 307, 308 -> {
                     val location = connection.getHeaderField("Location")
                     connection.disconnect()
-                    url = URL(url, location ?: throw UpdateException("GitHub sent an empty redirect."))
+                    url = URL(url, location ?: throw UpdateException("GitHub sent an empty redirect.", final = true))
                 }
                 403, 429 -> {
                     connection.disconnect()
-                    throw UpdateException("GitHub is limiting requests right now. Try again in a few minutes.")
+                    throw UpdateException("GitHub is limiting requests right now. Try again in a few minutes.", final = true)
                 }
                 else -> {
                     connection.disconnect()
-                    throw UpdateException("GitHub answered with error $code.")
+                    throw UpdateException("GitHub answered with error $code.", final = code < 500)
                 }
             }
         }
-        throw UpdateException("GitHub redirected too many times.")
+        throw UpdateException("GitHub redirected too many times.", final = true)
+    }
+
+    /**
+     * The asset at [url], whole or in part. Every request starts at that address and follows the
+     * redirect afresh, so the storage host's signed address never goes stale between tries.
+     */
+    fun source(url: String) = DownloadSource { range ->
+        // Ranges count the bytes as sent, so they must not be sent compressed.
+        val headers =
+            if (range == null) emptyMap()
+            else mapOf("Range" to "bytes=${range.first}-${range.last}", "Accept-Encoding" to "identity")
+        val connection = open(url, "application/octet-stream", headers)
+        try {
+            DownloadResponse(
+                connection.responseCode,
+                connection.getHeaderField("Content-Range"),
+                connection.contentLengthLong,
+                connection.inputStream,
+                // Disconnecting, unlike closing the stream, may be done from another thread.
+                connection::disconnect,
+            )
+        } catch (error: IOException) {
+            connection.disconnect()
+            throw error
+        }
     }
 
     fun describe(error: IOException) =
