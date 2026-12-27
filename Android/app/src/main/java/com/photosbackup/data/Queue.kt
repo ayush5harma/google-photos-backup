@@ -56,8 +56,8 @@ data class AutomaticMarks(
     val cutOffNotifiedAt: Long = 0,
     /** When the last automatic run started: what [BackupSchedule] counts from. */
     val lastStartedAt: Long = 0,
-    /** A run was due and has not started, or has to go again; 0 none. Only for timed choices. */
-    val owedAt: Long = 0,
+    /** The time a timed schedule waits for ([BackupSchedule.slot]); 0 none. */
+    val dueAt: Long = 0,
 )
 
 /** What one account has of one queued item. Never carried over to another account. */
@@ -578,7 +578,7 @@ object QueueCodec {
                     .put("failureNotifiedAt", state.marks.failureNotifiedAt)
                     .put("cutOffNotifiedAt", state.marks.cutOffNotifiedAt)
                     .put("lastStartedAt", state.marks.lastStartedAt)
-                    .put("owedAt", state.marks.owedAt),
+                    .put("dueAt", state.marks.dueAt),
             )
             .put(
                 "accounts",
@@ -744,7 +744,7 @@ object QueueCodec {
                     marks.optLong("failureNotifiedAt"),
                     marks.optLong("cutOffNotifiedAt"),
                     marks.optLong("lastStartedAt"),
-                    marks.optLong("owedAt"),
+                    marks.optLong("dueAt"),
                 ),
             quality = j.optString("quality", "original"),
             parallelUploads =

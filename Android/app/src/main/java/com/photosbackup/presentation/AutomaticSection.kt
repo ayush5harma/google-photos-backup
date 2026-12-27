@@ -183,7 +183,10 @@ private fun ScheduleChoice(schedule: BackupSchedule, onChange: (BackupSchedule) 
                 Modifier.fillMaxWidth().selectable(
                     selected = schedule.every == every,
                     role = Role.RadioButton,
-                    onClick = { onChange(schedule.copy(every = every)) },
+                    // Once a day is saved only with a picked time: Cancel keeps the choice.
+                    onClick = {
+                        if (every == Every.DAILY) picking = true else onChange(schedule.copy(every = every))
+                    },
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -195,6 +198,10 @@ private fun ScheduleChoice(schedule: BackupSchedule, onChange: (BackupSchedule) 
         }
     }
     Note("Android picks the exact moment and may run later, especially in battery saver.")
+    if (schedule.timed) {
+        Note("A backup Android cuts off continues at the next scheduled time.")
+        Note("If a run would add more than $ALBUM_ADD_LIMIT new items to a folder's existing album, it backs them up but adds none of them to the album until you choose Add Them or Skip.")
+    }
     if (picking)
         TimeChoice(schedule.minuteOfDay, onDismiss = { picking = false }) {
             picking = false

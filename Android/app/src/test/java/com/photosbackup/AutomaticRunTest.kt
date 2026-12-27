@@ -683,22 +683,22 @@ class AutomaticRunTest {
     @Test
     fun aRunRecordsItsStartForTheSchedule() {
         everyThreeHours()
-        store.mark { it.copy(owedAt = now - MINUTE) }
+        store.mark { it.copy(dueAt = now - MINUTE) }
 
         go()
 
         assertEquals(now, store.state.value.marks.lastStartedAt)
-        assertEquals(0, store.state.value.marks.owedAt)
+        assertEquals(now + 180 * MINUTE, store.state.value.marks.dueAt)
     }
 
     @Test
     fun aRunReplacedWhileItWasStartingLeavesTheRunForTheNextOne() {
         everyThreeHours()
-        store.mark { it.copy(owedAt = now - MINUTE) }
+        store.mark { it.copy(dueAt = now - MINUTE) }
 
         assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0) { true })
 
-        assertEquals(now - MINUTE, store.state.value.marks.owedAt)
+        assertEquals(now - MINUTE, store.state.value.marks.dueAt)
         assertEquals(0, store.state.value.marks.lastStartedAt)
         assertFalse(store.state.value.running)
     }
@@ -706,12 +706,34 @@ class AutomaticRunTest {
     @Test
     fun aRunThatFindsNothingToSendWasStillThatRun() {
         choose(Every.THREE_HOURS)
-        store.mark { it.copy(owedAt = now - MINUTE) }
+        store.mark { it.copy(dueAt = now - MINUTE) }
 
         assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0))
 
         assertEquals(now, store.state.value.marks.lastStartedAt)
-        assertEquals(0, store.state.value.marks.owedAt)
+        assertEquals(now + 180 * MINUTE, store.state.value.marks.dueAt)
+    }
+
+    @Test
+    fun aRunStillGoingAtTheNextTimeLeavesItOwed() {
+        choose(Every.DAILY, 23 * 60 + 30)
+        device.camera = listOf("1")
+        now = at("2026-12-27T23:00")
+        store.mark { it.copy(dueAt = now) }
+        val begun = go()
+        now = at("2026-12-28T00:20")
+        upload("1")
+        end(begun)
+        device.camera = listOf("1", "2")
+
+        go()
+    }
+
+    @Test
+    fun throughTheDayALookThatFindsNothingWritesNoMark() {
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0))
+
+        assertEquals(0, store.state.value.marks.lastStartedAt)
     }
 
     @Test
@@ -719,7 +741,7 @@ class AutomaticRunTest {
         choose(Every.DAILY, 23 * 60)
         device.camera = listOf("1")
         now = at("2026-12-28T00:30")
-        store.mark { it.copy(lastStartedAt = at("2026-12-26T23:00"), owedAt = at("2026-12-27T23:00")) }
+        store.mark { it.copy(lastStartedAt = at("2026-12-26T23:00"), dueAt = at("2026-12-27T23:00")) }
 
         go()
     }
@@ -744,7 +766,7 @@ class AutomaticRunTest {
 
         end(begun, stop = RunStop.SYSTEM)
 
-        assertEquals(now, store.state.value.marks.owedAt)
+        assertEquals(now, store.state.value.marks.dueAt)
     }
 
     @Test

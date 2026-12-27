@@ -73,11 +73,10 @@ class AutomaticRun(
 
     fun start(attempt: Int, stopped: () -> Boolean = { false }): Start {
         val before = store.state.value
-        // Before anything is looked at: a wake before the schedule's time does nothing. An owed
-        // run was due when it was asked for, or is one that has to go again.
-        val schedule = before.automatic.schedule
-        if (before.automatic.enabled && schedule.timed && before.marks.owedAt == 0L &&
-            !schedule.isDue(clock(), before.marks.lastStartedAt, zone())
+        // Before anything is looked at: a wake before the schedule's time does nothing.
+        val marks = before.marks
+        if (before.automatic.enabled &&
+            !before.automatic.schedule.isDue(clock(), marks.lastStartedAt, marks.dueAt, zone())
         ) return Start.Skip(false)
         val gate =
             AutomaticPolicy.gate(
@@ -107,15 +106,22 @@ class AutomaticRun(
         val accounts = store.state.value.automaticAccounts
         val waiting = store.state.value.items.any { item -> accounts.any { item.actionable(it.id) } }
         if (!waiting) {
-            // Looking and finding nothing was this time's run.
-            mark { it.copy(lastStartedAt = clock(), owedAt = 0) }
+            // Looking and finding nothing was this time's run. Through the day no time waits
+            // on it, and the mark would rewrite the queue at every check.
+            if (store.state.value.automatic.schedule.timed) {
+                val now = clock()
+                val next = store.state.value.automatic.schedule.after(now, zone())
+                mark { it.copy(lastStartedAt = now, dueAt = next) }
+            }
             return Start.Skip(false)
         }
         val begun =
             store.beginAutomaticRun(accounts.map { it.id })
                 ?: return Start.Skip(AutomaticPolicy.retryBusy(attempt))
         // The accounts are taken from here: nothing may throw before the run releases them.
-        mark { it.copy(interruptedAt = clock(), lastStartedAt = clock(), owedAt = 0) }
+        val now = clock()
+        val next = store.state.value.automatic.schedule.after(now, zone())
+        mark { it.copy(interruptedAt = now, lastStartedAt = now, dueAt = next) }
         return Start.Go(begun, accounts)
     }
 
@@ -229,15 +235,15 @@ class AutomaticRun(
         val retry =
             failed && stop == RunStop.NONE && AutomaticPolicy.retryFailure(attempt) &&
                 selected.any { item -> left.any { item.actionable(it.id) } }
-        // The same run goes again: its start already moved the schedule on, so it is owed. Not a
-        // run Android cut off, whose remainder waits for the next time.
+        // The same run goes again, though its start moved the time on: due from now. Not a run
+        // Android cut off, whose remainder waits for the next time.
         val again = retry || noForeground
         // Before Android 12 a stop for a condition reads as the system's, so they are asked.
         val stoppedForConditions =
             stop == RunStop.CONDITIONS ||
                 stop == RunStop.SYSTEM && AutomaticPolicy.blocking(after.automatic, device.conditions()) != null
         if (after.automatic.enabled && after.automatic.schedule.timed && (again || stoppedForConditions))
-            mark { it.copy(owedAt = now) }
+            mark { it.copy(dueAt = now) }
         val finished = after.items.none { item -> after.included.any { item.needsWork(it.id) } }
         val waits = !finished && after.items.none { item -> after.automaticAccounts.any { item.actionable(it.id) } }
 

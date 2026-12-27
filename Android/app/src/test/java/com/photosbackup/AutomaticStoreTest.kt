@@ -48,13 +48,13 @@ class AutomaticStoreTest {
     fun theScheduleAndWhatItRemembersAreKept() {
         val schedule = BackupSchedule(Every.DAILY, 6 * 60 + 15)
         store.chooseAutomatic(AutomaticSettings(enabled = true, schedule = schedule))
-        store.mark { it.copy(lastStartedAt = 1_000, owedAt = 2_000) }
+        store.mark { it.copy(lastStartedAt = 1_000, dueAt = 2_000) }
 
         val state = open().state.value
 
         assertEquals(schedule, state.automatic.schedule)
         assertEquals(1_000, state.marks.lastStartedAt)
-        assertEquals(2_000, state.marks.owedAt)
+        assertEquals(2_000, state.marks.dueAt)
     }
 
     @Test
@@ -95,19 +95,20 @@ class AutomaticStoreTest {
         }
 
         assertArrayEquals(broken, files.get("queue.json").read())
+        assertEquals("Could not read backup state, so the change was not saved.", reopened.state.value.notice)
     }
 
     @Test
     fun aRunOwedUnderOneScheduleIsForgottenUnderAnother() {
         val three = AutomaticSettings(enabled = true, schedule = BackupSchedule(Every.THREE_HOURS))
         store.chooseAutomatic(three)
-        store.mark { it.copy(lastStartedAt = 1_000, owedAt = 2_000) }
+        store.mark { it.copy(lastStartedAt = 1_000, dueAt = 2_000) }
         store.chooseAutomatic(three.copy(wifiOnly = false))
-        assertEquals(2_000, store.state.value.marks.owedAt)
+        assertEquals(2_000, store.state.value.marks.dueAt)
 
         store.chooseAutomatic(three.copy(schedule = BackupSchedule(Every.DAILY, 60)))
 
-        assertEquals(0, store.state.value.marks.owedAt)
+        assertEquals(0, store.state.value.marks.dueAt)
         assertEquals(1_000, store.state.value.marks.lastStartedAt)
     }
 

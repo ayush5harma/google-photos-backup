@@ -41,16 +41,16 @@ fun runConstraints(spec: ScheduleSpec) =
 /**
  * What starts automatic backups, and what ends them.
  *
- * With a timed schedule nothing starts a run unless [BackupSchedule] says one is due, and one
- * asked for is remembered as owed until it starts: the run then waits under WorkManager's
- * constraints, and a phone plugged in after midnight still gets the run of the evening before.
+ * With a timed schedule nothing starts a run unless [BackupSchedule] says one is due. The time
+ * it aims at is kept with the marks, so that one which passed is still known after a reboot or
+ * the end of the process.
  */
 class Scheduler(
     private val work: WorkPort,
     private val settings: () -> AutomaticSettings,
     private val marks: () -> AutomaticMarks = { AutomaticMarks() },
-    /** Records, or with 0 forgets, that a run is owed. */
-    private val owe: (Long) -> Unit = {},
+    /** Changes the kept marks, under the store's lock. */
+    private val mark: ((AutomaticMarks) -> AutomaticMarks) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
@@ -64,7 +64,7 @@ class Scheduler(
         if (!current.enabled) {
             work.cancel(AutomaticSchedule.TIMER)
             work.cancel(AutomaticSchedule.MEDIA)
-            owe(0)
+            mark { it.copy(dueAt = 0) }
             // A queued run finds the switch off and does nothing; one already uploading ends.
             return
         }
@@ -82,8 +82,8 @@ class Scheduler(
      * A change the person made. The run is asked for first, so that [sync] finds it and does
      * not ask for one that this call would then replace while it was starting.
      */
-    fun changed() {
-        trigger(fromPerson = true)
+    fun changed(rescheduled: Boolean = false) {
+        trigger(fromPerson = true, rescheduled = rescheduled)
         sync()
     }
 
@@ -101,15 +101,17 @@ class Scheduler(
             )
         } else {
             val now = clock()
-            val kept = marks()
-            // A run that is owed or due can still give up (other work holding the accounts, the
-            // pause after a cut-off) or find one going, so it is looked for again within the
-            // hour, and not only at the schedule's next time.
-            val waits = kept.owedAt != 0L || schedule.isDue(now, kept.lastStartedAt, zone())
+            var slot = 0L
+            // Worked out and kept in one step: a run starting meanwhile is not written over.
+            mark { kept ->
+                slot = schedule.slot(now, kept.lastStartedAt, kept.dueAt, zone())
+                kept.copy(dueAt = slot)
+            }
+            // A run that is due can still give up (other work holding the accounts, the pause
+            // after a cut-off) or find one going, so it is looked for again within the hour.
             work.armTimer(
                 schedule.every.everyMillis ?: AutomaticSchedule.DAY,
-                if (waits) now + AutomaticSchedule.HOUR
-                else schedule.nextRun(now, kept.lastStartedAt, zone()),
+                if (slot <= now) now + AutomaticSchedule.HOUR else slot,
                 replace = true,
             )
         }
@@ -125,27 +127,30 @@ class Scheduler(
     }
 
     /** Asks for an automatic run, if the switch is on and the schedule allows one. */
-    fun trigger(fromPerson: Boolean) {
+    fun trigger(fromPerson: Boolean, rescheduled: Boolean = false) {
         val current = settings()
         if (!current.enabled) return
         val states = work.states(AutomaticSchedule.RUN)
         val running = WorkInfo.State.RUNNING in states
         val waiting = WorkInfo.State.ENQUEUED in states || WorkInfo.State.BLOCKED in states
+        // A condition the person changes takes effect at once; a change of When lets the
+        // running run finish.
+        val restart = fromPerson && !rescheduled
         if (current.schedule.timed) {
-            // The run going is the due one; only a change the person made restarts it.
-            if (running && !fromPerson) return
+            if (running && !restart) return
             val now = clock()
             val kept = marks()
-            if (!running && kept.owedAt == 0L && !current.schedule.isDue(now, kept.lastStartedAt, zone())) {
+            if (!running && !current.schedule.isDue(now, kept.lastStartedAt, kept.dueAt, zone())) {
                 // Queued under another schedule: it would do nothing, and would keep its old
                 // conditions when a run is next asked for.
                 if (fromPerson && waiting) work.cancel(AutomaticSchedule.RUN)
                 return
             }
-            if (kept.owedAt == 0L) owe(now)
+            // Its start moved the time on, so the run that replaces it is owed from now.
+            if (running) mark { it.copy(dueAt = now) }
         }
         val policy =
-            when (AutomaticPolicy.enqueue(fromPerson, running, waiting)) {
+            when (AutomaticPolicy.enqueue(restart, running, waiting)) {
                 AutomaticPolicy.Enqueue.NEW -> ExistingWorkPolicy.KEEP
                 AutomaticPolicy.Enqueue.AFTER_RUNNING -> ExistingWorkPolicy.APPEND_OR_REPLACE
                 AutomaticPolicy.Enqueue.REPLACE -> ExistingWorkPolicy.REPLACE
@@ -158,7 +163,6 @@ class Scheduler(
     fun cancelRuns() {
         work.cancel(AutomaticSchedule.MANUAL)
         work.cancel(AutomaticSchedule.RUN)
-        owe(0)
     }
 }
 
@@ -253,7 +257,7 @@ object AutomaticSchedule {
             Port(context),
             settings = { Store.get(context).state.value.automatic },
             marks = { Store.get(context).state.value.marks },
-            owe = { at -> runCatching { Store.get(context).mark { it.copy(owedAt = at) } } },
+            mark = { change -> runCatching { Store.get(context).mark(change) } },
         )
 
     /** [syncNow] off the calling thread, then [done]. */
@@ -273,9 +277,9 @@ object AutomaticSchedule {
     fun arm(context: Context) = scheduler(context).arm()
 
     /** [Scheduler.changed] off the calling thread, for the screens. */
-    fun changedLater(context: Context) {
+    fun changedLater(context: Context, rescheduled: Boolean) {
         val application = context.applicationContext
-        background.execute { runCatching { synchronized(this) { scheduler(application).changed() } } }
+        background.execute { runCatching { synchronized(this) { scheduler(application).changed(rescheduled) } } }
     }
 
     @Synchronized

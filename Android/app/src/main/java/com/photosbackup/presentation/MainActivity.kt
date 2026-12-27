@@ -436,9 +436,10 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onChange = { changed ->
                                     if (changed.enabled && !state.automatic.enabled) askToNotify()
-                                    // Refused over a queue that could not be read.
+                                    val rescheduled = changed.schedule != state.automatic.schedule
+                                    // Refused, with a notice, over a queue that could not be read.
                                     if (runCatching { store.chooseAutomatic(changed) }.isSuccess)
-                                        AutomaticSchedule.changedLater(this@MainActivity)
+                                        AutomaticSchedule.changedLater(this@MainActivity, rescheduled)
                                 },
                                 onStopWatching = { store.stopWatching(it.id) },
                                 onAllowMedia = { mediaAccess.launch(mediaPermissions()) },

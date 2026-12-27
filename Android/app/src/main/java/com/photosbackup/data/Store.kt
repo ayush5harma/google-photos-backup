@@ -95,15 +95,19 @@ class Store internal constructor(
 
     /**
      * The person's switches and schedule. Never over a queue that could not be read, as
-     * [recordUpdateCheck] (2026-12-27). A run owed under another schedule, or before the switch
-     * went off, is no longer owed.
+     * [recordUpdateCheck] (2026-12-27), and saying so. The time aimed at under another
+     * schedule, or before the switch went off, is forgotten.
      */
     @Synchronized
     fun chooseAutomatic(settings: AutomaticSettings) {
-        check(!unreadable) { "The queue could not be read" }
+        if (unreadable) {
+            // In memory only: keeping the notice would write over that queue.
+            state.value = state.value.copy(notice = "Could not read backup state, so the change was not saved.")
+            error("The queue could not be read")
+        }
         update {
             val forget = !settings.enabled || settings.schedule != it.automatic.schedule
-            it.copy(automatic = settings, marks = if (forget) it.marks.copy(owedAt = 0) else it.marks)
+            it.copy(automatic = settings, marks = if (forget) it.marks.copy(dueAt = 0) else it.marks)
         }
     }
 

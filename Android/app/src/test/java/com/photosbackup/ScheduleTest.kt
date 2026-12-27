@@ -63,7 +63,7 @@ class ScheduleTest {
             work,
             { settings },
             { marks },
-            { marks = marks.copy(owedAt = it) },
+            { change -> marks = change(marks) },
             { now },
             { zone },
         )
@@ -140,7 +140,7 @@ class ScheduleTest {
 
         assertEquals(listOf("cancel automatic-backup-media", "timer 6h replaced"), work.asked)
         assertEquals(now + 5 * HOUR, work.wake)
-        assertEquals(0, marks.owedAt)
+        assertEquals(now + 5 * HOUR, marks.dueAt)
     }
 
     @Test
@@ -151,6 +151,22 @@ class ScheduleTest {
 
         assertEquals(listOf("cancel automatic-backup-media", "timer 24h replaced"), work.asked)
         assertEquals(at("2026-12-27T22:00"), work.wake)
+        assertEquals(at("2026-12-27T22:00"), marks.dueAt)
+    }
+
+    /** The timer held back by Doze, or the phone off at the time: nothing was running to owe it. */
+    @Test
+    fun aDaysTimeThatPassedUnseenIsAskedForAfterMidnight() {
+        choose(Every.DAILY, 23 * 60 + 30, lastStartedAt = at("2026-12-26T23:30"))
+        now = at("2026-12-27T12:00")
+        scheduler.sync()
+        work.asked.clear()
+
+        now = at("2026-12-28T00:20")
+        scheduler.sync()
+
+        assertEquals(listOf("cancel automatic-backup-media", "run KEEP", "timer 24h replaced"), work.asked)
+        assertEquals(at("2026-12-27T23:30"), marks.dueAt)
     }
 
     @Test
@@ -160,7 +176,7 @@ class ScheduleTest {
         scheduler.sync()
 
         assertEquals(listOf("cancel automatic-backup-media", "run KEEP", "timer 6h replaced"), work.asked)
-        assertEquals(now, marks.owedAt)
+        assertEquals(now, marks.dueAt)
         // Looked at again soon: should the run give up, nothing else would ask for it.
         assertEquals(now + HOUR, work.wake)
     }
@@ -168,7 +184,7 @@ class ScheduleTest {
     @Test
     fun aRunStillOwedIsLookedForAgainWithinTheHour() {
         choose(Every.DAILY, 22 * 60, lastStartedAt = now - HOUR)
-        marks = marks.copy(owedAt = now - HOUR)
+        marks = marks.copy(dueAt = now - HOUR)
 
         scheduler.arm()
 
@@ -220,7 +236,7 @@ class ScheduleTest {
     @Test
     fun aRunStillOwedIsAskedForThoughItsDaysTimeHasNotComeRoundAgain() {
         choose(Every.DAILY, 23 * 60, lastStartedAt = at("2026-12-25T23:00"))
-        marks = marks.copy(owedAt = at("2026-12-26T23:00"))
+        marks = marks.copy(dueAt = at("2026-12-26T23:00"))
 
         scheduler.trigger(fromPerson = true)
 
@@ -238,7 +254,28 @@ class ScheduleTest {
         scheduler.trigger(fromPerson = true)
 
         assertEquals(listOf("run REPLACE"), work.asked)
-        assertEquals(now, marks.owedAt)
+        assertEquals(now, marks.dueAt)
+    }
+
+    @Test
+    fun aChangeOfWhenLetsTheRunningRunFinishAndOwesNothing() {
+        choose(Every.DAILY, 22 * 60, lastStartedAt = now - 60_000)
+        work.run = listOf(WorkInfo.State.RUNNING)
+
+        scheduler.changed(rescheduled = true)
+
+        assertEquals(listOf("cancel automatic-backup-media", "timer 24h replaced"), work.asked)
+        assertEquals(at("2026-12-27T22:00"), marks.dueAt)
+    }
+
+    @Test
+    fun aChangeBackToThroughTheDayLetsTheRunningRunFinishToo() {
+        settings = settings.copy(enabled = true)
+        work.run = listOf(WorkInfo.State.RUNNING)
+
+        scheduler.changed(rescheduled = true)
+
+        assertEquals("run APPEND_OR_REPLACE", work.asked.first())
     }
 
     @Test
@@ -255,12 +292,21 @@ class ScheduleTest {
     }
 
     @Test
-    fun cancelForgetsAnOwedRun() {
-        marks = AutomaticMarks(owedAt = now)
+    fun cancelLeavesAPassedTimeOwedUntilARunStarts() {
+        marks = AutomaticMarks(dueAt = now - HOUR)
 
         scheduler.cancelRuns()
 
-        assertEquals(0, marks.owedAt)
+        assertEquals(now - HOUR, marks.dueAt)
+    }
+
+    @Test
+    fun switchingOffForgetsTheTimeAimedAt() {
+        marks = AutomaticMarks(dueAt = now - HOUR)
+
+        scheduler.sync()
+
+        assertEquals(0, marks.dueAt)
     }
 
     @Test

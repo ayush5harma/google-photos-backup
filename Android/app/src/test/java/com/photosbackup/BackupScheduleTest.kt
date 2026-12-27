@@ -27,8 +27,9 @@ class BackupScheduleTest {
         val now = at("2026-12-27T10:00")
 
         assertFalse(schedule.timed)
-        assertTrue(schedule.isDue(now, now, utc))
-        assertEquals(now, schedule.nextRun(now, now, utc))
+        assertTrue(schedule.isDue(now, now, NEVER, utc))
+        assertEquals(now, schedule.nextRun(now, now, NEVER, utc))
+        assertEquals(NEVER, schedule.after(now, utc))
     }
 
     @Test
@@ -39,10 +40,11 @@ class BackupScheduleTest {
             val next = last + hours * HOUR
 
             assertTrue(schedule.timed)
-            assertFalse(schedule.isDue(next - 1, last, utc))
-            assertTrue(schedule.isDue(next, last, utc))
-            assertEquals(next, schedule.nextRun(last + HOUR, last, utc))
-            assertEquals(next + 1, schedule.nextRun(next + 1, last, utc))
+            assertEquals(next, schedule.after(last, utc))
+            assertFalse(schedule.isDue(next - 1, last, next, utc))
+            assertTrue(schedule.isDue(next, last, next, utc))
+            assertEquals(next, schedule.nextRun(last + HOUR, last, next, utc))
+            assertEquals(next + 1, schedule.nextRun(next + 1, last, next, utc))
         }
     }
 
@@ -51,58 +53,73 @@ class BackupScheduleTest {
         val schedule = BackupSchedule(Every.SIX_HOURS)
         val last = at("2026-12-27T21:00")
 
-        assertFalse(schedule.isDue(at("2026-12-28T02:59"), last, utc))
-        assertEquals(at("2026-12-28T03:00"), schedule.nextRun(at("2026-12-28T00:30"), last, utc))
-        assertTrue(schedule.isDue(at("2026-12-28T03:00"), last, utc))
+        assertFalse(schedule.isDue(at("2026-12-28T02:59"), last, NEVER, utc))
+        assertEquals(at("2026-12-28T03:00"), schedule.nextRun(at("2026-12-28T00:30"), last, NEVER, utc))
+        assertTrue(schedule.isDue(at("2026-12-28T03:00"), last, NEVER, utc))
     }
 
     @Test
-    fun onceADayIsDueFromTodaysTimeUntilARunHasStartedSinceIt() {
-        val schedule = daily(22, 30)
-        val yesterday = at("2026-12-26T22:31")
+    fun onceADayATimeThatPassedIsOwedAlsoAfterMidnight() {
+        val schedule = daily(23, 30)
+        val last = at("2026-12-26T23:30")
+        val aimed = at("2026-12-27T23:30")
 
-        assertFalse(schedule.isDue(at("2026-12-27T22:29"), yesterday, utc))
-        assertEquals(at("2026-12-27T22:30"), schedule.nextRun(at("2026-12-27T12:00"), yesterday, utc))
-        assertTrue(schedule.isDue(at("2026-12-27T22:30"), yesterday, utc))
-        // A run started before today's time does not count for it.
-        assertTrue(schedule.isDue(at("2026-12-27T23:00"), at("2026-12-27T22:29"), utc))
-        assertFalse(schedule.isDue(at("2026-12-27T23:00"), at("2026-12-27T22:30"), utc))
-        assertEquals(
-            at("2026-12-28T22:30"),
-            schedule.nextRun(at("2026-12-27T23:00"), at("2026-12-27T22:30"), utc),
-        )
+        assertFalse(schedule.isDue(aimed - 1, last, aimed, utc))
+        assertTrue(schedule.isDue(aimed, last, aimed, utc))
+        assertTrue(schedule.isDue(at("2026-12-28T00:20"), last, aimed, utc))
     }
 
     @Test
-    fun onceADayLooksAtTodaysTimeAfterMidnight() {
-        val schedule = daily(23, 55)
-        val beforeYesterdays = at("2026-12-26T12:00")
+    fun missedDaysAreOneRunNotOneEach() {
+        val schedule = daily(23, 30)
+        val aimed = at("2026-12-27T23:30")
+        val back = at("2026-12-31T09:00")
 
-        // Yesterday's time was missed; only today's makes a run due.
-        assertFalse(schedule.isDue(at("2026-12-28T00:05"), beforeYesterdays, utc))
-        assertEquals(at("2026-12-28T23:55"), schedule.nextRun(at("2026-12-28T00:05"), beforeYesterdays, utc))
+        assertTrue(schedule.isDue(back, at("2026-12-26T23:30"), aimed, utc))
+        assertEquals(back, schedule.nextRun(back, at("2026-12-26T23:30"), aimed, utc))
+        // One run starts, and the next is the next time it is that time of day.
+        val next = schedule.after(back, utc)
+        assertEquals(at("2026-12-31T23:30"), next)
+        assertFalse(schedule.isDue(back + 1, back, next, utc))
     }
 
     @Test
-    fun withNoPreviousRunAnIntervalIsDueAndADayWaitsForItsTime() {
+    fun aRunStartedSinceTheTimeAimedAtLeavesNothingOwed() {
+        val schedule = daily(9)
+        val aimed = at("2026-12-27T09:00")
         val now = at("2026-12-27T10:00")
 
-        assertTrue(BackupSchedule(Every.TWELVE_HOURS).isDue(now, NEVER, utc))
-        assertEquals(now, BackupSchedule(Every.TWELVE_HOURS).nextRun(now, NEVER, utc))
-        assertTrue(daily(9).isDue(now, NEVER, utc))
-        assertFalse(daily(11).isDue(now, NEVER, utc))
-        assertEquals(at("2026-12-27T11:00"), daily(11).nextRun(now, NEVER, utc))
+        assertFalse(schedule.isDue(now, aimed + 1, aimed, utc))
+        assertEquals(at("2026-12-28T09:00"), schedule.nextRun(now, aimed + 1, aimed, utc))
     }
 
     @Test
-    fun aPreviousRunInTheFutureHoldsNothingBack() {
+    fun aDayChosenAfterItsTimeWaitsForTheNextOne() {
+        val now = at("2026-12-27T10:00")
+
+        assertTrue(BackupSchedule(Every.TWELVE_HOURS).isDue(now, NEVER, NEVER, utc))
+        assertFalse(daily(9).isDue(now, NEVER, NEVER, utc))
+        assertEquals(at("2026-12-28T09:00"), daily(9).nextRun(now, NEVER, NEVER, utc))
+        assertFalse(daily(11).isDue(now, NEVER, NEVER, utc))
+        assertEquals(at("2026-12-27T11:00"), daily(11).nextRun(now, NEVER, NEVER, utc))
+    }
+
+    @Test
+    fun aTimeStillToComeIsWorkedOutAfresh() {
+        val now = at("2026-12-27T10:00", berlin)
+        // Aimed in UTC before the phone moved to Berlin: 22:00 there is 23:00 here.
+        val aimed = at("2026-12-27T22:00")
+
+        assertEquals(at("2026-12-27T22:00", berlin), daily(22).nextRun(now, NEVER, aimed, berlin))
+    }
+
+    @Test
+    fun aClockSetBackHoldsNoLongerThanTheNextTime() {
         val now = at("2026-12-27T10:00")
         val later = at("2026-12-29T10:00")
 
-        assertTrue(BackupSchedule(Every.THREE_HOURS).isDue(now, later, utc))
-        assertTrue(daily(9).isDue(now, later, utc))
-        assertFalse(daily(11).isDue(now, later, utc))
-        assertEquals(at("2026-12-27T11:00"), daily(11).nextRun(now, later, utc))
+        assertTrue(BackupSchedule(Every.THREE_HOURS).isDue(now, later, later + 3 * HOUR, utc))
+        assertEquals(at("2026-12-27T11:00"), daily(11).nextRun(now, later, at("2026-12-29T11:00"), utc))
     }
 
     @Test
@@ -112,10 +129,10 @@ class BackupScheduleTest {
         val last = at("2027-03-27T02:30", berlin)
         val landed = at("2027-03-28T03:30", berlin)
 
-        assertEquals(landed, schedule.nextRun(at("2027-03-28T01:00", berlin), last, berlin))
-        assertFalse(schedule.isDue(landed - 1, last, berlin))
-        assertTrue(schedule.isDue(landed, last, berlin))
-        assertEquals(at("2027-03-29T02:30", berlin), schedule.nextRun(landed, landed, berlin))
+        assertEquals(landed, schedule.nextRun(at("2027-03-28T01:00", berlin), last, NEVER, berlin))
+        assertFalse(schedule.isDue(landed - 1, last, landed, berlin))
+        assertTrue(schedule.isDue(landed, last, landed, berlin))
+        assertEquals(at("2027-03-29T02:30", berlin), schedule.after(landed, berlin))
     }
 
     @Test
@@ -123,11 +140,10 @@ class BackupScheduleTest {
         // Berlin goes from 03:00 back to 02:00 on 2026-10-25.
         val schedule = daily(2, 30)
         val first = at("2026-10-25T02:30", berlin)
-        val second = first + HOUR
+        val next = schedule.after(first, berlin)
 
-        assertTrue(schedule.isDue(first, first - 24 * HOUR, berlin))
-        assertFalse(schedule.isDue(second, first, berlin))
-        assertEquals(at("2026-10-26T02:30", berlin), schedule.nextRun(second, first, berlin))
+        assertEquals(at("2026-10-26T02:30", berlin), next)
+        assertFalse(schedule.isDue(first + HOUR, first, next, berlin))
     }
 
     @Test
@@ -135,7 +151,7 @@ class BackupScheduleTest {
         val schedule = BackupSchedule(Every.THREE_HOURS)
         val last = at("2027-03-28T00:30", berlin)
 
-        assertEquals(last + 3 * HOUR, schedule.nextRun(last + HOUR, last, berlin))
-        assertFalse(schedule.isDue(last + 3 * HOUR - 1, last, berlin))
+        assertEquals(last + 3 * HOUR, schedule.after(last, berlin))
+        assertFalse(schedule.isDue(last + 3 * HOUR - 1, last, last + 3 * HOUR, berlin))
     }
 }
