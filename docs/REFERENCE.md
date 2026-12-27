@@ -193,6 +193,16 @@ import, an iCloud backup or reclaim, a sign-in or connection check, Replicate, a
 update being installed, or a question waiting on screen. It starts when that
 ends.
 
+**When** (**Through the day** by default, which is the above) can instead be
+every 3, 6 or 12 hours, or once a day at a chosen time. Then each of those
+triggers starts a run only if one is due. The time is set when you choose and
+moved on each time an automatic run starts, and one that has passed stays due,
+also past midnight, until a run starts. A run that fails is tried twice more
+before it waits for the next time. For these choices the app registers a task in
+Task Scheduler under **Photos Backup** that starts it in the notification area,
+as the signed-in user and only while that user is signed in; the task is removed
+with the choice, with automatic backups and by the uninstaller.
+
 **The notification area.** While automatic backups are on, closing the window
 leaves the app running as an icon next to the clock. Its menu shows what it is
 doing and has **Back up now**, **Pause** or **Resume**, **Open** and **Quit**.

@@ -18,8 +18,9 @@ Automatic backups are on by default after the welcome guide. They run when the l
 The [Windows guide](../Windows/README.md#set-up-and-back-up) covers the first
 backup. To have the app back up by itself, turn on **Settings > Automatic
 backups > Back up automatically**; it is off until you do. Chosen folders then
-back up when they change, after the PC wakes and every 30 minutes, and closing
-the window keeps the app in the notification area. Turn on **Open at sign-in**
+back up when they change, after the PC wakes and every 30 minutes, or at the
+times you choose under **When**, and closing the window keeps the app in the
+notification area. Turn on **Open at sign-in**
 to have it start with Windows. The same page chooses when uploads wait (metered
 network, battery, battery saver) and which notifications you get. Details are in
 the [reference](REFERENCE.md#automatic-backups-on-windows).
