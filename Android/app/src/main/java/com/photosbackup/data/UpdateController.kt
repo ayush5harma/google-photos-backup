@@ -391,7 +391,11 @@ internal object UpdateNetwork {
                 throw UpdateException("GitHub sent the download to an address that is not secure.", final = true)
             val connection = url.openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 20_000
+            // 2026-12-27: of the four addresses of GitHub's download host, one never
+            // connected from the owner's link and a second failed now and then, while
+            // the others connected in 0.03 to 1.0 s. Android tries the next address
+            // after this timeout, so a dead one costs 6 s where it cost 20.
+            connection.connectTimeout = 6_000
             connection.readTimeout = 30_000
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "PhotosBackup-Android/${BuildConfig.VERSION_NAME}")
