@@ -1,3 +1,4 @@
+using System.Security.Principal;
 using GooglePhotosBackup.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -9,7 +10,7 @@ namespace GooglePhotosBackup.App;
 
 /// <summary>What the window showed of the automatic-backup parts, for the CI window check.</summary>
 public sealed record AutomaticSmoke(bool SettingsRendered, bool TaskbarPresent, bool TrayIconAdded, string TrayDetail,
-    bool PowerAndWindowHooked, bool StartupRoundTrip, string Conditions);
+    bool PowerAndWindowHooked, bool StartupRoundTrip, bool ScheduledTaskRoundTrip, string Conditions);
 
 // Automatic backups. The scheduler in Core decides when; this is what the window does for it: the same run a manual
 // backup uses, the notification area, what Windows says about power and network, and the settings.
@@ -28,6 +29,9 @@ public sealed partial class MainWindow : IAutomaticHost
     /// <summary>The run in progress could not take a folder or an account.</summary>
     private bool _leftSomethingOut;
     private bool _quitting;
+    /// <summary>One schtasks at a time, in the order asked.</summary>
+    private readonly SemaphoreSlim _scheduledTaskTurn = new(1, 1);
+    private bool _scheduledTaskFailed;
 
     /// <summary>Windows allows about five seconds from the end-of-session message before ending the process itself.
     /// </summary>
@@ -48,6 +52,16 @@ public sealed partial class MainWindow : IAutomaticHost
         {
             _preferences.AccountsNeedingSignIn = [.. stops];
             SavePreferences();
+        };
+        _scheduler.RestoreSchedule(_preferences.Schedule, _preferences.LastAutomaticStart,
+            _preferences.NextScheduledRun);
+        _scheduler.ScheduleMarksChanged += (lastStart, nextRun) =>
+        {
+            _preferences.LastAutomaticStart = lastStart;
+            _preferences.NextScheduledRun = nextRun;
+            // Not the person's change, so never over settings that could not be read.
+            SaveUpdateState();
+            ShowAutomatic();
         };
         _scheduler.RunFinished += results =>
         {
@@ -74,6 +88,7 @@ public sealed partial class MainWindow : IAutomaticHost
         PauseSaverToggle.IsOn = _preferences.PauseOnBatterySaver;
         NotifyFinishedToggle.IsOn = _preferences.NotifyWhenFinished;
         NotifyProblemsToggle.IsOn = _preferences.NotifyAboutProblems;
+        ShowSavedSchedule();
         _loadingSettings = loading;
 
         // Before the scheduler is switched on, so its first run already respects them.
@@ -98,11 +113,104 @@ public sealed partial class MainWindow : IAutomaticHost
         var on = _preferences.AutomaticBackups;
         ShowTrayIcon(on);
         WatchFolders();
-        _scheduler?.Configure(on, _preferences.ConditionFlags);
+        _scheduler?.Configure(on, _preferences.ConditionFlags, _preferences.Schedule);
+        _ = ApplyScheduledTaskAsync();
         if (!StartupRegistration.Apply(on && _preferences.StartAtSignIn) && on && _preferences.StartAtSignIn)
             ShowNotice("Opening at sign-in could not be set up for this copy of the app.", InfoBarSeverity.Warning,
                 navigate: false);
         RefreshControls();
+    }
+
+    private BackupEvery ShownEvery =>
+        Enum.TryParse<BackupEvery>((ScheduleBox.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var every)
+            ? every : BackupEvery.ThroughTheDay;
+
+    private void ShowSavedSchedule()
+    {
+        var loading = _loadingSettings;
+        _loadingSettings = true;
+        ScheduleBox.SelectedIndex = (int)_preferences.BackupEvery;
+        ScheduleTimePicker.SelectedTime = TimeSpan.FromMinutes(_preferences.BackupMinuteOfDay);
+        _loadingSettings = loading;
+        ShowScheduleDetail();
+    }
+
+    /// <summary>The time and the line under "When", for what is selected there.</summary>
+    private void ShowScheduleDetail()
+    {
+        var every = ShownEvery;
+        ScheduleTimePicker.Visibility = every == BackupEvery.Daily ? Visibility.Visible : Visibility.Collapsed;
+        ScheduleNote.Text = AutomaticText.WhenNote(new BackupSchedule(every),
+            pickingTime: every == BackupEvery.Daily && _preferences.BackupEvery != BackupEvery.Daily,
+            _scheduledTaskFailed);
+    }
+
+    private void Schedule_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loadingSettings || _scheduler is null) return;
+        var every = ShownEvery;
+        // Once a day is saved only when a time is confirmed. The picker is emptied, because it says nothing when the
+        // time confirmed is the one it already shows.
+        if (every == BackupEvery.Daily && _preferences.BackupEvery != BackupEvery.Daily)
+        {
+            var loading = _loadingSettings;
+            _loadingSettings = true;
+            ScheduleTimePicker.SelectedTime = null;
+            _loadingSettings = loading;
+            ShowScheduleDetail();
+            return;
+        }
+        if (every == _preferences.BackupEvery)
+        {
+            ShowSavedSchedule();
+            return;
+        }
+        _preferences.BackupEvery = every;
+        SaveSchedule();
+    }
+
+    private void ScheduleTime_Changed(TimePicker sender, TimePickerSelectedValueChangedEventArgs args)
+    {
+        if (_loadingSettings || _scheduler is null || args.NewTime is not { } time
+            || ShownEvery != BackupEvery.Daily) return;
+        _preferences.BackupEvery = BackupEvery.Daily;
+        _preferences.BackupMinuteOfDay = (int)time.TotalMinutes;
+        SaveSchedule();
+    }
+
+    private void SaveSchedule()
+    {
+        SavePreferences();
+        // A backup that is running goes on.
+        _scheduler?.Configure(_preferences.AutomaticBackups, _preferences.ConditionFlags, _preferences.Schedule);
+        ShowScheduleDetail();
+        _ = ApplyScheduledTaskAsync();
+        RefreshControls();
+    }
+
+    /// <summary>Makes, renews or removes the Windows task that starts the app for a timed backup.</summary>
+    private async Task ApplyScheduledTaskAsync()
+    {
+        await _scheduledTaskTurn.WaitAsync();
+        try
+        {
+            var action = ScheduledTask.ActionFor(_preferences);
+            var failed = false;
+            var name = ScheduledTask.NameFor(Environment.UserName);
+            if (action == ScheduledTaskAction.Remove) await ScheduledTaskRegistration.RemoveAsync(name);
+            else if (action == ScheduledTaskAction.Register)
+            {
+                using var user = WindowsIdentity.GetCurrent();
+                var xml = Environment.ProcessPath is { } executable && user.User?.Value is { } sid
+                    ? ScheduledTask.Xml(_preferences.Schedule, _preferences.NextScheduledRun, DateTimeOffset.UtcNow,
+                        TimeZoneInfo.Local, executable, sid)
+                    : null;
+                failed = xml is null || !await ScheduledTaskRegistration.RegisterAsync(name, xml);
+            }
+            _scheduledTaskFailed = failed;
+            ShowScheduleDetail();
+        }
+        finally { _scheduledTaskTurn.Release(); }
     }
 
     private void WatchFolders() => _ = _watcher?.WatchAsync(_preferences.AutomaticBackups ? [.. _folders] : []);
@@ -198,6 +306,9 @@ public sealed partial class MainWindow : IAutomaticHost
         _icloudRunCancellation?.Cancel();
         if (_scheduler is not null)
             await Task.WhenAny(_scheduler.StopAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
+        // An interval's task is counted from the time now waited for, which runs have moved since it was made.
+        if (ScheduledTask.ActionFor(_preferences) == ScheduledTaskAction.Register)
+            await Task.WhenAny(ApplyScheduledTaskAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
         Close();
         Application.Current.Exit();
     }
@@ -218,7 +329,13 @@ public sealed partial class MainWindow : IAutomaticHost
         try
         {
             if (_tray?.Handle(message, wParam, lParam) == true) return 0;
-            if (message == WmPowerBroadcast)
+            if (message == WmTimeChange)
+            {
+                // .NET keeps the zone it first read until told otherwise.
+                TimeZoneInfo.ClearCachedData();
+                DispatcherQueue.TryEnqueue(() => _scheduler?.ClockChanged());
+            }
+            else if (message == WmPowerBroadcast)
             {
                 if (wParam == PbtResumeAutomatic) _scheduler?.Woke();
                 DispatcherQueue.TryEnqueue(ReadConditions);
@@ -267,6 +384,7 @@ public sealed partial class MainWindow : IAutomaticHost
         AutomaticOverviewText.Visibility = status.Enabled ? Visibility.Visible : Visibility.Collapsed;
         AutomaticOverviewText.Text = "Automatic backups: " + text;
         StartAtSignInToggle.IsEnabled = status.Enabled;
+        ScheduleBox.IsEnabled = ScheduleTimePicker.IsEnabled = status.Enabled;
     }
 
     private void Notify(IEnumerable<Notice> notices)
@@ -288,6 +406,8 @@ public sealed partial class MainWindow : IAutomaticHost
             _loadingSettings = false;
         }
         SavePreferences();
+        // A time of day picked but not confirmed is dropped.
+        ShowSavedSchedule();
         ApplyAutomatic();
     }
 
@@ -362,7 +482,8 @@ public sealed partial class MainWindow : IAutomaticHost
     void IAutomaticHost.ReleaseRun() => ResumeBackup();
 
     /// <summary>The CI window check: the settings render, the icon reaches the taskbar, Windows takes the power and
-    /// window registrations, and the sign-in entry can be written and removed (under a name of its own).</summary>
+    /// window registrations, and the sign-in entry and the scheduled task can be written and removed (under names of
+    /// their own).</summary>
     public async Task<AutomaticSmoke> ValidateAutomaticSmokeAsync(string? screenshotDirectory)
     {
         const string fixtureName = "GooglePhotosBackupSmoke";
@@ -377,6 +498,8 @@ public sealed partial class MainWindow : IAutomaticHost
             var roundTrip = StartupRegistration.Apply(true, fixtureName) && StartupRegistration.IsRegistered(fixtureName)
                 && StartupRegistration.Apply(false, fixtureName) && !StartupRegistration.IsRegistered(fixtureName);
 
+            var taskRoundTrip = await CheckScheduledTaskAsync();
+
             Navigation.RequestedTheme = ElementTheme.Light;
             Navigation.Background = new SolidColorBrush(Microsoft.UI.Colors.White);
             Navigation.SelectedItem = Navigation.MenuItems.OfType<NavigationViewItem>()
@@ -385,7 +508,11 @@ public sealed partial class MainWindow : IAutomaticHost
             AutomaticToggle.IsOn = true;
             PauseMeteredToggle.IsOn = PauseSaverToggle.IsOn = true;
             NotifyFinishedToggle.IsOn = NotifyProblemsToggle.IsOn = true;
+            ScheduleBox.SelectedIndex = (int)BackupEvery.Daily;
+            ScheduleTimePicker.SelectedTime = TimeSpan.FromHours(22);
             _loadingSettings = false;
+            ScheduleTimePicker.Visibility = Visibility.Visible;
+            ScheduleNote.Text = AutomaticText.WhenNote(new BackupSchedule(BackupEvery.Daily), false, false);
             ShowAutomaticStatus(new AutomaticStatus(true, false, false, WaitReason.MeteredNetwork, null, false));
             ConditionsSummaryText.Text = "Right now: Wi-Fi (metered), on power";
             await Task.Delay(300);
@@ -404,9 +531,11 @@ public sealed partial class MainWindow : IAutomaticHost
             var explorer = System.Diagnostics.Process.GetProcessesByName("explorer").Count(process => process.SessionId == session);
             var rendered = AutomaticToggle.ActualHeight > 0 && StartAtSignInToggle.ActualHeight > 0
                 && PauseMeteredToggle.ActualHeight > 0 && NotifyProblemsToggle.ActualHeight > 0
-                && AutomaticStatusText.ActualHeight > 0;
+                && AutomaticStatusText.ActualHeight > 0 && ScheduleBox.ActualHeight > 0
+                && ScheduleTimePicker.ActualHeight > 0 && ScheduleNote.ActualHeight > 0;
             return new AutomaticSmoke(rendered, FindWindow("Shell_TrayWnd", null) != 0, tray.Added,
-                $"{tray.Diagnostics}, session {session}, explorer in it {explorer}", hooked && conditions.Registered, roundTrip, summary);
+                $"{tray.Diagnostics}, session {session}, explorer in it {explorer}", hooked && conditions.Registered, roundTrip,
+                taskRoundTrip, summary);
         }
         finally
         {
@@ -414,5 +543,26 @@ public sealed partial class MainWindow : IAutomaticHost
             RemoveWindowSubclass(WindowHandle, procedure, 2);
             Navigation.SelectedItem = original;
         }
+    }
+
+    /// <summary>Windows takes both kinds of trigger, replaces one with the other, and removes the task.</summary>
+    private static async Task<bool> CheckScheduledTaskAsync()
+    {
+        var name = ScheduledTask.NameFor("smoke " + Guid.NewGuid().ToString("N"));
+        using var user = WindowsIdentity.GetCurrent();
+        var now = DateTimeOffset.UtcNow;
+        // Twelve hours off, so that neither fires while it exists.
+        var daily = new BackupSchedule(BackupEvery.Daily,
+            (int)TimeZoneInfo.ConvertTime(now.AddHours(12), TimeZoneInfo.Local).TimeOfDay.TotalMinutes);
+        var passed = true;
+        foreach (var schedule in new[] { daily, new BackupSchedule(BackupEvery.TwelveHours) })
+        {
+            var xml = ScheduledTask.Xml(schedule, now.AddHours(12), now, TimeZoneInfo.Local, Environment.ProcessPath!,
+                user.User!.Value);
+            passed &= await ScheduledTaskRegistration.RegisterAsync(name, xml!)
+                && await ScheduledTaskRegistration.ExistsAsync(name);
+        }
+        await ScheduledTaskRegistration.RemoveAsync(name);
+        return passed && !await ScheduledTaskRegistration.ExistsAsync(name);
     }
 }

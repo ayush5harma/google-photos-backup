@@ -8,6 +8,7 @@ internal static class NativeMethods
     public const int WmNull = 0x0000;
     public const int WmClose = 0x0010;
     public const int WmEndSession = 0x0016;
+    public const int WmTimeChange = 0x001E;
     public const int WmContextMenu = 0x007B;
     public const int WmPowerBroadcast = 0x0218;
     public const int WmApp = 0x8000;
