@@ -8,6 +8,17 @@ internal sealed class FakeTime : TimeProvider
 
     public override DateTimeOffset GetUtcNow() => _now;
 
+    // The machine's own zone would make "once a day at" differ from one test machine to the next.
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+    /// <summary>Moves the clock while the timers keep the time they had left: a PC that slept, or a clock someone
+    /// set.</summary>
+    public void Jump(TimeSpan span)
+    {
+        _now += span;
+        foreach (var timer in _timers) timer.Shift(span);
+    }
+
     public int ActiveTimers => _timers.Count(timer => timer.Due is not null);
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -47,6 +58,8 @@ internal sealed class FakeTime : TimeProvider
             Due = _period == Timeout.InfiniteTimeSpan || _period == TimeSpan.Zero ? null : Due + _period;
             callback();
         }
+
+        public void Shift(TimeSpan span) => Due += span;
 
         public void Dispose() => Due = null;
         public ValueTask DisposeAsync()

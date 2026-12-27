@@ -125,8 +125,19 @@ public static class AutomaticText
         { Running: true } => "",
         { NeedsSignIn: true } => "Sign in to the account marked in Settings. It is left out until then.",
         { RetryAt: { } at } => $"The last automatic backup did not finish. Trying again at {at.ToLocalTime():t}.",
+        { Timed: true, NextRun: { } next } => $"The next scheduled backup is at {next.ToLocalTime():t}.",
+        { Timed: true } => "A scheduled backup is due and starts as soon as the app is free.",
         _ => "Chosen folders back up when they change, after your PC wakes and every 30 minutes."
     };
+
+    /// <summary>The line under "When".</summary>
+    public static string WhenNote(BackupSchedule schedule, bool pickingTime, bool taskFailed) =>
+        pickingTime ? "Pick a time. Nothing changes until you confirm it."
+        : !schedule.Timed ? "Chosen folders back up when they change, after your PC wakes and every 30 minutes."
+        : taskFailed ? "New photos wait for the next time. Windows would not create the scheduled task, so a backup "
+            + "starts only while this app is running, in its window or next to the clock."
+        : "New photos wait for the next time. If you have quit the app, Windows starts the app for it while you are "
+            + "signed in. It may be a little late.";
 
     public static string Title(WaitReason reason) => reason switch
     {

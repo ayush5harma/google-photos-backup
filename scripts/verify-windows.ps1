@@ -182,6 +182,7 @@ try {
             if ($Automatic.SettingsRendered -ne $true) { throw 'The automatic backup settings failed their native UI check.' }
             if ($Automatic.PowerAndWindowHooked -ne $true) { throw 'Windows refused the power or window message registrations.' }
             if ($Automatic.StartupRoundTrip -ne $true) { throw 'The sign-in entry could not be written and removed.' }
+            if ($Automatic.ScheduledTaskRoundTrip -ne $true) { throw 'The scheduled task could not be registered and removed.' }
             # A runner can have a taskbar that takes no icon from anyone; the report says which was measured.
             $TrayChecked = "added ($($Automatic.TrayDetail))"
             if ($Automatic.TrayIconAdded -ne $true) {
@@ -210,7 +211,8 @@ try {
             $Report.appearanceIcons = 'passed: decoded light and dark assets after changing the window theme'
             $Report.navigationPane = 'passed: icons rendered without labels in compact mode; labels returned when reopened'
             $Report.encryptedCredentialRoundTrip = $true
-            $Report.automaticBackups = "passed: settings rendered, power and window messages registered, sign-in entry written and removed; " +
+            $Report.automaticBackups = "passed: settings rendered, power and window messages registered, sign-in entry written and removed, " +
+                "daily and interval tasks registered and removed; " +
                 "taskbar present: $($Automatic.TaskbarPresent), tray icon $TrayChecked; conditions read: $($Automatic.Conditions)"
             $Report.versionShown = $UIReport.versionText
             $Report.uiSmoke = 'passed: constructed MainWindow and exited without authentication or network access'
