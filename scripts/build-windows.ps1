@@ -181,6 +181,13 @@ function Test-AppLifecycle {
             if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The app the task started could not be asked to quit.' }
         }
 
+        # What the installer holds while it runs: a hidden start must leave at once.
+        $Setup = [System.Threading.Mutex]::new($false, 'GooglePhotosBackupSetup')
+        try {
+            $During = Start-App @('--background')
+            if (-not $During.WaitForExit(20000)) { throw 'A hidden start stayed running while Setup held its mutex.' }
+        } finally { $Setup.Dispose() }
+
         $Running = Start-App @('--background')
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
         Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
@@ -202,6 +209,7 @@ function Test-AppLifecycle {
             hiddenStartStaysRunning = $true; secondStartHandsOver = $true; quitSwitch = $true
             uninstallClosesRunningApp = $true; uninstallRemovesSignInEntry = $true
             scheduledTaskOutlivesQuit = $true; uninstallRemovesScheduledTask = $true; scheduledTaskStart = $TaskStart
+            hiddenStartLeavesDuringSetup = $true
         } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'lifecycle.json')
     } finally {
         Stop-App

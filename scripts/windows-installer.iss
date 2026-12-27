@@ -39,6 +39,9 @@ LicenseFile={#BundleDir}\LICENSE
 ; [Run] entry below, which happens only when the updater asks.
 CloseApplications=yes
 RestartApplications=no
+; A hidden start (--background) leaves at once while this is held
+; (StartupCommand.SetupMutex).
+SetupMutex=GooglePhotosBackupSetup
 
 [InstallDelete]
 ; Replace bundled providers on upgrade, including when switching architectures.

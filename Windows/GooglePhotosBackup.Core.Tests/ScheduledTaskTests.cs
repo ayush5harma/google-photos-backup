@@ -32,6 +32,32 @@ public sealed class ScheduledTaskTests
         Assert.Equal(action, ScheduledTask.ActionFor(
             new AppPreferences { AutomaticBackups = automatic, BackupEvery = every, LoadFailed = unreadable }));
 
+    /// <summary>Once the person's change has been saved over an unreadable file, what is in memory is what is on
+    /// disk.</summary>
+    [Fact]
+    public void AfterTheirChangeIsSavedOverAnUnreadableFileTheTaskFollowsIt()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ScheduledTaskTests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "settings.json");
+            File.WriteAllText(path, "{ not json");
+            var file = new PreferencesFile(path);
+            var preferences = file.Load();
+
+            preferences.AutomaticBackups = true;
+            preferences.BackupEvery = BackupEvery.SixHours;
+            file.Save(preferences);
+            Assert.Equal(ScheduledTaskAction.Register, ScheduledTask.ActionFor(preferences));
+            preferences.AutomaticBackups = false;
+            file.Save(preferences);
+
+            Assert.Equal(ScheduledTaskAction.Remove, ScheduledTask.ActionFor(preferences));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     /// <summary>Task names are one list for the whole PC, so two Windows accounts need two names.</summary>
     [Fact]
     public void EachWindowsUserHasTheirOwnTaskUnderOneFolder() =>

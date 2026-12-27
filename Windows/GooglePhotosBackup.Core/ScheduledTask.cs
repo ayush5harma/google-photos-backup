@@ -21,7 +21,7 @@ public static class ScheduledTask
     public static string NameFor(string userName) => $@"Photos Backup\Scheduled backup for {userName}";
 
     public static ScheduledTaskAction ActionFor(AppPreferences preferences) =>
-        preferences.LoadFailed ? ScheduledTaskAction.LeaveAlone
+        preferences.LoadFailed && !preferences.SavedSinceFailedLoad ? ScheduledTaskAction.LeaveAlone
         : preferences.AutomaticBackups && preferences.Schedule.Timed ? ScheduledTaskAction.Register
         : ScheduledTaskAction.Remove;
 
