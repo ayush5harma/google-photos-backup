@@ -3,6 +3,7 @@ package com.photosbackup.domain
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -171,18 +172,20 @@ object UpdateDownload {
     const val SIZE_CAP = 300L * 1024 * 1024
     const val MISMATCH = "The download does not match the checksum GitHub lists, so it was discarded."
 
-    fun sha256(file: File): String {
+    /** The SHA-256 of [input], hashed as it goes to [out] where there is one. */
+    fun copyAndHash(input: InputStream, out: OutputStream? = null): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+            out?.write(buffer, 0, n)
         }
         return digest.digest().hex()
     }
+
+    fun sha256(file: File): String = file.inputStream().use { copyAndHash(it) }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 

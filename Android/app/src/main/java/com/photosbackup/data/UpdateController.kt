@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.SystemClock
 import com.photosbackup.BuildConfig
 import com.photosbackup.domain.DownloadResponse
 import com.photosbackup.domain.DownloadSource
@@ -12,6 +13,7 @@ import com.photosbackup.domain.SegmentedDownload
 import com.photosbackup.domain.UpdateAsset
 import com.photosbackup.domain.UpdateCheck
 import com.photosbackup.domain.UpdateChecker
+import com.photosbackup.domain.UpdateDownload
 import com.photosbackup.domain.UpdateException
 import com.photosbackup.domain.UpdateFiles
 import com.photosbackup.domain.UpdateOffer
@@ -66,12 +68,18 @@ object UpdateController {
     const val BACKUP_RUNNING = "Wait for the backup to finish, or stop it, then update."
     const val REPLICATE_RUNNING = "Wait for Replicate to finish, or stop it, then update."
     const val SIGN_IN_RUNNING = "Wait for the sign-in to finish, then update."
-    private const val FINISH_INSTALLING = "Open Photos Backup and tap Update to finish installing."
+    internal const val FINISH_INSTALLING = "Open Photos Backup and tap Update to finish installing."
+    private const val NOT_CONFIRMED = "The update was not confirmed, so nothing changed."
+    private const val NOT_IN_BACKGROUND =
+        "Android did not let the download run in the background. Tap Update to continue where it stopped."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow<UpdateUi>(UpdateUi.Idle)
     val state: StateFlow<UpdateUi> = mutable.asStateFlow()
-    private var verified: File? = null
+    /** The APK waiting for the screen, with the digest it has to have. */
+    private var verified: Pair<File, String>? = null
+    /** When the install session was committed, in time since boot; 0 before that. */
+    @Volatile private var committedAt = 0L
     /** The download the person tapped, until its worker takes it; WorkManager keeps only the token. */
     private var job: Pair<String, UpdateUi.Available>? = null
 
@@ -98,6 +106,7 @@ object UpdateController {
         val starting = !started
         started = true
         val app = context.applicationContext
+        giveUpUnanswered(app)
         // Nothing uncaught may leave this scope: it would end the app.
         scope.launch {
             runCatching { sweep(app) }
@@ -148,6 +157,17 @@ object UpdateController {
         if (!busy() && mutable.value !is UpdateUi.Installing) files(context).sweep(System.currentTimeMillis())
     }
 
+    /**
+     * Leaving Android's confirm screen with Home sends no answer, and while one is awaited the
+     * screen offers neither Update nor Check, and no automatic backup runs.
+     */
+    @Synchronized
+    private fun giveUpUnanswered(context: Context) {
+        if (mutable.value !is UpdateUi.Installing || !unanswered(committedAt, SystemClock.elapsedRealtime())) return
+        abandonPending(context)
+        finish(NOT_CONFIRMED)
+    }
+
     /** A backup or the like started while the update downloaded: say why; the APK stays for later. */
     fun refuse(reason: String) = finish(reason)
 
@@ -196,12 +216,13 @@ object UpdateController {
         val app = context.applicationContext
         scope.launch {
             try {
+                UpdateNotifications.cancelReady(app)
                 val files = files(app)
                 files.sweep(System.currentTimeMillis())
                 if (files.apk(update.version).isFile) {
                     mutable.value = UpdateUi.Verifying(update.version)
                     val kept = files.verified(update.version, update.asset)
-                    if (kept != null) return@launch ready(update.version, kept)
+                    if (kept != null) return@launch ready(app, update, kept)
                 }
                 // Another release's leftovers go before this one's bytes arrive.
                 files.keepOnly(update.version, update.asset)
@@ -222,6 +243,11 @@ object UpdateController {
     internal fun claim(token: String): UpdateUi.Available? =
         job?.takeIf { it.first == token }?.second?.also { job = null }
 
+    /** The worker could not become a foreground job, so it does not download. */
+    internal fun foregroundRefused() {
+        mutable.value = UpdateUi.Failed(NOT_IN_BACKGROUND)
+    }
+
     /** On the worker's thread, until the file is verified, the download fails or [stopped]. */
     internal fun runDownload(context: Context, update: UpdateUi.Available, stopped: () -> Boolean) {
         val files = files(context)
@@ -236,7 +262,7 @@ object UpdateController {
                     onProgress = { mutable.value = UpdateUi.Downloading(update.version, it, total) },
                     onVerifying = { mutable.value = UpdateUi.Verifying(update.version) },
                 )
-            ready(update.version, apk)
+            ready(context, update, apk)
         } catch (error: Throwable) {
             // An Error too, such as no memory for a thread, or the state would stay Downloading.
             val message =
@@ -249,9 +275,12 @@ object UpdateController {
         }
     }
 
-    private fun ready(version: String, apk: File) {
-        verified = apk
-        mutable.value = UpdateUi.Verified(version)
+    private fun ready(context: Context, update: UpdateUi.Available, apk: File) {
+        val next = afterVerification(update.version, AppVisibility.visible)
+        verified = if (next is UpdateUi.Verified) apk to update.asset.sha256 else null
+        mutable.value = next
+        // The person is elsewhere, and the download's own notification is about to go.
+        if (next !is UpdateUi.Verified) UpdateNotifications.ready(context, update.version)
     }
 
     /**
@@ -263,7 +292,8 @@ object UpdateController {
     @Synchronized
     fun install(context: Context) {
         val current = mutable.value as? UpdateUi.Verified ?: return
-        val file = verified ?: return
+        val (file, sha256) = verified ?: return
+        committedAt = 0
         mutable.value = UpdateUi.Installing(current.version)
         val app = context.applicationContext
         scope.launch {
@@ -279,13 +309,13 @@ object UpdateController {
                         }
                 val id = installer.createSession(params)
                 session = id
-                val committed = installer.openSession(id).use { session ->
-                    file.inputStream().use { input ->
-                        session.openWrite("update.apk", 0, file.length()).use { out ->
-                            input.copyTo(out)
-                            session.fsync(out)
+                val refused = installer.openSession(id).use { session ->
+                    val copied =
+                        file.inputStream().use { input ->
+                            session.openWrite("update.apk", 0, file.length()).use { out ->
+                                UpdateDownload.copyAndHash(input, out).also { session.fsync(out) }
+                            }
                         }
-                    }
                     val result =
                         Intent(app, UpdateInstallReceiver::class.java).setPackage(app.packageName)
                     // The system adds the status extras, so the intent must be mutable
@@ -293,15 +323,25 @@ object UpdateController {
                     val flags =
                         PendingIntent.FLAG_UPDATE_CURRENT or
                             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                    // The person may have left during the copy, and Android shows no
-                    // confirm screen to an app that is not in front.
-                    AppVisibility.visible.also {
-                        if (it) session.commit(PendingIntent.getBroadcast(app, id, result, flags).intentSender)
+                    when {
+                        // Hashed as it was copied: the file may have waited days since its check.
+                        !copied.equals(sha256, ignoreCase = true) -> {
+                            file.delete()
+                            UpdateDownload.MISMATCH
+                        }
+                        // The person may have left during the copy, and Android shows no
+                        // confirm screen to an app that is not in front.
+                        !AppVisibility.visible -> FINISH_INSTALLING
+                        else -> {
+                            session.commit(PendingIntent.getBroadcast(app, id, result, flags).intentSender)
+                            committedAt = SystemClock.elapsedRealtime()
+                            null
+                        }
                     }
                 }
-                if (!committed) {
+                if (refused != null) {
                     abandonPending(app)
-                    finish(FINISH_INSTALLING)
+                    finish(refused)
                 }
             } catch (error: Exception) {
                 // IOException and SecurityException are the documented ones; the
@@ -325,6 +365,7 @@ object UpdateController {
     internal fun installStatus(context: Context, status: Int, message: String?) {
         if (status == PackageInstaller.STATUS_SUCCESS) {
             session = null
+            UpdateNotifications.cancelReady(context)
             files(context).keepOnly(null, null)
             mutable.value = UpdateUi.Idle
             return
@@ -332,7 +373,7 @@ object UpdateController {
         if (!awaitingInstall()) return
         finish(
             if (status == PackageInstaller.STATUS_FAILURE_ABORTED)
-                "The update was not confirmed, so nothing changed."
+                NOT_CONFIRMED
             else
                 "Android did not install the update: ${message?.takeIf { it.isNotBlank() } ?: "no reason was given"}"
         )
@@ -354,6 +395,17 @@ object UpdateController {
         mutable.value = UpdateUi.Failed(message)
     }
 }
+
+/**
+ * Where a verified download goes. In front, the screen hands it to Android. Behind, Verified
+ * would count as an update under way and every automatic backup would be skipped until the
+ * app was opened, so it ends here with the APK kept.
+ */
+internal fun afterVerification(version: String, visible: Boolean): UpdateUi =
+    if (visible) UpdateUi.Verified(version) else UpdateUi.Failed(UpdateController.FINISH_INSTALLING)
+
+/** Whether an install committed at [committedAt] has waited over a minute by [now]. */
+internal fun unanswered(committedAt: Long, now: Long) = committedAt > 0 && now - committedAt > 60_000
 
 internal object UpdateNetwork {
     private const val MAX_REDIRECTS = 5
@@ -384,12 +436,17 @@ internal object UpdateNetwork {
      * from its own storage host, so any https host is allowed after the first
      * hop; the checksum is what makes the bytes trustworthy.
      */
-    fun open(start: String, accept: String, headers: Map<String, String> = emptyMap()): HttpURLConnection {
+    fun open(
+        start: String,
+        accept: String,
+        headers: Map<String, String> = emptyMap(),
+        connect: (URL) -> HttpURLConnection = ::connection,
+    ): HttpURLConnection {
         var url = URL(start)
         repeat(MAX_REDIRECTS + 1) {
             if (url.protocol != "https")
                 throw UpdateException("GitHub sent the download to an address that is not secure.", final = true)
-            val connection = url.openConnection() as HttpURLConnection
+            val connection = connect(url)
             connection.instanceFollowRedirects = false
             // 2026-12-27: of the four addresses of GitHub's download host, one never
             // connected from the owner's link and a second failed now and then, while
@@ -421,16 +478,18 @@ internal object UpdateNetwork {
         throw UpdateException("GitHub redirected too many times.", final = true)
     }
 
+    private fun connection(url: URL) = url.openConnection() as HttpURLConnection
+
     /**
      * The asset at [url], whole or in part. Every request starts at that address and follows the
      * redirect afresh, so the storage host's signed address never goes stale between tries.
      */
-    fun source(url: String) = DownloadSource { range ->
+    fun source(url: String, connect: (URL) -> HttpURLConnection = ::connection) = DownloadSource { range ->
         // Ranges count the bytes as sent, so they must not be sent compressed.
         val headers =
             if (range == null) emptyMap()
             else mapOf("Range" to "bytes=${range.first}-${range.last}", "Accept-Encoding" to "identity")
-        val connection = open(url, "application/octet-stream", headers)
+        val connection = open(url, "application/octet-stream", headers, connect)
         try {
             DownloadResponse(
                 connection.responseCode,
