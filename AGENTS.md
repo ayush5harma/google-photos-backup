@@ -1,10 +1,10 @@
 # Guide for coding agents
 
-Read this before changing anything. It lists the rules this project learned
-the hard way, each with its reason, so that a later change does not undo an
-earlier fix. [CONTRIBUTING.md](CONTRIBUTING.md) has the build and test commands;
-this file does not repeat them. Keep it under 200 lines: add a rule that cost
-a release or a review round in two lines, and remove one the code outgrew.
+Read this before changing anything: the rules this project learned the hard
+way, each with its reason, so a later change does not undo an earlier fix.
+Build and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md). Keep this
+under 200 lines: add a rule that cost a release or a review round in two
+lines, and remove one the code outgrew.
 
 ## Layout
 
@@ -18,9 +18,8 @@ a release or a review round in two lines, and remove one the code outgrew.
 | `Bridge/` | The Python uploader the Mac, Windows and Android apps run: `gpmc_bridge.py`, `icloud_bridge.py`, `replicate.py`. |
 | `scripts/` | Builds, packaging, end-to-end runs, the iOS source list and the website. |
 
-The four apps follow the same rules. A rule changed on one platform is changed
-on the others in the same release, or the difference is written in that
-platform's README.
+The four apps follow the same rules. A rule changed on one platform changes on
+the others in the same release, or that platform's README says how it differs.
 
 ## How to work here
 
@@ -32,9 +31,9 @@ platform's README.
   line never claims more than was measured: "fixed" needs a run that shows it.
 - Have a fresh reviewer read the diff before merging; fix medium and above.
 - Tests use fixtures and a fake Google. Never use a real account, read a
-  keychain or a credential store, or send requests to Google or Apple from a
-  test or an agent run. Do not probe Apple's sign-in in bursts: about twenty
-  first steps from one address got that address rate-limited (2026-12-23).
+  keychain or credential store, or send requests to Google or Apple from a
+  test or an agent run. About twenty sign-in first steps from one address got
+  that address rate-limited by Apple (2026-12-23): do not probe in bursts.
 - Public text (code, commits, pull requests, release notes, issues) carries no
   account address, host name, personal path or employer name. No emoji.
 - Comments say why and what was measured, with the date; not what the code does.
@@ -46,14 +45,12 @@ platform's README.
 - Never log a signed download address or a provider's exception text. On a
   failure log the shape of the answer (keys and types), never its values.
 - Album titles, file names and addresses stay out of the timeline, the event
-  log and notifications. On the Mac everything that reaches the timeline goes
-  through `Redactor`.
+  log and notifications (on the Mac the timeline goes through `Redactor`).
 - No signing credentials in this tree (see `Android/README.md`).
 
 ## Uploads
 
-- Success is recorded only after the upload is confirmed. History is bound to
-  the account.
+- Success is recorded only after the upload is confirmed, per account.
 - Every upload, including photos for a shared album, goes through
   `upload_flags("original")` (the Pixel XL path), so it does not count against
   storage. "Nothing charged" is said only through
@@ -61,19 +58,17 @@ platform's README.
 - A cut transfer is detected by `Content-Length` and by `_is_cut_body` in
   `Bridge/gpmc_bridge.py`, which matches the error by class name so it works
   with both urllib3 1.x and 2.x. Keep both checks.
-- Android uploads a staged temporary copy. Its modified time is set to the
-  capture time (`domain/CaptureTime.kt`, `data/CaptureStamp.kt`), because the
-  uploader sends the file's modified time as the photo's date (issue #118). A
-  time before 1971 or more than a day ahead is not believed.
-- Automatic runs keep their guards: the 25-photo guard on Android, held
-  albums, the busy, Replicate and update holds, accounts that need sign-in
-  left out, and a newly added account NOT included in backups until the person
-  includes it.
+- Android uploads a staged copy whose modified time is set to the capture
+  time (`domain/CaptureTime.kt`, `data/CaptureStamp.kt`): the uploader sends
+  that as the photo's date (#118). Before 1971 or a day ahead is not believed.
+- Automatic runs keep their guards: Android's 25-photo guard, held albums,
+  the busy, Replicate and update holds, accounts that need sign-in left out,
+  and a newly added account NOT included until the person includes it.
 
 ## Replicate
 
-The design and its reasons are in [docs/REPLICATE.md](docs/REPLICATE.md). The
-planner and apply code is `Bridge/replicate.py`; the apps only show and confirm.
+Design and reasons: [docs/REPLICATE.md](docs/REPLICATE.md). The planner and
+apply code is `Bridge/replicate.py`; the apps only show and confirm.
 
 - Items are matched only by `dedup_key`. Never by name, date or size.
 - Removals happen only against the ledger, only with `confirm_removals: true`,
@@ -110,90 +105,95 @@ planner and apply code is `Bridge/replicate.py`; the apps only show and confirm.
 
 ## Updates
 
-Rules shared by the Mac, Windows and Android apps (iOS updates through its
-source list, `scripts/ios-source.py`):
+Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
 
 - Nothing downloads or installs without the person pressing Update.
 - Automatic check: when the app is opened or brought to the front, if the
-  switch is on and the last automatic check was over 24 hours ago; at least an
-  hour after a failed one; a failed automatic check shows nothing. No check at
-  a hidden or login start.
+  switch is on and the last one was over 24 hours ago (an hour after a failed
+  one, which shows nothing). No check at a hidden or login start.
 - What's New lists only stable releases newer than the running version and not
-  newer than the one offered. Later lasts until the next start or until a
-  later check finds a newer version. A skipped version does not come back.
+  newer than the one offered. Later lasts until the next start or a later
+  check that finds a newer version. A skipped version does not come back.
 - Settings that could not be read are never overwritten with defaults, and no
   automatic check runs on them.
 - A download is accepted only when its SHA-256 equals the digest the release
-  lists, and every hop is https. On Android the file is hashed again while it
-  is copied into the installer session.
-- The Android download (`domain/SegmentedDownload.kt`, `domain/UpdateFiles.kt`,
-  `data/UpdateDownloadWorker.kt`) runs in up to eight ranged parts, because the
-  release host limits each connection (8 to 45 KB/s measured 2026-12-27, eight
-  parts about 224 KB/s). Each part and each retry starts from the original
-  github.com address; only a 206 with the matching `Content-Range` is taken; a
-  200 falls back to one stream without deleting the kept parts.
-- Windows follows the same download rules (`UpdateSegments.cs`,
-  `UpdateDownloader.cs`; `UpdateConnection.cs` gives each address of the host
-  6 s). Its whole-file SHA-256 runs at every press of Update, also for a file
-  kept from before.
-- On Android it runs as WorkManager foreground work with a notification. A plain
-  in-process coroutine was frozen by Android about ten seconds after the app
-  left the screen, and the download was lost.
+  lists (checked at every press of Update, also for a kept file), and every
+  hop is https. Android hashes the file again while copying it into the
+  installer session.
+- A download runs in up to eight ranged parts (Android
+  `domain/SegmentedDownload.kt`, `data/UpdateDownloadWorker.kt`; Windows
+  `UpdateSegments.cs`, `UpdateDownloader.cs`; Mac `SegmentedDownload.swift`,
+  `AppUpdateDownload.swift`), because the release host limits each connection
+  (8 to 45 KB/s measured 2026-12-27, eight parts about 224 KB/s). Each part
+  and retry starts from the original github.com address; only a 206 with the
+  matching `Content-Range` is taken; a 200 falls back to one stream without
+  deleting kept parts. The connect timeout is 6 s per address: one address of
+  that host never connected. A desktop JVM tries only the first address, so
+  prove the Android path with `UpdateDownloadDeviceTest` on a device.
+- On Android the download is WorkManager foreground work with a notification:
+  a plain coroutine was frozen ten seconds after the app left the screen.
 - A failed download keeps its part and resumes when the release's size and
-  digest still match. A verified file is kept until it is installed or another
-  release is offered. No state may stay "busy" without a screen open: it would
-  block automatic backups.
-- The connect timeout is 6 s: the release host has several addresses, one of
-  which did not connect at all on the measured link. A JVM on a desktop tries
-  only the first address, so a JVM live test is not proof; use
-  `UpdateDownloadDeviceTest` on a device.
+  digest still match; a verified file is kept until installed. No state may
+  stay "busy" without a screen open: it would block automatic backups.
+
+## Automatic backups and "When"
+
+- The schedule rule is written three times and must stay the same:
+  `BackupSchedule.kt`, `BackupSchedule.swift` and `BackupSchedule.cs`. A timed
+  choice keeps ONE next-run time. An automatic start moves it on; a time that
+  passed with no automatic start stays due, also after midnight; missed times
+  never pile up; a person's run neither waits nor counts; changing "When" lets
+  a running backup finish. "Due today at T" was tried and skipped whole days.
+- "Through the day" is the default and behaves as before "When" existed. On
+  iOS a run the system cut off leaves the time owed and asks again.
+- After Quit: Windows uses a per-user scheduled task (`ScheduledTask.cs`:
+  XML, `schtasks.exe` with an argument list, least privilege), for timed
+  choices only. The Mac's agent (`ScheduleAgent.swift`) stays off (#141).
+- Unreadable settings: nothing is written or removed, and only a person's
+  press of Start With New Settings moves the file aside under a dated name.
+- Android's pill: the page scrolls behind it, it hides while the keyboard is
+  up, and tabs are sized by name length (`PillNavigationTest` on a device).
 
 ## Mac app icon
 
 - The icon is the Icon Composer package `docs/AppIcon.icon`, compiled by
-  `actool` into `Assets.car` and named by `CFBundleIconName`; see
-  [docs/ICON.md](docs/ICON.md). An ICNS file has one appearance, and an
-  `.xcassets` icon set with dark entries compiled without its dark form.
+  `actool` into `Assets.car` ([docs/ICON.md](docs/ICON.md)). An ICNS has one
+  appearance, and an `.xcassets` set with dark entries compiled without them.
 - On macOS 26 and later the app does not set its own Dock image
   (`AppIconRule`); doing so made the Dock and Finder disagree.
 - A release fails without the dark form (`REQUIRE_APPEARANCE_ICON=1` in
-  `release.yml`, and `scripts/verify-app.py`). Keep both.
-- Regenerate icons only with `scripts/draw-icon.swift`, and commit only the
-  outputs you meant to change.
+  `release.yml`, and `scripts/verify-app.py`). Keep both. Regenerate icons
+  only with `scripts/draw-icon.swift`.
 
 ## Scripts and tests
 
 - Scripts run under `set -euo pipefail`. Never pipe into `grep -q`: the early
   close fails the line with status 141. Write to a file and grep the file.
-- `scripts/update-e2e.sh` launches the app with
-  `-ApplePersistenceIgnoreState YES`; without it a hidden "reopen windows?"
-  alert hangs the run.
-- Do not compare whole event lists across threads in a test, and do not
-  depend on timing; two such tests were flaky on Windows CI.
-- A phone must be unlocked once after a restart before a device test runs.
+- `scripts/update-e2e.sh` launches the app with `-ApplePersistenceIgnoreState
+  YES`; without it a hidden "reopen windows?" alert hangs the run.
+- No test compares whole event lists across threads or depends on timing; two
+  such tests were flaky on Windows CI.
+- A phone must be unlocked once after a restart before a device test. Never
+  reopen the app over Android's install dialog: the install is then rejected.
 
 ## Dependencies
 
-- `Bridge/requirements.txt` follows the pins of iCloud Photos Downloader on
-  Mac and Windows. iOS and Android pin urllib3 and requests at versions without
-  the known advisories. Read [docs/dependency-updates.md](docs/dependency-updates.md)
-  before moving any pin.
-- The dependency watchers open issues and pull requests. Nothing is published
-  automatically.
+- `Bridge/requirements.txt` follows iCloud Photos Downloader's pins on Mac and
+  Windows; iOS and Android pin urllib3 and requests at versions without the
+  known advisories. Read [docs/dependency-updates.md](docs/dependency-updates.md)
+  before moving a pin. The watchers open issues; nothing publishes by itself.
 
 ## Releasing
 
-1. A release commit (`VERSION`, `Android/VERSION`, `CHANGELOG.md` with a
-   "Tested" and a "Not tested" line) goes through a pull request and CI.
+1. A release commit (`VERSION`, `Android/VERSION`, `CHANGELOG.md` with what
+   was tested and what was not) goes through a pull request and CI.
 2. Tag `vX.Y.Z` on `main` only after checking that the tree of `main` equals
-   the tree that was tested. The tag starts "Desktop release artifacts".
+   the tested tree. The tag starts "Desktop release artifacts".
 3. A release has seven files: two Windows installers, two Mac disk images, the
    unsigned IPA, the signed APK and `SHA256SUMS.txt`. The APK is signed with
-   the project's one release key, so it installs over every earlier one;
-   check the certificate and the version code
+   the project's one release key; check the certificate and the version code
    (`major*10000 + minor*100 + patch`) before publishing.
-4. After publishing, add the IPA to the iOS source list with
-   `scripts/ios-source.py`, run it with `--check`, and rebuild the site with
-   `scripts/build-site.py`, in a pull request.
-5. Merged branches are deleted automatically, so a pull request stacked on
-   another is opened against `main`.
+4. Then add the IPA to the iOS source list (`scripts/ios-source.py`, then
+   `--check`) and rebuild the site (`scripts/build-site.py`), by pull request.
+5. Merged branches are deleted automatically: open a stacked pull request
+   against `main`.
