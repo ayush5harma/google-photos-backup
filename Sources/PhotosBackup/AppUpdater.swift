@@ -320,8 +320,8 @@ private struct AppUpdateRefused: Error { let status: Int }
 
 /// What Settings and the main window's banner show about updates, and the
 /// steps behind their buttons. 2026-12-27: the app also looks by itself when
-/// it is opened or brought forward (`checkIfDue`); it never downloads or
-/// installs anything without a click.
+/// it is brought forward (`checkIfDue`); it never downloads or installs
+/// anything without a click.
 @MainActor
 @Observable
 final class AppUpdateModel {
@@ -337,6 +337,8 @@ final class AppUpdateModel {
         case installing
         /// The new version is in place; the running process is still the old one.
         case installed(String)
+        /// Likewise, and it could not reopen itself: what to do about it.
+        case relaunchFailed(String)
         case failed(String)
     }
 
@@ -348,8 +350,13 @@ final class AppUpdateModel {
     private(set) var installFailure: String?
     private var preferences: AppUpdatePreferences {
         // A write that fails leaves what was there: setting nil would erase it.
-        didSet { if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) } }
+        didSet {
+            if !keepsStored, let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) }
+        }
     }
+    /// What is stored cannot be read, so no check writes over it: only the
+    /// person's own use of the switch replaces it.
+    @ObservationIgnored private var keepsStored = false
     /// "Later": in memory, so it ends when the app is next started, and at the
     /// next daily check, for an app that runs in the menu bar for weeks.
     private var putOff: String?
@@ -406,23 +413,25 @@ final class AppUpdateModel {
     init(source: Source = .current, defaults: UserDefaults = AppEnvironment.defaults) {
         self.source = source
         self.defaults = defaults
-        preferences = Self.stored(in: defaults)
+        (preferences, keepsStored) = Self.stored(in: defaults)
     }
 
     /// Something stored that cannot be read may have had the switch off, so it
-    /// reads as off: nothing is asked, or written, until the person says.
-    private static func stored(in defaults: UserDefaults) -> AppUpdatePreferences {
+    /// reads as off: nothing is asked until the person says.
+    private static func stored(in defaults: UserDefaults) -> (AppUpdatePreferences, unreadable: Bool) {
         var fresh = AppUpdatePreferences()
-        guard defaults.object(forKey: key) != nil else { return fresh }
+        guard defaults.object(forKey: key) != nil else { return (fresh, false) }
         if let data = defaults.data(forKey: key), let read = try? JSONDecoder().decode(AppUpdatePreferences.self, from: data) {
-            return read
+            return (read, false)
         }
         fresh.automatic = false
-        return fresh
+        return (fresh, true)
     }
 
     /// The offer the main window puts at its top, if any.
     var banner: AppUpdateOffer? {
+        // What to do after a failed relaunch is not an offer to put off.
+        if case .relaunchFailed = phase { return offer }
         guard let offer, offer.shows(running: source.running, skipped: preferences.skippedVersion,
                                      later: putOff, askedByPerson: askedByPerson) else { return nil }
         return offer
@@ -430,17 +439,24 @@ final class AppUpdateModel {
 
     var checksAutomatically: Bool {
         get { preferences.automatic }
-        set { preferences.automatic = newValue }
+        set {
+            keepsStored = false
+            preferences.automatic = newValue
+        }
     }
 
+    /// Also ends what a check by hand showed despite a skip.
     func later() {
+        guard !isWorking, !isReplaced else { return }
         putOff = offer?.version
+        askedByPerson = false
         installFailure = nil
     }
 
     /// `version` is the one whose notes were read: a newer one found while
     /// they were open is still news.
     func skip(_ version: String) {
+        guard !isWorking, !isReplaced else { return }
         preferences.skippedVersion = version
         guard version == offer?.version else { return }
         askedByPerson = false
@@ -451,14 +467,28 @@ final class AppUpdateModel {
     /// The relaunch after a finished install failed: the new version is in
     /// place, and the person has to open it themselves.
     func report(failure message: String) {
+        phase = .relaunchFailed(message)
+    }
+
+    private func fail(_ message: String) {
         phase = .failed(message)
         installFailure = message
+    }
+
+    /// The new version is where this one was. Nothing may be checked for,
+    /// offered or installed by this process again: a second install that failed
+    /// would release `AppUpdateHold` and let a backup start in a replaced bundle.
+    var isReplaced: Bool {
+        switch phase {
+        case .installed, .relaunchFailed: true
+        case .idle, .checking, .upToDate, .available, .downloading, .verifying, .installing, .failed: false
+        }
     }
 
     var isWorking: Bool {
         switch phase {
         case .checking, .downloading, .verifying, .installing: true
-        case .idle, .upToDate, .available, .installed, .failed: false
+        case .idle, .upToDate, .available, .installed, .relaunchFailed, .failed: false
         }
     }
 
@@ -468,7 +498,7 @@ final class AppUpdateModel {
 
     /// The check a person asks for: it says what it found, or why it could not.
     func check() async {
-        guard !isWorking else { return }
+        guard !isWorking, !isReplaced else { return }
         asked += 1
         phase = .checking
         installFailure = nil
@@ -511,7 +541,10 @@ final class AppUpdateModel {
         switch phase {
         case .idle, .upToDate, .available:
             if news { phase = result } else if case .available = phase { phase = .idle }
-        case .checking, .downloading, .verifying, .installing, .installed, .failed:
+        case .failed where installFailure == nil:
+            // "Could not check" is out of date once a check has answered.
+            phase = news ? result : .idle
+        case .checking, .downloading, .verifying, .installing, .installed, .relaunchFailed, .failed:
             break
         }
     }
@@ -521,11 +554,17 @@ final class AppUpdateModel {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, status) = try await source.load(request)
         guard status == 200 else { throw AppUpdateRefused(status: status) }
-        let check = try AppUpdateFeed.evaluate(data, current: source.running,
-                                               assetScheme: source.assetScheme, assetHost: source.assetHost)
+        return try await Self.parse(data, running: source.running, scheme: source.assetScheme, host: source.assetHost)
+    }
+
+    /// Off the main thread: the notes are remote text of any shape, and reading
+    /// them must not stall the window.
+    private nonisolated static func parse(_ data: Data, running: String, scheme: String,
+                                          host: String) async throws -> (check: AppUpdateCheck, notes: AppReleaseNotes) {
+        let check = try AppUpdateFeed.evaluate(data, current: running, assetScheme: scheme, assetHost: host)
         var notes = AppReleaseNotes(releases: [], wasCut: false)
         if case .available(let version, _, _) = check {
-            notes = try AppUpdateFeed.notes(data, current: source.running, offered: version)
+            notes = try AppUpdateFeed.notes(data, current: running, offered: version)
         }
         return (check, notes)
     }
@@ -562,11 +601,11 @@ final class AppUpdateModel {
     /// would pull the bundled Python out from under the uploader process.
     @discardableResult
     func install(busy: @escaping @MainActor @Sendable () -> Bool, replacing bundle: URL = Bundle.main.bundleURL) async -> Bool {
-        guard !isWorking, let download else { return false }
+        guard !isWorking, !isReplaced, let download else { return false }
         asked += 1
         installFailure = nil
         guard !busy() else {
-            report(failure: "Wait for the backup to finish, or stop it, then update.")
+            fail("Wait for the backup to finish, or stop it, then update.")
             return false
         }
         phase = .downloading(nil)
@@ -598,9 +637,9 @@ final class AppUpdateModel {
             phase = .installed(download.version)
             return true
         } catch let failure as AppUpdateFailure {
-            report(failure: failure.description)
+            fail(failure.description)
         } catch {
-            report(failure: "The update could not be installed: \(error.localizedDescription)")
+            fail("The update could not be installed: \(error.localizedDescription)")
         }
         // The old app is still in place, so it may work again.
         AppUpdateHold.active = false

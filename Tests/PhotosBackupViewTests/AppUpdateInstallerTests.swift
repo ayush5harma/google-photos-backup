@@ -9,7 +9,7 @@ import Testing
 @Suite(.serialized) struct AppUpdateInstallerTests {
     private let root: URL
     private let trashFolder: URL
-    private let installed: URL
+    let installed: URL
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("gpb-update-tests-\(UUID().uuidString)", isDirectory: true)
@@ -49,7 +49,7 @@ import Testing
     }
 
     /// An image holding `Photos Backup.app` (or nothing, for `version` nil).
-    private func makeImage(version: String?, identifier: String = AppUpdateInstaller.bundleIdentifier, sign: Bool = true,
+    func makeImage(version: String?, identifier: String = AppUpdateInstaller.bundleIdentifier, sign: Bool = true,
                            tamper: Bool = false, thin: String? = nil) throws -> (file: URL, asset: AppUpdateAsset) {
         let source = root.appendingPathComponent("image-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
@@ -70,7 +70,7 @@ import Testing
 
     /// The installer with the download replaced by a copy of `file` and the
     /// Trash replaced by a folder; the signature check is the real codesign.
-    private func installer(serving file: URL, trashFails: Bool = false) -> AppUpdateInstaller {
+    func installer(serving file: URL, trashFails: Bool = false) -> AppUpdateInstaller {
         var installer = AppUpdateInstaller()
         let root = root, trashFolder = trashFolder
         installer.fetch = { _, progress in
@@ -88,7 +88,7 @@ import Testing
         return installer
     }
 
-    private func version(of bundle: URL) -> String? {
+    func version(of bundle: URL) -> String? {
         let data = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))
         let info = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
         return info?["CFBundleShortVersionString"] as? String

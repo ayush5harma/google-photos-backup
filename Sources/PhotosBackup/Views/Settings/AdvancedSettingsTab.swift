@@ -134,6 +134,11 @@ private struct UpdateRow: View {
         }
         .accessibilityIdentifier("settings.updates")
         .sheet(item: $reading) { WhatsNewSheet(offer: $0, skip: updates.skip) }
+        // An update can be started from the main window while these notes are
+        // open; a sheet left up can also make AppKit refuse the relaunch.
+        .onChange(of: updates.isWorking) { _, working in
+            if working { reading = nil }
+        }
     }
 
     @ViewBuilder
@@ -147,7 +152,7 @@ private struct UpdateRow: View {
             Label("Photos Backup \(version) is available", systemImage: "arrow.down.circle")
         case .checking, .downloading, .verifying, .installing, .installed:
             UpdateProgress(phase: phase)
-        case .failed(let message):
+        case .failed(let message), .relaunchFailed(let message):
             Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -164,7 +169,7 @@ private struct UpdateRow: View {
             } else {
                 Link("Open the Release", destination: page)
             }
-        case .checking, .downloading, .verifying, .installing, .installed:
+        case .checking, .downloading, .verifying, .installing, .installed, .relaunchFailed:
             EmptyView()
         case .idle, .upToDate, .failed:
             Button("Check for Updates") { Task { await updates.check() } }

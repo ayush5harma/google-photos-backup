@@ -336,6 +336,17 @@ import Testing
         #expect(Date().timeIntervalSince(started) < 10)
     }
 
+    /// Marks that have to be put into order before two characters can be
+    /// compared: the input a review measured at about 15 seconds.
+    @Test func marksOutOfOrderBehindAutolinksDoNotHang() {
+        let start = String(repeating: "<http://", count: 250)
+        let room = AppReleaseNotes.limit - start.unicodeScalars.count - 1
+        let letter = "a" + String(repeating: "\u{301}\u{316}", count: room / 2)
+        let started = Date()
+        _ = ReleaseMarkdown.blocks(start + letter)
+        #expect(Date().timeIntervalSince(started) < 2)
+    }
+
     /// One character can carry thousands of combining marks, and comparing it
     /// costs that much every time.
     @Test func stackedCombiningMarksDoNotHang() {

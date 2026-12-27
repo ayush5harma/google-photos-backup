@@ -6,8 +6,9 @@ import Testing
 
 /// The automatic check and the offer, against a canned release list: nothing
 /// reaches GitHub, and settings go to a suite of their own.
+/// Serialized: a finished install holds `AppUpdateHold`, which every check reads.
 @MainActor
-@Suite struct AppUpdateModelTests {
+@Suite(.serialized) struct AppUpdateModelTests {
     private let suite = "gpb-update-model-tests-\(UUID().uuidString)"
     private let defaults: UserDefaults
     private let server = Server()
@@ -17,7 +18,7 @@ import Testing
         defaults = try #require(UserDefaults(suiteName: suite))
     }
 
-    private func model(current: String = "0.11.1", gate: Gate? = nil) -> AppUpdateModel {
+    private func model(current: String = "0.11.1", gate: Gate? = nil, download: Gate? = nil) -> AppUpdateModel {
         var source = AppUpdateModel.Source()
         source.running = current
         let server = server
@@ -27,6 +28,7 @@ import Testing
         }
         source.installer.fetch = { asset, _ in
             server.downloaded(asset.url)
+            await download?.pass()
             throw AppUpdateFailure.downloadFailed("stopped by the test")
         }
         return AppUpdateModel(source: source, defaults: defaults)
@@ -57,6 +59,8 @@ import Testing
         #expect(server.asked == 1)
 
         let restarted = model()
+        #expect(server.asked == 1, "a launch by itself asks nothing")
+        // The first activation of the new process is its start.
         await restarted.checkIfDue(now: now.addingTimeInterval(3600))
         #expect(server.asked == 2)
         #expect(restarted.banner?.version == "0.12.0")
@@ -243,6 +247,7 @@ import Testing
         #expect(model.installFailure != nil)
         await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
         #expect(model.installFailure != nil, "the same version keeps its error")
+        #expect(model.phase == .failed("Wait for the backup to finish, or stop it, then update."))
         server.releases = ["0.13.0"]
         await model.checkIfDue(now: now.addingTimeInterval(50 * 3600))
         #expect(model.installFailure == nil)
@@ -303,6 +308,123 @@ import Testing
         #expect(model.installFailure == nil)
     }
 
+    @Test func laterEndsTheExceptionAManualCheckMadeForASkippedVersion() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let model = model()
+        await model.checkIfDue(now: now)
+        model.skip("0.12.0")
+        await model.check()
+        // With no "Later", the daily check leaves what the person asked to see.
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        #expect(model.banner?.version == "0.12.0")
+        model.later()
+        await model.checkIfDue(now: now.addingTimeInterval(50 * 3600))
+        #expect(server.asked == 4)
+        #expect(model.banner == nil)
+    }
+
+    @Test func skipAndLaterDoNothingWhileAnUpdateIsUnderWay() async throws {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let gate = Gate()
+        let model = model(download: gate)
+        await model.checkIfDue(now: now)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let bundle = folder.appendingPathComponent("Photos Backup.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        gate.close()
+        let update = Task { await model.install(busy: { false }, replacing: bundle) }
+        await gate.waitForArrival()
+        #expect(model.isWorking)
+        model.skip("0.12.0")
+        model.later()
+        #expect(model.banner?.version == "0.12.0", "the progress stays on screen")
+        gate.open()
+        _ = await update.value
+        #expect(model.banner?.version == "0.12.0")
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        #expect(model.banner?.version == "0.12.0", "nothing was recorded as skipped")
+    }
+
+    /// The new version is in place but the old process is still running: a
+    /// second Update would install over a replaced bundle, and its failure
+    /// would let backups start there.
+    @Test func afterTheSwapNoUpdateIsOfferedAndTheHoldStays() async throws {
+        defer { cleanUp() }
+        defer { AppUpdateHold.active = false }
+        let fixture = try AppUpdateInstallerTests()
+        defer { try? FileManager.default.removeItem(at: fixture.installed.deletingLastPathComponent().deletingLastPathComponent()) }
+        let image = try fixture.makeImage(version: "0.12.0")
+        server.releases = ["0.12.0"]
+        server.digest = image.asset.sha256
+        let server = server
+        var source = AppUpdateModel.Source()
+        source.running = "0.11.1"
+        source.load = { _ in try server.answer() }
+        source.installer = fixture.installer(serving: image.file)
+        let copy = source.installer.fetch
+        source.installer.fetch = { asset, progress in
+            server.downloaded(asset.url)
+            // Only the first download arrives.
+            guard server.downloads.count == 1 else { throw AppUpdateFailure.downloadFailed("stopped by the test") }
+            return try await copy(asset, progress)
+        }
+        let model = AppUpdateModel(source: source, defaults: defaults)
+        await model.check()
+        #expect(await model.install(busy: { false }, replacing: fixture.installed))
+        #expect(fixture.version(of: fixture.installed) == "0.12.0")
+        #expect(AppUpdateHold.active)
+
+        let message = "Photos Backup was updated but could not reopen itself: no Quit and open it again."
+        model.report(failure: message)
+        #expect(model.phase == .relaunchFailed(message))
+        #expect(await !model.install(busy: { false }, replacing: fixture.installed))
+        #expect(server.downloads.count == 1)
+        await model.check()
+        #expect(server.asked == 1, "and no check can offer it again")
+        model.later()
+        model.skip("0.12.0")
+        #expect(model.phase == .relaunchFailed(message))
+        #expect(model.banner?.version == "0.12.0", "the guidance stays on screen")
+        #expect(AppUpdateHold.active)
+    }
+
+    @Test func aCheckByHandLeavesUnreadableSettingsAsTheyAre() async {
+        defer { cleanUp() }
+        let unreadable = Data("not settings".utf8)
+        defaults.set(unreadable, forKey: "updates")
+        server.releases = ["0.12.0"]
+        let model = model()
+        await model.check()
+        #expect(model.banner?.version == "0.12.0")
+        model.skip("0.12.0")
+        #expect(defaults.data(forKey: "updates") == unreadable)
+        model.checksAutomatically = false
+        #expect(defaults.data(forKey: "updates") != unreadable, "the person's own choice is written")
+        #expect(!self.model().checksAutomatically)
+    }
+
+    @Test func aSuccessfulAutomaticCheckReplacesAnOldCheckError() async {
+        defer { cleanUp() }
+        server.status = 403
+        let model = model()
+        await model.check()
+        server.status = 200
+        server.releases = ["0.12.0"]
+        await model.checkIfDue(now: now)
+        #expect(model.phase == .available(version: "0.12.0", page: Server.page("0.12.0"), canInstall: true))
+
+        server.status = 403
+        await model.check()
+        server.status = 200
+        server.releases = ["0.11.1"]
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        #expect(model.phase == .idle)
+    }
+
     @Test func aFailedManualCheckStillSaysSo() async {
         defer { cleanUp() }
         server.status = 403
@@ -340,6 +462,7 @@ private final class Server: @unchecked Sendable {
     private let lock = NSLock()
     private var _releases: [String] = []
     private var _status = 200
+    private var _digest = String(repeating: "ab", count: 32)
     private var _asked = 0
     private var _downloads: [URL] = []
 
@@ -350,6 +473,10 @@ private final class Server: @unchecked Sendable {
     var status: Int {
         get { lock.withLock { _status } }
         set { lock.withLock { _status = newValue } }
+    }
+    var digest: String {
+        get { lock.withLock { _digest } }
+        set { lock.withLock { _digest = newValue } }
     }
     var asked: Int { lock.withLock { _asked } }
     var downloads: [URL] { lock.withLock { _downloads } }
@@ -370,7 +497,7 @@ private final class Server: @unchecked Sendable {
                 "tag_name": "v\(version)", "html_url": Self.page(version).absoluteString, "body": "- \(version)",
                 "published_at": "2026-12-26T08:23:45Z",
                 "assets": [[
-                    "name": name, "size": 1, "digest": "sha256:\(String(repeating: "ab", count: 32))",
+                    "name": name, "size": 1, "digest": "sha256:\(digest)",
                     "browser_download_url": "https://github.com/ayush5harma/google-photos-backup/releases/download/v\(version)/\(name)",
                 ]],
             ]

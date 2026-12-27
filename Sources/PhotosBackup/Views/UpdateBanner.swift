@@ -50,6 +50,11 @@ struct UpdateBanner: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("update.banner")
             .sheet(item: $reading) { WhatsNewSheet(offer: $0, skip: updates.skip) }
+            // An update can be started from Settings while these notes are
+            // open; a sheet left up can also make AppKit refuse the relaunch.
+            .onChange(of: updates.isWorking) { _, working in
+                if working { reading = nil }
+            }
             .onDisappear { reading = nil }
         }
     }
@@ -61,9 +66,13 @@ struct UpdateBanner: View {
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Photos Backup \(offer.version) is available").font(.headline)
-                if let failure = updates.installFailure {
-                    Text(failure).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                if case .relaunchFailed(let guidance) = updates.phase {
+                    Text(guidance).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Photos Backup \(offer.version) is available").font(.headline)
+                    if let failure = updates.installFailure {
+                        Text(failure).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
@@ -74,6 +83,8 @@ struct UpdateBanner: View {
         switch updates.phase {
         case .checking, .downloading, .verifying, .installing, .installed:
             UpdateProgress(phase: updates.phase)
+        case .relaunchFailed:
+            EmptyView()
         case .idle, .upToDate, .available, .failed:
             HStack(spacing: 8) {
                 Button("What's New") { reading = offer }
@@ -111,7 +122,7 @@ struct UpdateProgress: View {
             working("Installing...")
         case .installed(let version):
             working("Opening Photos Backup \(version)...")
-        case .idle, .upToDate, .available, .failed:
+        case .idle, .upToDate, .available, .relaunchFailed, .failed:
             EmptyView()
         }
     }

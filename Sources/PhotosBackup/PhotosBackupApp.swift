@@ -160,7 +160,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.notifier.onOpen = { section in AppRouter.shared.openMain(section: section) }
         model.notifier.activate()
         LoginItem.shared.refresh()
-        checkForUpdates()
         Task {
             await model.launch()
             #if DEBUG
@@ -178,9 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let icon { NSApp.applicationIconImage = icon }
     }
 
-    /// 2026-12-27: opening the app, or coming back to it, is when a newer
-    /// release is looked for. The model decides whether a check is due; what
-    /// it finds waits in the main window, which is not opened for it.
+    /// 2026-12-27: becoming the active app is when a newer release is looked
+    /// for, never the launch itself: a login-item start, often before the
+    /// network is up, is not the person opening the app. The model decides
+    /// whether a check is due; what it finds waits in the main window, which is
+    /// not opened for it.
     func applicationDidBecomeActive(_ notification: Notification) {
         checkForUpdates()
     }

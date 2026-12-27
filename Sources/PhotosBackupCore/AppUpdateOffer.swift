@@ -230,20 +230,23 @@ public enum ReleaseMarkdown {
         return ("\(digits).", rest.dropFirst(2).trimmingCharacters(in: .whitespaces))
     }
 
+    /// Read scalar by scalar: comparing a whole character costs as much as it
+    /// is long, and thousands of combining marks, out of order, made that
+    /// seconds each time.
     public static func spans(_ text: String) -> [Span] {
-        let characters = Array(text)
+        let scalars = Array(text.unicodeScalars)
         var spans: [Span] = []
-        scan(characters[...], closings: closings(characters), bold: false, depth: 0, into: &spans)
+        scan(scalars[...], closings: closings(scalars), bold: false, depth: 0, into: &spans)
         return spans
     }
 
     /// Where each "[" and "(" is closed, found in one pass: looking ahead from
     /// every opening one let a page of unclosed brackets stall the window.
-    private static func closings(_ text: [Character]) -> [Int: Int] {
+    private static func closings(_ text: [Unicode.Scalar]) -> [Int: Int] {
         var closings: [Int: Int] = [:]
         var square: [Int] = [], round: [Int] = []
-        for (position, character) in text.enumerated() {
-            switch character {
+        for (position, scalar) in text.enumerated() {
+            switch scalar {
             case "[": square.append(position)
             case "(": round.append(position)
             case "]": if let open = square.popLast() { closings[open] = position }
@@ -257,62 +260,62 @@ public enum ReleaseMarkdown {
     /// How far any other closing mark is looked for.
     private static let reach = 2_000
 
-    private static func scan(_ text: ArraySlice<Character>, closings: [Int: Int], bold outer: Bool, depth: Int,
+    private static func scan(_ text: ArraySlice<Unicode.Scalar>, closings: [Int: Int], bold outer: Bool, depth: Int,
                              into spans: inout [Span]) {
         var opened = false
-        var plain = ""
+        var plain: [Unicode.Scalar] = []
         var index = text.startIndex
-        func add(_ piece: String, code: Bool = false) {
-            guard !piece.isEmpty else { return }
+        func add(_ piece: some Sequence<Unicode.Scalar>, code: Bool = false) {
+            var piece = piece.makeIterator()
+            guard let first = piece.next() else { return }
             let bold = outer || opened
-            if let last = spans.last, last.bold == bold, last.code == code {
-                spans[spans.count - 1].text += piece
-            } else {
-                spans.append(Span(piece, bold: bold, code: code))
-            }
+            if spans.last.map({ $0.bold != bold || $0.code != code }) ?? true { spans.append(Span("", bold: bold, code: code)) }
+            spans[spans.count - 1].text.unicodeScalars.append(first)
+            while let scalar = piece.next() { spans[spans.count - 1].text.unicodeScalars.append(scalar) }
         }
         func flush() {
             add(plain)
-            plain = ""
+            plain.removeAll(keepingCapacity: true)
         }
-        func at(_ position: Int) -> Character? { position < text.endIndex ? text[position] : nil }
-        func find(_ mark: Character, after position: Int) -> Int? {
+        func at(_ position: Int) -> Unicode.Scalar? { position < text.endIndex ? text[position] : nil }
+        func find(_ mark: Unicode.Scalar, after position: Int) -> Int? {
             text[position..<min(text.endIndex, position + reach)].dropFirst().firstIndex(of: mark)
         }
         while index < text.endIndex {
-            let character = text[index]
+            let scalar = text[index]
             let next = at(index + 1)
-            if character == "\\", let next, next.isPunctuation || next.isSymbol {
+            if scalar == "\\", let next, Character(next).isPunctuation || Character(next).isSymbol {
                 plain.append(next)
                 index += 2
-            } else if character == "`", let end = find("`", after: index) {
+            } else if scalar == "`", let end = find("`", after: index) {
                 flush()
-                add(String(text[(index + 1)..<end]), code: true)
+                add(text[(index + 1)..<end], code: true)
                 index = end + 1
-            } else if depth < 4, character == "[" || (character == "!" && next == "["),
-                      let link = link(text, closings: closings, at: character == "[" ? index : index + 1) {
+            } else if depth < 4, scalar == "[" || (scalar == "!" && next == "["),
+                      let link = link(text, closings: closings, at: scalar == "[" ? index : index + 1) {
                 // A link reads as its text and an image as its description.
                 flush()
                 scan(link.label, closings: closings, bold: outer || opened, depth: depth + 1, into: &spans)
                 index = link.end
-            } else if character == "<", ["<https://", "<http://"].contains(where: { String(text[index...].prefix(9)).hasPrefix($0) }),
+            } else if scalar == "<",
+                      text[index...].starts(with: "<https://".unicodeScalars) || text[index...].starts(with: "<http://".unicodeScalars),
                       let end = find(">", after: index) {
-                plain += String(text[(index + 1)..<end])
+                plain += text[(index + 1)..<end]
                 index = end + 1
-            } else if character == "*", next == "*" {
+            } else if scalar == "*", next == "*" {
                 if opened {
                     flush()
                     opened = false
-                } else if let first = at(index + 2), !first.isWhitespace,
+                } else if let first = at(index + 2), !first.properties.isWhitespace,
                           (index + 3..<min(text.endIndex, index + reach)).contains(where: { text[$0] == "*" && at($0 + 1) == "*" }) {
                     flush()
                     opened = true
                 } else {
-                    plain += "**"
+                    plain += "**".unicodeScalars
                 }
                 index += 2
             } else {
-                plain.append(character)
+                plain.append(scalar)
                 index += 1
             }
         }
@@ -320,8 +323,8 @@ public enum ReleaseMarkdown {
     }
 
     /// `[label](address)` starting at `start`, brackets and parentheses matched.
-    private static func link(_ text: ArraySlice<Character>, closings: [Int: Int],
-                             at start: Int) -> (label: ArraySlice<Character>, end: Int)? {
+    private static func link(_ text: ArraySlice<Unicode.Scalar>, closings: [Int: Int],
+                             at start: Int) -> (label: ArraySlice<Unicode.Scalar>, end: Int)? {
         guard let label = closings[start], label + 1 < text.endIndex, text[label + 1] == "(",
               let address = closings[label + 1], address < text.endIndex else { return nil }
         return (text[(start + 1)..<label], address + 1)
