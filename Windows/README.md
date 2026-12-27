@@ -19,7 +19,11 @@ The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64
 
 ## Updating
 
-**Settings > About** shows the version you are running. **Check for Updates** asks GitHub for the newest stable release; the app never checks on its own. If a newer one exists, **What's New** opens its release page and **Update and Restart** downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Previews and drafts are never offered.
+**Settings > About** shows the version you are running. When the app is opened or its window is activated, it asks GitHub for the newest stable release if the last automatic check was more than 24 hours ago (an hour after a failed one, which shows nothing). Turn off **Check for updates automatically** there and nothing contacts GitHub until you press **Check for Updates**. A start into the notification area checks nothing until you open the window.
+
+A newer version is offered in a banner at the top of the window. **What's new** shows, as plain formatted text, the notes of every stable release newer than yours (cut after 20,000 characters; **Open release page** has the rest) and offers **Skip this version**, which hides the offer until there is a newer one (**Check for Updates** still shows it). **Later** hides the banner until you next open the app. **Update** (or **Update and Restart** in Settings) downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Nothing is downloaded or installed until you press it. Previews and drafts are never offered.
+
+While a newer version is known and not skipped, opening the app looks it up again even within the 24 hours, so that the banner comes back.
 
 The update is refused while a backup or another long job is running: wait for it to finish, or stop it, then update. An automatic backup is stopped for the update instead. Your settings, history and sign-in are kept.
 

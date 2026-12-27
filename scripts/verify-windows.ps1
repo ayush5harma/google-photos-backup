@@ -176,6 +176,7 @@ try {
             if ($UIReport.accountsPageRendered -ne $true) { throw 'The Google accounts settings failed their native UI check.' }
             if ($UIReport.replicatePageRendered -ne $true) { throw 'The Replicate page failed its native UI check.' }
             if ($UIReport.stopSignalDelivered -ne $true) { throw 'Replicate''s Stop signal did not reach a bundled Python process.' }
+            if ($UIReport.updateOfferRendered -ne $true) { throw 'The update banner or its What''s new dialog failed their native UI check.' }
             $Automatic = $UIReport.automatic
             if ($Automatic.SettingsRendered -ne $true) { throw 'The automatic backup settings failed their native UI check.' }
             if ($Automatic.PowerAndWindowHooked -ne $true) { throw 'Windows refused the power or window message registrations.' }

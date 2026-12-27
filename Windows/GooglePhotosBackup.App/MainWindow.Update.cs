@@ -1,19 +1,33 @@
 using System.Diagnostics;
 using System.Reflection;
 using GooglePhotosBackup.Core;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
 
 namespace GooglePhotosBackup.App;
 
-// Manual update only: nothing here runs until the person presses Check for Updates.
+// 2026-12-27: besides Check for Updates, opening the window asks GitHub at most once a day (unless that is switched
+// off) and offers a newer version in a banner. Nothing is downloaded or installed until the person presses Update.
 public sealed partial class MainWindow
 {
     private const string UpdateBlockedMessage = "Wait for the backup to finish, or stop it, then update.";
+    private const string NoInstallerMessage =
+        "Its release has no installer this app can verify. Open the release page from What's new to download it yourself.";
     private AppVersion? _currentVersion;
     private UpdateAvailable? _availableUpdate;
     private bool _checkingForUpdate;
+    private bool _checkingAutomatically;
+    private int _manualChecks;
     private bool _installingUpdate;
     private bool _stagingDeviceMedia;
+    private bool _updateAskedFor;
+    private bool _updateLater;
+    private bool _restoreUpdateOffer;
+    private string _updateBannerStatus = "";
+    private ContentDialog? _whatsNewDialog;
 
     /// <summary>What Settings shows; the CI window check compares it with the VERSION file.</summary>
     public string ShownVersionText => VersionText.Text;
@@ -22,6 +36,28 @@ public sealed partial class MainWindow
     {
         _currentVersion = ReadRunningVersion();
         VersionText.Text = _currentVersion is { } version ? $"Version {version}" : "Version unknown";
+        ShowUpdateSwitch();
+    }
+
+    /// <summary>Once the settings are loaded; never in the CI window check, which must not reach GitHub.</summary>
+    private void InitializeUpdateChecks()
+    {
+        ShowUpdateSwitch();
+        _restoreUpdateOffer = _currentVersion is { } current && UpdateOffer.ShouldRestore(
+            _preferences.FoundUpdateVersion, _preferences.SkippedUpdateVersion, current);
+        // A start into the notification area is never activated, so nothing is asked until the window is opened.
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) CheckForUpdatesAutomatically();
+        };
+    }
+
+    private void ShowUpdateSwitch()
+    {
+        var loading = _loadingSettings;
+        _loadingSettings = true;
+        UpdateAutomaticToggle.IsOn = _preferences.CheckForUpdatesAutomatically;
+        _loadingSettings = loading;
     }
 
     private static AppVersion? ReadRunningVersion()
@@ -39,10 +75,51 @@ public sealed partial class MainWindow
         (_runCancellation is not null && !_automaticRun) || _icloudRunCancellation is not null || _connecting || _icloudConnecting
         || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming || ReplicateRunning;
 
+    private static async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        return await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
+    }
+
+    /// <summary>Silent unless there is something newer to offer.</summary>
+    private async void CheckForUpdatesAutomatically()
+    {
+        if (_checkingAutomatically || _checkingForUpdate || _installingUpdate || _quitting || _currentVersion is not { } current
+            || !UpdateSchedule.IsDue(_preferences.CheckForUpdatesAutomatically, _preferences.LastUpdateCheck,
+                _preferences.LastUpdateCheckFailed, _restoreUpdateOffer, DateTimeOffset.UtcNow)) return;
+        _checkingAutomatically = true;
+        var manualChecks = _manualChecks;
+        try
+        {
+            UpdateCheckResult result;
+            try { result = await AskGitHubAsync(current); }
+            // Only remembered, so that the next try waits an hour.
+            catch (Exception) { result = new UpdateCheckFailed("unexpected error"); }
+            // The button was pressed or the switch went off meanwhile: what the person did last stands.
+            if (manualChecks != _manualChecks || _installingUpdate || _quitting
+                || !_preferences.CheckForUpdatesAutomatically) return;
+            UpdateOffer.Record(_preferences, result, DateTimeOffset.UtcNow, automatic: true);
+            SaveUpdateState();
+            if (result is UpdateCheckFailed) return;
+            _restoreUpdateOffer = false;
+            if (result is UpdateAvailable found)
+            {
+                if (UpdateOffer.IsSkipped(found.Latest, _preferences.SkippedUpdateVersion)) return;
+                UpdateStatusText.Text = found.Message;
+            }
+            else if (_availableUpdate is not null) UpdateStatusText.Text = "";
+            _availableUpdate = result as UpdateAvailable;
+            _updateBannerStatus = "";
+            RefreshUpdateControls();
+        }
+        finally { _checkingAutomatically = false; }
+    }
+
     private async void CheckForUpdates_Click(object sender, RoutedEventArgs args)
     {
         if (_checkingForUpdate || _installingUpdate) return;
         _availableUpdate = null;
+        _updateBannerStatus = "";
         if (_currentVersion is not { } current)
         {
             UpdateStatusText.Text = "This copy of Photos Backup does not know its own version, so it cannot compare. Download the latest installer from GitHub.";
@@ -50,15 +127,21 @@ public sealed partial class MainWindow
             return;
         }
         _checkingForUpdate = true;
-        UpdateProgressBar.IsIndeterminate = true;
+        _manualChecks++;
+        // Asked for by hand: a skipped version, or one put off until later, is shown again.
+        _updateAskedFor = true;
+        _updateLater = false;
+        ShowUpdateProgress(null);
         UpdateStatusText.Text = "Checking for updates";
         RefreshUpdateControls();
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            var result = await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
+            var result = await AskGitHubAsync(current);
             _availableUpdate = result as UpdateAvailable;
             UpdateStatusText.Text = result.Message;
+            UpdateOffer.Record(_preferences, result, DateTimeOffset.UtcNow, automatic: false);
+            if (result is not UpdateCheckFailed) _restoreUpdateOffer = false;
+            SaveUpdateState();
         }
         catch (Exception) { UpdateStatusText.Text = "The update check failed unexpectedly. Try again."; }
         finally { _checkingForUpdate = false; RefreshUpdateControls(); }
@@ -68,10 +151,10 @@ public sealed partial class MainWindow
     {
         if (_checkingForUpdate || _installingUpdate
             || _availableUpdate is not { } update || update.Installer is not { } installer) return;
-        if (UpdateBlockedByWork()) { UpdateStatusText.Text = UpdateBlockedMessage; return; }
+        if (UpdateBlockedByWork()) { ShowInstallStatus(UpdateBlockedMessage); return; }
         _installingUpdate = true;
-        UpdateProgressBar.IsIndeterminate = true;
-        UpdateStatusText.Text = $"Downloading Photos Backup {update.Latest}";
+        ShowUpdateProgress(null);
+        ShowInstallStatus($"Downloading Photos Backup {update.Latest}");
         RefreshUpdateControls();
         string? installerPath = null;
         try
@@ -80,7 +163,7 @@ public sealed partial class MainWindow
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
             var result = await UpdateDownloader.DownloadAndVerifyAsync(http, installer,
                 progress => DispatcherQueue.TryEnqueue(() => ShowDownloadProgress(update.Latest, progress)), CancellationToken.None);
-            if (result is UpdateDownloadFailed failed) { UpdateStatusText.Text = failed.Message; return; }
+            if (result is UpdateDownloadFailed failed) { ShowInstallStatus(failed.Message); return; }
             installerPath = ((UpdateVerified)result).InstallerPath;
 
             // What it had confirmed is kept; no other starts while an update is installing.
@@ -89,10 +172,10 @@ public sealed partial class MainWindow
             if (UpdateBlockedByWork())
             {
                 UpdateDownloader.Discard(installerPath);
-                UpdateStatusText.Text = UpdateBlockedMessage;
+                ShowInstallStatus(UpdateBlockedMessage);
                 return;
             }
-            UpdateStatusText.Text = "Installing the update. Photos Backup will close and open again.";
+            ShowInstallStatus("Installing the update. Photos Backup will close and open again.");
             var start = new ProcessStartInfo(installerPath) { UseShellExecute = false };
             foreach (var argument in UpdateInstallerCommand.Arguments) start.ArgumentList.Add(argument);
             Process.Start(start)?.Dispose();
@@ -103,16 +186,127 @@ public sealed partial class MainWindow
         catch (Exception)
         {
             if (installerPath is not null) UpdateDownloader.Discard(installerPath);
-            UpdateStatusText.Text = "The update could not be installed. Use What's New to download the installer yourself.";
+            ShowInstallStatus("The update could not be installed. Use What's New to download the installer yourself.");
         }
         finally { _installingUpdate = false; RefreshUpdateControls(); RefreshReplicate(); _scheduler?.Idle(); }
     }
 
-    private void WhatsNew_Click(object sender, RoutedEventArgs args)
+    private void UpdateLater_Click(object sender, RoutedEventArgs args)
     {
-        if (_availableUpdate is not { } update) return;
+        _updateLater = true;
+        RefreshUpdateBanner();
+    }
+
+    /// <summary>"Later" lasts until the app is next opened, and a window brought back from the notification area has
+    /// been opened.</summary>
+    private void OfferUpdateAgainWhenReopened()
+    {
+        _updateLater = false;
+        RefreshUpdateBanner();
+    }
+
+    private void UpdateAutomatic_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (_loadingSettings || _store is null) return;
+        _preferences.CheckForUpdatesAutomatically = UpdateAutomaticToggle.IsOn;
+        SavePreferences();
+    }
+
+    /// <summary>Not SavePreferences, which raises a notice and moves to Overview: a background check shows nothing.
+    /// </summary>
+    private void SaveUpdateState()
+    {
+        try { _store?.SavePreferences(_preferences); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async void WhatsNew_Click(object sender, RoutedEventArgs args)
+    {
+        if (_availableUpdate is not { } update || _whatsNewDialog is not null) return;
+        try
+        {
+            var answer = await (_whatsNewDialog = WhatsNewDialog(update)).ShowAsync();
+            if (answer == ContentDialogResult.Primary) OpenReleasePage(update);
+            else if (answer == ContentDialogResult.Secondary) SkipUpdate(update);
+        }
+        // WinUI allows one dialog at a time and throws for a second.
+        catch (Exception) { }
+        finally { _whatsNewDialog = null; }
+    }
+
+    private void SkipUpdate(UpdateAvailable update)
+    {
+        _preferences.SkippedUpdateVersion = update.Latest.ToString();
+        _updateAskedFor = false;
+        SavePreferences();
+        RefreshUpdateBanner();
+    }
+
+    private void OpenReleasePage(UpdateAvailable update)
+    {
         try { Process.Start(new ProcessStartInfo(update.ReleaseUrl) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception) { UpdateStatusText.Text = $"The release page could not be opened. It is at {update.ReleaseUrl}"; }
+        catch (Exception) { ShowInstallStatus($"The release page could not be opened. It is at {update.ReleaseUrl}"); }
+    }
+
+    private ContentDialog WhatsNewDialog(UpdateAvailable update) => new()
+    {
+        XamlRoot = Content.XamlRoot, Title = "What's new",
+        Content = new ScrollViewer { Content = NotesPanel(update.Notes) },
+        PrimaryButtonText = "Open release page", SecondaryButtonText = "Skip this version", CloseButtonText = "Close",
+        DefaultButton = ContentDialogButton.Close
+    };
+
+    // The notes are remote text: they only ever become the text of a Run, so nothing in them is markup, is fetched
+    // or can be clicked.
+    private static StackPanel NotesPanel(WhatsNew notes)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        foreach (var release in notes.Releases)
+        {
+            panel.Children.Add(Heading(release.Published is { } published
+                ? $"Version {release.Version}, {published.LocalDateTime:d}" : $"Version {release.Version}"));
+            var lines = ReleaseNotesMarkdown.Parse(release.Body);
+            if (lines.Count == 0) panel.Children.Add(Wrapped("No notes were written for this release.", faint: true));
+            foreach (var line in lines) panel.Children.Add(NoteText(line));
+        }
+        if (notes.Cut) panel.Children.Add(Strong(ReleaseNotes.CutLine));
+        return panel;
+    }
+
+    private static TextBlock NoteText(NoteLine line)
+    {
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        if (line.Kind == NoteLineKind.Heading) block.FontWeight = FontWeights.SemiBold;
+        if (line.Kind == NoteLineKind.Bullet)
+        {
+            block.Margin = new Thickness(12 * (line.Depth + 1), 0, 0, 0);
+            block.Inlines.Add(new Run { Text = "• " });
+        }
+        foreach (var run in line.Runs)
+        {
+            var inline = new Run { Text = run.Text };
+            if (run.Bold) inline.FontWeight = FontWeights.SemiBold;
+            if (run.Code) inline.FontFamily = new FontFamily("Consolas");
+            block.Inlines.Add(inline);
+        }
+        return block;
+    }
+
+    /// <summary>Settings and the banner say the same about an update being installed.</summary>
+    private void ShowInstallStatus(string message)
+    {
+        UpdateStatusText.Text = _updateBannerStatus = message;
+        RefreshUpdateBanner();
+    }
+
+    /// <param name="percent">Null when there is no amount to show.</param>
+    private void ShowUpdateProgress(double? percent)
+    {
+        foreach (var bar in new[] { UpdateProgressBar, UpdateBannerProgress })
+        {
+            bar.IsIndeterminate = percent is null;
+            if (percent is { } value) bar.Value = value;
+        }
     }
 
     private void ShowDownloadProgress(AppVersion version, UpdateProgress progress)
@@ -120,16 +314,15 @@ public sealed partial class MainWindow
         if (!_installingUpdate) return;
         if (progress.Stage == UpdateStage.Verifying)
         {
-            UpdateProgressBar.IsIndeterminate = true;
-            UpdateStatusText.Text = "Checking the download against GitHub's checksum";
+            ShowUpdateProgress(null);
+            ShowInstallStatus("Checking the download against GitHub's checksum");
         }
         else if (progress.Total is { } total && total > 0)
         {
-            UpdateProgressBar.IsIndeterminate = false;
-            UpdateProgressBar.Value = 100.0 * progress.Received / total;
-            UpdateStatusText.Text = $"Downloading Photos Backup {version}: {Megabytes(progress.Received)} of {Megabytes(total)}";
+            ShowUpdateProgress(100.0 * progress.Received / total);
+            ShowInstallStatus($"Downloading Photos Backup {version}: {Megabytes(progress.Received)} of {Megabytes(total)}");
         }
-        else UpdateStatusText.Text = $"Downloading Photos Backup {version}: {Megabytes(progress.Received)}";
+        else ShowInstallStatus($"Downloading Photos Backup {version}: {Megabytes(progress.Received)}");
     }
 
     private static string Megabytes(long bytes) => $"{bytes / 1_000_000.0:0.0} MB";
@@ -143,5 +336,72 @@ public sealed partial class MainWindow
         WhatsNewButton.Visibility = _availableUpdate is not null ? Visibility.Visible : Visibility.Collapsed;
         WhatsNewButton.IsEnabled = !_installingUpdate;
         UpdateProgressBar.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
+        RefreshUpdateBanner();
+    }
+
+    private void RefreshUpdateBanner()
+    {
+        if (_availableUpdate is not { } update)
+        {
+            UpdateBanner.IsOpen = false;
+            return;
+        }
+        UpdateBanner.Title = $"Photos Backup {update.Latest} is available";
+        var status = _updateBannerStatus.Length > 0 ? _updateBannerStatus : update.Installer is null ? NoInstallerMessage : "";
+        UpdateBannerStatus.Text = status;
+        UpdateBannerStatus.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBannerProgress.Visibility = _installingUpdate ? Visibility.Visible : Visibility.Collapsed;
+        BannerUpdateButton.Visibility = update.Installer is not null ? Visibility.Visible : Visibility.Collapsed;
+        BannerUpdateButton.IsEnabled = !_installingUpdate && !_checkingForUpdate;
+        BannerWhatsNewButton.IsEnabled = !_installingUpdate;
+        BannerLaterButton.IsEnabled = !_installingUpdate;
+        UpdateBanner.IsOpen = UpdateOffer.ShowsBanner(update.Latest, _preferences.SkippedUpdateVersion, _updateAskedFor,
+            _updateLater);
+    }
+
+    // CI
+
+    /// <summary>The CI window check: the banner draws for a fixture release, and What's new opens with its notes.
+    /// </summary>
+    public async Task<bool> ValidateUpdateSmokeAsync(string? screenshotDirectory)
+    {
+        const string releases = """
+            [{"tag_name":"v999.0.0","draft":false,"prerelease":false,"published_at":"2026-12-27T12:00:00Z","assets":[],
+              "body":"## What changed\n\n- **Bold text**, `code` and a [link](https://example.invalid).\n\nA paragraph."}]
+            """;
+        if (_currentVersion is not { } current
+            || UpdateChecker.Evaluate(releases, current, UpdateChecker.CurrentArchitecture()) is not UpdateAvailable found)
+            return false;
+        _availableUpdate = found with
+        {
+            Installer = new UpdateInstaller("fixture.exe", "https://github.com/fixture.exe", new string('0', 64), 0)
+        };
+        try
+        {
+            RefreshUpdateControls();
+            await Task.Delay(300);
+            Navigation.UpdateLayout();
+            var banner = UpdateBanner.IsOpen && BannerWhatsNewButton.ActualHeight > 0 && BannerUpdateButton.ActualHeight > 0
+                && BannerLaterButton.ActualHeight > 0;
+            if (screenshotDirectory is not null)
+                await SaveScreenshotAsync(Path.Combine(screenshotDirectory, "ui-smoke-update.png"));
+
+            var dialog = _whatsNewDialog = WhatsNewDialog(_availableUpdate);
+            var shown = dialog.ShowAsync();
+            await Task.Delay(500);
+            var notes = (StackPanel)((ScrollViewer)dialog.Content).Content;
+            var drawn = notes.Children.Count == 4 && notes.Children.OfType<TextBlock>().All(block => block.ActualHeight > 0);
+            if (screenshotDirectory is not null)
+                await SaveScreenshotAsync(Path.Combine(screenshotDirectory, "ui-smoke-whats-new.png"), dialog);
+            dialog.Hide();
+            await shown;
+            return banner && drawn;
+        }
+        finally
+        {
+            _whatsNewDialog = null;
+            _availableUpdate = null;
+            RefreshUpdateControls();
+        }
     }
 }

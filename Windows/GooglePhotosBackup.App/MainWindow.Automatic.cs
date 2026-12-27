@@ -210,6 +210,7 @@ public sealed partial class MainWindow : IAutomaticHost
         args.Cancel = true;
         ClearICloudPendingSignIn();
         sender.Hide();
+        OfferUpdateAgainWhenReopened();
     }
 
     private nint WindowProcedure(nint window, uint message, nint wParam, nint lParam, nuint id, nuint data)
@@ -320,8 +321,9 @@ public sealed partial class MainWindow : IAutomaticHost
 
     bool IAutomaticHost.Busy => _quitting || _installingUpdate || UpdateBlockedByWork() || DialogOpen();
 
-    /// <summary>A question on screen is answered first: a run starting under it would refuse the answer.</summary>
-    private bool DialogOpen() => Content?.XamlRoot is { } root
+    /// <summary>A question on screen is answered first: a run starting under it would refuse the answer. What's new
+    /// asks nothing, and left open in a closed window it must not hold backups off.</summary>
+    private bool DialogOpen() => _whatsNewDialog is null && Content?.XamlRoot is { } root
         && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(popup => popup.Child is ContentDialog);
 
     // Looking for a folder on a share that does not answer takes long: not on the window's thread.

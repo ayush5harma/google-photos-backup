@@ -105,6 +105,7 @@ public sealed partial class MainWindow : Window
         InitializeICloud();
         InitializeReplicate();
         InitializeAutomatic();
+        InitializeUpdateChecks();
         RefreshControls();
         if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
     }
@@ -444,10 +445,11 @@ public sealed partial class MainWindow : Window
         if (navigate) Navigation.SelectedItem = Navigation.MenuItems[0];
     }
 
-    public async Task SaveScreenshotAsync(string path)
+    /// <param name="element">What to draw, the window's content by default; a dialog is not part of that.</param>
+    public async Task SaveScreenshotAsync(string path, UIElement? element = null)
     {
         var bitmap = new RenderTargetBitmap();
-        await bitmap.RenderAsync((UIElement)Content);
+        await bitmap.RenderAsync(element ?? (UIElement)Content);
         if (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0)
             throw new InvalidOperationException("The window did not render.");
         var buffer = await bitmap.GetPixelsAsync();
