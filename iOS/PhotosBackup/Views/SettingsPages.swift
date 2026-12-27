@@ -4,6 +4,8 @@ import SwiftUI
 
 struct BackupSettingsView: View {
     @Environment(AppModel.self) private var model
+    /// "Once a day at" before its time is confirmed.
+    @State private var draft = ScheduleDraft()
 
     var body: some View {
         @Bindable var model = model
@@ -29,11 +31,16 @@ struct BackupSettingsView: View {
             Section {
                 Toggle("Back up automatically", isOn: $model.settings.automatic)
                 if model.settings.automatic {
-                    Picker("When", selection: $model.settings.schedule) {
+                    Picker("When", selection: pickedSchedule) {
                         ForEach(scheduleChoices, id: \.self) { Text($0.title).tag($0) }
                     }
-                    if case let .daily(hour, minute) = model.settings.schedule {
+                    if case let .daily(hour, minute) = shownSchedule {
                         DatePicker("Time", selection: dailyTime(hour, minute), displayedComponents: .hourAndMinute)
+                    }
+                    if draft.pending != nil {
+                        Button("Save This Time") {
+                            if let choice = draft.confirm() { model.settings.schedule = choice }
+                        }
                     }
                     NavigationLink("Run at an exact time or when charging", value: SettingsPage.exactTime)
                 }
@@ -51,9 +58,19 @@ struct BackupSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private var shownSchedule: BackupSchedule { draft.shown(saved: model.settings.schedule) }
+
+    private var pickedSchedule: Binding<BackupSchedule> {
+        Binding { shownSchedule } set: { pick($0) }
+    }
+
+    private func pick(_ choice: BackupSchedule) {
+        if let save = draft.pick(choice, saved: model.settings.schedule) { model.settings.schedule = save }
+    }
+
     /// The daily choice carries its time, so the one shown is the one picked.
     private var scheduleChoices: [BackupSchedule] {
-        let daily: BackupSchedule = if case .daily = model.settings.schedule { model.settings.schedule }
+        let daily: BackupSchedule = if case .daily = shownSchedule { shownSchedule }
             else { .daily(hour: 22, minute: 0) }
         return [.throughTheDay] + BackupSchedule.intervals.map { .every(hours: $0) } + [daily]
     }
@@ -63,19 +80,19 @@ struct BackupSettingsView: View {
             Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
         } set: { date in
             let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-            model.settings.schedule = .daily(hour: parts.hour ?? hour, minute: parts.minute ?? minute)
+            pick(.daily(hour: parts.hour ?? hour, minute: parts.minute ?? minute))
         }
     }
 
     /// What starts a backup, and what iOS does with a time it is asked for.
     private var scheduleNote: String {
         guard model.settings.automatic else { return "Photos Backup backs up only when you tap Back Up Now." }
-        let due = switch model.settings.schedule {
+        let due = switch shownSchedule {
         case .throughTheDay: "Backs up when Photos changes while the app is open, and when iOS gives it time in the background."
-        case let .every(hours): "A backup is due \(hours) hours after the last one. It runs when iOS gives the app time or you open it; a new photo alone starts nothing."
-        case .daily: "A backup is due once a day from this time. It runs when iOS gives the app time or you open it; a new photo alone starts nothing."
+        case let .every(hours): "A backup is due \(hours) hours after the last automatic one started. It runs when iOS gives the app time or you open it; a new photo alone starts nothing."
+        case .daily: "A backup is due at this time each day, and stays due until one runs, when iOS gives the app time or you open it; a new photo alone starts nothing."
         }
-        return due + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
+        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
     }
 }
 

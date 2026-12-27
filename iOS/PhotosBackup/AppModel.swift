@@ -138,6 +138,7 @@ final class AppModel {
             let turnedOn = (settings.notifyWhenFinished && !oldValue.notifyWhenFinished)
                 || (settings.notifyAboutProblems && !oldValue.notifyAboutProblems)
             if turnedOn { Task { await notifier.requestAuthorization() } }
+            if settings.schedule != oldValue.schedule { updateScheduleMarks { $0.chose(at: Date()) } }
             // What a background request asks for has changed.
             if settings.automatic != oldValue.automatic || settings.schedule != oldValue.schedule
                 || settings.pauseOnBattery != oldValue.pauseOnBattery {
@@ -520,22 +521,20 @@ final class AppModel {
 
     // MARK: - Schedule
 
-    /// When the albums were last gone through to the end, for "When". Its own
-    /// key: writing it must not run the settings' didSet, and Clear Activity
-    /// must not make a backup due.
-    var lastAlbumBackup: Date? { AppEnvironment.defaults.object(forKey: Self.lastAlbumBackupKey) as? Date }
-    private static let lastAlbumBackupKey = "lastAlbumBackup"
-
-    /// Gone through to the end, or stopped by the person: in a timed choice
-    /// nothing starts it again before the next one is due.
-    func albumBackupSettled() {
-        guard !isFixture else { return }
-        AppEnvironment.defaults.set(Date(), forKey: Self.lastAlbumBackupKey)
+    /// What "When" is measured against. Its own key: writing it must not run
+    /// the settings' didSet, and Clear Activity must not make a backup due.
+    var scheduleMarks: ScheduleMarks {
+        AppEnvironment.defaults.data(forKey: Self.scheduleMarksKey)
+            .flatMap { try? JSONDecoder().decode(ScheduleMarks.self, from: $0) } ?? ScheduleMarks()
     }
+    private static let scheduleMarksKey = "scheduleMarks"
 
-    /// A backup was cut short: it is due, whatever the schedule says.
-    func oweAlbumBackup() {
-        AppEnvironment.defaults.removeObject(forKey: Self.lastAlbumBackupKey)
+    /// A run that takes the albums started, was ended by iOS, or is through.
+    func updateScheduleMarks(_ change: (inout ScheduleMarks) -> Void) {
+        guard !isFixture else { return }
+        var marks = scheduleMarks
+        change(&marks)
+        AppEnvironment.defaults.set(try? JSONEncoder().encode(marks), forKey: Self.scheduleMarksKey)
     }
 
     /// The processing task's run: an automatic one, held by the same
@@ -786,7 +785,8 @@ final class AppModel {
         let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
         guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
               !status.isActive || followsPicks,
-              settings.schedule.allows(trigger, now: Date(), lastRun: lastAlbumBackup) else { return }
+              settings.schedule.allows(trigger, now: Date(), lastRun: scheduleMarks.countedRun,
+                                       chosen: scheduleMarks.countedChoice) else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
@@ -845,7 +845,7 @@ final class AppModel {
     func pause() { engine.pause() }
     func resume() { engine.resume() }
     func stop() {
-        if !engine.takesOnlyPicks, status.isActive || status.phase == .paused { albumBackupSettled() }
+        if !engine.takesOnlyPicks, status.isActive || status.phase == .paused { updateScheduleMarks { $0.finished() } }
         stopRequests += 1
         engine.stop()
     }

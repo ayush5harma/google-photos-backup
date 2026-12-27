@@ -79,10 +79,12 @@ inside the app.
 - **Settings > Backup > When** sets how often automatic backups run.
   **Through the day**, the default, backs up when Photos changes while the app
   is open and whenever iOS gives it time. **Every 3, 6 or 12 hours** makes a
-  backup due that long after the last one, and **Once a day** from the time you
-  pick; it runs when iOS gives the app time or you open it, and a new photo
-  alone starts nothing. Back Up Now, an album you turn on and a Shortcuts
-  action run whatever "When" says.
+  backup due that long after the last automatic one started. **Once a day**
+  makes one due at the time you pick (saved when you tap Save This Time), and it
+  stays due, past midnight too, until one runs. A due backup runs when iOS gives
+  the app time or you open it; a new photo alone starts nothing. Back Up Now, an
+  album you turn on and a Shortcuts action run whatever "When" says; the first
+  two do not count as the scheduled backup.
 - In the background the app asks iOS for a processing task (network, and
   external power if you chose Only while charging), no earlier than the next
   backup is due. It also asks for an app refresh task, which gets about 30

@@ -324,6 +324,7 @@ final class NativeBackupEngine: BackupEngine {
         status.phase = .running
         status.lastError = nil
         observer?.runStarted(personStarted: overridingConditions)
+        if takesAlbums { model.updateScheduleMarks { $0.started(trigger, at: Date()) } }
         task = Task { [weak self] in
             guard let self else { return }
             await self.run()
@@ -987,9 +988,9 @@ final class NativeBackupEngine: BackupEngine {
         // For "When": what iOS cut short is still owed; a run that went
         // through the albums to the end counts.
         if takesAlbums, expired {
-            model.oweAlbumBackup()
+            model.updateScheduleMarks { $0.cutShort() }
         } else if takesAlbums, destination == .chosen, !stopping, !paused, !lanes.isEmpty, lanes.allSatisfy({ !$0.halted }) {
-            model.albumBackupSettled()
+            model.updateScheduleMarks { $0.finished() }
         }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
         // What is backed up, or failed and listed for Retry, is picked no more.
