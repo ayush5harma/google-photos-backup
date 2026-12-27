@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.12.1 (2026-12-27)
+
+- Mac: the app's icon now follows the icon style chosen in System Settings in every place. With the style set to Dark, Finder, Stage Manager and the Dock tile of the app when it was not running showed the white tile; only the running app's Dock tile was dark. On macOS 26 and later the system now draws the icon itself, light or dark, and the app no longer sets its own Dock image there. macOS 14 and 15 are unchanged.
+- Windows, Android and iOS: no change beyond the version number.
+- Tested: on macOS 27.4 with the icon style set to Dark, the system gives the dark tile for the new build and the white tile for 0.11.1. Not looked at by hand on macOS 14, 15 or 26, nor with the Clear and Tinted styles.
+
 ## 0.12.0 (2026-12-27)
 
 - Mac, Windows and Android: the app now looks for a newer version when you open it or bring it to the front (a Mac app started at login, or a Windows app started hidden, waits until you bring it up), at most once a day, and offers it in a banner with **What's New**, **Update** and **Later**. Nothing is downloaded or installed until you press **Update**, and the download is checked against GitHub's SHA-256 as before.
