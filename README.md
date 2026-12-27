@@ -76,7 +76,7 @@ A backup never deletes from your device or from Google Photos. Two features can 
 
 Live Photos upload as their still image only, the Mac app skips shared albums, and the iCloud source may not work with Advanced Data Protection. See [what is not done yet](docs/REFERENCE.md#not-done-yet).
 
-[Updates](docs/REFERENCE.md#updating) are manual. The apps, and Eider, check each download against its published SHA-256 before installing it.
+[Updates](docs/REFERENCE.md#updating) install only when you press **Update**. The Mac, Windows and Android apps look for a newer version when you open them, at most once a day, and show what's new in it; one switch turns that off. The apps, and Eider, check each download against its published SHA-256 before installing it.
 
 ## Screenshots
 
@@ -108,7 +108,7 @@ For the other apps see the [Windows](Windows/README.md#build-on-windows), [Andro
 ## Privacy and safety
 
 - Your Google sign-in stays on your device (macOS or iOS Keychain, Windows DPAPI, or an Android Keystore key). It works like a password: never paste it into an issue or a log.
-- There is no project server and no analytics. Your media goes to the Google accounts you sign in to. The iCloud source also talks to Apple, and GitHub is contacted when you check for an update.
+- There is no project server and no analytics. Your media goes to the Google accounts you sign in to. The iCloud source also talks to Apple, and GitHub is contacted to look for an update: when you ask, and, unless you turn off **Check for updates automatically**, when you open the app (at most once a day, or at each start while an update is waiting).
 - History, logs and the Messages archive stay on your device; a synced folder would sync the archive. Read a diagnostic report before you share it.
 
 [What leaves your device](https://ayush5harma.github.io/google-photos-backup/privacy.html) has the details. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.

@@ -5,7 +5,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
   <div class="page-head">
     <p class="eyebrow">Privacy and security</p>
     <h1>What stays, what is sent</h1>
-    <p class="lede">Photos Backup has no server and no analytics. It talks to Google to back up your media, to Apple only if you use the iCloud source, and to GitHub only when you ask it to check for an update.</p>
+    <p class="lede">Photos Backup has no server and no analytics. It talks to Google to back up your media, to Apple only if you use the iCloud source, and to GitHub only to look for an update.</p>
   </div>
 
   <div class="prose">
@@ -14,7 +14,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
       <li><strong>Your sign-in stays on your device</strong>, in the macOS or iOS Keychain, encrypted with Windows DPAPI, or encrypted with an Android Keystore key. On Mac and Windows it reaches the uploader through a pipe, never on a command line.</li>
       <li><strong>Your media goes only to your Google account.</strong> The iCloud source also talks to Apple to download your originals. There are no analytics and no telemetry.</li>
       <li><strong>History and logs stay on your device.</strong></li>
-      <li><strong>Nothing contacts GitHub until you choose Check for Updates.</strong></li>
+      <li><strong>GitHub is asked only whether a newer version exists.</strong> That happens when you choose Check for Updates and, unless you turn off <strong>Check for updates automatically</strong>, when you open the Mac, Windows or Android app: at most once a day, or at each start while an update is waiting. The request carries no account or device detail.</li>
       <li><strong>A backup only makes copies.</strong> It never deletes from your device or from Google Photos. Two features can remove things, after you confirm: Replicate can move photos on a target account to the Google Photos trash, and the experimental iCloud clean-up on Mac and Windows, off by default, can move items to iCloud Recently Deleted.</li>
     </ul>
 
@@ -40,7 +40,7 @@ description: What Photos Backup keeps on your device, what it sends and to whom,
         <tr><td>Google</td><td>The photos and videos you back up, their capture dates, and album names if mirroring is on</td><td>During a backup</td></tr>
         <tr><td>Google</td><td>Photos and videos copied from your reference account to your other accounts, with album names, archive and favourite marks</td><td>Only when you use Replicate</td></tr>
         <tr><td>Apple</td><td>Your Apple Account sign-in, to download originals</td><td>Only with the iCloud Photos source, on Mac and Windows</td></tr>
-        <tr><td>GitHub</td><td>A request for the release list, and the update file</td><td>Only when you choose Check for Updates, then Update</td></tr>
+        <tr><td>GitHub</td><td>A request for the release list, and the update file</td><td>The release list: when you choose Check for Updates, and when you open the app if <strong>Check for updates automatically</strong> is on. The update file: only when you press Update</td></tr>
       </tbody>
     </table></div>
     <p>The Mac app asks for macOS permissions only for what you turn on: Photos access to read your library; Full Disk Access for Messages media and the Messages archive (off by default); Contacts access for names in the archive (optional); notifications (optional).</p>
