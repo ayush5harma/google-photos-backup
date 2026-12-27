@@ -121,7 +121,9 @@ struct GeneralSettingsTab: View {
             case let .failed(reason):
                 Text("macOS did not accept the scheduled start: \(reason). Due backups still start while Photos Backup is open.")
                     .font(.callout).foregroundStyle(.orange)
-            case .off, .unavailable:
+            case .unavailable:
+                note("A due backup starts while Photos Backup is running. After you quit, it starts when you next open the app.")
+            case .off:
                 EmptyView()
             }
         }

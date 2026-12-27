@@ -104,26 +104,24 @@ holds off idle sleep; it lets the Mac sleep again while a run waits.
 **When**, under that switch in **Settings > General**, chooses the times on the
 Mac. **Through the day**, the default, is what is described above. With **Every
 3 hours**, **Every 6 hours**, **Every 12 hours** or **Once a day at** a time you
-save, a backup starts only when one is due: new photos, a wake, a launch or a
-cleared condition start nothing earlier, a time that passed is made up once,
+save, an automatic backup starts only when one is due: new photos, a wake, a
+launch or a cleared condition start nothing earlier, a time that passed is made up once,
 and **Back Up Now** never waits and does not count. A choice that is already
 due when you make it starts then.
 
-For the timed choices only, and only while an account is signed in, the app
-registers an agent kept inside its bundle, so that a backup also starts after
-**Quit** or after a restart without **Open at login**. macOS lists it as Photos
-Backup under **System Settings > General > Login Items & Extensions > App
-Background Activity**, where you can switch it off. Every quarter hour it runs a
-check that shows nothing and ends at once; only when a backup is due and the app
-is not running does it open the app, hidden, which then stays in the menu bar.
-So a closed app can start up to 15 minutes after the time. An app that was
-opened and could not start the backup closes again and is not opened for an
-hour. Choosing **Through the day**, turning automatic backups off, signing out or
-having nothing an automatic backup could send (no account included, no Photos
-access) removes the agent. A check that runs from the Trash is written to remove
-it too; if a Photos Backup entry stays in that list after you delete the app,
-switch it off there. The agent runs only while you are logged in, and none of
-this has been tried with launchd on a Mac yet.
+A timed backup starts while Photos Backup is running, which it is whenever its
+icon is in the menu bar; with **Open at login** on, that is from the moment you
+log in. If the Mac was asleep at the time, the backup starts shortly after it
+wakes. After **Quit** nothing runs: the backup that came due starts when you
+next open the app. Turning on an album or signing in still starts a backup at
+once. A backup cut short by Quit or a shutdown leaves the rest for the next due
+time (a day later for a daily choice) or for **Back Up Now**; on iOS, by
+contrast, a backup the system cut off stays due.
+
+The app also carries an agent that could open it for a due backup after
+**Quit**. It is switched off in this release, so nothing is registered with
+macOS: it has not yet been tried with macOS's launch service, and it does not
+yet know to wait for the network and power conditions.
 
 ### Automatic backups on Android
 
