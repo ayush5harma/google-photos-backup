@@ -20,9 +20,12 @@ public static class ScheduledTask
     /// scripts/windows-installer.iss names it again, to remove it.</summary>
     public static string NameFor(string userName) => $@"Photos Backup\Scheduled backup for {userName}";
 
-    public static ScheduledTaskAction ActionFor(AppPreferences preferences) =>
+    /// <param name="executable">The running copy; one that <see cref="CanStart"/> refuses leaves no task, not even one
+    /// another copy made.</param>
+    public static ScheduledTaskAction ActionFor(AppPreferences preferences, string? executable = null) =>
         preferences.LoadFailed ? ScheduledTaskAction.LeaveAlone
-        : preferences.AutomaticBackups && preferences.Schedule.Timed ? ScheduledTaskAction.Register
+        : preferences.AutomaticBackups && preferences.Schedule.Timed && (executable is null || CanStart(executable))
+            ? ScheduledTaskAction.Register
         : ScheduledTaskAction.Remove;
 
     /// <summary>Task Scheduler replaces environment variables in an action's command (Microsoft's ExecAction

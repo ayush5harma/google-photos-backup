@@ -81,7 +81,7 @@ public sealed partial class MainWindow
             // Only the primary takes device imports, so their copies go once it has them all.
             if (DeviceMediaStager.Delivered(results, primary))
             {
-                new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
+                new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(_preferences.LoadFailed);
                 ForgetClearedImports();
             }
             ShowRunResults(results, emails, several, navigate: !automatic);

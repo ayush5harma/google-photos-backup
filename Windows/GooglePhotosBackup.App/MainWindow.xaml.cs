@@ -112,8 +112,8 @@ public sealed partial class MainWindow : Window
         // One bar, so both are said in it.
         var unread = _preferences.LoadFailed
             ? "Settings could not be read, so nothing you change is kept, and opening at sign-in and the scheduled task "
-                + $"stay as they were. Quit Photos Backup, repair or delete {Path.Combine(_store.Root, "settings.json")}, "
-                + "and open it again."
+                + $"stay as they were. Quit Photos Backup and open it again; if this returns, repair or delete "
+                + $"{Path.Combine(_store.Root, "settings.json")}."
             : null;
         var notice = string.Join(" ", new[] { unread, _accounts.LoadNotice }.OfType<string>());
         if (notice.Length > 0) ShowNotice(notice, InfoBarSeverity.Warning);
@@ -173,6 +173,8 @@ public sealed partial class MainWindow : Window
     {
         if (_store is null) return;
         if (_runCancellation is not null) { ShowDeviceNotice("A backup is running. Add the media when it ends.", InfoBarSeverity.Informational); return; }
+        // The copy would be forgotten at the next start, and later deleted as delivered.
+        if (_preferences.LoadFailed) { ShowDeviceNotice("Settings could not be read, so media cannot be added until Photos Backup can read them again.", InfoBarSeverity.Warning); return; }
         var selected = DeviceMediaList.SelectedItems.Cast<DeviceMediaItem>().ToArray();
         if (selected.Length == 0) { ShowDeviceNotice("Select one or more media files first.", InfoBarSeverity.Informational); return; }
         DiscardReplicatePlan();
@@ -249,7 +251,7 @@ public sealed partial class MainWindow : Window
         if (_runCancellation is not null || FoldersList.SelectedItem is not string selected) return;
         _folders.Remove(selected);
         if (_store is not null && selected.StartsWith(_store.DeviceStagingDirectory, StringComparison.OrdinalIgnoreCase))
-            new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted();
+            new DeviceMediaStager(_store.DeviceStagingDirectory).ClearCompleted(_preferences.LoadFailed);
         SavePreferences();
         RefreshControls();
     }

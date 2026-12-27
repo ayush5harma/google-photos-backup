@@ -1,5 +1,8 @@
 namespace GooglePhotosBackup.Core;
 
+/// <summary>What a start of the app does: nothing, stay in the notification area, or show the window.</summary>
+public enum Launch { Exit, Hidden, Window }
+
 /// <summary>The command Windows runs at sign-in, from the per-user Run key.</summary>
 public static class StartupCommand
 {
@@ -24,6 +27,12 @@ public static class StartupCommand
     /// be read are defaults and say nothing about what was asked for.</summary>
     public static bool? Wanted(AppPreferences preferences) =>
         preferences.LoadFailed ? null : preferences.AutomaticBackups && preferences.StartAtSignIn;
+
+    /// <summary>A hidden start with unread settings shows the window: Windows was asked to make it for automatic
+    /// backups, which the defaults would end without a word.</summary>
+    public static Launch LaunchFor(bool background, AppPreferences preferences) =>
+        !background || preferences.LoadFailed ? Launch.Window
+        : preferences.AutomaticBackups ? Launch.Hidden : Launch.Exit;
 
     public static bool IsBackground(IReadOnlyList<string> arguments) =>
         arguments.Contains(BackgroundSwitch, StringComparer.OrdinalIgnoreCase);

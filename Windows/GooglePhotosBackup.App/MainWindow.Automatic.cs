@@ -196,7 +196,7 @@ public sealed partial class MainWindow : IAutomaticHost
         await _scheduledTaskTurn.WaitAsync();
         try
         {
-            var action = ScheduledTask.ActionFor(_preferences);
+            var action = ScheduledTask.ActionFor(_preferences, Environment.ProcessPath);
             var failed = false;
             var name = ScheduledTask.NameFor(Environment.UserName);
             if (action == ScheduledTaskAction.Remove) await ScheduledTaskRegistration.RemoveAsync(name);

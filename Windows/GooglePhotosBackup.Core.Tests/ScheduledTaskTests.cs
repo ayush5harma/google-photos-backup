@@ -89,6 +89,32 @@ public sealed class ScheduledTaskTests
         Assert.Equal(registers, ScheduledTask.CanStart(executable));
     }
 
+    /// <summary>Said to run only while open, so no task may start it: not this copy, and not one another copy made.
+    /// </summary>
+    [Fact]
+    public void ACopyThatCannotBeScheduledLeavesNoTask()
+    {
+        var preferences = new AppPreferences { AutomaticBackups = true, BackupEvery = BackupEvery.Daily };
+
+        Assert.Equal(ScheduledTaskAction.Remove,
+            ScheduledTask.ActionFor(preferences, @"C:\%USERNAME%\GooglePhotosBackup.exe"));
+        Assert.Equal(ScheduledTaskAction.Register,
+            ScheduledTask.ActionFor(preferences, @"C:\Apps\GooglePhotosBackup.exe"));
+    }
+
+    /// <summary>A hidden start is what Windows runs for backups that were asked for. With the settings unread it cannot
+    /// tell, and leaving unseen would end them with nothing said.</summary>
+    [Theory]
+    [InlineData(false, false, false, Launch.Window)]
+    [InlineData(true, false, false, Launch.Exit)]
+    [InlineData(true, true, false, Launch.Hidden)]
+    [InlineData(true, false, true, Launch.Window)]
+    public void WhatAStartDoes(bool background, bool automatic, bool loadFailed, Launch expected)
+    {
+        Assert.Equal(expected, StartupCommand.LaunchFor(background,
+            new AppPreferences { AutomaticBackups = automatic, LoadFailed = loadFailed }));
+    }
+
     /// <summary>Task names are one list for the whole PC, so two Windows accounts need two names.</summary>
     [Fact]
     public void EachWindowsUserHasTheirOwnTaskUnderOneFolder() =>

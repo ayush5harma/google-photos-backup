@@ -195,8 +195,11 @@ function Test-AppLifecycle {
         '{ not json' | Set-Content -Encoding utf8 $Settings
         $Before = (Get-FileHash $Settings).Hash
         Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value $Entry
-        $Broken = Start-App @()
-        if ($Broken.WaitForExit(15000)) { throw 'The app did not stay running with unreadable settings.' }
+        # Started as Windows starts it, it must stay and show its window, where it says so.
+        $Broken = Start-App @('--background')
+        if ($Broken.WaitForExit(15000)) { throw 'A hidden start with unreadable settings ended unseen.' }
+        $Broken.Refresh()
+        if ($Broken.MainWindowHandle -eq 0) { throw 'A hidden start with unreadable settings showed no window.' }
         $Quit = Start-App @('--quit')
         if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The app with unreadable settings could not be asked to quit.' }
         if (-not $Broken.WaitForExit(30000)) { throw 'The app with unreadable settings did not quit.' }
