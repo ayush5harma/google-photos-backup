@@ -23,7 +23,7 @@ The x64 build targets Windows 10 version 1809 or later; use Windows 11 for ARM64
 
 A newer version is offered in a banner at the top of the window. **What's new** shows, as plain formatted text, the notes of every stable release the update brings, with **Open release page**, and offers **Skip this version**, which hides the offer until there is a newer one (**Check for Updates** still shows it). Long notes are cut after 20,000 characters or 2,000 lines; the releases page has the rest, and **Open release page** then opens that list. **Later** hides the banner until you next start the app, or until a daily check finds the update again, whichever comes first. Skipping wins over both. **Update** (or **Update and Restart** in Settings) downloads the installer for your architecture, checks it, runs it, and opens the app again when it finishes. Nothing is downloaded or installed until you press it. Previews and drafts are never offered.
 
-The installer is downloaded over up to eight connections, because GitHub's download host limits how fast each one is. An interrupted download continues where it stopped the next time you press **Update**; what it received is kept in your temporary folder for up to a week.
+The installer is downloaded over up to eight connections, because GitHub's download host limits how fast each one is. An interrupted download continues where it stopped the next time you press **Update**; what it received stays in your temporary folder, and after a week the next update check removes it.
 
 While a newer version is known and not skipped, starting the app looks it up again even within the 24 hours, so that the banner comes back.
 
