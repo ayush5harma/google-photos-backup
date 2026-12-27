@@ -97,6 +97,10 @@ screens, account addresses, real logs or attachment names. Downscale to at most
 
 ## Code and review
 
+Coding agents, and people who want the short list of rules that earlier fixes
+depend on, start with [AGENTS.md](AGENTS.md). When a fix teaches a rule worth
+keeping, add it there in the same pull request.
+
 Keep changes focused and explain the problem, resulting behavior, and checks in
 your pull request. Add meaningful regression tests for backup-state, deduplication,
 permissions, or uploader changes. Update docs and provide synthetic screenshots
