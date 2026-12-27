@@ -336,12 +336,7 @@ class Store internal constructor(
     fun add(uris: List<Uri>) {
         val added =
             uris.map { uri -> MediaItem(UUID.randomUUID().toString(), uri.toString(), displayName(uri)) }
-        update { s ->
-            s.copy(
-                items = s.items + added.filter { a -> s.items.none { it.uri == a.uri } },
-                notice = "${added.size} selected. Start when you're ready.",
-            )
-        }
+        update { it.withPicked(added) }
     }
 
     /** [BackupState.withFolder], saying on screen what a folder added by hand now lists. */
