@@ -117,4 +117,39 @@ public sealed class PreferencesFileTests : IDisposable
         Assert.Equal(["b"], saved.Folders);
         Assert.NotNull(saved.LastUpdateCheck);
     }
+
+    [Theory]
+    [InlineData("""{"Folders":["a"],"AutomaticBackups":true}""")]
+    [InlineData("""{"BackupEvery":99,"BackupMinuteOfDay":5000}""")]
+    public void SettingsWithoutAUsableScheduleLoadAsThroughTheDay(string contents)
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Settings, contents);
+
+        var preferences = new PreferencesFile(Settings).Load();
+
+        Assert.False(preferences.LoadFailed);
+        Assert.Equal(new BackupSchedule(), preferences.Schedule);
+        Assert.Null(preferences.NextScheduledRun);
+        Assert.Null(preferences.LastAutomaticStart);
+    }
+
+    [Fact]
+    public void TheScheduleAndItsTimesSurviveARestart()
+    {
+        var next = new DateTimeOffset(2026, 12, 28, 22, 30, 0, TimeSpan.Zero);
+        var file = new PreferencesFile(Settings);
+        var preferences = file.Load();
+        preferences.BackupEvery = BackupEvery.Daily;
+        preferences.BackupMinuteOfDay = 22 * 60 + 30;
+        preferences.LastAutomaticStart = next.AddDays(-1);
+        preferences.NextScheduledRun = next;
+
+        file.SaveUpdateState(preferences);
+
+        var saved = new PreferencesFile(Settings).Load();
+        Assert.Equal(new BackupSchedule(BackupEvery.Daily, 22 * 60 + 30), saved.Schedule);
+        Assert.Equal((next.AddDays(-1), next), (saved.LastAutomaticStart!.Value, saved.NextScheduledRun!.Value));
+        Assert.Contains("\"Daily\"", File.ReadAllText(Settings));
+    }
 }

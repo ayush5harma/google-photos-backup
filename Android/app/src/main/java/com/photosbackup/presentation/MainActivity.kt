@@ -29,6 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -189,27 +191,42 @@ class MainActivity : ComponentActivity() {
             containerColor = MaterialTheme.colorScheme.background,
             topBar = { UpdateBanner(updates, state.updates) },
             bottomBar = {
-                NavigationBar {
-                    listOf(
-                            "Backup" to Icons.Rounded.CloudUpload,
-                            "Activity" to Icons.Rounded.History,
-                            "Replicate" to Icons.Rounded.SyncAlt,
-                            "Settings" to Icons.Rounded.Settings,
-                        )
-                        .forEachIndexed { i, (label, icon) ->
-                            NavigationBarItem(
-                                selected = tab == i,
-                                onClick = { tab = i },
-                                icon = { Icon(icon, contentDescription = null) },
-                                label = { Text(label) },
-                            )
-                        }
+                // The page runs behind the pill, and scrolling a focused field into view
+                // stops at the page's edge, which is under it. With the keyboard up the pill
+                // goes, so the field being typed in (the sign-in data, for one) stays in sight.
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (!typing) {
+                    PillNavigation(
+                        listOf(
+                            PillTab("Backup", Icons.Rounded.CloudUpload),
+                            PillTab("Activity", Icons.Rounded.History),
+                            PillTab("Replicate", Icons.Rounded.SyncAlt),
+                            PillTab("Settings", Icons.Rounded.Settings),
+                        ),
+                        selected = tab,
+                        onSelect = { tab = it },
+                    )
                 }
             },
         ) { padding ->
+            // The pill floats: the page scrolls behind it, and the room it takes is left at
+            // the end of the content instead of being cut off the list.
+            val direction = LocalLayoutDirection.current
             LazyColumn(
-                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
-                contentPadding = PaddingValues(24.dp),
+                Modifier.fillMaxSize()
+                    .padding(
+                        start = padding.calculateStartPadding(direction),
+                        top = padding.calculateTopPadding(),
+                        end = padding.calculateEndPadding(direction),
+                    )
+                    .consumeWindowInsets(padding),
+                contentPadding =
+                    PaddingValues(
+                        start = 24.dp,
+                        top = 24.dp,
+                        end = 24.dp,
+                        bottom = 24.dp + padding.calculateBottomPadding(),
+                    ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 item {

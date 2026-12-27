@@ -69,6 +69,32 @@ public sealed class AutomaticPlanTests : IDisposable
         Assert.Equal(0, plan.AccountsLeftOut);
     }
 
+    [Theory]
+    [InlineData(false, false, true)]
+    // Waiting for its sign-in.
+    [InlineData(true, false, false)]
+    // Not included in backups.
+    [InlineData(false, true, false)]
+    public void WhetherAnyAccountCouldTakeARunDoesNotDependOnTheFolders(bool skipped, bool leftOut, bool expected)
+    {
+        var accounts = Accounts("one@example.com");
+        var id = accounts.Primary!.Id;
+        if (leftOut) accounts.Include(id, false);
+
+        Assert.Equal(expected, AutomaticPlan.HasAccount(accounts, [], _ => false,
+            skipped ? [AccountStore.Reference(id)] : []));
+    }
+
+    /// <summary>Device imports go to the primary account whether or not it is included.</summary>
+    [Fact]
+    public void ADeviceImportNeedsOnlyThePrimaryAccount()
+    {
+        var accounts = Accounts("one@example.com");
+        accounts.Include(accounts.Primary!.Id, false);
+
+        Assert.True(AutomaticPlan.HasAccount(accounts, ["import"], _ => true, []));
+    }
+
     private sealed class PlainProtector : ICredentialProtector
     {
         public byte[] Protect(byte[] clear) => clear.ToArray();

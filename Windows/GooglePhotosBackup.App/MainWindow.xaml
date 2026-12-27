@@ -316,8 +316,20 @@
                         <ToggleSwitch x:Name="AutomaticToggle" Header="Back up automatically" Toggled="Automatic_Toggled" />
                         <TextBlock x:Name="AutomaticStatusText" TextWrapping="Wrap"
                                    AutomationProperties.LiveSetting="Polite" />
-                        <TextBlock Text="While on, chosen folders back up when they change, after your PC wakes and every 30 minutes, and closing the window keeps the app running in the notification area, next to the clock. Back Up Now always works. Switching this off lets a backup that is uploading finish."
+                        <TextBlock Text="While on, closing the window keeps the app running in the notification area, next to the clock. Back Up Now always works. Switching this off lets a backup that is uploading finish."
                                    TextWrapping="Wrap" Opacity="0.75" />
+                        <ComboBox x:Name="ScheduleBox" Header="When" Width="360" IsEnabled="False"
+                                  SelectionChanged="Schedule_SelectionChanged">
+                            <ComboBoxItem Content="Through the day" Tag="ThroughTheDay" />
+                            <ComboBoxItem Content="Every 3 hours" Tag="ThreeHours" />
+                            <ComboBoxItem Content="Every 6 hours" Tag="SixHours" />
+                            <ComboBoxItem Content="Every 12 hours" Tag="TwelveHours" />
+                            <ComboBoxItem Content="Once a day at" Tag="Daily" />
+                        </ComboBox>
+                        <TimePicker x:Name="ScheduleTimePicker" Header="Time" IsEnabled="False" Visibility="Collapsed"
+                                    SelectedTimeChanged="ScheduleTime_Changed" />
+                        <TextBlock x:Name="ScheduleNote" TextWrapping="Wrap" Opacity="0.75"
+                                   AutomationProperties.LiveSetting="Polite" />
                         <ToggleSwitch x:Name="StartAtSignInToggle" Header="Open at sign-in" IsEnabled="False"
                                       Toggled="StartAtSignIn_Toggled" />
                         <TextBlock Text="Pause uploads when" Style="{ThemeResource BodyStrongTextBlockStyle}" />

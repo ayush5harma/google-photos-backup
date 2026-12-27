@@ -196,7 +196,7 @@ public sealed partial class MainWindow
             var installerPath = ((UpdateVerified)result).InstallerPath;
 
             // What it had confirmed is kept; no other starts while an update is installing.
-            if (_scheduler is not null) await _scheduler.StopAsync();
+            if (_scheduler is not null) await _scheduler.StopAsync(stillDue: true);
             // A backup may have been started while the download ran; check again at the moment of no return.
             // The verified download stays, so the next press does not fetch it again.
             if (UpdateBlockedByWork()) { ShowInstallStatus(UpdateBlockedMessage); return; }

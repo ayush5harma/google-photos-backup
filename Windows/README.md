@@ -59,6 +59,10 @@ The hamburger button switches between labeled navigation and a compact icon rail
 
 **Settings > Automatic backups > Back up automatically** is off until you turn it on. Chosen folders then back up when they change, after your PC wakes and every 30 minutes, by the same run as **Back Up Now**. Closing the window keeps the app in the notification area (next to the clock), whose menu has **Back up now**, **Pause**, **Open** and **Quit**. **Open at sign-in**, also off by default, starts it there when you sign in to Windows; the uninstaller removes that entry.
 
+**When** chooses the times. **Through the day**, the default, is what is described above. With **Every 3 hours**, **Every 6 hours**, **Every 12 hours** or **Once a day at** a time you confirm, a backup starts only when one is due. New photos wait for it, a time that passes while the PC is off, asleep or paused is made up once, and **Back Up Now** never waits. A backup cut off by shutting down continues at the next time.
+
+For these timed choices only, the app adds a task to Windows Task Scheduler, in a folder named **Photos Backup**, so that a backup also happens after **Quit**, or when you have not opened the app since signing in: it starts the app next to the clock. You have to be signed in to Windows for it to run, and Windows may start it a little late. The task is removed when you choose **Through the day** or turn automatic backups off, and by the uninstaller; do one of the first two before deleting a portable ZIP copy.
+
 Uploads wait on a metered network or with battery saver on, and, if you choose, on battery; the page says which is holding them. A backup that has to wait finishes its current batch first, and keeps accounts, Replicate and iCloud locked until it goes on or you cancel it. Notifications tell you what an automatic run backed up and when something needs you, without account names or file names. The rules are in the [reference](../docs/REFERENCE.md#automatic-backups-on-windows). Automatic backups have been compiled and checked by CI on synthetic data only; they have not yet run on a real PC with a real account.
 
 ### Several Google accounts

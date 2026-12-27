@@ -35,10 +35,11 @@ public sealed class PreferencesFile(string path)
         File.WriteAllText(temporary, JsonSerializer.Serialize(preferences));
         File.Move(temporary, path, true);
         _unreadable = false;
+        if (preferences.LoadFailed) preferences.SavedSinceFailedLoad = true;
     }
 
-    /// <summary>What the update check remembers. Never written over a file that could not be read, and a failure to
-    /// write is not worth interrupting anyone for.</summary>
+    /// <summary>What the app remembers by itself: the update check, and the schedule's times. Never written over a file
+    /// that could not be read, and a failure to write is not worth interrupting anyone for.</summary>
     public void SaveUpdateState(AppPreferences preferences)
     {
         if (_unreadable) return;

@@ -6,6 +6,17 @@ namespace GooglePhotosBackup.Core;
 /// </summary>
 public sealed record AutomaticPlan(IReadOnlyList<AccountTurn> Turns, int FoldersLeftOut, int AccountsLeftOut)
 {
+    /// <summary>Whether there is anyone to back up to, whatever the folders hold.</summary>
+    public static bool HasAccount(AccountStore accounts, IReadOnlyList<string> folders,
+        Func<string, bool> isDeviceImport, IReadOnlyCollection<string> skippedAccounts)
+    {
+        var primary = accounts.Primary?.Id;
+        return accounts.Accounts.Any(account =>
+            (accounts.IsIncluded(account.Id) || (account.Id == primary && folders.Any(isDeviceImport)))
+            && !skippedAccounts.Contains(AccountStore.Reference(account.Id))
+            && accounts.Credential(account.Id) is not null);
+    }
+
     /// <param name="skippedAccounts">Accounts waiting for a sign-in (<see cref="AccountStore.Reference"/>).</param>
     /// <param name="missingFolders">Chosen folders that are not there now.</param>
     public static AutomaticPlan Make(AccountStore accounts, IReadOnlyList<string> folders,
