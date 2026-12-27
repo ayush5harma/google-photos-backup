@@ -101,11 +101,14 @@ struct AppUpdateInstaller: Sendable {
         try Self.checkReplaceable(bundle)
         report(.downloading(0))
         let image = try await fetch(asset) { report(.downloading($0)) }
-        defer { try? FileManager.default.removeItem(at: image) }
 
         report(.verifying)
         let actual = try Self.sha256(of: image)
+        // The image stays for the next Update unless it is wrong or installed:
+        // a release host that gives one connection 8 to 45 KB/s (2026-12-27)
+        // makes downloading it again the slow part.
         guard actual == asset.sha256.lowercased() else {
+            AppUpdateFiles.discard(image)
             throw AppUpdateFailure.hashMismatch(expected: asset.sha256, actual: actual)
         }
         // Copied out beside the bundle it replaces: the last step is then a
@@ -138,6 +141,7 @@ struct AppUpdateInstaller: Sendable {
             if let trashed { try? FileManager.default.moveItem(at: trashed, to: bundle) }
             throw AppUpdateFailure.replaceFailed(error.localizedDescription)
         }
+        AppUpdateFiles.discard(image)
     }
 
     // MARK: Steps
@@ -219,102 +223,6 @@ struct AppUpdateInstaller: Sendable {
     }
 }
 
-/// The live download: https on every redirect, a size cap, progress as a
-/// fraction when the server says how much is coming.
-enum AppUpdateDownload {
-    static let fetch: AppUpdateInstaller.Fetch = { asset, progress in
-        try await Delegate(asset: asset, progress: progress, allowInsecureHost: nil).download()
-    }
-
-    /// A debug build's fixture on loopback is plain http; nothing else may be.
-    static func fetch(allowingInsecureHost host: String) -> AppUpdateInstaller.Fetch {
-        { asset, progress in try await Delegate(asset: asset, progress: progress, allowInsecureHost: host).download() }
-    }
-
-    private final class Delegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-        private let asset: AppUpdateAsset
-        private let progress: @Sendable (Double?) -> Void
-        private let allowInsecureHost: String?
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<URL, Error>?
-        private var result: Result<URL, Error>?
-
-        init(asset: AppUpdateAsset, progress: @escaping @Sendable (Double?) -> Void, allowInsecureHost: String?) {
-            self.asset = asset
-            self.progress = progress
-            self.allowInsecureHost = allowInsecureHost
-        }
-
-        func download() async throws -> URL {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 60
-            configuration.timeoutIntervalForResource = 30 * 60
-            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-            defer { session.finishTasksAndInvalidate() }
-            return try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    lock.withLock { self.continuation = continuation }
-                    session.downloadTask(with: asset.url).resume()
-                }
-            } onCancel: {
-                session.invalidateAndCancel()
-            }
-        }
-
-        private func allowed(_ url: URL?) -> Bool {
-            guard let url else { return false }
-            if url.scheme == "https" { return true }
-            return allowInsecureHost != nil && url.scheme == "http" && url.host == allowInsecureHost
-        }
-
-        private func finish(_ outcome: Result<URL, Error>) {
-            let waiting: CheckedContinuation<URL, Error>? = lock.withLock {
-                guard result == nil else { return nil }
-                result = outcome
-                defer { continuation = nil }
-                return continuation
-            }
-            waiting?.resume(with: outcome)
-        }
-
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(allowed(request.url) ? request : nil)
-        }
-
-        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-            if totalBytesWritten > AppUpdateInstaller.maxBytes {
-                downloadTask.cancel()
-                finish(.failure(AppUpdateFailure.downloadFailed("it is larger than \(AppUpdateInstaller.maxBytes / 1024 / 1024) MB")))
-                return
-            }
-            let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (asset.size ?? 0)
-            progress(expected > 0 ? min(1, Double(totalBytesWritten) / Double(expected)) : nil)
-        }
-
-        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-            guard let response = downloadTask.response as? HTTPURLResponse, response.statusCode == 200, allowed(response.url) else {
-                let status = (downloadTask.response as? HTTPURLResponse)?.statusCode
-                finish(.failure(AppUpdateFailure.downloadFailed(status.map { "the server answered \($0)" } ?? "no answer")))
-                return
-            }
-            // The system deletes `location` when this method returns.
-            let kept = FileManager.default.temporaryDirectory.appendingPathComponent("photos-backup-update-\(UUID().uuidString).dmg")
-            do {
-                try FileManager.default.moveItem(at: location, to: kept)
-                finish(.success(kept))
-            } catch {
-                finish(.failure(AppUpdateFailure.downloadFailed(error.localizedDescription)))
-            }
-        }
-
-        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            if let error { finish(.failure(AppUpdateFailure.downloadFailed(error.localizedDescription))) }
-        }
-    }
-}
-
 /// A release list GitHub refused to serve (its rate limit, or an outage).
 private struct AppUpdateRefused: Error { let status: Int }
 
@@ -380,6 +288,9 @@ final class AppUpdateModel {
         var assetScheme = "https"
         var assetHost = AppUpdateFeed.assetHost
         var installer = AppUpdateInstaller()
+        /// Told what a check offers, to remove any other download. Nothing by
+        /// default: a test must not remove files the installed app is keeping.
+        var tidy: @Sendable (_ offeredSha256: String?) -> Void = { _ in }
         /// The version this copy is.
         var running = AppUpdateModel.currentVersion
         /// The list's bytes and the status they came with.
@@ -397,16 +308,18 @@ final class AppUpdateModel {
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
 
+        private static let removeDownloads: @Sendable (String?) -> Void = { AppUpdateFiles().keepOnly(sha256: $0) }
+
         static var current: Source {
             #if DEBUG
             if AppEnvironment.isSandboxed, let raw = ProcessInfo.processInfo.environment["PHOTOS_BACKUP_UPDATE_FEED"],
                let url = URL(string: raw), url.scheme == "http", let host = url.host, host == "127.0.0.1" {
                 var installer = AppUpdateInstaller()
                 installer.fetch = AppUpdateDownload.fetch(allowingInsecureHost: host)
-                return Source(list: url, assetScheme: "http", assetHost: host, installer: installer)
+                return Source(list: url, assetScheme: "http", assetHost: host, installer: installer, tidy: Self.removeDownloads)
             }
             #endif
-            return Source()
+            return Source(tidy: Self.removeDownloads)
         }
     }
 
@@ -572,6 +485,8 @@ final class AppUpdateModel {
     /// Keeps what a check found, for the banner and the next launch, and says
     /// what Settings would show for it.
     private func keep(_ found: (check: AppUpdateCheck, notes: AppReleaseNotes)) -> Phase {
+        // A part-downloaded image of a release no longer on offer is removed.
+        if case .available(_, _, let asset) = found.check { source.tidy(asset?.sha256) } else { source.tidy(nil) }
         switch found.check {
         case .upToDate(let current):
             offer = nil
