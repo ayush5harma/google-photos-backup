@@ -33,6 +33,11 @@ private func run(uploaded: Int = 0, existing: Int = 0, failed: Int = 0, outcome:
             == "Still checking. It carries on while iOS allows, and iOS is asked for more time later.")
     }
 
+    @Test func aRunThatIsHeldSaysWhy() {
+        #expect(ShortcutReport.unfinished(done: 0, total: 5, waiting: .onBattery)
+            == "Paused on battery power. 0 of 5 done so far. The rest carries on while iOS allows, and iOS is asked for more time later.")
+    }
+
     @Test func aShortcutsRunIsAutomaticAndKeepsToTheConditions() {
         #expect(RunTrigger.shortcut.isAutomatic)
         #expect(!RunTrigger.shortcut.overridesConditions)

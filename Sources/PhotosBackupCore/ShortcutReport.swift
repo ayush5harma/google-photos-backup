@@ -30,9 +30,10 @@ public enum ShortcutReport {
     }
 
     /// The answer when the run outlasts the time an action has.
-    public static func unfinished(done: Int, total: Int) -> String {
+    public static func unfinished(done: Int, total: Int, waiting: WaitReason? = nil) -> String {
         let progress = total > 0 ? "\(done) of \(total) done so far. The rest carries on"
             : "Still checking. It carries on"
-        return progress + " while iOS allows, and iOS is asked for more time later."
+        let held = waiting.map { "\($0.title). " } ?? ""
+        return held + progress + " while iOS allows, and iOS is asked for more time later."
     }
 }
