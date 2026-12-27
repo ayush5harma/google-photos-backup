@@ -206,7 +206,7 @@ function Test-AppLifecycle {
         if ((Get-FileHash $Settings).Hash -ne $Before) { throw 'Unreadable settings were written over.' }
         if ((Get-Item -Path $RunKey).GetValue('GooglePhotosBackup') -ne $Entry) { throw 'Unreadable settings removed the sign-in entry.' }
         if (-not (Get-BackupTask)) { throw 'Unreadable settings removed the scheduled task.' }
-        Set-Content -Encoding utf8 -NoNewline $Settings $Readable
+        [System.IO.File]::WriteAllText($Settings, $Readable)
 
         $Running = Start-App @('--background')
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
