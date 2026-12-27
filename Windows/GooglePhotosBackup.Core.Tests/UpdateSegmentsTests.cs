@@ -134,6 +134,19 @@ public sealed class UpdateSegmentsTests : IDisposable
         Assert.Null(DownloadRecord.Load(RecordPath, FilePath, Sha, 2 * MiB));
     }
 
+    // Escapes that parse as JSON and then cannot be read as text.
+    [Theory]
+    [InlineData("""{"sha256":"\ud800","size":2097152,"received":[0,0]}""")]
+    [InlineData("""{"\ud800":1,"size":2097152,"received":[0,0]}""")]
+    public void ARecordWithTextThatCannotBeReadStartsClean(string json)
+    {
+        File.WriteAllBytes(FilePath, new byte[MiB]);
+        File.WriteAllText(RecordPath, json);
+
+        Assert.Null(DownloadRecord.Load(RecordPath, FilePath, Sha, 2 * MiB));
+        Assert.Null(DownloadRecord.Sha256Of(RecordPath));
+    }
+
     [Fact]
     public void ARecordForASizeAboveTheCapStartsClean()
     {

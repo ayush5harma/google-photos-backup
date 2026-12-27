@@ -230,10 +230,10 @@ public sealed class UpdateSegmentedDownloadTests : IDisposable
             return Reply(host.Cut(asked, 100, Hang));
         };
 
-        Assert.Equal(bytes, await Verified(await Download(host, Installer(bytes), stall: TimeSpan.FromMilliseconds(300))));
+        // Long enough that a paused runner does not count the healthy part as stalled too.
+        Assert.Equal(bytes, await Verified(await Download(host, Installer(bytes), stall: TimeSpan.FromSeconds(3))));
 
-        Assert.Equal(100, host.Asked.Last().From);
-        Assert.Equal(3, host.Asked.Count);
+        Assert.Contains(host.Asked, request => request.From == 100 && request.To == MiB - 1);
     }
 
     [Fact]

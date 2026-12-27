@@ -78,11 +78,12 @@ public sealed partial class MainWindow
         (_runCancellation is not null && !_automaticRun) || _icloudRunCancellation is not null || _connecting || _icloudConnecting
         || _signInWindow is not null || _stagingDeviceMedia || _icloudReclaiming || ReplicateRunning;
 
-    private static async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
+    private async Task<UpdateCheckResult> AskGitHubAsync(AppVersion current)
     {
         using var http = new HttpClient();
         var result = await UpdateChecker.CheckAsync(http, current, UpdateChecker.CurrentArchitecture(), CancellationToken.None);
-        UpdateDownloader.Prune(result);
+        // A check begun before Update was pressed must not remove the installer about to be started.
+        if (!_installingUpdate) UpdateDownloader.Prune(result);
         return result;
     }
 

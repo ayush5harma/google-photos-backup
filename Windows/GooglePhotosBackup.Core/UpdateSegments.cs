@@ -141,8 +141,16 @@ public static class DownloadRecord
         }
     }
 
-    private static string? Sha256(JsonElement record) =>
-        record.TryGetProperty("sha256", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static string? Sha256(JsonElement record)
+    {
+        // A lone surrogate or bad UTF-8 parses, and throws only when the text is read.
+        try
+        {
+            return record.TryGetProperty("sha256", out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : null;
+        }
+        catch (InvalidOperationException) { return null; }
+    }
 
     // TryGetInt64 throws for anything that is not a number.
     private static bool IsWhole(JsonElement element, out long value)
