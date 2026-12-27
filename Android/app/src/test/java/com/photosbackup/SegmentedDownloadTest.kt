@@ -505,4 +505,85 @@ class SegmentedDownloadTest {
         assertEquals(listOf(MIB.toLong(), 0L), have())
         assertEquals(setOf("download.part", "download.json"), folder.root.list()!!.toSet())
     }
+
+    /** Half of a two-part download on disk, as an earlier try left it. */
+    private fun halfKept(host: FakeHost) {
+        part.writeBytes(host.file.copyOf(MIB))
+        sidecar(sha256(host.file), host.file.size, MIB.toLong(), 0)
+    }
+
+    private fun assertHalfStillKept(host: FakeHost) {
+        assertArrayEquals(host.file.copyOf(MIB), part.readBytes())
+        assertEquals(listOf(MIB.toLong(), 0L), have())
+        assertEquals(setOf("download.part", "download.json"), folder.root.list()!!.toSet())
+    }
+
+    @Test
+    fun aBadAnswerWithoutRangesLeavesTheKeptPartAlone() {
+        val host = FakeHost(content(2 * MIB))
+        halfKept(host)
+        host.answer = { _, _ -> DownloadResponse(200, null, 5, ByteArrayInputStream(ByteArray(5))) }
+
+        val error = assertThrows(UpdateException::class.java) { download(host) }
+
+        assertEquals("The download does not match the checksum GitHub lists, so it was discarded.", error.message)
+        assertHalfStillKept(host)
+    }
+
+    @Test
+    fun progressDoesNotGoBackWhenTheRestComesInOneStream() {
+        val host = FakeHost(content(2 * MIB))
+        halfKept(host)
+        host.answer = { _, _ -> host.honest(null) }
+        val seen = mutableListOf<Long>()
+
+        download(host, onProgress = { seen += it })
+
+        assertArrayEquals(host.file, part.readBytes())
+        assertEquals(seen.sorted(), seen)
+        assertEquals(MIB.toLong(), seen.first())
+        assertEquals(2L * MIB, seen.last())
+    }
+
+    @Test
+    fun aStopEndsAStalledDownloadInOneStream() {
+        // Closing the connection under a read may throw, or may look like the end of the file.
+        for (throws in listOf(true, false)) {
+            val host = FakeHost(content(2 * MIB))
+            halfKept(host)
+            val closed = CountDownLatch(1)
+            val stop = java.util.concurrent.atomic.AtomicBoolean()
+            host.answer = { _, range ->
+                if (range != null) host.honest(null)
+                else {
+                    val stalled = host.cut(0L..<host.file.size.toLong(), 400) {
+                        stop.set(true)
+                        check(closed.await(20, TimeUnit.SECONDS)) { "the connection was not closed" }
+                        if (throws) throw IOException("socket closed") else -1
+                    }
+                    DownloadResponse(200, null, host.file.size.toLong(), stalled.body) { closed.countDown() }
+                }
+            }
+
+            val error = assertThrows(UpdateException::class.java) { download(host, stopped = stop::get) }
+
+            assertEquals("The download was stopped.", error.message)
+            assertHalfStillKept(host)
+        }
+    }
+
+    @Test
+    fun aHostThatSendsMoreThanAskedIsReadOnlyThatFar() {
+        val host = FakeHost(content(2 * MIB))
+        host.answer = { _, range ->
+            val from = range!!.first.toInt()
+            val more = host.file.copyOfRange(from, host.file.size) + ByteArray(4096) { 1 }
+            host.part(range, ByteArrayInputStream(more))
+        }
+
+        download(host)
+
+        assertArrayEquals(host.file, part.readBytes())
+        assertEquals(2, host.asked.size)
+    }
 }

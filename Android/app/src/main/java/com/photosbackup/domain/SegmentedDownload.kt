@@ -2,7 +2,6 @@ package com.photosbackup.domain
 
 import java.io.Closeable
 import java.io.File
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
@@ -125,9 +124,10 @@ class SegmentedDownload(
     }
 
     /**
-     * For a host that will not give ranges. It writes beside the part file, which keeps what it
-     * holds until a whole file has passed: one answer without ranges, late in a download, is no
-     * reason to lose it.
+     * For a host that will not give ranges. It starts from the beginning each time and writes
+     * beside the part file, which keeps what earlier parts left until a whole file has passed:
+     * one answer without ranges, late in a download, is no reason to lose it, nor is one that
+     * turns out to be some other body.
      */
     private fun inOneStream(
         part: File,
@@ -141,22 +141,38 @@ class SegmentedDownload(
         source.open(null).use { response ->
             if (response.status != 200) throw UpdateException("GitHub answered with error ${response.status}.")
             if (response.length > cap) throw tooLarge()
-            val body =
-                object : FilterInputStream(response.body) {
-                    override fun read(b: ByteArray, off: Int, len: Int): Int {
-                        if (stopped()) throw stopError()
-                        return super.read(b, off, len)
+            var total = 0L
+            // A read may wait out its whole timeout, so a stop closes the connection under it.
+            val read = CountDownLatch(1)
+            val watcher =
+                thread(name = "update-stop") {
+                    while (!read.await(WATCH_MILLIS, TimeUnit.MILLISECONDS)) {
+                        if (stopped()) {
+                            runCatching { response.close() }
+                            break
+                        }
                     }
                 }
-            var total = 0L
             try {
-                UpdateDownload.store(body, whole, sha256, cap, { total = it; progress.report(it) }, onVerifying)
-            } catch (error: UpdateException) {
-                if (error.message == UpdateDownload.MISMATCH) {
-                    part.delete()
-                    sidecar.delete()
-                }
+                UpdateDownload.store(
+                    response.body,
+                    whole,
+                    sha256,
+                    cap,
+                    onProgress = {
+                        if (stopped()) throw stopError()
+                        total = it
+                        progress.report(it)
+                    },
+                    onVerifying,
+                )
+            } catch (error: Exception) {
+                // What closing the connection did to the read is not the reason.
+                if (stopped()) throw stopError()
                 throw error
+            } finally {
+                read.countDown()
+                watcher.join()
             }
             progress.report(total, always = true)
         }
@@ -354,8 +370,9 @@ class SegmentedDownload(
         /**
          * The download is given up when a part fails this many times running and no part
          * received a byte between them. Counting one part's bytes alone ended downloads that
-         * were going well: measured 2026-12-27, new connections timed out for minutes while the
-         * open ones delivered megabytes.
+         * were going well. Measured 2026-12-27 from a JVM, which tries only the first address
+         * of a name: one of the download host's four addresses never connected and a second
+         * failed now and then, so one part spent its tries while others received megabytes.
          */
         const val TRIES = 5
         const val BUFFER = 64 * 1024
