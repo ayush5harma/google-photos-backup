@@ -18,8 +18,12 @@ class AutomaticBackupWorker(context: Context, params: WorkerParameters) : Backup
     override fun doWork(): Result {
         val device = PhoneDevice(applicationContext)
         val automatic = AutomaticRun(store, device)
+        val start = automatic.start(runAttemptCount)
+        // A timed schedule counts from the start just recorded, or looks again from now.
+        if (store.state.value.automatic.schedule.timed)
+            runCatching { AutomaticSchedule.arm(applicationContext) }
         val begun =
-            when (val start = automatic.start(runAttemptCount)) {
+            when (start) {
                 is AutomaticRun.Start.Skip -> return if (start.retry) Result.retry() else Result.success()
                 is AutomaticRun.Start.Go -> start
             }
@@ -48,8 +52,8 @@ class AutomaticBackupWorker(context: Context, params: WorkerParameters) : Backup
                     }
                 begun.plan
             }
-        val finish = automatic.finish(begun, failed, ended, runAttemptCount)
+        val finish = automatic.finish(begun, failed, ended, runAttemptCount, noForeground = refused)
         AutomaticNotifications.post(applicationContext, finish.notices)
-        return if (finish.retry || refused) Result.retry() else Result.success()
+        return if (finish.retry) Result.retry() else Result.success()
     }
 }

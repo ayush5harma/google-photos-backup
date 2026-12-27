@@ -2,11 +2,16 @@ package com.photosbackup
 
 import androidx.work.WorkInfo
 import com.photosbackup.data.*
+import com.photosbackup.domain.AutomaticSettings
+import com.photosbackup.domain.BackupSchedule
 import com.photosbackup.domain.DeviceConditions
+import com.photosbackup.domain.Every
 import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunStop
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,7 +48,7 @@ class AutomaticRunTest {
     private val store = softwareKey().let { key -> Store(files::get, { key }, files::names) }
     private val device = FakeDevice()
     private var now = 1_000_000_000L
-    private val automatic = AutomaticRun(store, device) { now }
+    private val automatic = AutomaticRun(store, device, { now }, { ZoneOffset.UTC })
 
     init {
         store.connect(auth(A))
@@ -651,5 +656,139 @@ class AutomaticRunTest {
         assertEquals(RunStop.SYSTEM, stop(WorkInfo.STOP_REASON_TIMEOUT))
         // Before Android 12 there is no reason to read.
         assertEquals(RunStop.SYSTEM, stop(WorkInfo.STOP_REASON_UNKNOWN))
+    }
+
+    private fun at(text: String) = LocalDateTime.parse(text).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    private fun choose(every: Every, minuteOfDay: Int = 22 * 60) =
+        store.chooseAutomatic(AutomaticSettings(enabled = true, schedule = BackupSchedule(every, minuteOfDay)))
+
+    /** The camera has something to send, and runs come every three hours. */
+    private fun everyThreeHours() {
+        choose(Every.THREE_HOURS)
+        device.camera = listOf("1")
+    }
+
+    @Test
+    fun aWakeBeforeTheRunIsDueDoesNothing() {
+        everyThreeHours()
+        store.mark { it.copy(lastStartedAt = now - 60 * MINUTE) }
+
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0))
+
+        assertEquals(0, device.queries)
+        assertEquals(now - 60 * MINUTE, store.state.value.marks.lastStartedAt)
+    }
+
+    @Test
+    fun aRunRecordsItsStartForTheSchedule() {
+        everyThreeHours()
+        store.mark { it.copy(owedAt = now - MINUTE) }
+
+        go()
+
+        assertEquals(now, store.state.value.marks.lastStartedAt)
+        assertEquals(0, store.state.value.marks.owedAt)
+    }
+
+    @Test
+    fun aRunThatFindsNothingToSendWasStillThatRun() {
+        choose(Every.THREE_HOURS)
+        store.mark { it.copy(owedAt = now - MINUTE) }
+
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0))
+
+        assertEquals(now, store.state.value.marks.lastStartedAt)
+        assertEquals(0, store.state.value.marks.owedAt)
+    }
+
+    @Test
+    fun aRunAskedForWhileDueStartsThoughItsConditionsCameAfterMidnight() {
+        choose(Every.DAILY, 23 * 60)
+        device.camera = listOf("1")
+        now = at("2026-12-28T00:30")
+        store.mark { it.copy(lastStartedAt = at("2026-12-26T23:00"), owedAt = at("2026-12-27T23:00")) }
+
+        go()
+    }
+
+    @Test
+    fun aRunStoppedForItsConditionsGoesOnWhenTheyReturn() {
+        everyThreeHours()
+        end(go(), stop = RunStop.CONDITIONS)
+        now += 20 * MINUTE
+
+        go(1)
+    }
+
+    /** Before Android 12 a stop names no reason, so it reads as the system's. */
+    @Test
+    fun aRunStoppedWhileAConditionNoLongerHoldsIsOwedOnOlderAndroidToo() {
+        everyThreeHours()
+        store.update { it.copy(automatic = it.automatic.copy(onlyWhileCharging = true)) }
+        device.network = device.network.copy(charging = true)
+        val begun = go()
+        device.network = device.network.copy(charging = false)
+
+        end(begun, stop = RunStop.SYSTEM)
+
+        assertEquals(now, store.state.value.marks.owedAt)
+    }
+
+    @Test
+    fun aFailedRunIsTriedAgainThoughTheNextOneIsNotDue() {
+        everyThreeHours()
+        val begun = go()
+        failUpload("1")
+
+        assertTrue(end(begun, failed = true).retry)
+        now += MINUTE
+
+        go(1)
+    }
+
+    @Test
+    fun aRunAndroidWouldNotKeepInTheForegroundIsTriedAgain() {
+        everyThreeHours()
+        val begun = go()
+        store.update { it.copy(running = false) }
+        store.working(false)
+
+        assertTrue(automatic.finish(begun, true, RunStop.NONE, 2, noForeground = true).retry)
+        now += MINUTE
+
+        go(3)
+    }
+
+    @Test
+    fun aCutOffRunsRemainderWaitsForTheNextOne() {
+        everyThreeHours()
+        end(go(), stop = RunStop.SYSTEM)
+        now += 20 * MINUTE
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(1))
+
+        now += 160 * MINUTE
+
+        go()
+    }
+
+    /** Guard: the button's run does not pass through the schedule, and does not move it. */
+    @Test
+    fun aBackupThePersonStartsIsNeverHeldBack() {
+        choose(Every.DAILY, 0)
+        store.mark { it.copy(lastStartedAt = now - MINUTE) }
+        store.replaceFolderFor(
+            store.state.value.generation,
+            DeviceFolder("7", "Camera", 1),
+            listOf(DeviceMedia("external:1", "content://media/1", "1.jpg")),
+        )
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0))
+        val generation = store.beginRun()!!.generation
+
+        val plan = RunPlan.prepare(store, automatic, generation, chosen = null)
+
+        assertNotNull(plan)
+        assertFalse(plan!!.automatic)
+        assertEquals(now - MINUTE, store.state.value.marks.lastStartedAt)
     }
 }

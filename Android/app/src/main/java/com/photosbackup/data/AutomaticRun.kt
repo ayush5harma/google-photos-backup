@@ -8,6 +8,7 @@ import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.domain.RunReport
 import com.photosbackup.domain.RunStop
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The phone as an automatic run sees it. */
@@ -56,6 +57,7 @@ class AutomaticRun(
     private val store: Store,
     private val device: AutomaticDevice,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     sealed interface Start {
         /** The accounts are taken: [state] holds the frozen selection. */
@@ -71,6 +73,12 @@ class AutomaticRun(
 
     fun start(attempt: Int): Start {
         val before = store.state.value
+        // Before anything is looked at: a wake before the schedule's time does nothing. An owed
+        // run was due when it was asked for, or is one that has to go again.
+        val schedule = before.automatic.schedule
+        if (before.automatic.enabled && schedule.timed && before.marks.owedAt == 0L &&
+            !schedule.isDue(clock(), before.marks.lastStartedAt, zone())
+        ) return Start.Skip(false)
         val gate =
             AutomaticPolicy.gate(
                 before.automatic,
@@ -96,12 +104,16 @@ class AutomaticRun(
         look()
         val accounts = store.state.value.automaticAccounts
         val waiting = store.state.value.items.any { item -> accounts.any { item.actionable(it.id) } }
-        if (!waiting) return Start.Skip(false)
+        if (!waiting) {
+            // Looking and finding nothing was this time's run.
+            mark { it.copy(lastStartedAt = clock(), owedAt = 0) }
+            return Start.Skip(false)
+        }
         val begun =
             store.beginAutomaticRun(accounts.map { it.id })
                 ?: return Start.Skip(AutomaticPolicy.retryBusy(attempt))
         // The accounts are taken from here: nothing may throw before the run releases them.
-        mark { it.copy(interruptedAt = clock()) }
+        mark { it.copy(interruptedAt = clock(), lastStartedAt = clock(), owedAt = 0) }
         return Start.Go(begun, accounts)
     }
 
@@ -160,8 +172,11 @@ class AutomaticRun(
         runCatching { store.mark(change) }
     }
 
-    /** Called once the worker has let go of the accounts. */
-    fun finish(begun: Start.Go, failed: Boolean, stop: RunStop, attempt: Int): Finish {
+    /**
+     * Called once the worker has let go of the accounts. With [noForeground], Android having
+     * refused the foreground service, the run is asked for again whatever the attempt.
+     */
+    fun finish(begun: Start.Go, failed: Boolean, stop: RunStop, attempt: Int, noForeground: Boolean = false): Finish {
         val now = clock()
         mark {
             when (stop) {
@@ -212,6 +227,15 @@ class AutomaticRun(
         val retry =
             failed && stop == RunStop.NONE && AutomaticPolicy.retryFailure(attempt) &&
                 selected.any { item -> left.any { item.actionable(it.id) } }
+        // The same run goes again: its start already moved the schedule on, so it is owed. Not a
+        // run Android cut off, whose remainder waits for the next time.
+        val again = retry || noForeground
+        // Before Android 12 a stop for a condition reads as the system's, so they are asked.
+        val stoppedForConditions =
+            stop == RunStop.CONDITIONS ||
+                stop == RunStop.SYSTEM && AutomaticPolicy.blocking(after.automatic, device.conditions()) != null
+        if (after.automatic.enabled && after.automatic.schedule.timed && (again || stoppedForConditions))
+            mark { it.copy(owedAt = now) }
         val finished = after.items.none { item -> after.included.any { item.needsWork(it.id) } }
         val waits = !finished && after.items.none { item -> after.automaticAccounts.any { item.actionable(it.id) } }
 
@@ -235,6 +259,6 @@ class AutomaticRun(
         } else if (!cut && !unsent) mark { it.copy(cutOffNotifiedAt = 0) }
         if (review) notices += RunNotices.ALBUM_REVIEW
         if (held) notices += RunNotices.ALBUM_HELD
-        return Finish(notices, retry)
+        return Finish(notices, again)
     }
 }

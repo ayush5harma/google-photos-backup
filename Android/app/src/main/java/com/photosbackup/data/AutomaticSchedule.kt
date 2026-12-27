@@ -6,6 +6,7 @@ import androidx.work.*
 import com.photosbackup.domain.AutomaticPolicy
 import com.photosbackup.domain.AutomaticSettings
 import com.photosbackup.domain.ScheduleSpec
+import java.time.ZoneId
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -15,7 +16,14 @@ interface WorkPort {
 
     fun cancel(name: String)
 
-    fun armTimer()
+    /** The armed timer's repeat interval; null with none armed. */
+    fun timerInterval(): Long?
+
+    /**
+     * [nextAt] is the time of the next firing, null for the interval's own. [replace] lays
+     * both over an armed timer; without it that one stays as it is.
+     */
+    fun armTimer(everyMillis: Long, nextAt: Long?, replace: Boolean)
 
     fun watchMedia(policy: ExistingWorkPolicy)
 
@@ -30,33 +38,97 @@ fun runConstraints(spec: ScheduleSpec) =
         .setRequiresBatteryNotLow(spec.batteryNotLow)
         .build()
 
-/** What starts automatic backups, and what ends them. */
-class Scheduler(private val work: WorkPort, private val settings: () -> AutomaticSettings) {
-    /** Arms or removes the timer and the library watch to match the setting. */
+/**
+ * What starts automatic backups, and what ends them.
+ *
+ * With a timed schedule nothing starts a run unless [BackupSchedule] says one is due, and one
+ * asked for is remembered as owed until it starts: the run then waits under WorkManager's
+ * constraints, and a phone plugged in after midnight still gets the run of the evening before.
+ */
+class Scheduler(
+    private val work: WorkPort,
+    private val settings: () -> AutomaticSettings,
+    private val marks: () -> AutomaticMarks = { AutomaticMarks() },
+    /** Records, or with 0 forgets, that a run is owed. */
+    private val owe: (Long) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+) {
+    /**
+     * Arms or removes the timer and the library watch to match the setting. A timed run that
+     * is due is asked for first: the timer is then moved past it, and this may be the process
+     * start that the timer's own firing caused.
+     */
     fun sync() {
-        if (!settings().enabled) {
+        val current = settings()
+        if (!current.enabled) {
             work.cancel(AutomaticSchedule.TIMER)
             work.cancel(AutomaticSchedule.MEDIA)
+            owe(0)
             // A queued run finds the switch off and does nothing; one already uploading ends.
             return
         }
-        work.armTimer()
-        work.watchMedia(ExistingWorkPolicy.KEEP)
+        if (current.schedule.timed) {
+            work.cancel(AutomaticSchedule.MEDIA)
+            trigger(fromPerson = false)
+            arm()
+        } else {
+            arm()
+            work.watchMedia(ExistingWorkPolicy.KEEP)
+        }
     }
 
-    /** Asks for an automatic run, if the switch is on. */
+    /** Sets the timer alone: what a run does once it has started, which moves the next one on. */
+    fun arm() {
+        val current = settings()
+        if (!current.enabled) return
+        val schedule = current.schedule
+        if (!schedule.timed) {
+            // Hourly is left as it stands; a slower one from a timed schedule is replaced.
+            val armed = work.timerInterval()
+            work.armTimer(
+                AutomaticSchedule.HOUR, null,
+                replace = armed != null && armed != AutomaticSchedule.HOUR,
+            )
+        } else
+            work.armTimer(
+                schedule.every.everyMillis ?: AutomaticSchedule.DAY,
+                schedule.wakeAfter(clock(), marks().lastStartedAt, zone()),
+                replace = true,
+            )
+    }
+
+    /** New or changed photos: they wait for a timed schedule, and its watch is not renewed. */
+    fun libraryChanged() {
+        val current = settings()
+        if (!current.enabled || current.schedule.timed) return
+        // Behind the one running, not in its place: replacing would cancel that work.
+        work.watchMedia(ExistingWorkPolicy.APPEND_OR_REPLACE)
+        trigger(fromPerson = false)
+    }
+
+    /** Asks for an automatic run, if the switch is on and the schedule allows one. */
     fun trigger(fromPerson: Boolean) {
         val current = settings()
         if (!current.enabled) return
         val states = work.states(AutomaticSchedule.RUN)
+        val running = WorkInfo.State.RUNNING in states
+        val waiting = WorkInfo.State.ENQUEUED in states || WorkInfo.State.BLOCKED in states
+        if (current.schedule.timed) {
+            // The run going is the due one; only a change the person made restarts it.
+            if (running && !fromPerson) return
+            val now = clock()
+            val kept = marks()
+            if (!running && kept.owedAt == 0L && !current.schedule.isDue(now, kept.lastStartedAt, zone())) {
+                // Queued under another schedule: it would do nothing, and would keep its old
+                // conditions when a run is next asked for.
+                if (fromPerson && waiting) work.cancel(AutomaticSchedule.RUN)
+                return
+            }
+            if (kept.owedAt == 0L) owe(now)
+        }
         val policy =
-            when (
-                AutomaticPolicy.enqueue(
-                    fromPerson,
-                    running = WorkInfo.State.RUNNING in states,
-                    waiting = WorkInfo.State.ENQUEUED in states || WorkInfo.State.BLOCKED in states,
-                )
-            ) {
+            when (AutomaticPolicy.enqueue(fromPerson, running, waiting)) {
                 AutomaticPolicy.Enqueue.NEW -> ExistingWorkPolicy.KEEP
                 AutomaticPolicy.Enqueue.AFTER_RUNNING -> ExistingWorkPolicy.APPEND_OR_REPLACE
                 AutomaticPolicy.Enqueue.REPLACE -> ExistingWorkPolicy.REPLACE
@@ -69,12 +141,19 @@ class Scheduler(private val work: WorkPort, private val settings: () -> Automati
     fun cancelRuns() {
         work.cancel(AutomaticSchedule.MANUAL)
         work.cancel(AutomaticSchedule.RUN)
+        owe(0)
     }
 }
 
 /**
- * [Scheduler] on WorkManager: an hourly timer and a watch on the photo library, both of which
- * only ask for the one queued run. WorkManager keeps them across reboots and app updates.
+ * [Scheduler] on WorkManager: a timer and, through the day, a watch on the photo library, both
+ * of which only ask for the one queued run. WorkManager keeps them across reboots and app
+ * updates. The timer carries no constraints; the run it asks for carries the person's.
+ *
+ * Read on 2026-12-27: a periodic request's interval is at least 15 minutes and its initial
+ * delay holds only the first run; `setNextScheduleTimeOverride` (2.9.0) sets the one next
+ * time, over interval and flex, and is cleared by that run. Once the timer has fired, 2.10.1
+ * holds it at least 15 minutes after that. Content URI triggers cannot be periodic.
  */
 object AutomaticSchedule {
     /** BackupWorker's own unique name. */
@@ -87,6 +166,9 @@ object AutomaticSchedule {
     private const val SETTLE_SECONDS = 20L
     private const val LATEST_SECONDS = 120L
 
+    const val HOUR = 3_600_000L
+    const val DAY = 24 * HOUR
+
     private val background = Executors.newSingleThreadExecutor()
 
     private class Port(context: Context) : WorkPort {
@@ -98,11 +180,23 @@ object AutomaticSchedule {
             work.cancelUniqueWork(name)
         }
 
-        override fun armTimer() {
+        override fun timerInterval() =
+            work.getWorkInfosForUniqueWork(TIMER).get()
+                .firstOrNull { !it.state.isFinished }
+                ?.periodicityInfo
+                ?.repeatIntervalMillis
+
+        /**
+         * UPDATE keeps when the timer was last armed or fired, and also an earlier override,
+         * which is why the hourly one clears it (WorkerUpdater, WorkManager 2.10.1).
+         */
+        override fun armTimer(everyMillis: Long, nextAt: Long?, replace: Boolean) {
+            val request = PeriodicWorkRequestBuilder<AutomaticTimerWorker>(everyMillis, TimeUnit.MILLISECONDS)
+            if (nextAt == null) request.clearNextScheduleTimeOverride() else request.setNextScheduleTimeOverride(nextAt)
             work.enqueueUniquePeriodicWork(
                 TIMER,
-                ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<AutomaticTimerWorker>(1, TimeUnit.HOURS).build(),
+                if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
+                request.build(),
             )
         }
 
@@ -138,11 +232,31 @@ object AutomaticSchedule {
     }
 
     private fun scheduler(context: Context) =
-        Scheduler(Port(context)) { Store.get(context).state.value.automatic }
+        Scheduler(
+            Port(context),
+            settings = { Store.get(context).state.value.automatic },
+            marks = { Store.get(context).state.value.marks },
+            owe = { at -> runCatching { Store.get(context).mark { it.copy(owedAt = at) } } },
+        )
 
-    fun sync(context: Context) = scheduler(context).sync()
+    /** [syncNow] off the calling thread, then [done]. */
+    fun sync(context: Context, done: () -> Unit = {}) {
+        val application = context.applicationContext
+        background.execute {
+            runCatching { syncNow(application) }
+            done()
+        }
+    }
 
-    fun watchMedia(context: Context, policy: ExistingWorkPolicy) = Port(context).watchMedia(policy)
+    /** Reads WorkManager's database, as [trigger] does, so not for the main thread. */
+    @Synchronized
+    fun syncNow(context: Context) = scheduler(context).sync()
+
+    @Synchronized
+    fun arm(context: Context) = scheduler(context).arm()
+
+    @Synchronized
+    fun libraryChanged(context: Context) = scheduler(context).libraryChanged()
 
     /**
      * [fromPerson] is for a change they made, which takes effect now. Reads WorkManager's
@@ -162,7 +276,7 @@ object AutomaticSchedule {
 
 class AutomaticTimerWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        AutomaticSchedule.sync(applicationContext)
+        AutomaticSchedule.syncNow(applicationContext)
         AutomaticSchedule.trigger(applicationContext)
         return Result.success()
     }
@@ -171,10 +285,7 @@ class AutomaticTimerWorker(context: Context, params: WorkerParameters) : Worker(
 /** Runs when Android reports new or changed photos or videos. */
 class MediaWatchWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        if (!Store.get(applicationContext).state.value.automatic.enabled) return Result.success()
-        // Behind this one, not in its place: replacing would cancel the work that is running.
-        AutomaticSchedule.watchMedia(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
-        AutomaticSchedule.trigger(applicationContext)
+        AutomaticSchedule.libraryChanged(applicationContext)
         return Result.success()
     }
 }
