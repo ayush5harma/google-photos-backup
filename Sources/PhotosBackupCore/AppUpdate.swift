@@ -68,6 +68,7 @@ public enum AppUpdateCheckError: Error, Equatable, CustomStringConvertible {
 public enum AppUpdateFeed {
     public static let releases = URL(string: "https://api.github.com/repos/ayush5harma/google-photos-backup/releases?per_page=30")!
     public static let latestPage = URL(string: "https://github.com/ayush5harma/google-photos-backup/releases/latest")!
+    public static let releasesPage = URL(string: "https://github.com/ayush5harma/google-photos-backup/releases")!
     /// Release files are served from here; an asset anywhere else is refused.
     public static let assetHost = "github.com"
 
@@ -99,6 +100,49 @@ public enum AppUpdateFeed {
         let draft: Bool?
         let prerelease: Bool?
         let assets: [Asset]?
+        let body: String?
+        let published_at: String?
+    }
+
+    /// The running version and the releases that may be offered to anyone.
+    private static func stable(_ list: Data, current: String) throws -> (running: AppVersion, releases: [(AppVersion, Release)]) {
+        guard let running = AppVersion(current) else { throw AppUpdateCheckError.noVersion(current) }
+        guard let releases = try? JSONDecoder().decode([Release].self, from: list) else { throw AppUpdateCheckError.unreadableList }
+        return (running, releases.compactMap { release in
+            guard release.draft != true, release.prerelease != true, release.tag_name.hasPrefix("v"),
+                  let version = AppVersion(String(release.tag_name.dropFirst())) else { return nil }
+            return (version, release)
+        })
+    }
+
+    /// 2026-12-27: what updating to `offered` brings, from the same answer the
+    /// check reads. A release above the one on offer is not listed.
+    public static func notes(_ list: Data, current: String, offered: String) throws -> AppReleaseNotes {
+        let (running, releases) = try stable(list, current: current)
+        var notes = AppReleaseNotes(releases: [], wasCut: false)
+        var room = AppReleaseNotes.limit
+        var rows = AppReleaseNotes.blockLimit
+        guard let newest = AppVersion(offered) else { return notes }
+        // Newest first, so a cut drops the oldest.
+        for (version, release) in releases.filter({ $0.0 > running && $0.0 <= newest }).sorted(by: { $0.0 > $1.0 }) {
+            guard room > 0, rows > 0 else {
+                notes.wasCut = true
+                break
+            }
+            let body = (release.body ?? "").unicodeScalars
+            if body.count > room { notes.wasCut = true }
+            let kept = String(String.UnicodeScalarView(body.prefix(room)))
+            room -= kept.unicodeScalars.count
+            let date = release.published_at.flatMap { try? Date($0, strategy: .iso8601) }
+            var note = AppReleaseNote(version: version.description, date: date, body: kept)
+            if note.blocks.count > rows {
+                note.blocks = Array(note.blocks.prefix(rows))
+                notes.wasCut = true
+            }
+            rows -= note.blocks.count
+            notes.releases.append(note)
+        }
+        return notes
     }
 
     /// `assetScheme` and `assetHost` are parameters only so a debug build can
@@ -107,14 +151,8 @@ public enum AppUpdateFeed {
         _ list: Data, current: String, architecture: String = AppUpdateFeed.architecture,
         assetScheme: String = "https", assetHost: String = AppUpdateFeed.assetHost
     ) throws -> AppUpdateCheck {
-        guard let running = AppVersion(current) else { throw AppUpdateCheckError.noVersion(current) }
-        guard let releases = try? JSONDecoder().decode([Release].self, from: list) else { throw AppUpdateCheckError.unreadableList }
-        let stable = releases.compactMap { release -> (AppVersion, Release)? in
-            guard release.draft != true, release.prerelease != true, release.tag_name.hasPrefix("v"),
-                  let version = AppVersion(String(release.tag_name.dropFirst())) else { return nil }
-            return (version, release)
-        }
-        guard let (version, release) = stable.max(by: { $0.0 < $1.0 }), version > running else {
+        let (running, releases) = try stable(list, current: current)
+        guard let (version, release) = releases.max(by: { $0.0 < $1.0 }), version > running else {
             return .upToDate(current: running.description)
         }
         let wanted = assetName(version: version.description, architecture: architecture)

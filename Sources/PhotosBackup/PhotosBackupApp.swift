@@ -177,6 +177,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let icon { NSApp.applicationIconImage = icon }
     }
 
+    /// 2026-12-27: becoming the active app is when a newer release is looked
+    /// for, never the launch itself: a login-item start, often before the
+    /// network is up, is not the person opening the app. The model decides
+    /// whether a check is due; what it finds waits in the main window, which is
+    /// not opened for it.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        checkForUpdates()
+    }
+
+    private func checkForUpdates() {
+        #if DEBUG
+        // Screenshot and scripted runs ask GitHub nothing by themselves.
+        if Snapshots.isRequested { return }
+        if AppEnvironment.isSandboxed, ProcessInfo.processInfo.environment["PHOTOS_BACKUP_UPDATE_FEED"] == nil { return }
+        #endif
+        Task { await model.updates.checkIfDue() }
+    }
+
     /// Dock icon or Finder double-click with no window open.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { AppRouter.shared.openMain() }
@@ -293,14 +311,20 @@ struct RootView: View {
             // smallest window (2026-10-26, #36).
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 300)
         } detail: {
-            switch section {
-            case .home: HomeView(section: $section)
-            case .albums: AlbumsView(section: $section)
-            case .devices: ConnectedDeviceView()
-            case .icloud: ICloudSourceView()
-            case .replicate: ReplicateView(replicate: model.replicate)
-            case .messages: MessagesView(section: $section)
-            case .activity: ActivityView(section: $section)
+            Group {
+                switch section {
+                case .home: HomeView(section: $section)
+                case .albums: AlbumsView(section: $section)
+                case .devices: ConnectedDeviceView()
+                case .icloud: ICloudSourceView()
+                case .replicate: ReplicateView(replicate: model.replicate)
+                case .messages: MessagesView(section: $section)
+                case .activity: ActivityView(section: $section)
+                }
+            }
+            // Over every page, pushing it down rather than covering it.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                UpdateBanner(updates: model.updates, update: model.updateAndRelaunch)
             }
         }
         .toolbar { MainToolbar(section: $section) }
