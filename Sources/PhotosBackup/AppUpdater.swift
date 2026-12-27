@@ -315,8 +315,13 @@ enum AppUpdateDownload {
     }
 }
 
-/// What Settings shows about updates, and the steps behind its two buttons.
-/// Checks are made only when the person asks: nothing runs at launch.
+/// A release list GitHub refused to serve (its rate limit, or an outage).
+private struct AppUpdateRefused: Error { let status: Int }
+
+/// What Settings and the main window's banner show about updates, and the
+/// steps behind their buttons. 2026-12-27: the app also looks by itself when
+/// it is opened or brought forward (`checkIfDue`); it never downloads or
+/// installs anything without a click.
 @MainActor
 @Observable
 final class AppUpdateModel {
@@ -336,8 +341,23 @@ final class AppUpdateModel {
     }
 
     private(set) var phase = Phase.idle
-    @ObservationIgnored private var offer: (version: String, asset: AppUpdateAsset)?
+    /// Why an Update did not happen, for the banner. A check that fails says
+    /// so only in Settings, and only when a person asked for it.
+    private(set) var installFailure: String?
+    private var preferences: AppUpdatePreferences {
+        didSet { defaults.set(try? JSONEncoder().encode(preferences), forKey: Self.key) }
+    }
+    /// "Later": in memory, so it lasts until the app is next opened.
+    private var putOff: String?
+    private var askedByPerson = false
+    @ObservationIgnored private var download: (version: String, asset: AppUpdateAsset)?
+    /// Counts what a person has started, so that an automatic check answering
+    /// late does not overwrite it.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var checkingByItself = false
     @ObservationIgnored private let source: Source
+    @ObservationIgnored private let defaults: UserDefaults
+    private static let key = "updates"
 
     /// Where the release list comes from. Releases always ask GitHub; a debug
     /// build inside a PHOTOS_BACKUP_SANDBOX run may name a fixture on loopback
@@ -348,6 +368,13 @@ final class AppUpdateModel {
         var assetScheme = "https"
         var assetHost = AppUpdateFeed.assetHost
         var installer = AppUpdateInstaller()
+        /// The version this copy is.
+        var running = AppUpdateModel.currentVersion
+        /// The list's bytes and the status they came with.
+        var load: @Sendable (URLRequest) async throws -> (Data, Int) = { request in
+            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
 
         static var current: Source {
             #if DEBUG
@@ -362,14 +389,48 @@ final class AppUpdateModel {
         }
     }
 
-    init(source: Source = .current) {
+    init(source: Source = .current, defaults: UserDefaults = AppEnvironment.defaults) {
         self.source = source
+        self.defaults = defaults
+        var saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AppUpdatePreferences.self, from: $0) }
+            ?? AppUpdatePreferences()
+        saved.offer = saved.offer?.stillNewer(than: source.running)
+        preferences = saved
+        if let offer = banner { phase = .available(version: offer.version, page: offer.page, canInstall: offer.canInstall) }
+    }
+
+    /// The newest release found, shown or not.
+    var offer: AppUpdateOffer? { preferences.offer }
+
+    /// The offer the main window puts at its top, if any.
+    var banner: AppUpdateOffer? {
+        guard let offer, offer.shows(running: source.running, skipped: preferences.skippedVersion,
+                                     later: putOff, askedByPerson: askedByPerson) else { return nil }
+        return offer
+    }
+
+    var checksAutomatically: Bool {
+        get { preferences.automatic }
+        set { preferences.automatic = newValue }
+    }
+
+    func later() {
+        putOff = offer?.version
+        installFailure = nil
+    }
+
+    func skip() {
+        preferences.skippedVersion = offer?.version
+        askedByPerson = false
+        installFailure = nil
+        if case .available = phase { phase = .idle }
     }
 
     /// The relaunch after a finished install failed: the new version is in
     /// place, and the person has to open it themselves.
     func report(failure message: String) {
         phase = .failed(message)
+        installFailure = message
     }
 
     var isWorking: Bool {
@@ -379,34 +440,82 @@ final class AppUpdateModel {
         }
     }
 
-    static var currentVersion: String {
+    nonisolated static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Development build"
     }
 
+    /// The check a person asks for: it says what it found, or why it could not.
     func check() async {
         guard !isWorking else { return }
+        asked += 1
         phase = .checking
-        offer = nil
+        installFailure = nil
+        download = nil
         do {
-            var request = URLRequest(url: source.list, timeoutInterval: 20)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
-            guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
-                phase = .failed("Could not check for updates: GitHub answered \((response as? HTTPURLResponse)?.statusCode ?? 0).")
-                return
-            }
-            switch try AppUpdateFeed.evaluate(data, current: Self.currentVersion, assetScheme: source.assetScheme, assetHost: source.assetHost) {
-            case .upToDate(let current):
-                phase = .upToDate(current)
-            case .available(let version, let page, let download):
-                offer = download.map { (version, $0) }
-                phase = .available(version: version, page: page, canInstall: download != nil)
-            }
-        } catch let error as AppUpdateCheckError {
-            phase = .failed("Could not check for updates: \(error.description)")
+            phase = keep(try await ask())
+            putOff = nil
+            askedByPerson = true
         } catch {
-            phase = .failed("Could not check for updates: \(error.localizedDescription)")
+            phase = .failed(Self.checkFailure(error))
         }
+    }
+
+    /// The automatic check: only when one is due, and silent when it fails.
+    func checkIfDue(now: Date = Date()) async {
+        // A development build has no version to compare, so it asks nothing.
+        guard preferences.isCheckDue(now: now), AppVersion(source.running) != nil,
+              !checkingByItself, !isWorking, !AppUpdateHold.active else { return }
+        checkingByItself = true
+        defer { checkingByItself = false }
+        let before = asked
+        let found = try? await ask()
+        preferences.checked(at: now, succeeded: found != nil)
+        guard let found, before == asked, !isWorking else { return }
+        let result = keep(found)
+        // Settings keeps what it was saying unless there is news for it: a
+        // version on offer and not skipped, or one that is no longer there.
+        let news = offer?.shows(running: source.running, skipped: preferences.skippedVersion,
+                                later: nil, askedByPerson: askedByPerson) == true
+        switch phase {
+        case .idle, .upToDate, .available:
+            if news { phase = result } else if case .available = phase { phase = .idle }
+        case .checking, .downloading, .verifying, .installing, .installed, .failed:
+            break
+        }
+    }
+
+    private func ask() async throws -> (check: AppUpdateCheck, notes: AppReleaseNotes) {
+        var request = URLRequest(url: source.list, timeoutInterval: 20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, status) = try await source.load(request)
+        guard status == 200 else { throw AppUpdateRefused(status: status) }
+        let check = try AppUpdateFeed.evaluate(data, current: source.running,
+                                               assetScheme: source.assetScheme, assetHost: source.assetHost)
+        return (check, try AppUpdateFeed.notes(data, current: source.running))
+    }
+
+    /// Keeps what a check found, for the banner and the next launch, and says
+    /// what Settings would show for it.
+    private func keep(_ found: (check: AppUpdateCheck, notes: AppReleaseNotes)) -> Phase {
+        switch found.check {
+        case .upToDate(let current):
+            preferences.offer = nil
+            download = nil
+            return .upToDate(current)
+        case .available(let version, let page, let asset):
+            preferences.offer = AppUpdateOffer(version: version, page: page, canInstall: asset != nil, notes: found.notes)
+            download = asset.map { (version, $0) }
+            return .available(version: version, page: page, canInstall: asset != nil)
+        }
+    }
+
+    private static func checkFailure(_ error: Error) -> String {
+        let reason = switch error {
+        case let error as AppUpdateRefused: "GitHub answered \(error.status)."
+        case let error as AppUpdateCheckError: error.description
+        default: error.localizedDescription
+        }
+        return "Could not check for updates: \(reason)"
     }
 
     /// Downloads, checks and installs the offered version over `bundle`.
@@ -415,15 +524,29 @@ final class AppUpdateModel {
     /// would pull the bundled Python out from under the uploader process.
     @discardableResult
     func install(busy: @escaping @MainActor @Sendable () -> Bool, replacing bundle: URL = Bundle.main.bundleURL) async -> Bool {
-        guard !isWorking, let offer else { return false }
+        guard !isWorking, offer != nil else { return false }
+        asked += 1
+        installFailure = nil
         guard !busy() else {
-            phase = .failed("Wait for the backup to finish, or stop it, then update.")
+            report(failure: "Wait for the backup to finish, or stop it, then update.")
             return false
         }
+        // An offer remembered from an earlier launch carries no checksum: the
+        // list is read again, and what GitHub lists now is what is installed.
+        if download == nil {
+            phase = .checking
+            do {
+                phase = keep(try await ask())
+            } catch {
+                report(failure: Self.checkFailure(error))
+                return false
+            }
+        }
+        guard let download else { return false }
         phase = .downloading(nil)
         do {
             try await source.installer.install(
-                version: offer.version, asset: offer.asset, replacing: bundle,
+                version: download.version, asset: download.asset, replacing: bundle,
                 stillIdle: {
                     await MainActor.run {
                         // Checked and closed in one step on the main actor: the
@@ -446,12 +569,12 @@ final class AppUpdateModel {
                         }
                     }
                 })
-            phase = .installed(offer.version)
+            phase = .installed(download.version)
             return true
         } catch let failure as AppUpdateFailure {
-            phase = .failed(failure.description)
+            report(failure: failure.description)
         } catch {
-            phase = .failed("The update could not be installed: \(error.localizedDescription)")
+            report(failure: "The update could not be installed: \(error.localizedDescription)")
         }
         // The old app is still in place, so it may work again.
         AppUpdateHold.active = false
