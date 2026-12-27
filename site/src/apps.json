@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.13.0",
+          "buildVersion": "47",
+          "date": "2026-12-28",
+          "localizedDescription": "Choose when automatic backups run: through the day, every 3, 6 or 12 hours, or once a day at a time you pick. A Back Up Photos action for the Shortcuts app starts a backup at an exact time or when the charger is connected. iOS still decides when the app may work in the background.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.13.0/Photos-Backup-0.13.0-iOS.ipa",
+          "size": 16166647,
+          "sha256": "0b9705626203afb1fb1caa736466cf69e36fed238be53002ac40b092f221bc69",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.12.1",
           "buildVersion": "46",
           "date": "2026-12-27",
