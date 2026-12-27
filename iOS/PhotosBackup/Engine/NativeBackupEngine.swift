@@ -984,6 +984,13 @@ final class NativeBackupEngine: BackupEngine {
             }
             finished(record, account: lane.account)
         }
+        // For "When": what iOS cut short is still owed; a run that went
+        // through the albums to the end counts.
+        if takesAlbums, expired {
+            model.oweAlbumBackup()
+        } else if takesAlbums, destination == .chosen, !stopping, !paused, !lanes.isEmpty, lanes.allSatisfy({ !$0.halted }) {
+            model.albumBackupCompleted()
+        }
         if expired { model.log(.run, "iOS ended the time it gave the app in the background; the next backup carries on.") }
         // What is backed up, or failed and listed for Retry, is picked no more.
         for lane in lanes {

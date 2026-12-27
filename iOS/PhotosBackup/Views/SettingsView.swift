@@ -26,6 +26,7 @@ struct SettingsView: View {
                 switch page {
                 case let .account(id): AccountDetailView(accountID: id)
                 case .backup: BackupSettingsView()
+                case .exactTime: ExactTimeView()
                 case .whenToBackUp: WhenToBackUpView()
                 case .notifications: NotificationSettingsView()
                 case .advanced: AdvancedSettingsView()

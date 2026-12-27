@@ -34,6 +34,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 enum SettingsPage: Hashable {
     case account(String)
     case backup
+    case exactTime
     case whenToBackUp
     case notifications
     case advanced
@@ -137,6 +138,11 @@ final class AppModel {
             let turnedOn = (settings.notifyWhenFinished && !oldValue.notifyWhenFinished)
                 || (settings.notifyAboutProblems && !oldValue.notifyAboutProblems)
             if turnedOn { Task { await notifier.requestAuthorization() } }
+            // What a background request asks for has changed.
+            if settings.automatic != oldValue.automatic || settings.schedule != oldValue.schedule
+                || settings.pauseOnBattery != oldValue.pauseOnBattery {
+                BackgroundCoordinator.shared.scheduleProcessing()
+            }
         }
     }
     private(set) var connectState: ConnectState = .idle
@@ -495,9 +501,36 @@ final class AppModel {
     /// The scene came to the front or left it.
     func sceneChanged(active: Bool) {
         guard !isFixture else { return }
+        // Not the return from a banner or Control Center, which only made the
+        // scene inactive.
+        let returned = active && !isInFront
         isInFront = active
         BackgroundCoordinator.shared.sceneChanged(active: active)
         if active { Task { await refreshPhotosStatus() } }
+        // In a timed choice nothing but iOS would start a backup that came due
+        // while the app was away. A paused one stays paused.
+        if returned, settings.schedule != .throughTheDay, !automaticRunHeld, status.phase != .paused,
+           !BackgroundCoordinator.shared.isAwaitingRun {
+            automaticRun(trigger: .launch)
+        }
+    }
+
+    // MARK: - Schedule
+
+    /// When the albums were last gone through to the end, for "When". Its own
+    /// key: writing it must not run the settings' didSet, and Clear Activity
+    /// must not make a backup due.
+    var lastAlbumBackup: Date? { AppEnvironment.defaults.object(forKey: Self.lastAlbumBackupKey) as? Date }
+    private static let lastAlbumBackupKey = "lastAlbumBackup"
+
+    func albumBackupCompleted() {
+        guard !isFixture else { return }
+        AppEnvironment.defaults.set(Date(), forKey: Self.lastAlbumBackupKey)
+    }
+
+    /// A backup was cut short: it is due, whatever the schedule says.
+    func oweAlbumBackup() {
+        AppEnvironment.defaults.removeObject(forKey: Self.lastAlbumBackupKey)
     }
 
     /// The processing task's run: an automatic one, held by the same
@@ -557,10 +590,11 @@ final class AppModel {
     /// first network report on every launch must not start one of its own.
     /// A background task waiting for its run gets it, under its own trigger.
     private func conditionsChanged() {
-        guard automaticRunHeld || BackgroundCoordinator.shared.isAwaitingRun,
-              conditions.blocking(for: settings) == nil else { return }
+        // Not for a refresh task: it decides for itself what it may start.
+        let awaited = BackgroundCoordinator.shared.processingAwaitsRun
+        guard automaticRunHeld || awaited, conditions.blocking(for: settings) == nil else { return }
         automaticRunHeld = false
-        automaticRun(trigger: BackgroundCoordinator.shared.isAwaitingRun ? .background : .conditions)
+        automaticRun(trigger: awaited ? .background : .conditions)
     }
 
     var selectedAlbums: [LibraryAlbum] { albums.filter { state.selectedAlbumIDs.contains($0.id) } }
@@ -740,13 +774,14 @@ final class AppModel {
     }
 
     /// An automatic run: only with automatic backups on, someone signed in,
-    /// Photos readable and nothing holding it.
+    /// Photos readable, one due by "When" and nothing holding it.
     func automaticRun(trigger: RunTrigger) {
         // A run of picks alone takes no albums, so one asked for now follows
         // it; but an automatic request must not undo a Pause or Stop.
         let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
         guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
-              !status.isActive || followsPicks else { return }
+              !status.isActive || followsPicks,
+              settings.schedule.allows(trigger, now: Date(), lastRun: lastAlbumBackup) else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
@@ -832,6 +867,7 @@ final class AppModel {
             .init("Quality", settings.quality.title),
             .init("Recreate albums", onOff(settings.mirrorAlbums)),
             .init("Back up automatically", onOff(settings.automatic)),
+            .init("When", settings.schedule.reportValue),
             .init("Upload edited photos again", onOff(settings.reuploadEdits)),
             .init("Wi-Fi only", onOff(settings.pauseOnExpensiveNetwork)),
             .init("Pause in Low Data Mode", onOff(settings.pauseInLowDataMode)),
