@@ -6,7 +6,7 @@ import Foundation
 // installed it.
 
 /// One release's notes, as GitHub serves them: remote text, in Markdown.
-public struct AppReleaseNote: Codable, Equatable, Sendable, Identifiable {
+public struct AppReleaseNote: Equatable, Sendable, Identifiable {
     public var version: String
     public var date: Date?
     public var body: String
@@ -19,7 +19,7 @@ public struct AppReleaseNote: Codable, Equatable, Sendable, Identifiable {
 
 /// The notes of every release newer than the running one, newest first, so
 /// someone who jumps two versions reads both.
-public struct AppReleaseNotes: Codable, Equatable, Sendable {
+public struct AppReleaseNotes: Equatable, Sendable {
     /// Unicode scalars, not characters: stacked combining marks make one
     /// character of any length.
     public static let limit = 20_000
@@ -31,10 +31,8 @@ public struct AppReleaseNotes: Codable, Equatable, Sendable {
     }
 }
 
-/// A newer release as the last check found it. It is kept between launches so
-/// that "Later" lasts only until the next one. It holds no download address or
-/// checksum: those are only ever taken from a list just read from GitHub.
-public struct AppUpdateOffer: Codable, Equatable, Sendable, Identifiable {
+/// A newer release as a check found it, for the banner and the notes.
+public struct AppUpdateOffer: Equatable, Sendable, Identifiable {
     public var id: String { version }
     public var version: String
     public var page: URL
@@ -54,15 +52,6 @@ public struct AppUpdateOffer: Codable, Equatable, Sendable, Identifiable {
         if !askedByPerson, let skipped = skipped.flatMap({ AppVersion($0) }), version <= skipped { return false }
         return true
     }
-
-    /// A remembered offer as it stands for the version now running: nil once
-    /// that has caught up, and without the notes already installed.
-    public func stillNewer(than running: String) -> AppUpdateOffer? {
-        guard let running = AppVersion(running), let version = AppVersion(version), version > running else { return nil }
-        var offer = self
-        offer.notes.releases.removeAll { (AppVersion($0.version) ?? running) <= running }
-        return offer
-    }
 }
 
 /// What the app remembers about updates, and when it may ask GitHub by itself.
@@ -76,7 +65,10 @@ public struct AppUpdatePreferences: Codable, Equatable, Sendable {
     public var lastCheck: Date?
     public var lastFailure: Date?
     public var skippedVersion: String?
-    public var offer: AppUpdateOffer?
+    /// The newest version a check found above the one then running. While it
+    /// is still above and not skipped, each start asks again, so that "Later"
+    /// lasts only until the app is next started.
+    public var newestFound: String?
 
     public init() {}
 
@@ -86,20 +78,31 @@ public struct AppUpdatePreferences: Codable, Equatable, Sendable {
         lastCheck = try values.decodeIfPresent(Date.self, forKey: .lastCheck)
         lastFailure = try values.decodeIfPresent(Date.self, forKey: .lastFailure)
         skippedVersion = try values.decodeIfPresent(String.self, forKey: .skippedVersion)
-        offer = try values.decodeIfPresent(AppUpdateOffer.self, forKey: .offer)
+        newestFound = try values.decodeIfPresent(String.self, forKey: .newestFound)
     }
 
+    /// `atStart` is the first look a new process takes; coming back to one
+    /// that has been running keeps the plain day.
+    ///
     /// A time later than now means the clock was set back since; waiting for
     /// it to catch up could stop checks for months, so it counts as due.
-    public func isCheckDue(now: Date) -> Bool {
+    public func isCheckDue(now: Date, atStart: Bool, running: String) -> Bool {
         guard automatic else { return false }
         if let lastFailure, lastFailure > lastCheck ?? .distantPast {
             let waited = now.timeIntervalSince(lastFailure)
             return waited < 0 || waited >= Self.retryAfterFailure
         }
+        if atStart, isWaiting(running: running) { return true }
         guard let lastCheck else { return true }
         let waited = now.timeIntervalSince(lastCheck)
         return waited < 0 || waited > Self.interval
+    }
+
+    /// A version found before that is neither installed nor skipped.
+    private func isWaiting(running: String) -> Bool {
+        guard let found = newestFound.flatMap({ AppVersion($0) }), let running = AppVersion(running), found > running else { return false }
+        guard let skipped = skippedVersion.flatMap({ AppVersion($0) }) else { return true }
+        return found > skipped
     }
 
     public mutating func checked(at time: Date, succeeded: Bool) {
@@ -208,16 +211,34 @@ public enum ReleaseMarkdown {
     }
 
     public static func spans(_ text: String) -> [Span] {
+        let characters = Array(text)
         var spans: [Span] = []
-        scan(Array(text)[...], bold: false, depth: 0, into: &spans)
+        scan(characters[...], closings: closings(characters), bold: false, depth: 0, into: &spans)
         return spans
     }
 
-    /// How far a closing mark is looked for, so that thousands of unclosed
-    /// brackets cannot stall the window.
+    /// Where each "[" and "(" is closed, found in one pass: looking ahead from
+    /// every opening one let a page of unclosed brackets stall the window.
+    private static func closings(_ text: [Character]) -> [Int: Int] {
+        var closings: [Int: Int] = [:]
+        var square: [Int] = [], round: [Int] = []
+        for (position, character) in text.enumerated() {
+            switch character {
+            case "[": square.append(position)
+            case "(": round.append(position)
+            case "]": if let open = square.popLast() { closings[open] = position }
+            case ")": if let open = round.popLast() { closings[open] = position }
+            default: break
+            }
+        }
+        return closings
+    }
+
+    /// How far any other closing mark is looked for.
     private static let reach = 2_000
 
-    private static func scan(_ text: ArraySlice<Character>, bold outer: Bool, depth: Int, into spans: inout [Span]) {
+    private static func scan(_ text: ArraySlice<Character>, closings: [Int: Int], bold outer: Bool, depth: Int,
+                             into spans: inout [Span]) {
         var opened = false
         var plain = ""
         var index = text.startIndex
@@ -249,10 +270,10 @@ public enum ReleaseMarkdown {
                 add(String(text[(index + 1)..<end]), code: true)
                 index = end + 1
             } else if depth < 4, character == "[" || (character == "!" && next == "["),
-                      let link = link(text, at: character == "[" ? index : index + 1) {
+                      let link = link(text, closings: closings, at: character == "[" ? index : index + 1) {
                 // A link reads as its text and an image as its description.
                 flush()
-                scan(link.label, bold: outer || opened, depth: depth + 1, into: &spans)
+                scan(link.label, closings: closings, bold: outer || opened, depth: depth + 1, into: &spans)
                 index = link.end
             } else if character == "<", String(text[index...].prefix(9)).range(of: "^<https?://", options: .regularExpression) != nil,
                       let end = find(">", after: index) {
@@ -279,20 +300,10 @@ public enum ReleaseMarkdown {
     }
 
     /// `[label](address)` starting at `start`, brackets and parentheses matched.
-    private static func link(_ text: ArraySlice<Character>, at start: Int) -> (label: ArraySlice<Character>, end: Int)? {
-        func closing(_ open: Character, _ close: Character, from: Int) -> Int? {
-            var depth = 0
-            for position in from..<min(text.endIndex, from + reach) {
-                if text[position] == open { depth += 1 }
-                if text[position] == close {
-                    depth -= 1
-                    if depth == 0 { return position }
-                }
-            }
-            return nil
-        }
-        guard let label = closing("[", "]", from: start), label + 1 < text.endIndex, text[label + 1] == "(",
-              let address = closing("(", ")", from: label + 1) else { return nil }
+    private static func link(_ text: ArraySlice<Character>, closings: [Int: Int],
+                             at start: Int) -> (label: ArraySlice<Character>, end: Int)? {
+        guard let label = closings[start], label + 1 < text.endIndex, text[label + 1] == "(",
+              let address = closings[label + 1], address < text.endIndex else { return nil }
         return (text[(start + 1)..<label], address + 1)
     }
 }

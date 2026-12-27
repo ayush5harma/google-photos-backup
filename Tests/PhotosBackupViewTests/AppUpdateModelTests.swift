@@ -43,16 +43,45 @@ import Testing
         #expect(server.downloads.isEmpty, "nothing is downloaded without a click")
     }
 
-    @Test func theNextOpenShowsTheOfferWithoutAskingAgain() async {
+    @Test func theNextStartAsksAgainForAnUpdateStillWaiting() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let first = model()
+        await first.checkIfDue(now: now)
+        // Coming back to the same process keeps the day.
+        await first.checkIfDue(now: now.addingTimeInterval(3600))
+        #expect(server.asked == 1)
+
+        let restarted = model()
+        await restarted.checkIfDue(now: now.addingTimeInterval(3600))
+        #expect(server.asked == 2)
+        #expect(restarted.banner?.version == "0.12.0")
+        await restarted.checkIfDue(now: now.addingTimeInterval(7200))
+        #expect(server.asked == 2)
+
+        // Once that version is the one running, a start waits for the day again.
+        let updated = model(current: "0.12.0")
+        await updated.checkIfDue(now: now.addingTimeInterval(7200))
+        #expect(server.asked == 2)
+    }
+
+    @Test func aStartWithNothingWaitingDoesNotAskAgain() async {
+        defer { cleanUp() }
+        server.releases = ["0.11.1"]
+        await model().checkIfDue(now: now)
+        await model().checkIfDue(now: now.addingTimeInterval(3600))
+        #expect(server.asked == 1)
+    }
+
+    @Test func aStartAfterAFailedCheckStillWaitsAnHour() async {
         defer { cleanUp() }
         server.releases = ["0.12.0"]
         await model().checkIfDue(now: now)
-        let reopened = model()
-        await reopened.checkIfDue(now: now.addingTimeInterval(3600))
-        #expect(server.asked == 1)
-        #expect(reopened.banner?.version == "0.12.0")
-        // Once that version is the one running, there is nothing to offer.
-        #expect(model(current: "0.12.0").banner == nil)
+        server.status = 403
+        await model().checkIfDue(now: now.addingTimeInterval(60))
+        #expect(server.asked == 2)
+        await model().checkIfDue(now: now.addingTimeInterval(660))
+        #expect(server.asked == 2)
     }
 
     @Test func aFailedAutomaticCheckShowsNothingAndWaitsAnHour() async {
@@ -103,7 +132,9 @@ import Testing
         #expect(model.banner == nil)
         await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
         #expect(model.banner == nil, "the same version stays put away")
-        #expect(self.model().banner?.version == "0.12.0")
+        let restarted = self.model()
+        await restarted.checkIfDue(now: now.addingTimeInterval(26 * 3600))
+        #expect(restarted.banner?.version == "0.12.0")
     }
 
     @Test func aSkippedVersionReturnsOnlyForAPersonOrANewerRelease() async {
@@ -114,6 +145,10 @@ import Testing
         first.skip()
         #expect(first.banner == nil)
         #expect(first.phase == .idle)
+
+        // A skipped version is not waiting: a start inside the day asks nothing.
+        await model().checkIfDue(now: now.addingTimeInterval(3600))
+        #expect(server.asked == 1)
 
         let reopened = model()
         await reopened.checkIfDue(now: now.addingTimeInterval(25 * 3600))
@@ -139,7 +174,8 @@ import Testing
         await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
         #expect(model.banner == nil)
         #expect(model.phase == .idle)
-        #expect(self.model().banner == nil)
+        await self.model().checkIfDue(now: now.addingTimeInterval(26 * 3600))
+        #expect(server.asked == 2, "nothing is left waiting")
     }
 
     @Test func aFailedManualCheckStillSaysSo() async {
@@ -150,26 +186,27 @@ import Testing
         #expect(model.phase == .failed("Could not check for updates: GitHub answered 403."))
     }
 
-    @Test func updatingARememberedOfferReadsTheListAgainForItsChecksum() async throws {
+    @Test func theBannersUpdateStillWorksAfterAManualCheckThatFailed() async throws {
         defer { cleanUp() }
         server.releases = ["0.12.0"]
-        await model().checkIfDue(now: now)
-        let reopened = model()
+        let model = model()
+        await model.checkIfDue(now: now)
+        server.status = 403
+        await model.check()
+        #expect(model.banner?.version == "0.12.0")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         let bundle = folder.appendingPathComponent("Photos Backup.app", isDirectory: true)
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        // A backup in progress refuses before anything is asked.
-        #expect(await !reopened.install(busy: { true }, replacing: bundle))
-        #expect(server.asked == 1)
-        #expect(reopened.installFailure == "Wait for the backup to finish, or stop it, then update.")
+        #expect(await !model.install(busy: { true }, replacing: bundle))
+        #expect(server.downloads.isEmpty)
+        #expect(model.installFailure == "Wait for the backup to finish, or stop it, then update.")
 
-        #expect(await !reopened.install(busy: { false }, replacing: bundle))
-        #expect(server.asked == 2)
+        #expect(await !model.install(busy: { false }, replacing: bundle))
         #expect(server.downloads.map(\.lastPathComponent) == ["Photos-Backup-0.12.0-macOS-\(AppUpdateFeed.architecture).dmg"])
-        #expect(reopened.installFailure == "The update could not be downloaded: stopped by the test")
-        #expect(reopened.banner?.version == "0.12.0", "the offer stays, to try again")
+        #expect(model.installFailure == "The update could not be downloaded: stopped by the test")
+        #expect(model.banner?.version == "0.12.0", "the offer stays, to try again")
     }
 }
 

@@ -341,6 +341,8 @@ final class AppUpdateModel {
     }
 
     private(set) var phase = Phase.idle
+    /// The newest release found since the app started, shown or not.
+    private(set) var offer: AppUpdateOffer?
     /// Why an Update did not happen, for the banner. A check that fails says
     /// so only in Settings, and only when a person asked for it.
     private(set) var installFailure: String?
@@ -355,6 +357,7 @@ final class AppUpdateModel {
     /// late does not overwrite it.
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var checkingByItself = false
+    @ObservationIgnored private var hasLooked = false
     @ObservationIgnored private let source: Source
     @ObservationIgnored private let defaults: UserDefaults
     private static let key = "updates"
@@ -392,15 +395,9 @@ final class AppUpdateModel {
     init(source: Source = .current, defaults: UserDefaults = AppEnvironment.defaults) {
         self.source = source
         self.defaults = defaults
-        var saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AppUpdatePreferences.self, from: $0) }
+        preferences = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AppUpdatePreferences.self, from: $0) }
             ?? AppUpdatePreferences()
-        saved.offer = saved.offer?.stillNewer(than: source.running)
-        preferences = saved
-        if let offer = banner { phase = .available(version: offer.version, page: offer.page, canInstall: offer.canInstall) }
     }
-
-    /// The newest release found, shown or not.
-    var offer: AppUpdateOffer? { preferences.offer }
 
     /// The offer the main window puts at its top, if any.
     var banner: AppUpdateOffer? {
@@ -450,7 +447,6 @@ final class AppUpdateModel {
         asked += 1
         phase = .checking
         installFailure = nil
-        download = nil
         do {
             phase = keep(try await ask())
             putOff = nil
@@ -462,8 +458,10 @@ final class AppUpdateModel {
 
     /// The automatic check: only when one is due, and silent when it fails.
     func checkIfDue(now: Date = Date()) async {
+        let atStart = !hasLooked
+        hasLooked = true
         // A development build has no version to compare, so it asks nothing.
-        guard preferences.isCheckDue(now: now), AppVersion(source.running) != nil,
+        guard preferences.isCheckDue(now: now, atStart: atStart, running: source.running), AppVersion(source.running) != nil,
               !checkingByItself, !isWorking, !AppUpdateHold.active else { return }
         checkingByItself = true
         defer { checkingByItself = false }
@@ -499,11 +497,13 @@ final class AppUpdateModel {
     private func keep(_ found: (check: AppUpdateCheck, notes: AppReleaseNotes)) -> Phase {
         switch found.check {
         case .upToDate(let current):
-            preferences.offer = nil
+            offer = nil
+            preferences.newestFound = nil
             download = nil
             return .upToDate(current)
         case .available(let version, let page, let asset):
-            preferences.offer = AppUpdateOffer(version: version, page: page, canInstall: asset != nil, notes: found.notes)
+            offer = AppUpdateOffer(version: version, page: page, canInstall: asset != nil, notes: found.notes)
+            preferences.newestFound = version
             download = asset.map { (version, $0) }
             return .available(version: version, page: page, canInstall: asset != nil)
         }
@@ -524,25 +524,13 @@ final class AppUpdateModel {
     /// would pull the bundled Python out from under the uploader process.
     @discardableResult
     func install(busy: @escaping @MainActor @Sendable () -> Bool, replacing bundle: URL = Bundle.main.bundleURL) async -> Bool {
-        guard !isWorking, offer != nil else { return false }
+        guard !isWorking, let download else { return false }
         asked += 1
         installFailure = nil
         guard !busy() else {
             report(failure: "Wait for the backup to finish, or stop it, then update.")
             return false
         }
-        // An offer remembered from an earlier launch carries no checksum: the
-        // list is read again, and what GitHub lists now is what is installed.
-        if download == nil {
-            phase = .checking
-            do {
-                phase = keep(try await ask())
-            } catch {
-                report(failure: Self.checkFailure(error))
-                return false
-            }
-        }
-        guard let download else { return false }
         phase = .downloading(nil)
         do {
             try await source.installer.install(

@@ -15,35 +15,69 @@ import Testing
 
     @Test func theSwitchIsOnByDefaultAndAFirstCheckIsDue() {
         #expect(AppUpdatePreferences().automatic)
-        #expect(AppUpdatePreferences().isCheckDue(now: now))
+        #expect(AppUpdatePreferences().isCheckDue(now: now, atStart: false, running: "0.11.1"))
     }
 
     @Test func nothingIsDueWhileTheSwitchIsOff() {
-        #expect(!preferences(automatic: false).isCheckDue(now: now))
-        #expect(!preferences(automatic: false, checkedAgo: 90 * 3600).isCheckDue(now: now))
-        #expect(!preferences(automatic: false, failedAgo: 90 * 3600).isCheckDue(now: now))
+        #expect(!preferences(automatic: false).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(!preferences(automatic: false, checkedAgo: 90 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(!preferences(automatic: false, failedAgo: 90 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
     }
 
     @Test func aCheckIsDueMoreThanADayAfterTheLast() {
-        #expect(!preferences(checkedAgo: 60).isCheckDue(now: now))
-        #expect(!preferences(checkedAgo: 24 * 3600).isCheckDue(now: now))
-        #expect(preferences(checkedAgo: 24 * 3600 + 1).isCheckDue(now: now))
+        #expect(!preferences(checkedAgo: 60).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(!preferences(checkedAgo: 24 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(preferences(checkedAgo: 24 * 3600 + 1).isCheckDue(now: now, atStart: false, running: "0.11.1"))
     }
 
     @Test func afterAFailureTheNextTryIsNotSoonerThanAnHour() {
-        #expect(!preferences(failedAgo: 3599).isCheckDue(now: now))
-        #expect(preferences(failedAgo: 3600).isCheckDue(now: now))
+        #expect(!preferences(failedAgo: 3599).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(preferences(failedAgo: 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
         // The failure is the newer of the two: the old success does not shorten the hour.
-        #expect(!preferences(checkedAgo: 48 * 3600, failedAgo: 60).isCheckDue(now: now))
-        #expect(preferences(checkedAgo: 48 * 3600, failedAgo: 3600).isCheckDue(now: now))
+        #expect(!preferences(checkedAgo: 48 * 3600, failedAgo: 60).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(preferences(checkedAgo: 48 * 3600, failedAgo: 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
         // A success since the failure puts the day back.
-        #expect(!preferences(checkedAgo: 2 * 3600, failedAgo: 3 * 3600).isCheckDue(now: now))
+        #expect(!preferences(checkedAgo: 2 * 3600, failedAgo: 3 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
     }
 
     @Test func aTimeFromTheFutureDoesNotHoldChecksBack() {
         // The clock was set back after the last check.
-        #expect(preferences(checkedAgo: -40 * 24 * 3600).isCheckDue(now: now))
-        #expect(preferences(failedAgo: -40 * 24 * 3600).isCheckDue(now: now))
+        #expect(preferences(checkedAgo: -40 * 24 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+        #expect(preferences(failedAgo: -40 * 24 * 3600).isCheckDue(now: now, atStart: false, running: "0.11.1"))
+    }
+
+    /// A process that has just started, with `found` remembered from before.
+    private func dueAtStart(_ found: String?, running: String = "0.11.1", skipped: String? = nil,
+                            automatic: Bool = true, checkedAgo: TimeInterval? = 3600, failedAgo: TimeInterval? = nil) -> Bool {
+        var preferences = preferences(automatic: automatic, checkedAgo: checkedAgo, failedAgo: failedAgo)
+        preferences.newestFound = found
+        preferences.skippedVersion = skipped
+        return preferences.isCheckDue(now: now, atStart: true, running: running)
+    }
+
+    @Test func aStartWithAnUpdateWaitingIsDueInsideTheDay() {
+        #expect(dueAtStart("0.12.0"))
+        #expect(dueAtStart("0.13.0", skipped: "0.12.0"))
+    }
+
+    @Test func aStartWithNothingWaitingKeepsTheDay() {
+        #expect(!dueAtStart(nil))
+        #expect(!dueAtStart("0.12.0", skipped: "0.12.0"))
+        // Installed since, or a build with no version to compare.
+        #expect(!dueAtStart("0.11.1"))
+        #expect(!dueAtStart("0.12.0", running: "Development build"))
+    }
+
+    @Test func aStartStillWaitsAnHourAfterAFailureAndObeysTheSwitch() {
+        #expect(!dueAtStart("0.12.0", checkedAgo: 2 * 3600, failedAgo: 600))
+        #expect(dueAtStart("0.12.0", checkedAgo: 2 * 3600, failedAgo: 3600))
+        #expect(!dueAtStart("0.12.0", automatic: false))
+    }
+
+    @Test func comingBackToTheAppKeepsTheDayEvenWithAnUpdateWaiting() {
+        var waiting = preferences(checkedAgo: 3600)
+        waiting.newestFound = "0.12.0"
+        #expect(!waiting.isCheckDue(now: now, atStart: false, running: "0.11.1"))
     }
 
     @Test func theResultOfACheckIsRemembered() {
@@ -61,8 +95,7 @@ import Testing
         preferences.automatic = false
         preferences.lastCheck = now
         preferences.skippedVersion = "0.12.0"
-        preferences.offer = AppUpdateOffer(version: "0.13.0", page: URL(string: "https://github.com/x")!, canInstall: true,
-                                           notes: AppReleaseNotes(releases: [AppReleaseNote(version: "0.13.0", date: now, body: "- a")], wasCut: false))
+        preferences.newestFound = "0.13.0"
         let data = try JSONEncoder().encode(preferences)
         #expect(try JSONDecoder().decode(AppUpdatePreferences.self, from: data) == preferences)
         #expect(try JSONDecoder().decode(AppUpdatePreferences.self, from: Data("{}".utf8)) == AppUpdatePreferences())
@@ -70,9 +103,9 @@ import Testing
 }
 
 @Suite struct AppUpdateOfferRuleTests {
-    private func offer(_ version: String, notes: [String] = []) -> AppUpdateOffer {
+    private func offer(_ version: String) -> AppUpdateOffer {
         AppUpdateOffer(version: version, page: URL(string: "https://github.com/x")!, canInstall: true,
-                       notes: AppReleaseNotes(releases: notes.map { AppReleaseNote(version: $0, date: nil, body: $0) }, wasCut: false))
+                       notes: AppReleaseNotes(releases: [], wasCut: false))
     }
 
     @Test func aNewerVersionIsShown() {
@@ -97,14 +130,6 @@ import Testing
         #expect(!offer("0.12.0").shows(running: "0.11.1", skipped: nil, later: "0.12.0", askedByPerson: false))
         #expect(!offer("0.12.0").shows(running: "0.11.1", skipped: nil, later: "0.12.0", askedByPerson: true))
         #expect(offer("0.12.1").shows(running: "0.11.1", skipped: nil, later: "0.12.0", askedByPerson: false))
-    }
-
-    @Test func aRememberedOfferLosesWhatHasSinceBeenInstalled() {
-        let remembered = offer("0.13.0", notes: ["0.13.0", "0.12.1", "0.12.0"])
-        #expect(remembered.stillNewer(than: "0.11.1") == remembered)
-        #expect(remembered.stillNewer(than: "0.12.0")?.notes.releases.map(\.version) == ["0.13.0", "0.12.1"])
-        #expect(remembered.stillNewer(than: "0.13.0") == nil)
-        #expect(remembered.stillNewer(than: "Development build") == nil)
     }
 }
 
@@ -255,6 +280,6 @@ import Testing
         _ = ReleaseMarkdown.blocks(String(repeating: "[", count: 20_000))
         _ = ReleaseMarkdown.blocks(String(repeating: "[a](", count: 5_000))
         _ = ReleaseMarkdown.blocks(String(repeating: "`[**", count: 5_000))
-        #expect(Date().timeIntervalSince(started) < 20)
+        #expect(Date().timeIntervalSince(started) < 5)
     }
 }
