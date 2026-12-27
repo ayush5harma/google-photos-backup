@@ -233,7 +233,10 @@ class SegmentedDownload(
     ) {
         val length = range.last - range.first + 1
         val buffer = ByteArray(BUFFER)
+        fun received() = (0 until counts.length()).sumOf { counts.get(it) }
         var failures = 0
+        // What every part together had at this one's last failure.
+        var seen = received()
         while (counts.get(index) < length && !halt.set) {
             val before = counts.get(index)
             try {
@@ -261,7 +264,9 @@ class SegmentedDownload(
             } catch (error: IOException) {
                 if (halt.set) return
                 if (error is UpdateException && error.final) throw error
-                failures = if (counts.get(index) > before) 0 else failures + 1
+                val now = received()
+                failures = if (now > seen) 0 else failures + 1
+                seen = now
                 if (failures >= TRIES) throw error
                 if (halt.await(retryWait(failures))) return
             }
@@ -346,7 +351,12 @@ class SegmentedDownload(
     private class NoRanges : RuntimeException()
 
     private companion object {
-        /** A part is given up after this many failures running without a byte between them. */
+        /**
+         * The download is given up when a part fails this many times running and no part
+         * received a byte between them. Counting one part's bytes alone ended downloads that
+         * were going well: measured 2026-12-27, new connections timed out for minutes while the
+         * open ones delivered megabytes.
+         */
         const val TRIES = 5
         const val BUFFER = 64 * 1024
         const val WATCH_MILLIS = 100L

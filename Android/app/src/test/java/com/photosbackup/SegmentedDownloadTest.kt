@@ -191,10 +191,14 @@ class SegmentedDownloadTest {
     @Test
     fun fiveFailuresWithoutANewByteGiveUpAndKeepWhatArrived() {
         val host = FakeHost(content(2 * MIB))
+        val first = CountDownLatch(1)
         host.answer = { _, range ->
             when {
-                range!!.first == 0L -> null
-                range.first == MIB.toLong() -> host.cut(range, 700) { throw IOException("reset") }
+                range!!.first == 0L -> host.part(range, host.honest(range).body) { first.countDown() }
+                range.first == MIB.toLong() -> {
+                    check(first.await(20, TimeUnit.SECONDS))
+                    host.cut(range, 700) { throw IOException("reset") }
+                }
                 else -> throw IOException("unreachable")
             }
         }
@@ -206,6 +210,47 @@ class SegmentedDownloadTest {
         assertEquals(6, host.asked.count { it!!.first > 0 })
         assertEquals(700L, have()[1])
         assertTrue(part.length() >= MIB + 700)
+    }
+
+    @Test
+    fun aPartIsNotGivenUpWhileAnotherIsStillReceiving() {
+        val host = FakeHost(content(2 * MIB))
+        val oneMore = java.util.concurrent.Semaphore(0)
+        val received = java.util.concurrent.Semaphore(0)
+        val failures = AtomicInteger()
+        host.answer = { _, range ->
+            if (range!!.first == 0L) {
+                // A thousand bytes for each failure of the other part, eight times, then the rest.
+                var reads = 0
+                var at = 0
+                host.part(
+                    range,
+                    object : InputStream() {
+                        override fun read() = error("unused")
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            // The next read means the last one's bytes are counted.
+                            if (reads in 1..8) received.release()
+                            if (reads < 8) check(oneMore.tryAcquire(20, TimeUnit.SECONDS))
+                            if (at == MIB) return -1
+                            val n = minOf(len, if (reads < 8) 1000 else MIB - at)
+                            reads++
+                            System.arraycopy(host.file, at, b, off, n)
+                            at += n
+                            return n
+                        }
+                    },
+                )
+            } else if (failures.incrementAndGet() <= 8) {
+                oneMore.release()
+                check(received.tryAcquire(20, TimeUnit.SECONDS))
+                throw IOException("unreachable")
+            } else null
+        }
+
+        download(host)
+
+        assertArrayEquals(host.file, part.readBytes())
+        assertEquals(9, host.asked.count { it!!.first > 0 })
     }
 
     @Test
