@@ -138,6 +138,10 @@ enum Style {
     /// An opaque square with the tile's fill out to every edge and no rim,
     /// for iOS, which masks the icon itself and rejects an alpha channel.
     case fullBleed
+    /// The mark alone on a clear canvas, at the size it has on a tile that
+    /// fills the canvas: the layer of the macOS Icon Composer package, whose
+    /// tile is the package's own fill and whose shape the system cuts.
+    case layer
 }
 
 func render(size: Int, dark: Bool, style: Style) -> CGImage {
@@ -150,10 +154,11 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
     case .tile: tile = CGRect(x: s * 100 / 1024, y: s * 100 / 1024, width: s * 824 / 1024, height: s * 824 / 1024)
     case .fullTile: tile = CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 0.02, dy: s * 0.02)
     case .markOnly: tile = CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 0.195, dy: s * 0.195)
-    case .fullBleed: tile = CGRect(x: 0, y: 0, width: s, height: s)
+    case .fullBleed, .layer: tile = CGRect(x: 0, y: 0, width: s, height: s)
     }
     let tilePath = style == .fullBleed ? CGPath(rect: tile, transform: nil) : squircle(tile, radius: tile.width * 0.225)
-    if style != .markOnly {
+    let bare = style == .markOnly || style == .layer
+    if !bare {
         if style == .tile {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -s * 10 / 1024), blur: s * 22 / 1024, color: rgb(0, dark ? 0.32 : 0.24))
@@ -174,7 +179,7 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
     }
 
     ctx.saveGState()
-    if style != .markOnly {
+    if !bare {
         ctx.addPath(tilePath)
         ctx.clip()
     }
@@ -208,7 +213,7 @@ func render(size: Int, dark: Bool, style: Style) -> CGImage {
     }
     ctx.restoreGState()
 
-    if style != .markOnly {
+    if !bare {
         ctx.saveGState()
         ctx.addPath(tilePath)
         ctx.clip()
@@ -294,6 +299,50 @@ write(ico(dark: true), "Windows/GooglePhotosBackup.App/Assets/app-icon-dark.ico"
 let iosAssets = "iOS/PhotosBackup/Assets.xcassets"
 write(opaquePNG(render(size: 1024, dark: false, style: .fullBleed)), "\(iosAssets)/AppIcon.appiconset/AppIcon.png")
 write(opaquePNG(render(size: 1024, dark: true, style: .fullBleed)), "\(iosAssets)/AppIcon.appiconset/AppIcon-dark.png")
+// The macOS icon that follows the system's icon style (macOS 26 and later):
+// an Icon Composer package, which scripts/build-app.sh compiles into
+// Assets.car. An ICNS has no notion of appearance, so with the ICNS alone
+// Finder, Stage Manager and a Dock tile of the app when it is not running
+// showed the white tile in dark mode (reported 2026-12-27). The tile is the
+// package's fill, in the drawn tile's colours (the drawn dark tile reaches
+// black at 70% of its height and has a sheen on top; the package's runs to
+// the lower edge and leaves the edge and shine to the system), and the mark
+// is its one layer.
+let iconPackage = "docs/AppIcon.icon"
+try? FileManager.default.createDirectory(at: root.appendingPathComponent("\(iconPackage)/Assets"), withIntermediateDirectories: true)
+write(png(render(size: 1024, dark: false, style: .layer)), "\(iconPackage)/Assets/mark.png")
+write(png(render(size: 1024, dark: true, style: .layer)), "\(iconPackage)/Assets/mark-dark.png")
+// A `-specializations` array must carry the base value as an entry with no
+// `appearance` key: a top-level value plus a dark-only entry compiles without
+// complaint and drops the dark one (measured on a sibling project, 2026-09-07).
+// Glass and translucency are off: the facets carry their own drawn highlights.
+let iconJSON = """
+{
+  "fill-specializations" : [
+    { "value" : { "linear-gradient" : [ "srgb:1.00000,1.00000,1.00000,1.00000", "srgb:0.91373,0.91765,0.94118,1.00000" ] } },
+    { "appearance" : "dark", "value" : { "linear-gradient" : [ "srgb:0.07843,0.07843,0.08627,1.00000", "srgb:0.00000,0.00000,0.00000,1.00000" ] } }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name-specializations" : [
+            { "value" : "mark.png" },
+            { "appearance" : "dark", "value" : "mark-dark.png" }
+          ],
+          "name" : "Aperture"
+        }
+      ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
+
+"""
+write(Data(iconJSON.utf8), "\(iconPackage)/icon.json")
 // Drawn at 92 pt at most; 300 px covers that at 3x.
 write(png(render(size: 300, dark: false, style: .tile)), "\(iosAssets)/AppMark.imageset/AppMark.png")
 write(png(render(size: 300, dark: true, style: .tile)), "\(iosAssets)/AppMark.imageset/AppMark-dark.png")

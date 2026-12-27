@@ -22,6 +22,12 @@ def verify(app, architecture):
     assert info["CFBundleShortVersionString"] == version
     assert info["LSMinimumSystemVersion"] == "14.0"
     assert not info.get("PhotosBackupE2ECopy"), "An E2E copy cannot ship"
+    # 2026-12-27: with the ICNS alone Finder showed the white tile under the
+    # system's dark icon style. A release carries the catalog with a dark form.
+    assert info.get("CFBundleIconName") == "AppIcon", "Info.plist does not name the catalog icon"
+    catalog = contents / "Resources/Assets.car"
+    assert catalog.is_file(), "No Assets.car"
+    assert "NSAppearanceNameDarkAqua" in output("xcrun", "assetutil", "--info", str(catalog)), "The icon has no dark form"
     binaries = []
     for path in contents.rglob("*"):
         if path.is_file() and not path.is_symlink():
