@@ -102,6 +102,8 @@ A backup iOS cuts short keeps what Google confirmed. A timed one is still due:
 the processing task is asked for at once, and opening the app carries on. A
 batch is recorded only once all of it is up, so after a cut-off the app refresh
 task sends nothing until a backup has finished. A backup you stop is not owed.
+This differs from Android, where a run the system ends waits for the next due
+time: iOS gives far shorter and less certain turns.
 
 ### When you need the Shortcuts action
 
