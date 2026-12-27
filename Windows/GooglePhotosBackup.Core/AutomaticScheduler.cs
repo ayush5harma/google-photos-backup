@@ -22,6 +22,10 @@ public interface IAutomaticHost
     /// <summary>Holds the run at its next batch, or lets it go on.</summary>
     void HoldRun();
     void ReleaseRun();
+
+    /// <summary>Whether there is anyone to back up to. Asked of a timed run, whose time is kept until there is.
+    /// </summary>
+    bool HasAccount(IReadOnlyCollection<string> skippedAccounts);
 }
 
 public sealed record AutomaticStatus(bool Enabled, bool Running, bool UserPaused, WaitReason? Waiting,
@@ -266,10 +270,13 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
     }
 
     /// <summary>Cancels the run in progress and completes when it has ended, for an update or quitting.</summary>
-    public Task StopAsync()
+    /// <param name="stillDue">For an update, after which the app opens again: a timed run it stops is owed, or it
+    /// would wait up to a day for its next time.</param>
+    public Task StopAsync(bool stillDue = false)
     {
         var ended = _ended?.Task ?? Task.CompletedTask;
         _wanted = null;
+        if (stillDue && _schedule.Timed && _startedAt is not null) Keep(_lastStart, time.GetUtcNow());
         _run?.Cancel();
         return ended;
     }
@@ -355,8 +362,9 @@ public sealed class AutomaticScheduler(IAutomaticHost host, TimeProvider time, A
             await host.PrepareAsync(cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             // What may have changed meanwhile has nothing running to act on, so the run does not start.
-            putOff = host.Busy || _userPaused || Holding() is not null;
-            if (!putOff)
+            putOff = host.Busy || _userPaused || Holding() is not null
+                || (_schedule.Timed && _nextRun > time.GetUtcNow());
+            if (!putOff && (!_schedule.Timed || host.HasAccount(_signInStops.ToList())))
             {
                 _attempt = _retrying ? _attempt + 1 : 0;
                 _retrying = false;

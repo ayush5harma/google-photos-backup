@@ -792,6 +792,47 @@ public sealed class AutomaticSchedulerTests : IDisposable
         Assert.Equal(2, _host.Runs.Count);
     }
 
+    /// <summary>As on Android: with nobody to back up to, the time is not used up.</summary>
+    [Fact]
+    public void ADueTimeStandsWhileNoAccountCanTakeARun()
+    {
+        _host.NoAccount = true;
+        Configure(ThreeHours);
+        Assert.Empty(_host.Runs);
+
+        _host.NoAccount = false;
+        _scheduler.Request(AutomaticTrigger.SignedIn);
+
+        Assert.Equal([AutomaticTrigger.SignedIn], _host.Runs);
+    }
+
+    [Fact]
+    public void ARunThatIsNoLongerDueOnceReadyDoesNotStart()
+    {
+        _host.SlowPrepare = true;
+        Configure(new BackupSchedule());
+
+        Configure(DailyAt(18));
+        _host.Prepared();
+
+        Assert.Empty(_host.Runs);
+    }
+
+    [Theory]
+    [InlineData(true, 12)]
+    [InlineData(false, 15)]
+    public void OnlyAnUpdateLeavesTheTimedRunItStopsStillDue(bool forAnUpdate, int nextHour)
+    {
+        (DateTimeOffset? Last, DateTimeOffset? Next) kept = default;
+        _scheduler.ScheduleMarksChanged += (last, next) => kept = (last, next);
+        Configure(ThreeHours);
+
+        _ = _scheduler.StopAsync(stillDue: forAnUpdate);
+        _host.Complete();
+
+        Assert.Equal(Today(nextHour), kept.Next);
+    }
+
     private sealed class Host : IAutomaticHost
     {
         private TaskCompletionSource<IReadOnlyList<AccountResult>?>? _run;
@@ -805,6 +846,9 @@ public sealed class AutomaticSchedulerTests : IDisposable
         public CancellationToken Token { get; private set; }
 
         public bool SlowPrepare { get; set; }
+        public bool NoAccount { get; set; }
+
+        public bool HasAccount(IReadOnlyCollection<string> skippedAccounts) => !NoAccount;
 
         public Task PrepareAsync(CancellationToken ct)
         {

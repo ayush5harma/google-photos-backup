@@ -306,8 +306,9 @@ public sealed partial class MainWindow : IAutomaticHost
         _icloudRunCancellation?.Cancel();
         if (_scheduler is not null)
             await Task.WhenAny(_scheduler.StopAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
-        // An interval's task is counted from the time now waited for, which runs have moved since it was made.
-        if (ScheduledTask.ActionFor(_preferences) == ScheduledTaskAction.Register)
+        // An interval's task is counted from the time now waited for, which runs have moved since it was made. A task
+        // being removed is waited for too.
+        if (ScheduledTask.ActionFor(_preferences) != ScheduledTaskAction.LeaveAlone)
             await Task.WhenAny(ApplyScheduledTaskAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
         Close();
         Application.Current.Exit();
@@ -476,6 +477,9 @@ public sealed partial class MainWindow : IAutomaticHost
             throw;
         }
     }
+
+    bool IAutomaticHost.HasAccount(IReadOnlyCollection<string> skippedAccounts) =>
+        _accounts is not null && AutomaticPlan.HasAccount(_accounts, [.. _folders], IsDeviceImport, skippedAccounts);
 
     void IAutomaticHost.HoldRun() => HoldBackup();
 
