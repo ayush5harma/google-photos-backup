@@ -10,8 +10,10 @@ public enum BackupSchedule: Hashable, Sendable {
 
     public static let intervals = [3, 6, 12]
     /// The wait asked of the system before a background run that is already
-    /// owed: what the iOS app asked before there was a schedule, so a run
-    /// that was just cut short is not asked for again at once.
+    /// owed, when a background task asks as it starts: what the iOS app
+    /// asked before there was a schedule, so a wake that starts nothing does
+    /// not ask for the next one at once. A run that is cut off asks for time
+    /// with no wait (BackgroundCoordinator.scheduleProcessing).
     public static let shortestWait: TimeInterval = 15 * 60
 
     public var title: String {

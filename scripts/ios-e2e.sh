@@ -134,7 +134,10 @@ start_server() {
   local name="$1"; shift
   python3 -I "$ROOT/Tests/E2E/fake_google_photos.py" --port 0 --log "$WORK/$name.jsonl" "$@" > "$WORK/$name.out" 2>&1 &
   SERVER_PID=$!
-  for _ in $(seq 1 100); do
+  # 2026-12-28: 30 s, not 10. Late in a CI run, right after an uninstall and a
+  # keychain reset, Python once took longer than 10 s to print its port.
+  PORT=""
+  for _ in $(seq 1 300); do
     PORT="$(sed -n 's/^listening on http:\/\/127\.0\.0\.1:\([0-9]*\)$/\1/p' "$WORK/$name.out")"
     [ -n "$PORT" ] && break
     sleep 0.1

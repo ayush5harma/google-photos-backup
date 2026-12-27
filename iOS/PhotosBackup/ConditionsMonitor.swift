@@ -47,6 +47,18 @@ final class ConditionsMonitor {
         readPower()
     }
 
+    /// For a background task as it arrives, before its first await: the
+    /// network and the charger last heard of may be from before a suspension,
+    /// and a notification queued behind the wake (a battery change) would
+    /// otherwise start a run on them (review, 2026-12-28). The network is
+    /// unknown from here, which holds an automatic run, until refreshNetwork
+    /// answers. Dropped before the charger is read, since that read can
+    /// itself report a change.
+    func distrustMemory() {
+        network = nil
+        readPower()
+    }
+
     /// Reads the path afresh before a start in the background: what was last
     /// heard may be from before a suspension, and a remembered "Wi-Fi" must
     /// not be believed on mobile data. The cached value is dropped first, so

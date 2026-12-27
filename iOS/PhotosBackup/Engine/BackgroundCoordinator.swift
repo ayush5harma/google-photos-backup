@@ -188,6 +188,7 @@ final class BackgroundCoordinator: BackupRunObserver {
         // A run of picks takes no albums: the backup this task is for is
         // queued behind it.
         if model.status.isActive, !model.engine.takesOnlyPicks { return }
+        if !model.status.isActive { model.conditions.distrustMemory() }
         // The network is asked afresh: a cold launch has not heard of it yet
         // (finding 6), and a warm one remembers where it fell asleep.
         // conditionsChanged may start the run meanwhile; the task owns it too.
@@ -209,6 +210,8 @@ final class BackgroundCoordinator: BackupRunObserver {
         scheduleProcessing(fromTask: true)
         guard let model, !model.status.isActive else { return task.setTaskCompleted(success: true) }
         let id = open(task, isRefresh: true)
+        // This request does not ask for the charger, so the app must.
+        model.conditions.distrustMemory()
         deciding += 1
         Task { @MainActor in
             defer { self.deciding -= 1 }
