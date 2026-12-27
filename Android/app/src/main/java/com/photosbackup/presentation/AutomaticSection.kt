@@ -4,11 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,8 +27,11 @@ import com.photosbackup.data.*
 import com.photosbackup.domain.ALBUM_ADD_LIMIT
 import com.photosbackup.domain.AutomaticPolicy
 import com.photosbackup.domain.AutomaticSettings
+import com.photosbackup.domain.BackupSchedule
+import com.photosbackup.domain.Every
 import com.photosbackup.domain.HeldAlbumText
 import com.photosbackup.domain.WaitReason
+import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -105,14 +114,18 @@ internal fun ColumnScope.AutomaticSettingsContent(
 
     Toggle("Back up automatically", settings.enabled) { onChange(settings.copy(enabled = it)) }
     Note("Switching this off does not stop a backup that is already uploading; Cancel backup on the Backup tab does.")
+    val checks =
+        if (settings.schedule.timed) "Checks at the times chosen under When; new photos and videos wait for them."
+        else "Checks about once an hour, and when new photos or videos appear."
     Note(
-        "Checks about once an hour, and when new photos or videos appear. It backs up what is listed on the Backup tab, and new items in the folders below, to the included accounts, without asking again.",
+        "$checks It backs up what is listed on the Backup tab, and new items in the folders below, to the included accounts, without asking again.",
     )
     Note(
         "New items in a watched folder go into its Google Photos album, including for anyone that album is shared with. When more than $ALBUM_ADD_LIMIT would go at once into an album that already exists, an automatic backup adds none and waits for you.",
     )
     if (!settings.enabled) return
 
+    ScheduleChoice(settings.schedule) { onChange(settings.copy(schedule = it)) }
     Toggle("Wi-Fi only", settings.wifiOnly) { onChange(settings.copy(wifiOnly = it)) }
     Note("Any unmetered network counts. A Wi-Fi network you marked as metered does not.")
     Toggle("Only while charging", settings.onlyWhileCharging) { onChange(settings.copy(onlyWhileCharging = it)) }
@@ -156,6 +169,66 @@ internal fun ColumnScope.AutomaticSettingsContent(
     )
     if (phone.restricted || !phone.unrestricted)
         OutlinedButton(onClick = ::openAppSettings) { Text("Open app settings") }
+}
+
+/** "When": the choices of [Every], with a time of day for the last. */
+@Composable
+private fun ScheduleChoice(schedule: BackupSchedule, onChange: (BackupSchedule) -> Unit) {
+    val context = LocalContext.current
+    var picking by rememberSaveable { mutableStateOf(false) }
+    Text("When", style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.selectableGroup()) {
+        Every.entries.forEach { every ->
+            Row(
+                Modifier.fillMaxWidth().selectable(
+                    selected = schedule.every == every,
+                    role = Role.RadioButton,
+                    onClick = { onChange(schedule.copy(every = every)) },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = schedule.every == every, onClick = null)
+                Text(every.title, Modifier.weight(1f).padding(start = 8.dp, top = 12.dp, bottom = 12.dp))
+                if (every == Every.DAILY)
+                    TextButton(onClick = { picking = true }) { Text(timeOfDay(context, schedule.minuteOfDay)) }
+            }
+        }
+    }
+    Note("Android picks the exact moment and may run later, especially in battery saver.")
+    if (picking)
+        TimeChoice(schedule.minuteOfDay, onDismiss = { picking = false }) {
+            picking = false
+            onChange(BackupSchedule(Every.DAILY, it))
+        }
+}
+
+/** In the system's 12 or 24 hour form; on a fixed date, so no clock change moves it. */
+private fun timeOfDay(context: Context, minuteOfDay: Int): String =
+    DateFormat.getTimeFormat(context).format(
+        Calendar.getInstance()
+            .apply { set(2000, Calendar.JANUARY, 1, minuteOfDay / 60, minuteOfDay % 60) }
+            .time
+    )
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeChoice(minuteOfDay: Int, onDismiss: () -> Unit, onChoose: (Int) -> Unit) {
+    val picker =
+        rememberTimePickerState(
+            initialHour = minuteOfDay / 60,
+            initialMinute = minuteOfDay % 60,
+            is24Hour = DateFormat.is24HourFormat(LocalContext.current),
+        )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onChoose(picker.hour * 60 + picker.minute) }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                TimePicker(picker)
+            }
+        },
+    )
 }
 
 @Composable
