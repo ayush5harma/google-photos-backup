@@ -63,7 +63,7 @@ public sealed record UpToDate(AppVersion Current)
     : UpdateCheckResult($"Photos Backup {Current} is the newest version.");
 
 /// <summary>A newer stable release exists. <see cref="Installer"/> is null when no installer could be verified.</summary>
-public sealed record UpdateAvailable(AppVersion Latest, string ReleaseUrl, UpdateInstaller? Installer)
+public sealed record UpdateAvailable(AppVersion Latest, string ReleaseUrl, UpdateInstaller? Installer, WhatsNew Notes)
     : UpdateCheckResult(Installer is null
         ? $"Photos Backup {Latest} is available, but its release has no installer this app can verify. Open the release page to download it yourself."
         : $"Photos Backup {Latest} is available.");
@@ -78,6 +78,7 @@ public static class UpdateChecker
 
     // Thirty releases with their asset lists measured well under 1 MB; the cap only stops a runaway answer.
     private const int MaxAnswerBytes = 5 * 1024 * 1024;
+    private const int ReleasesPerAnswer = 30; // the per_page of ReleasesUrl
     private const string DigestPrefix = "sha256:";
 
     /// <summary>"x64" or "arm64" for this process; an x64 app on an ARM64 PC keeps updating with x64.</summary>
@@ -154,6 +155,9 @@ public static class UpdateChecker
             var found = false;
             var latest = default(AppVersion);
             var latestRelease = default(JsonElement);
+            // 2026-12-27: every newer release's notes, so that skipping a version does not lose what it said.
+            var newer = new List<ReleaseNote>();
+            var reachedCurrent = false;
             foreach (var release in document.RootElement.EnumerateArray())
             {
                 if (release.ValueKind != JsonValueKind.Object) continue;
@@ -161,6 +165,9 @@ public static class UpdateChecker
                 if (!IsFalse(release, "draft") || !IsFalse(release, "prerelease")) continue;
                 if (!release.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String
                     || !AppVersion.TryParseTag(tag.GetString(), out var version)) continue;
+                if (version > current)
+                    newer.Add(new ReleaseNote(version, Published(release), StringProperty(release, "body") ?? ""));
+                else reachedCurrent = true;
                 if (found && !(version > latest)) continue;
                 found = true;
                 latest = version;
@@ -168,7 +175,9 @@ public static class UpdateChecker
             }
             if (!found) return new UpdateCheckFailed("GitHub lists no release of Photos Backup.");
             if (!(latest > current)) return new UpToDate(current);
-            return new UpdateAvailable(latest, ReleasePageUrl(latest), FindInstaller(latestRelease, latest, architecture));
+            var mayBeShort = !reachedCurrent && document.RootElement.GetArrayLength() >= ReleasesPerAnswer;
+            return new UpdateAvailable(latest, ReleasePageUrl(latest), FindInstaller(latestRelease, latest, architecture),
+                ReleaseNotes.Gather(newer, mayBeShort));
         }
     }
 
@@ -188,6 +197,10 @@ public static class UpdateChecker
         }
         return null;
     }
+
+    private static DateTimeOffset? Published(JsonElement release) =>
+        release.TryGetProperty("published_at", out var value) && value.ValueKind == JsonValueKind.String
+        && value.TryGetDateTimeOffset(out var published) ? published : null;
 
     private static bool IsFalse(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.False;
