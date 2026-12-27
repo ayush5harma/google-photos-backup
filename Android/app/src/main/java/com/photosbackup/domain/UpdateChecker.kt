@@ -171,6 +171,21 @@ object UpdateDownload {
     const val SIZE_CAP = 300L * 1024 * 1024
     const val MISMATCH = "The download does not match the checksum GitHub lists, so it was discarded."
 
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().hex()
+    }
+
+    private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+
     /**
      * Writes [input] to [target] and checks its SHA-256 against [expectedSha256]
      * (case-insensitive). On any failure the partial or mismatched file is
@@ -200,7 +215,7 @@ object UpdateDownload {
                 }
             }
             onVerifying()
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            val actual = digest.digest().hex()
             if (!actual.equals(expectedSha256, ignoreCase = true))
                 throw UpdateException(MISMATCH)
         } catch (error: Throwable) {

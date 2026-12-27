@@ -6,7 +6,6 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLongArray
@@ -116,17 +115,7 @@ class SegmentedDownload(
             return inOneStream(part, sidecar, sha256, stopped, progress, onVerifying)
         }
         onVerifying()
-        val digest = MessageDigest.getInstance("SHA-256")
-        part.inputStream().use { input ->
-            val buffer = ByteArray(BUFFER)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!actual.equals(sha256, ignoreCase = true)) {
+        if (!UpdateDownload.sha256(part).equals(sha256, ignoreCase = true)) {
             part.delete()
             sidecar.delete()
             throw UpdateException(UpdateDownload.MISMATCH)
