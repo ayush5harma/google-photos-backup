@@ -18,7 +18,7 @@ class AutomaticBackupWorker(context: Context, params: WorkerParameters) : Backup
     override fun doWork(): Result {
         val device = PhoneDevice(applicationContext)
         val automatic = AutomaticRun(store, device)
-        val start = automatic.start(runAttemptCount)
+        val start = automatic.start(runAttemptCount) { isStopped }
         // A timed schedule counts from the start just recorded, or looks again from now.
         if (store.state.value.automatic.schedule.timed)
             runCatching { AutomaticSchedule.arm(applicationContext) }

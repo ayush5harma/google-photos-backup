@@ -692,6 +692,18 @@ class AutomaticRunTest {
     }
 
     @Test
+    fun aRunReplacedWhileItWasStartingLeavesTheRunForTheNextOne() {
+        everyThreeHours()
+        store.mark { it.copy(owedAt = now - MINUTE) }
+
+        assertEquals(AutomaticRun.Start.Skip(false), automatic.start(0) { true })
+
+        assertEquals(now - MINUTE, store.state.value.marks.owedAt)
+        assertEquals(0, store.state.value.marks.lastStartedAt)
+        assertFalse(store.state.value.running)
+    }
+
+    @Test
     fun aRunThatFindsNothingToSendWasStillThatRun() {
         choose(Every.THREE_HOURS)
         store.mark { it.copy(owedAt = now - MINUTE) }

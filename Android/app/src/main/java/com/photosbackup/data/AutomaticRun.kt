@@ -71,7 +71,7 @@ class AutomaticRun(
 
     data class Finish(val notices: List<Notice>, val retry: Boolean)
 
-    fun start(attempt: Int): Start {
+    fun start(attempt: Int, stopped: () -> Boolean = { false }): Start {
         val before = store.state.value
         // Before anything is looked at: a wake before the schedule's time does nothing. An owed
         // run was due when it was asked for, or is one that has to go again.
@@ -102,6 +102,8 @@ class AutomaticRun(
         }
         if (before.automaticAccounts.isEmpty()) return Start.Skip(false)
         look()
+        // Replaced or cancelled while it was looking: what is owed belongs to the run after it.
+        if (stopped()) return Start.Skip(false)
         val accounts = store.state.value.automaticAccounts
         val waiting = store.state.value.items.any { item -> accounts.any { item.actionable(it.id) } }
         if (!waiting) {

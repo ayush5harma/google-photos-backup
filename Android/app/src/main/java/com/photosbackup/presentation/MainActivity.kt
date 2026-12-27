@@ -437,10 +437,8 @@ class MainActivity : ComponentActivity() {
                                 onChange = { changed ->
                                     if (changed.enabled && !state.automatic.enabled) askToNotify()
                                     // Refused over a queue that could not be read.
-                                    if (runCatching { store.chooseAutomatic(changed) }.isSuccess) {
-                                        AutomaticSchedule.sync(this@MainActivity)
-                                        AutomaticSchedule.triggerLater(this@MainActivity, fromPerson = true)
-                                    }
+                                    if (runCatching { store.chooseAutomatic(changed) }.isSuccess)
+                                        AutomaticSchedule.changedLater(this@MainActivity)
                                 },
                                 onStopWatching = { store.stopWatching(it.id) },
                                 onAllowMedia = { mediaAccess.launch(mediaPermissions()) },

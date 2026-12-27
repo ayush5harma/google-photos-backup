@@ -56,8 +56,8 @@ class Scheduler(
 ) {
     /**
      * Arms or removes the timer and the library watch to match the setting. A timed run that
-     * is due is asked for first: the timer is then moved past it, and this may be the process
-     * start that the timer's own firing caused.
+     * is due is asked for first: the timer is then moved on from now, and this may be the
+     * process start that the timer's own firing caused.
      */
     fun sync() {
         val current = settings()
@@ -78,6 +78,15 @@ class Scheduler(
         }
     }
 
+    /**
+     * A change the person made. The run is asked for first, so that [sync] finds it and does
+     * not ask for one that this call would then replace while it was starting.
+     */
+    fun changed() {
+        trigger(fromPerson = true)
+        sync()
+    }
+
     /** Sets the timer alone: what a run does once it has started, which moves the next one on. */
     fun arm() {
         val current = settings()
@@ -90,12 +99,20 @@ class Scheduler(
                 AutomaticSchedule.HOUR, null,
                 replace = armed != null && armed != AutomaticSchedule.HOUR,
             )
-        } else
+        } else {
+            val now = clock()
+            val kept = marks()
+            // A run that is owed or due can still give up (other work holding the accounts, the
+            // pause after a cut-off) or find one going, so it is looked for again within the
+            // hour, and not only at the schedule's next time.
+            val waits = kept.owedAt != 0L || schedule.isDue(now, kept.lastStartedAt, zone())
             work.armTimer(
                 schedule.every.everyMillis ?: AutomaticSchedule.DAY,
-                schedule.wakeAfter(clock(), marks().lastStartedAt, zone()),
+                if (waits) now + AutomaticSchedule.HOUR
+                else schedule.nextRun(now, kept.lastStartedAt, zone()),
                 replace = true,
             )
+        }
     }
 
     /** New or changed photos: they wait for a timed schedule, and its watch is not renewed. */
@@ -254,6 +271,12 @@ object AutomaticSchedule {
 
     @Synchronized
     fun arm(context: Context) = scheduler(context).arm()
+
+    /** [Scheduler.changed] off the calling thread, for the screens. */
+    fun changedLater(context: Context) {
+        val application = context.applicationContext
+        background.execute { runCatching { synchronized(this) { scheduler(application).changed() } } }
+    }
 
     @Synchronized
     fun libraryChanged(context: Context) = scheduler(context).libraryChanged()

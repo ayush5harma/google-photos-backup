@@ -41,15 +41,6 @@ data class BackupSchedule(val every: Every = Every.DAY_LONG, val minuteOfDay: In
             ?: dayTime(now, zone, if (now < dayTime(now, zone, 0)) 0 else 1)
 
     /**
-     * When to look again, always after [now]: [nextRun], or while a run is due (and about to be
-     * asked for) the time after it, so that a look is never scheduled into the past.
-     */
-    fun wakeAfter(now: Long, lastRun: Long, zone: ZoneId): Long =
-        if (!isDue(now, lastRun, zone)) nextRun(now, lastRun, zone)
-        else every.everyMillis?.let { now + it }
-            ?: dayTime(now, zone, if (now < dayTime(now, zone, 0)) 0 else 1)
-
-    /**
      * T on the local day [days] after [now]'s. A time the clocks skip comes out as far past the
      * gap as it was into it, and one they repeat as its first occurrence (java.time's `atZone`).
      */

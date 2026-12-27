@@ -138,15 +138,4 @@ class BackupScheduleTest {
         assertEquals(last + 3 * HOUR, schedule.nextRun(last + HOUR, last, berlin))
         assertFalse(schedule.isDue(last + 3 * HOUR - 1, last, berlin))
     }
-
-    @Test
-    fun theNextWakeIsAlwaysAheadEvenWhileARunIsDue() {
-        val now = at("2026-12-27T10:00")
-        val three = BackupSchedule(Every.THREE_HOURS)
-
-        assertEquals(now + 3 * HOUR, three.wakeAfter(now, NEVER, utc))
-        assertEquals(now + 2 * HOUR, three.wakeAfter(now, now - HOUR, utc))
-        assertEquals(at("2026-12-28T09:00"), daily(9).wakeAfter(now, NEVER, utc))
-        assertEquals(at("2026-12-27T11:00"), daily(11).wakeAfter(now, NEVER, utc))
-    }
 }

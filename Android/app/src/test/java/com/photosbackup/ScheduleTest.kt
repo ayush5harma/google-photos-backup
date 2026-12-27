@@ -48,6 +48,7 @@ private class FakeWork : WorkPort {
     override fun run(constraints: Constraints, policy: ExistingWorkPolicy) {
         this.constraints = constraints
         asked += "run $policy"
+        this.run = listOf(WorkInfo.State.ENQUEUED)
     }
 }
 
@@ -160,7 +161,37 @@ class ScheduleTest {
 
         assertEquals(listOf("cancel automatic-backup-media", "run KEEP", "timer 6h replaced"), work.asked)
         assertEquals(now, marks.owedAt)
-        assertEquals(now + 6 * HOUR, work.wake)
+        // Looked at again soon: should the run give up, nothing else would ask for it.
+        assertEquals(now + HOUR, work.wake)
+    }
+
+    @Test
+    fun aRunStillOwedIsLookedForAgainWithinTheHour() {
+        choose(Every.DAILY, 22 * 60, lastStartedAt = now - HOUR)
+        marks = marks.copy(owedAt = now - HOUR)
+
+        scheduler.arm()
+
+        assertEquals(now + HOUR, work.wake)
+    }
+
+    @Test
+    fun aRunDueWhileTheLastOneStillGoesIsLookedForAgainWithinTheHour() {
+        choose(Every.THREE_HOURS, lastStartedAt = now - 4 * HOUR)
+        work.run = listOf(WorkInfo.State.RUNNING)
+
+        scheduler.sync()
+
+        assertEquals(now + HOUR, work.wake)
+    }
+
+    @Test
+    fun aChangeThatLeavesARunDueAsksForItOnce() {
+        choose(Every.SIX_HOURS)
+
+        scheduler.changed()
+
+        assertEquals(1, work.asked.count { it.startsWith("run ") })
     }
 
     @Test
