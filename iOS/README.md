@@ -68,16 +68,48 @@ Backups upload through a native Swift client for Google Photos' mobile interface
 uses). Replicate alone runs the Mac app's Replicate engine, which is Python,
 inside the app.
 
-## In the background
+## When backups run
+
+### By itself
 
 - A backup you start keeps going after you leave the app: on iOS 26 and later
   as a continued background task with the system's progress indicator; on
   earlier versions for the short time iOS allows, enough to finish the
   commits in flight and save. While it runs in front, the screen stays awake.
-- Automatic backups run when iOS gives the app time (a background processing
-  task, which needs a network, and external power if you chose Only while
-  charging), and when Photos changes while the app is open. iOS decides when
-  and for how long; a run it ends early is saved and the next one carries on.
+- **Settings > Backup > When** sets how often automatic backups run.
+  **Through the day**, the default, backs up when Photos changes while the app
+  is open and whenever iOS gives it time. **Every 3, 6 or 12 hours** makes a
+  backup due that long after the last one, and **Once a day** from the time you
+  pick; it runs when iOS gives the app time or you open it, and a new photo
+  alone starts nothing. Back Up Now, an album you turn on and a Shortcuts
+  action run whatever "When" says.
+- In the background the app asks iOS for a processing task (network, and
+  external power if you chose Only while charging), no earlier than the next
+  backup is due. It also asks for an app refresh task, which gets about 30
+  seconds and so only sends a backlog of 20 items or fewer.
+
+### What iOS decides
+
+The time asked for is the earliest one, not a promise: iOS picks the moment,
+usually later, and how long it lasts. It runs processing tasks only while the
+device is idle and ends them when you start using it. After you swipe the app
+away in the app switcher, expect no background time until you open it again.
+A backup iOS cuts short is saved, and the next one carries on.
+
+### When you need the Shortcuts action
+
+Only for a backup at an exact time, or when the charger is connected. iOS lets
+no app set either up, so you do: in Shortcuts, **Automation**, add a **Time of
+Day** or **Charger** automation, choose **Run Immediately**, and pick the
+action **Back Up Photos**. The same steps are in the app under Settings >
+Backup > Run at an exact time or when charging.
+
+The action does not open the app. It keeps to Back up automatically and When
+to Back Up, and answers with how many items it sent or why it did nothing. iOS
+gives it about 30 seconds: a longer backup answers with how far it got, then
+goes on for as long as iOS allows and is asked for again as a processing task.
+
+Neither way needs an entitlement: both rest on keys in `Info.plist`.
 
 ## Build from source
 
@@ -211,7 +243,10 @@ throwaway iOS simulator against the fake Google in `Tests/E2E`: a first backup
 of generated photos and a video into an album, a second run that uploads
 nothing new, a launch that hands the background-task handler a stand-in task
 before any scene exists (as a cold launch for a background task does) and
-must upload one new photo in that task's own run, a fresh run against a
+must upload one new photo in that task's own run, the same with a stand-in app
+refresh task, a timed "When" holding a new photo back from both the task and
+the launch while the request asked for is that far out, the "Back Up Photos"
+intent's perform then sending it, a fresh run against a
 fake that refuses batched commits and answers 429 twice, an album that gains
 more than 25 photos after it exists (held, then Skip, then held again and Add
 Them), and Choose Photos with two library photos and one item PhotoKit cannot
@@ -223,9 +258,11 @@ available on this platform"), hence the stand-in. `swift test` covers the upload
 (`Sources/PhotosBackupCore/NativeUpload`).
 
 Not verified: a real Google sign-in followed by a real upload, real
-background tasks (processing and, on iOS 26, continued processing) on a
-physical device, installing the IPA on a device, tapping a held album's
-notification, and Choose Photos with a real picker under limited access or
+background tasks (processing, app refresh and, on iOS 26, continued
+processing) on a physical device, how long iOS lets the Back Up Photos action
+run, a Shortcuts automation, whether a re-signed build still offers the action
+and keeps its task identifiers, installing the IPA on a device, tapping a held
+album's notification, and Choose Photos with a real picker under limited access or
 with a hidden photo.
 
 Photos Backup is not made by Google. It uses Google Photos' unofficial mobile
