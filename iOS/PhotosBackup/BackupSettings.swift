@@ -11,6 +11,7 @@ struct BackupSettings: Codable, Equatable {
     var quality: UploadQuality = .original
     var mirrorAlbums = true
     var automatic = true
+    var schedule = BackupSchedule.throughTheDay
     var reuploadEdits = true
 
     var notifyWhenFinished = true
@@ -37,7 +38,7 @@ struct BackupSettings: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case quality, mirrorAlbums, automatic, reuploadEdits
+        case quality, mirrorAlbums, automatic, schedule, reuploadEdits
         case notifyWhenFinished, notifyAboutProblems, onboardingCompleted
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case replicateReference, replicateTargetsOff, replicateRunUnfinished, replicateInterrupted
@@ -54,6 +55,7 @@ struct BackupSettings: Codable, Equatable {
         quality = try value(.quality, quality)
         mirrorAlbums = try value(.mirrorAlbums, mirrorAlbums)
         automatic = try value(.automatic, automatic)
+        schedule = try value(.schedule, schedule)
         reuploadEdits = try value(.reuploadEdits, reuploadEdits)
         notifyWhenFinished = try value(.notifyWhenFinished, notifyWhenFinished)
         notifyAboutProblems = try value(.notifyAboutProblems, notifyAboutProblems)
@@ -83,6 +85,14 @@ struct BackupSettings: Codable, Equatable {
 
     func save() {
         if let data = try? JSONEncoder().encode(self) { AppEnvironment.defaults.set(data, forKey: Self.key) }
+    }
+}
+
+extension BackupSchedule {
+    /// For the diagnostic report, with the time of a daily one.
+    var reportValue: String {
+        if case let .daily(hour, minute) = self { return "\(title) \(String(format: "%02d:%02d", hour, minute))" }
+        return title
     }
 }
 

@@ -57,7 +57,8 @@ def check_replicate(folder: Path, system_log: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", required=True,
-                        choices=["first", "second", "background", "third", "albums", "picked", "replicate"])
+                        choices=["first", "second", "background", "third", "albums", "picked", "refresh", "held",
+                                 "shortcut", "replicate"])
     # The simulator's library comes with sample photos of its own (six on
     # iOS 27.0, 2026-11-26), so the script knows only the ones it added.
     parser.add_argument("--at-least", type=int, help="assets the script added to the simulator library")
@@ -71,6 +72,9 @@ def main() -> int:
     parser.add_argument("--held", type=int, help="items the record holds for an answer")
     parser.add_argument("--skipped", type=int, help="items the record only knows of")
     parser.add_argument("--system-log", type=Path, help="the replicate scenario: the simulator's log of the app")
+    # The "refresh", "held" and "shortcut" scenarios.
+    parser.add_argument("--uploads", type=int, help="successful uploads the fake has seen in all")
+    parser.add_argument("--runs", type=int, help="finished runs in the history")
     args = parser.parse_args()
     if args.scenario == "replicate":
         if not args.system_log:
@@ -94,6 +98,14 @@ def main() -> int:
     events = load(args.support / "events.json")
     events = events["events"] if isinstance(events, dict) else events
 
+    # The simulator's Photos library can report a change while it settles after
+    # media is added, and the app then starts a "New in Photos" run that finds
+    # nothing to do (CI on iOS 26.2, 2026-12-20: twice, 2 s and 67 s after the
+    # first run, never on the two runs that passed). That run is the app doing
+    # what it should, so it is not one of the runs a scenario counts.
+    def settling(run: dict) -> bool:
+        return run.get("trigger") == "libraryChange" and not any(run.get(key) for key in ("uploaded", "existing", "failed"))
+
     print(f"scenario {args.scenario}:")
     check(len(accounts) == 1, f"one account signed in ({len(accounts)})")
     state = load(args.support / accounts[0]["stateFile"])
@@ -115,6 +127,28 @@ def main() -> int:
         if args.held:
             check(any("Add them or skip them on the Overview" in event["message"] for event in events),
                   "the timeline says where to answer")
+        return 0
+
+    if args.scenario in ("refresh", "held", "shortcut"):
+        finished = [run for run in runs if run.get("finishedAt") and not settling(run)]
+        check(len(puts) == args.uploads, f"{args.uploads} uploads in all ({len(puts)})")
+        check(len(library) == args.uploads and keys == set(library.values()), f"each is recorded with its key ({len(library)})")
+        check(len(finished) == args.runs, f"{args.runs} runs in the history ({[run.get('trigger') for run in finished]})")
+        latest = finished[0]
+        if args.scenario == "refresh":
+            check(latest.get("trigger") == "background" and latest.get("uploaded") == 1,
+                  f"the app refresh task's own run sent the new photo ({latest.get('trigger')}, {latest.get('uploaded')})")
+        if args.scenario == "held":
+            asked = [event["message"] for event in events if "E2E: next background request in" in event["message"]]
+            minutes = [int(message.split(" in ")[1].split()[0]) for message in asked]
+            check(len(minutes) == 1 and 660 < minutes[0] <= 720, f"the next run is asked for about 12 hours out ({minutes} min)")
+        if args.scenario == "shortcut":
+            # Stored as "automation" with a key of its own, so that an older
+            # build can still read the history (RunRecord).
+            check(latest.get("shortcut") is True and latest.get("uploaded") == 1,
+                  f"the intent's run sent the held photo ({latest.get('trigger')}, {latest.get('uploaded')})")
+            answers = [event["message"] for event in events if "E2E: shortcut answered" in event["message"]]
+            check(len(answers) == 1 and "Sent 1 item" in answers[0], f"the intent says what it sent ({answers})")
         return 0
 
     if args.scenario == "picked":
@@ -148,14 +182,6 @@ def main() -> int:
     mirrored = [mirror for mirror in state.get("mirrors", {}).values() if mirror.get("googleAlbumID") in albums]
     check(len(mirrored) == 1 and len(mirrored[0].get("addedAssetIDs", [])) == in_album,
           "the app's record links the album with every asset added")
-
-    # The simulator's Photos library can report a change while it settles after
-    # media is added, and the app then starts a "New in Photos" run that finds
-    # nothing to do (CI on iOS 26.2, 2026-12-20: twice, 2 s and 67 s after the
-    # first run, never on the two runs that passed). That run is the app doing
-    # what it should, so it is not one of the runs a scenario counts.
-    def settling(run: dict) -> bool:
-        return run.get("trigger") == "libraryChange" and not any(run.get(key) for key in ("uploaded", "existing", "failed"))
 
     finished = [run for run in runs if run.get("finishedAt") and not settling(run)]
     latest = finished[0]  # RunHistory keeps the newest first.

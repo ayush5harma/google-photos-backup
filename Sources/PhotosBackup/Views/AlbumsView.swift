@@ -110,7 +110,7 @@ private struct AutomaticLine: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Back up automatically")
-                    Text(model.settings.automatic ? "Selected albums back up when Photos changes, and every 30 minutes."
+                    Text(model.settings.automatic ? model.settings.schedule.albumsLine
                                                   : "Selected albums back up when you choose Back Up Now.")
                         .font(.callout)
                         .foregroundStyle(.secondary)

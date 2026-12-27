@@ -52,6 +52,10 @@ BIN="$(swift build --package-path "$ROOT" -c release --show-bin-path)/PhotosBack
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$RESOURCES/bridge"
 cp "$BIN" "$CONTENTS/MacOS/PhotosBackup"
+# The agent that opens the app for a due backup when it is not running
+# (SMAppService looks for it here; signed with the bundle).
+mkdir -p "$CONTENTS/Library/LaunchAgents"
+cp "$ROOT/scripts/$BUNDLE_ID.schedule.plist" "$CONTENTS/Library/LaunchAgents/"
 
 say "Bundling Python $PYTHON_VERSION"
 uv python install --quiet "$PYTHON_VERSION"

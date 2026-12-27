@@ -43,6 +43,18 @@ enum AppSection: String, CaseIterable, Identifiable {
 }
 
 @main
+enum PhotosBackupMain {
+    static func main() {
+        // The schedule agent's check ends here, before anything of the app is
+        // set up: no window, no Dock icon, no keychain.
+        if CommandLine.arguments.contains(ScheduledStart.checkArgument) {
+            ScheduledCheck.run()
+            exit(0)
+        }
+        PhotosBackupApp.main()
+    }
+}
+
 struct PhotosBackupApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
@@ -127,6 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Owned here rather than by the App so launch, links and notifications
     /// work before (and without) any window.
     let model = AppModel()
+    /// The schedule agent opened the app for a due backup.
+    static let openedByAgent = CommandLine.arguments.contains(ScheduledStart.openedArgument)
     /// SwiftUI wraps the delegate, so NSApp.delegate is not this object.
     private(set) static weak var current: AppDelegate?
     private var appearanceObservation: NSKeyValueObservation?
@@ -160,12 +174,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.notifier.onOpen = { section in AppRouter.shared.openMain(section: section) }
         model.notifier.activate()
         LoginItem.shared.refresh()
+        let opened = Date()
         Task {
             await model.launch()
             #if DEBUG
             await Snapshots.runIfRequested(model)
             #endif
+            if Self.openedByAgent { await quitIfNothingToDo(since: opened) }
         }
+    }
+
+    /// Opened for a due backup that did not start (signed out, no Photos
+    /// access): leave again. The wait covers the Messages archive, which
+    /// starts a moment after launch, and the network's first answer.
+    private func quitIfNothingToDo(since opened: Date) async {
+        try? await Task.sleep(for: .seconds(10))
+        // A window left open is someone's, also after they switched away.
+        let present = NSApp.isActive || NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+        guard ScheduledStart.quitsAgain(openedByAgent: true, personPresent: present,
+                                        started: model.scheduleMarks.lastRun.map { $0 >= opened } ?? false,
+                                        working: model.hasRunningWork || model.engine.phase == .paused,
+                                        waiting: model.isDueRunHeld) else { return }
+        model.log(.app, "Closed again: the backup that was due could not start")
+        NSApp.terminate(nil)
     }
 
     private func updateDockIcon() {
@@ -226,6 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.cancelMessagesScan()
         model.archive.cancel()
+        // Also the rest of the pass, and the run a scheduled time would add to it.
+        model.runner.stop()
         guard isBusy, !quitting else { return .terminateNow }
         quitting = true
         model.engine.stop()
@@ -354,7 +387,10 @@ struct RootView: View {
             #if DEBUG
             if Snapshots.isRequested { return }
             #endif
-            if !model.settings.showInDock, model.settings.onboardingCompleted { dismissWindow(id: "main") }
+            // Opened for a scheduled backup is a quiet start too, unless the
+            // person has come to it since.
+            let quiet = !model.settings.showInDock || (AppDelegate.openedByAgent && !NSApp.isActive)
+            if quiet, model.settings.onboardingCompleted { dismissWindow(id: "main") }
         }
     }
 

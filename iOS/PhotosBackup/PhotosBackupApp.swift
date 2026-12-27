@@ -20,7 +20,7 @@ struct PhotosBackupApp: App {
         #endif
         _model = State(initialValue: model)
         #if DEBUG
-        E2EHooks.simulateBackgroundLaunchIfAsked()
+        E2EHooks.simulateLaunchIfAsked(model)
         #endif
     }
 

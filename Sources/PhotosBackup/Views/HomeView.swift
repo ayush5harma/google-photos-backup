@@ -49,7 +49,8 @@ struct HomeView: View {
                 Toggle("Back up automatically", isOn: $model.settings.automatic)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-                    .help("Back up selected albums whenever Photos changes, and every 30 minutes")
+                    .help(model.settings.schedule.waitsForATime ? model.settings.schedule.albumsLine
+                                                                : "Back up selected albums whenever Photos changes, and every 30 minutes")
             }
             .padding(.horizontal, 2)
             Card(padding: 0) {
