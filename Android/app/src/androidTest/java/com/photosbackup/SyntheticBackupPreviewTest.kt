@@ -32,7 +32,6 @@ class SyntheticBackupPreviewTest {
             store.update { BackupState() }
         }
         reset()
-        File(context.noBackupFilesDir, "update-releases.json").delete()
         store.connect("Email=preview%40example.test&Token=synthetic-preview-only")
         store.update {
             it.copy(

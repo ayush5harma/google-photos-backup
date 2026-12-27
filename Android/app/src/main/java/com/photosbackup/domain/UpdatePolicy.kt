@@ -13,50 +13,43 @@ data class UpdateSettings(
     val failedAt: Long = 0,
     /** "Skip this version". */
     val skipped: String = "",
+    /** The newer version the last answered check found, automatic or not; empty if none. */
+    val found: String = "",
 ) {
-    fun due(now: Long): Boolean {
+    /**
+     * Whether opening the app is to ask GitHub: a day after the last answer, and also at a start
+     * ([starting]) while an update is waiting, so that the offer comes back after "Later".
+     * [running] is the installed version.
+     */
+    fun due(now: Long, running: String, starting: Boolean): Boolean {
         // A clock set back counts as long ago, rather than putting checks off until it catches up.
         fun since(then: Long) = (now - then).let { if (it < 0) Long.MAX_VALUE else it }
-        return automatic && since(checkedAt) > DAY && since(failedAt) >= HOUR
+        if (!automatic || since(failedAt) < HOUR) return false
+        return since(checkedAt) > DAY || (starting && waits(running))
     }
+
+    /** The version [found] is neither installed nor skipped. */
+    private fun waits(running: String): Boolean {
+        val update = AppVersion.parse(found) ?: return false
+        val installed = AppVersion.parse(running) ?: return false
+        return update > installed && !skips(update)
+    }
+
+    private fun skips(version: AppVersion) = AppVersion.parse(skipped)?.let { version <= it } == true
 
     /**
      * Whether the banner shows [version]. [asked] is the version a press of the button found,
-     * which shows even when skipped; [later] hides either until the app is next opened.
+     * which shows even when skipped; [later] hides either until the app is next started.
      */
     fun offers(version: String, asked: String, later: Boolean): Boolean {
         if (later) return false
         if (version == asked) return true
         val offered = AppVersion.parse(version) ?: return false
-        val skip = AppVersion.parse(skipped) ?: return true
-        return offered > skip
+        return !skips(offered)
     }
 
     private companion object {
         const val HOUR = 60 * 60 * 1000L
         const val DAY = 24 * HOUR
-    }
-}
-
-/**
- * Tells the app being opened from a screen being redrawn (2026-12-27): a rotation stops the
- * screen and starts it again, which must neither check for an update nor undo "Later".
- */
-class Foreground {
-    @Volatile private var started = 0
-    private var recreating = false
-
-    val visible get() = started > 0
-
-    /** True when the app has just come to the front. */
-    fun started(): Boolean {
-        val opened = started++ == 0 && !recreating
-        recreating = false
-        return opened
-    }
-
-    fun stopped(recreating: Boolean) {
-        started--
-        this.recreating = recreating
     }
 }

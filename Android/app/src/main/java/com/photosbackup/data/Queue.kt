@@ -548,7 +548,8 @@ object QueueCodec {
                     .put("automatic", state.updates.automatic)
                     .put("checkedAt", state.updates.checkedAt)
                     .put("failedAt", state.updates.failedAt)
-                    .put("skipped", state.updates.skipped),
+                    .put("skipped", state.updates.skipped)
+                    .put("found", state.updates.found),
             )
             .put(
                 "folders",
@@ -707,6 +708,7 @@ object QueueCodec {
                     updates.optLong("checkedAt"),
                     updates.optLong("failedAt"),
                     updates.optString("skipped"),
+                    updates.optString("found"),
                 ),
             folders = folders,
             // An entry in another shape is dropped: it must not make the whole queue unreadable.

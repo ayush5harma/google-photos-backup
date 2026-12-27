@@ -233,7 +233,7 @@ internal fun UpdateSection(updates: Updates, automatic: Boolean, onAutomatic: (B
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Toggle("Check for updates automatically", automatic, onAutomatic)
-        Note("When on, opening Photos Backup asks GitHub about a newer version, no more than once a day unless a check fails.")
+        Note("When on, Photos Backup asks GitHub about a newer version when you open it: once a day, and at each start while an update is waiting.")
         OutlinedButton(onClick = { UpdateController.check(context) }, enabled = !updates.working) {
             Text("Check for updates")
         }

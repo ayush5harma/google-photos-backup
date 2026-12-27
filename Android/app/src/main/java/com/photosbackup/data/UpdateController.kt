@@ -68,7 +68,7 @@ object UpdateController {
     /** What the banner offers (2026-12-27), apart from [state], which follows the button and the download. */
     data class Offer(
         val release: UpdateCheck.Newer? = null,
-        /** "Later", until the app is next opened. */
+        /** "Later", until the app is next started: it lasts as long as this process. */
         val later: Boolean = false,
         /** The version a press of the button found: shown even if skipped. */
         val asked: String = "",
@@ -77,6 +77,8 @@ object UpdateController {
     private val offered = MutableStateFlow(Offer())
     val offer: StateFlow<Offer> = offered.asStateFlow()
     private var watching: UpdateWatch? = null
+    /** Set by the first opening in this process. */
+    private var started = false
 
     @Synchronized
     private fun watch(app: Context) =
@@ -86,22 +88,16 @@ object UpdateController {
                     running = BuildConfig.VERSION_NAME,
                     settings = { Store.get(app).state.value.updates },
                     save = Store.get(app)::recordUpdateCheck,
-                    answer = AtomicDurableFile(File(app.noBackupFilesDir, "update-releases.json")),
                 )
                 .also { watching = it }
 
     /** The app came to the front. Touches the offer only, never a download or install under way. */
     fun opened(context: Context) {
-        offered.update { it.copy(later = false) }
+        val starting = !started
+        started = true
         val app = context.applicationContext
-        scope.launch {
-            // Nothing uncaught may leave this scope: it would end the app.
-            runCatching {
-                val watch = watch(app)
-                if (offered.value.release == null) watch.remembered()?.let(::learn)
-                watch.onOpen()?.let(::learn)
-            }
-        }
+        // Nothing uncaught may leave this scope: it would end the app.
+        scope.launch { runCatching { watch(app).onOpen(starting)?.let(::learn) } }
     }
 
     private fun learn(result: UpdateCheck) = offered.update { it.copy(release = result as? UpdateCheck.Newer) }
