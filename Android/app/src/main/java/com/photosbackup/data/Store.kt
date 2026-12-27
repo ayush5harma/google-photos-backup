@@ -5,6 +5,7 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.photosbackup.domain.Policy
+import com.photosbackup.domain.UpdateSettings
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
@@ -25,6 +26,8 @@ class Store internal constructor(
     private val file = files("queue.json")
     private val vault = CredentialVault(files, key)
     val state = MutableStateFlow(BackupState())
+    /** There is a queue file and it could not be read. */
+    private var unreadable = false
 
     init {
         runCatching { QueueCodec.decode(String(file.read())) }
@@ -32,6 +35,7 @@ class Store internal constructor(
                 state.value = it
                 deleteStrayCredentials(names())
             }
+            .onFailure { unreadable = names().any { it.startsWith("queue.json") } }
     }
 
     /**
@@ -63,6 +67,18 @@ class Store internal constructor(
             throw e
         }
         state.value = next
+        unreadable = false
+    }
+
+    /**
+     * Writes what an update check is to remember (2026-12-27). Never over a queue that could not
+     * be read: opening the app would replace it with an empty one, and the next start would then
+     * delete the credential files that one no longer names.
+     */
+    @Synchronized
+    fun recordUpdateCheck(change: (UpdateSettings) -> UpdateSettings) {
+        check(!unreadable) { "The queue could not be read" }
+        update { it.copy(updates = change(it.updates)) }
     }
 
     @Synchronized

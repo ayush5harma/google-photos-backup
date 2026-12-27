@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface UpdateUi {
@@ -51,16 +52,69 @@ sealed interface UpdateUi {
 
 /**
  * The update flow, kept in the process rather than in a screen so a rotation
- * does not cancel a download. Manual only: nothing here starts by itself.
+ * does not cancel a download. Only the check starts by itself, when the app is
+ * opened ([opened]); a download or an install takes the person's tap.
  */
 object UpdateController {
     const val BACKUP_RUNNING = "Wait for the backup to finish, or stop it, then update."
     const val REPLICATE_RUNNING = "Wait for Replicate to finish, or stop it, then update."
+    const val SIGN_IN_RUNNING = "Wait for the sign-in to finish, then update."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow<UpdateUi>(UpdateUi.Idle)
     val state: StateFlow<UpdateUi> = mutable.asStateFlow()
     private var verified: File? = null
+
+    /** What the banner offers (2026-12-27), apart from [state], which follows the button and the download. */
+    data class Offer(
+        val release: UpdateCheck.Newer? = null,
+        /** "Later", until the app is next opened. */
+        val later: Boolean = false,
+        /** The version a press of the button found: shown even if skipped. */
+        val asked: String = "",
+    )
+
+    private val offered = MutableStateFlow(Offer())
+    val offer: StateFlow<Offer> = offered.asStateFlow()
+    private var watching: UpdateWatch? = null
+
+    @Synchronized
+    private fun watch(app: Context) =
+        watching
+            ?: UpdateWatch(
+                    fetch = { UpdateNetwork.get(UpdateChecker.RELEASES_URL) },
+                    running = BuildConfig.VERSION_NAME,
+                    settings = { Store.get(app).state.value.updates },
+                    save = Store.get(app)::recordUpdateCheck,
+                    answer = AtomicDurableFile(File(app.noBackupFilesDir, "update-releases.json")),
+                )
+                .also { watching = it }
+
+    /** The app came to the front. Touches the offer only, never a download or install under way. */
+    fun opened(context: Context) {
+        offered.update { it.copy(later = false) }
+        val app = context.applicationContext
+        scope.launch {
+            // Nothing uncaught may leave this scope: it would end the app.
+            runCatching {
+                val watch = watch(app)
+                if (offered.value.release == null) watch.remembered()?.let(::learn)
+                watch.onOpen()?.let(::learn)
+            }
+        }
+    }
+
+    private fun learn(result: UpdateCheck) = offered.update { it.copy(release = result as? UpdateCheck.Newer) }
+
+    fun later() = offered.update { it.copy(later = true) }
+
+    /** "Skip this version" also withdraws a press of the button's claim to show it. */
+    fun skip(context: Context, version: String) {
+        offered.update { it.copy(asked = "") }
+        runCatching {
+            Store.get(context.applicationContext).update { it.copy(updates = it.updates.copy(skipped = version)) }
+        }
+    }
 
     /** The installer session waiting on the person's answer, so it can be dropped rather than left behind. */
     private var session: Int? = null
@@ -101,11 +155,10 @@ object UpdateController {
         scope.launch {
             mutable.value =
                 try {
-                    when (
-                        val result =
-                            UpdateChecker({ UpdateNetwork.get(UpdateChecker.RELEASES_URL) })
-                                .check(BuildConfig.VERSION_NAME)
-                    ) {
+                    val result = watch(app).ask()
+                    val release = result as? UpdateCheck.Newer
+                    offered.value = Offer(release, asked = release?.version.orEmpty())
+                    when (result) {
                         is UpdateCheck.UpToDate -> UpdateUi.UpToDate(result.version)
                         is UpdateCheck.Available ->
                             UpdateUi.Available(result.version, result.asset, result.releasePage)

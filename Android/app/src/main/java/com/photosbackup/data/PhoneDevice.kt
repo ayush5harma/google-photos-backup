@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.photosbackup.domain.DeviceConditions
+import com.photosbackup.domain.Foreground
 import com.photosbackup.domain.Notice
 import com.photosbackup.domain.RunNotices
 import com.photosbackup.presentation.MainActivity
@@ -89,15 +90,16 @@ internal fun Context.backgroundRestricted() =
 
 /** Whether a screen of the app is showing, which Android asks before a foreground service. */
 object AppVisibility : Application.ActivityLifecycleCallbacks {
-    @Volatile private var started = 0
-    val visible get() = started > 0
+    private val front = Foreground()
+    val visible get() = front.visible
 
     override fun onActivityStarted(activity: Activity) {
-        started++
+        // The main screen only, where the offer shows: a test's bare activity asks GitHub nothing.
+        if (front.started() && activity is MainActivity) UpdateController.opened(activity)
     }
 
     override fun onActivityStopped(activity: Activity) {
-        started--
+        front.stopped(recreating = activity.isChangingConfigurations)
     }
 
     override fun onActivityCreated(activity: Activity, state: Bundle?) {}

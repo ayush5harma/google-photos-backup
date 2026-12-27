@@ -31,11 +31,26 @@ data class UpdateAsset(val url: String, val sha256: String, val size: Long)
 sealed interface UpdateCheck {
     data class UpToDate(val version: String) : UpdateCheck
 
-    data class Available(val version: String, val asset: UpdateAsset, val releasePage: String) :
-        UpdateCheck
+    /** A newer APK exists, whether or not it can be downloaded here. */
+    sealed interface Newer : UpdateCheck {
+        val version: String
+        val releasePage: String
+        val notes: WhatsNew
+    }
+
+    data class Available(
+        override val version: String,
+        val asset: UpdateAsset,
+        override val releasePage: String,
+        override val notes: WhatsNew = WhatsNew(),
+    ) : Newer
 
     /** A newer APK exists but GitHub gave no address or checksum that can be trusted. */
-    data class NotCheckable(val version: String, val releasePage: String) : UpdateCheck
+    data class NotCheckable(
+        override val version: String,
+        override val releasePage: String,
+        override val notes: WhatsNew = WhatsNew(),
+    ) : Newer
 }
 
 class UpdateException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -64,11 +79,14 @@ class UpdateChecker(
             }
         val newest = releases.firstOrNull { it.apkName in it.assetNames } ?: return UpdateCheck.UpToDate(running)
         if (newest.version <= current) return UpdateCheck.UpToDate(running)
+        // Every stable release since the running one, with an APK or not (2026-12-27).
+        val notes =
+            WhatsNew.of(releases.filter { it.version > current }.map { ReleaseNote(it.version.toString(), it.date, it.notes) })
         val asset = newest.assets.first { it.name == newest.apkName }
         val page = releasePage(newest)
         val checked = checkedAsset(asset)
-        return if (checked == null) UpdateCheck.NotCheckable(newest.version.toString(), page)
-        else UpdateCheck.Available(newest.version.toString(), checked, page)
+        return if (checked == null) UpdateCheck.NotCheckable(newest.version.toString(), page, notes)
+        else UpdateCheck.Available(newest.version.toString(), checked, page, notes)
     }
 
     private class Asset(val name: String, val url: String, val digest: String, val size: Long)
@@ -78,6 +96,8 @@ class UpdateChecker(
         val tag: String,
         val page: String,
         val assets: List<Asset>,
+        val date: String,
+        val notes: String,
     ) {
         val apkName = "Photos-Backup-$version-Android.apk"
         val assetNames get() = assets.map { it.name }
@@ -98,10 +118,15 @@ class UpdateChecker(
                     tag,
                     release.optString("html_url"),
                     (0 until assets.length()).map { assets.getJSONObject(it).asset() },
+                    release.text("published_at").take(10).takeIf { it.matches(DATE) }.orEmpty(),
+                    release.text("body").replace("\r\n", "\n").trim(),
                 )
             }
             .sortedByDescending { it.version }
     }
+
+    /** Android's org.json reads a null as the word "null". */
+    private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
 
     private fun JSONObject.asset() =
         Asset(
@@ -132,6 +157,7 @@ class UpdateChecker(
         const val REPOSITORY = "ayush5harma/google-photos-backup"
         const val RELEASES_URL = "https://api.github.com/repos/$REPOSITORY/releases?per_page=30"
         private val DIGEST = Regex("""sha256:[0-9a-f]{64}""")
+        private val DATE = Regex("""\d{4}-\d{2}-\d{2}""")
     }
 }
 
