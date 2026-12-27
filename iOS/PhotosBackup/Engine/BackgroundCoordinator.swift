@@ -146,8 +146,9 @@ final class BackgroundCoordinator: BackupRunObserver {
     }
 
     private func requestDate(for model: AppModel) -> Date {
+        model.keepScheduleSlot()
         let marks = model.scheduleMarks
-        return model.settings.schedule.requestDate(after: Date(), lastRun: marks.countedRun, chosen: marks.countedChoice)
+        return model.settings.schedule.requestDate(after: Date(), lastRun: marks.lastRun, aimedAt: marks.aimedAt)
     }
 
     private func submit(_ request: BGTaskRequest) {
@@ -269,7 +270,7 @@ final class BackgroundCoordinator: BackupRunObserver {
         if model.status.isActive {
             // The rest goes on for as long as the background time lasts, and
             // is owed to the processing task, which can take minutes.
-            model.updateScheduleMarks { $0.cutShort() }
+            model.updateScheduleMarks { $0.owe(at: Date()) }
             scheduleProcessing(soon: true)
             return ShortcutReport.unfinished(done: model.status.runDone, total: model.status.runTotal,
                                              waiting: model.status.waitReason)
@@ -346,7 +347,7 @@ final class BackgroundCoordinator: BackupRunObserver {
         if anotherFollows { return }
         for open in openTasks { complete(ObjectIdentifier(open.task), success: true) }
         endBackgroundTask()
-        // The run that just ended may have moved what "When" counts from.
+        // The run that just ended may have moved the time "When" waits for.
         scheduleProcessing()
     }
 

@@ -138,7 +138,12 @@ final class AppModel {
             let turnedOn = (settings.notifyWhenFinished && !oldValue.notifyWhenFinished)
                 || (settings.notifyAboutProblems && !oldValue.notifyAboutProblems)
             if turnedOn { Task { await notifier.requestAuthorization() } }
-            if settings.schedule != oldValue.schedule { updateScheduleMarks { $0.chose(at: Date()) } }
+            // The time kept was the old choice's. It is kept again at once:
+            // a time of day first worked out after it passed would wait a day.
+            if settings.schedule != oldValue.schedule || (oldValue.automatic && !settings.automatic) {
+                updateScheduleMarks { $0.forget() }
+            }
+            if settings.automatic, settings.schedule != oldValue.schedule || !oldValue.automatic { keepScheduleSlot() }
             // What a background request asks for has changed.
             if settings.automatic != oldValue.automatic || settings.schedule != oldValue.schedule
                 || settings.pauseOnBattery != oldValue.pauseOnBattery {
@@ -529,7 +534,14 @@ final class AppModel {
     }
     private static let scheduleMarksKey = "scheduleMarks"
 
-    /// A run that takes the albums started, was ended by iOS, or is through.
+    /// Works out the time "When" waits for and keeps it, so that one which
+    /// passes with the app closed is still known.
+    func keepScheduleSlot() {
+        let schedule = settings.schedule
+        updateScheduleMarks { $0.keep(schedule, now: Date()) }
+    }
+
+    /// A run that takes the albums started or has to go again, or "When" changed.
     func updateScheduleMarks(_ change: (inout ScheduleMarks) -> Void) {
         guard !isFixture else { return }
         var marks = scheduleMarks
@@ -784,9 +796,10 @@ final class AppModel {
         // it; but an automatic request must not undo a Pause or Stop.
         let followsPicks = engine.takesOnlyPicks && status.phase != .pausing && status.phase != .stopping
         guard settings.automatic, settings.onboardingCompleted, hasAuthData, canReadPhotos,
-              !status.isActive || followsPicks,
-              settings.schedule.allows(trigger, now: Date(), lastRun: scheduleMarks.countedRun,
-                                       chosen: scheduleMarks.countedChoice) else { return }
+              !status.isActive || followsPicks else { return }
+        keepScheduleSlot()
+        let marks = scheduleMarks
+        guard settings.schedule.allows(trigger, now: Date(), lastRun: marks.lastRun, aimedAt: marks.aimedAt) else { return }
         if let reason = conditions.blocking(for: settings, startedByPerson: trigger.overridesConditions), !trigger.overridesConditions {
             automaticRunHeld = true
             return log(.run, "Automatic backup waits: \(reason.title)")
@@ -845,7 +858,6 @@ final class AppModel {
     func pause() { engine.pause() }
     func resume() { engine.resume() }
     func stop() {
-        if !engine.takesOnlyPicks, status.isActive || status.phase == .paused { updateScheduleMarks { $0.finished() } }
         stopRequests += 1
         engine.stop()
     }

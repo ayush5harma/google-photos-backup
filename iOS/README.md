@@ -96,7 +96,8 @@ The time asked for is the earliest one, not a promise: iOS picks the moment,
 usually later, and how long it lasts. It runs processing tasks only while the
 device is idle and ends them when you start using it. After you swipe the app
 away in the app switcher, expect no background time until you open it again.
-A backup iOS cuts short is saved, and the next one carries on.
+A backup iOS cuts short is saved, and the next one carries on; in a timed
+choice that is at the next due time.
 
 ### When you need the Shortcuts action
 
