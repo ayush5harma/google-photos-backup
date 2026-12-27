@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.12.0",
+          "buildVersion": "43",
+          "date": "2026-12-27",
+          "localizedDescription": "No change on iPhone and iPad beyond the version number. In this release the Mac, Windows and Android apps look for a newer version when opened and show what is new.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.12.0/Photos-Backup-0.12.0-iOS.ipa",
+          "size": 16070699,
+          "sha256": "4c59a49693325c580fd10d8ad5715f9ae78c608c6863538c9e7da50987c02c00",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.11.2",
           "buildVersion": "42",
           "date": "2026-12-27",
