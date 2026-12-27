@@ -93,7 +93,8 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
     val visible get() = started > 0
 
     override fun onActivityStarted(activity: Activity) {
-        started++
+        // The main screen only, where the offer shows: a test's bare activity asks GitHub nothing.
+        if (started++ == 0 && activity is MainActivity) UpdateController.opened(activity)
     }
 
     override fun onActivityStopped(activity: Activity) {

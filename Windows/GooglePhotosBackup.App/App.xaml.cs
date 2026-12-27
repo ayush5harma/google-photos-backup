@@ -66,6 +66,10 @@ public partial class App : Application
                 var replicatePageRendered = await window.ValidateReplicateSmokePageAsync(screenshotIndex >= 0
                     && screenshotIndex + 1 < arguments.Length
                     ? Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1])) : null);
+                stage = "update-offer";
+                var updateOfferRendered = await window.ValidateUpdateSmokeAsync(screenshotIndex >= 0
+                    && screenshotIndex + 1 < arguments.Length
+                    ? Path.GetDirectoryName(Path.GetFullPath(arguments[screenshotIndex + 1])) : null);
                 stage = "automatic-backups";
                 var automatic = await window.ValidateAutomaticSmokeAsync(screenshotIndex >= 0
                     && screenshotIndex + 1 < arguments.Length
@@ -78,7 +82,8 @@ public partial class App : Application
                     File.WriteAllText(reportPath, JsonSerializer.Serialize(new
                     {
                         status = "ok", encryptedCredentialRoundTrip, icloudPageRendered, devicePageRendered, accountsPageRendered,
-                        replicatePageRendered, stopSignalDelivered, automatic,
+                        replicatePageRendered, stopSignalDelivered, updateOfferRendered, automatic,
+                        activationCountedAsOpening = window.ActivationCountedAsOpening,
                         lightIconSource, darkIconSource,
                         navigationCollapsed, navigationReopened, collapsedScreenshot, versionText = window.ShownVersionText
                     }));

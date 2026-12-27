@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.photosbackup.data.BackupState
 import com.photosbackup.data.MediaItem
 import com.photosbackup.data.Store
+import com.photosbackup.domain.UpdateSettings
 import com.photosbackup.presentation.MainActivity
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -35,6 +36,8 @@ class SyntheticBackupPreviewTest {
         store.update {
             it.copy(
                 notice = "",
+                // Opening the app must not ask GitHub, or draw an offer over the capture.
+                updates = UpdateSettings(automatic = false),
                 items = listOf(
                     MediaItem("synthetic-photo", "file:///synthetic-photo", "Coastal walk.jpg"),
                     MediaItem("synthetic-video", "file:///synthetic-video", "Evening sky.mp4"),

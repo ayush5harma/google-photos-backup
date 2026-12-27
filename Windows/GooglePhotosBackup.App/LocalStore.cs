@@ -23,10 +23,13 @@ internal sealed class DpapiProtector : ICredentialProtector
 
 internal sealed class LocalStore
 {
+    private readonly PreferencesFile _preferences;
+
     public LocalStore(string? root = null)
     {
         Root = root ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GooglePhotosBackup");
+        _preferences = new PreferencesFile(Path.Combine(Root, "settings.json"));
     }
 
     public string Root { get; }
@@ -34,7 +37,6 @@ internal sealed class LocalStore
     public string StateDirectory => Path.Combine(Root, "State");
     public string DeviceStagingDirectory => Path.Combine(Root, "Device staging");
 
-    private string PreferencesFile => Path.Combine(Root, "settings.json");
     private string HistoryFile => Path.Combine(Root, "history.json");
 
     /// <summary>A line per account per run.</summary>
@@ -42,23 +44,12 @@ internal sealed class LocalStore
 
     public AccountStore OpenAccounts() => new(Root, new DpapiProtector());
 
-    public AppPreferences LoadPreferences()
-    {
-        try
-        {
-            return (JsonSerializer.Deserialize<AppPreferences>(File.ReadAllText(PreferencesFile)) ?? new AppPreferences()).Normalized();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return new AppPreferences();
-        }
-    }
+    public AppPreferences LoadPreferences() => _preferences.Load();
 
-    public void SavePreferences(AppPreferences preferences)
-    {
-        Directory.CreateDirectory(Root);
-        WriteAtomically(PreferencesFile, JsonSerializer.Serialize(preferences));
-    }
+    public void SavePreferences(AppPreferences preferences) => _preferences.Save(preferences);
+
+    /// <summary>See <see cref="PreferencesFile.SaveUpdateState"/>.</summary>
+    public void SaveUpdateState(AppPreferences preferences) => _preferences.SaveUpdateState(preferences);
 
     public List<RunRecord> LoadHistory()
     {
