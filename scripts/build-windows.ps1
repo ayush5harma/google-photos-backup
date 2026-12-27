@@ -188,6 +188,23 @@ function Test-AppLifecycle {
             if (-not $During.WaitForExit(20000)) { throw 'A hidden start stayed running while Setup held its mutex.' }
         } finally { $Setup.Dispose() }
 
+        # Settings that cannot be read load as defaults, which must not be written back or acted on: the file, the
+        # sign-in entry and the scheduled task stay as they are through a start and a Quit.
+        $Entry = "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
+        $Readable = Get-Content -Raw $Settings
+        '{ not json' | Set-Content -Encoding utf8 $Settings
+        $Before = (Get-FileHash $Settings).Hash
+        Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value $Entry
+        $Broken = Start-App @()
+        if ($Broken.WaitForExit(15000)) { throw 'The app did not stay running with unreadable settings.' }
+        $Quit = Start-App @('--quit')
+        if (-not $Quit.WaitForExit(30000) -or $Quit.ExitCode -ne 0) { throw 'The app with unreadable settings could not be asked to quit.' }
+        if (-not $Broken.WaitForExit(30000)) { throw 'The app with unreadable settings did not quit.' }
+        if ((Get-FileHash $Settings).Hash -ne $Before) { throw 'Unreadable settings were written over.' }
+        if ((Get-Item -Path $RunKey).GetValue('GooglePhotosBackup') -ne $Entry) { throw 'Unreadable settings removed the sign-in entry.' }
+        if (-not (Get-BackupTask)) { throw 'Unreadable settings removed the scheduled task.' }
+        Set-Content -Encoding utf8 -NoNewline $Settings $Readable
+
         $Running = Start-App @('--background')
         if ($Running.WaitForExit(10000)) { throw 'The app did not stay running for the uninstall check.' }
         Set-ItemProperty -Path $RunKey -Name 'GooglePhotosBackup' -Value "`"$(Join-Path $Installed 'GooglePhotosBackup.exe')`" --background"
@@ -209,7 +226,7 @@ function Test-AppLifecycle {
             hiddenStartStaysRunning = $true; secondStartHandsOver = $true; quitSwitch = $true
             uninstallClosesRunningApp = $true; uninstallRemovesSignInEntry = $true
             scheduledTaskOutlivesQuit = $true; uninstallRemovesScheduledTask = $true; scheduledTaskStart = $TaskStart
-            hiddenStartLeavesDuringSetup = $true
+            hiddenStartLeavesDuringSetup = $true; unreadableSettingsChangeNothing = $true
         } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Verification 'lifecycle.json')
     } finally {
         Stop-App
