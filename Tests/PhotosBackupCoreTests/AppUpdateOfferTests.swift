@@ -167,6 +167,20 @@ import Testing
         #expect(!notes.wasCut)
     }
 
+    /// Twenty thousand characters can still be thousands of rows to lay out.
+    @Test func noMoreThanTwoThousandBlocksAreDrawn() throws {
+        #expect(AppReleaseNotes.blockLimit == 2_000)
+        let data = try Self.list([
+            Self.release("v0.14.0", body: String(repeating: "- a\n", count: 1_500)),
+            Self.release("v0.13.0", body: String(repeating: "- b\n", count: 1_500)),
+            Self.release("v0.12.0", body: "never reached"),
+        ])
+        let notes = try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.14.0")
+        #expect(notes.wasCut)
+        #expect(notes.releases.map(\.version) == ["0.14.0", "0.13.0"])
+        #expect(notes.releases.map(\.blocks.count) == [1_500, 500])
+    }
+
     @Test func upToDateHasNoNotes() throws {
         let data = try Self.list([Self.release("v0.11.1")])
         #expect(try AppUpdateFeed.notes(data, current: "0.11.1", offered: "0.11.1") == AppReleaseNotes(releases: [], wasCut: false))
@@ -288,6 +302,18 @@ import Testing
         ])
         // A cut can end the notes inside a fence.
         #expect(ReleaseMarkdown.blocks("```\nleft open") == [.code("left open")])
+    }
+
+    @Test func backticksAroundWordsAtTheStartOfALineAreNotAFence() {
+        #expect(ReleaseMarkdown.blocks("```code``` is new\n\n- after") == [
+            .paragraph([Span("code", code: true), Span(" is new")]),
+            .item(marker: "\u{2022}", depth: 0, plain("after")),
+        ])
+        // Inside a fence, only a bare line of backticks closes it.
+        #expect(ReleaseMarkdown.blocks("```\n```not the end\n```\nafter") == [
+            .code("```not the end"),
+            .paragraph(plain("after")),
+        ])
     }
 
     @Test func hostileNestingDoesNotHang() {

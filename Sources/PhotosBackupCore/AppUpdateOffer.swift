@@ -10,10 +10,13 @@ public struct AppReleaseNote: Equatable, Sendable, Identifiable {
     public var version: String
     public var date: Date?
     public var body: String
+    /// The body as it is drawn: parsed once, and cut to AppReleaseNotes.blockLimit.
+    public var blocks: [ReleaseMarkdown.Block]
     public var id: String { version }
 
     public init(version: String, date: Date?, body: String) {
         (self.version, self.date, self.body) = (version, date, body)
+        blocks = ReleaseMarkdown.blocks(body)
     }
 }
 
@@ -23,6 +26,8 @@ public struct AppReleaseNotes: Equatable, Sendable {
     /// Unicode scalars, not characters: stacked combining marks make one
     /// character of any length.
     public static let limit = 20_000
+    /// Across all releases: short lines make thousands of rows to lay out.
+    public static let blockLimit = 2_000
     public var releases: [AppReleaseNote]
     public var wasCut: Bool
 
@@ -47,8 +52,9 @@ public struct AppUpdateOffer: Equatable, Sendable, Identifiable {
     public var notesPage: URL { notes.wasCut ? AppUpdateFeed.releasesPage : page }
 
     /// Whether to put the offer in front of the person. "Skip This Version"
-    /// gives way to a newer version or to their own check; "Later" gives way
-    /// only to a newer version or the next launch.
+    /// gives way to a newer version or to their own check. `later` is the
+    /// version "Later" was last clicked on; the app forgets it at its next start
+    /// and at its next daily check.
     public func shows(running: String, skipped: String?, later: String?, askedByPerson: Bool) -> Bool {
         guard let version = AppVersion(version), let running = AppVersion(running), version > running else { return false }
         if let later = later.flatMap({ AppVersion($0) }), version <= later { return false }
@@ -146,6 +152,10 @@ public enum ReleaseMarkdown {
         // The paragraph or list item whose later lines may still be coming.
         var open: (item: (marker: String, depth: Int)?, text: String)?
         var fence: [Substring]?
+        // Three or more backticks; with another one later on the line, it is
+        // inline code, as in "```code``` is new".
+        func opensFence(_ line: String) -> Bool { line.hasPrefix("```") && !line.drop { $0 == "`" }.contains("`") }
+        func closesFence(_ line: String) -> Bool { line.count >= 3 && line.allSatisfy { $0 == "`" } }
         func close() {
             guard let block = open else { return }
             open = nil
@@ -158,15 +168,14 @@ public enum ReleaseMarkdown {
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let indent = line.prefix { $0 == " " || $0 == "\t" }.count
-            let isFence = trimmed.hasPrefix("```")
             if let lines = fence {
-                if isFence {
+                if closesFence(trimmed) {
                     blocks.append(.code(lines.joined(separator: "\n")))
                     fence = nil
                 } else {
                     fence?.append(line)
                 }
-            } else if isFence {
+            } else if opensFence(trimmed) {
                 close()
                 fence = []
             } else if trimmed.isEmpty || ["---", "***", "___"].contains(trimmed) {

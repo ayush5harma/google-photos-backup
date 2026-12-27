@@ -350,7 +350,8 @@ final class AppUpdateModel {
         // A write that fails leaves what was there: setting nil would erase it.
         didSet { if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) } }
     }
-    /// "Later": in memory, so it lasts until the app is next started.
+    /// "Later": in memory, so it ends when the app is next started, and at the
+    /// next daily check, for an app that runs in the menu bar for weeks.
     private var putOff: String?
     private var askedByPerson = false
     @ObservationIgnored private var download: (version: String, asset: AppUpdateAsset)?
@@ -375,8 +376,17 @@ final class AppUpdateModel {
         /// The version this copy is.
         var running = AppUpdateModel.currentVersion
         /// The list's bytes and the status they came with.
-        var load: @Sendable (URLRequest) async throws -> (Data, Int) = { request in
-            let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        var load: @Sendable (URLRequest) async throws -> (Data, Int) = { try await Source.read($0) }
+
+        /// `within` bounds the whole answer: a request's own timeout only
+        /// counts silence, so an answer that trickled in would leave a check
+        /// under way for good.
+        static func read(_ request: URLRequest, within seconds: TimeInterval = 30) async throws -> (Data, Int) {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForResource = seconds
+            let session = URLSession(configuration: configuration)
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
 
@@ -481,9 +491,12 @@ final class AppUpdateModel {
         checkingByItself = true
         defer { checkingByItself = false }
         let before = asked
+        let putOffThen = putOff
         let found = try? await ask()
         preferences.checked(at: now, succeeded: found != nil)
         guard let found, before == asked, !isWorking else { return }
+        // The day's answer ends a "Later" clicked before it was asked for.
+        if putOff == putOffThen { putOff = nil }
         let previous = offer?.version
         let result = keep(found)
         // Why an older version was not installed says nothing about this one.

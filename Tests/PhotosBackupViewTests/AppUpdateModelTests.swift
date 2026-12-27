@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import PhotosBackupCore
 import Testing
 @testable import PhotosBackup
@@ -16,11 +17,14 @@ import Testing
         defaults = try #require(UserDefaults(suiteName: suite))
     }
 
-    private func model(current: String = "0.11.1") -> AppUpdateModel {
+    private func model(current: String = "0.11.1", gate: Gate? = nil) -> AppUpdateModel {
         var source = AppUpdateModel.Source()
         source.running = current
         let server = server
-        source.load = { _ in try server.answer() }
+        source.load = { _ in
+            await gate?.pass()
+            return try server.answer()
+        }
         source.installer.fetch = { asset, _ in
             server.downloaded(asset.url)
             throw AppUpdateFailure.downloadFailed("stopped by the test")
@@ -123,18 +127,70 @@ import Testing
         #expect(server.asked == 0)
     }
 
-    @Test func laterHidesTheOfferUntilTheAppIsOpenedAgain() async {
+    @Test func laterHidesTheOfferUntilTheNextStartOrTheNextDailyCheck() async {
         defer { cleanUp() }
         server.releases = ["0.12.0"]
         let model = model()
         await model.checkIfDue(now: now)
         model.later()
         #expect(model.banner == nil)
+        // Coming back inside the day asks nothing, so it stays put away.
+        await model.checkIfDue(now: now.addingTimeInterval(3600))
+        #expect(model.banner == nil)
+        // A daily check that fails says nothing new.
+        server.status = 403
         await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
-        #expect(model.banner == nil, "the same version stays put away")
+        #expect(model.banner == nil)
+        // An app that runs for weeks gets it back from the next one that answers.
+        server.status = 200
+        await model.checkIfDue(now: now.addingTimeInterval(27 * 3600))
+        #expect(model.banner?.version == "0.12.0")
+
+        model.later()
         let restarted = self.model()
-        await restarted.checkIfDue(now: now.addingTimeInterval(26 * 3600))
+        await restarted.checkIfDue(now: now.addingTimeInterval(28 * 3600))
         #expect(restarted.banner?.version == "0.12.0")
+    }
+
+    @Test func aSkipOutlastsTheDailyCheckThatEndsALater() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let model = model()
+        await model.checkIfDue(now: now)
+        model.later()
+        model.skip("0.12.0")
+        await model.checkIfDue(now: now.addingTimeInterval(25 * 3600))
+        #expect(server.asked == 2)
+        #expect(model.banner == nil)
+    }
+
+    @Test func laterClickedWhileTheDailyCheckIsOnItsWayStillHolds() async {
+        defer { cleanUp() }
+        server.releases = ["0.12.0"]
+        let gate = Gate()
+        let model = model(gate: gate)
+        await model.checkIfDue(now: now)
+        gate.close()
+        let daily = Task { await model.checkIfDue(now: now.addingTimeInterval(25 * 3600)) }
+        await gate.waitForArrival()
+        model.later()
+        gate.open()
+        await daily.value
+        #expect(server.asked == 2)
+        #expect(model.banner == nil)
+    }
+
+    /// A request's own timeout only counts silence; this answer is never silent
+    /// for long and never ends.
+    @Test func anAnswerThatTricklesInIsGivenUp() async throws {
+        defer { cleanUp() }
+        let trickle = try await TricklingServer.start()
+        defer { trickle.stop() }
+        let started = Date()
+        await #expect(throws: (any Error).self) {
+            try await AppUpdateModel.Source.read(URLRequest(url: trickle.url, timeoutInterval: 20), within: 2)
+        }
+        #expect(Date().timeIntervalSince(started) < 15)
     }
 
     @Test func aSkippedVersionReturnsOnlyForAPersonOrANewerRelease() async {
@@ -321,4 +377,60 @@ private final class Server: @unchecked Sendable {
         }
         return (try JSONSerialization.data(withJSONObject: list), status)
     }
+}
+
+/// Holds a request until the test lets it through.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    private var arrived = false
+
+    func close() { lock.withLock { (closed, arrived) = (true, false) } }
+    func open() { lock.withLock { closed = false } }
+
+    func pass() async {
+        lock.withLock { arrived = true }
+        while lock.withLock({ closed }) { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    func waitForArrival() async {
+        while !lock.withLock({ arrived }) { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+}
+
+/// A loopback server that sends its answer one byte every half second.
+private final class TricklingServer: @unchecked Sendable {
+    let url: URL
+    private let listener: NWListener
+
+    private init(listener: NWListener, port: UInt16) {
+        self.listener = listener
+        url = URL(string: "http://127.0.0.1:\(port)/releases")!
+    }
+
+    static func start() async throws -> TricklingServer {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let listener = try NWListener(using: parameters, on: .any)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n[".utf8), completion: .idempotent)
+            drip(connection, left: 60)
+        }
+        listener.start(queue: .global())
+        while (listener.port?.rawValue ?? 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        return TricklingServer(listener: listener, port: listener.port!.rawValue)
+    }
+
+    /// Half a minute at most, so a client that never gives up still ends.
+    private static func drip(_ connection: NWConnection, left: Int) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+            guard left > 0 else { return connection.cancel() }
+            connection.send(content: Data(" ".utf8), completion: .contentProcessed { error in
+                if error == nil { drip(connection, left: left - 1) }
+            })
+        }
+    }
+
+    func stop() { listener.cancel() }
 }

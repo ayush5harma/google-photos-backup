@@ -121,10 +121,11 @@ public enum AppUpdateFeed {
         let (running, releases) = try stable(list, current: current)
         var notes = AppReleaseNotes(releases: [], wasCut: false)
         var room = AppReleaseNotes.limit
+        var rows = AppReleaseNotes.blockLimit
         guard let newest = AppVersion(offered) else { return notes }
         // Newest first, so a cut drops the oldest.
         for (version, release) in releases.filter({ $0.0 > running && $0.0 <= newest }).sorted(by: { $0.0 > $1.0 }) {
-            guard room > 0 else {
+            guard room > 0, rows > 0 else {
                 notes.wasCut = true
                 break
             }
@@ -133,7 +134,13 @@ public enum AppUpdateFeed {
             let kept = String(String.UnicodeScalarView(body.prefix(room)))
             room -= kept.unicodeScalars.count
             let date = release.published_at.flatMap { try? Date($0, strategy: .iso8601) }
-            notes.releases.append(AppReleaseNote(version: version.description, date: date, body: kept))
+            var note = AppReleaseNote(version: version.description, date: date, body: kept)
+            if note.blocks.count > rows {
+                note.blocks = Array(note.blocks.prefix(rows))
+                notes.wasCut = true
+            }
+            rows -= note.blocks.count
+            notes.releases.append(note)
         }
         return notes
     }

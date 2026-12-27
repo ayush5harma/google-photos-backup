@@ -173,11 +173,10 @@ struct ReleaseNotesList: View {
                         }
                     }
                     .accessibilityAddTraits(.isHeader)
-                    let blocks = ReleaseMarkdown.blocks(release.body)
-                    if blocks.isEmpty {
+                    if release.blocks.isEmpty {
                         Text("This release has no notes.").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    ForEach(Array(release.blocks.enumerated()), id: \.offset) { _, block in
                         row(block)
                     }
                 }
