@@ -5,6 +5,9 @@ import Foundation
 public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     case launch, timer, libraryChange, wake, conditions
     case manual, picker, albumSelected, signIn, automation, retry, schedule
+    /// iOS: the "Back Up Photos" action, from a Shortcuts automation or Siri.
+    /// Automatic (conditions hold it), unlike a link.
+    case shortcut
     /// iOS: a run the system gave the app time for (BGProcessingTask).
     case background
 
@@ -23,6 +26,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
         case .retry: "Retry"
         case .schedule: "Daily schedule"
         case .background: "In the background"
+        case .shortcut: "Back Up Photos shortcut"
         }
     }
 
@@ -30,7 +34,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     /// notification, a run someone started is watched already.
     public var isAutomatic: Bool {
         switch self {
-        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background: true
+        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .shortcut: true
         case .manual, .picker, .albumSelected, .signIn, .automation, .retry: false
         }
     }
@@ -41,7 +45,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
     public var overridesConditions: Bool {
         switch self {
         case .manual, .picker, .retry, .automation: true
-        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .albumSelected, .signIn: false
+        case .launch, .timer, .libraryChange, .wake, .conditions, .schedule, .background, .shortcut, .albumSelected, .signIn: false
         }
     }
 }
