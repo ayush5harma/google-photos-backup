@@ -1207,4 +1207,138 @@ final class MultiAccountRunTests: XCTestCase {
         XCTAssertTrue(model.accounts.contains { $0.id == thirdID })
         XCTAssertNil(keychain.load(account: secondID))
     }
+
+    // MARK: - "When"
+
+    /// A signed-in model whose runs send stand-in files, with every automatic
+    /// pass's trigger noted. Nothing starts by itself but what a test asks.
+    private func scheduledModel(_ passes: @escaping (RunTrigger) -> Void) async throws -> AppModel {
+        try scenario(["per_account": true])
+        let model = AppModel()
+        await model.connect(pasted: Self.credential(Self.first))
+        try await settle(model)
+        model.settings.onboardingCompleted = true
+        let batch = try items(1, tag: "when")
+        model.runner.turn = { _, trigger in
+            passes(trigger)
+            model.engine.standInsForTesting = batch
+            model.engine.start(trigger: trigger)
+        }
+        model.startAutomaticTriggers()
+        return model
+    }
+
+    /// A time of day an hour from now, or an hour ago.
+    private func daily(hoursFromNow hours: Int) -> BackupSchedule {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: Date().addingTimeInterval(TimeInterval(hours) * 3600))
+        return .daily(hour: parts.hour ?? 0, minute: parts.minute ?? 0)
+    }
+
+    func testATimedChoiceHoldsEveryTriggerUntilTheTimeAndAimsATimerAtIt() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.settings.schedule = daily(hoursFromNow: -1)
+        let aimed = try XCTUnwrap(model.scheduleTimer?.fireDate, "a timer aimed at tomorrow's time")
+        XCTAssertGreaterThan(aimed.timeIntervalSinceNow, 22 * 3600, "a time already passed today waits for tomorrow")
+        XCTAssertEqual(aimed, model.scheduleMarks.aimedAt)
+        for trigger in [RunTrigger.launch, .wake, .timer, .conditions, .libraryChange] {
+            model.automaticRun(trigger: trigger)
+        }
+        try await settle(model)
+        XCTAssertEqual(passes, [], "nothing is due")
+
+        model.startBackupNow()
+        try await settle(model)
+        XCTAssertEqual(passes, [.manual], "Back Up Now is never held")
+        XCTAssertNil(model.scheduleMarks.lastRun, "and is not the scheduled run")
+    }
+
+    func testADueTimeStartsOnceAndMovesOn() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.settings.schedule = daily(hoursFromNow: -1)
+        model.updateScheduleMarks { $0.owe(at: Date().addingTimeInterval(-60)) }
+        XCTAssertNil(model.scheduleTimer, "a time that passed is left to the triggers")
+        model.automaticRun(trigger: .libraryChange)
+        try await settle(model)
+        XCTAssertEqual(passes, [], "new photos start nothing")
+
+        model.automaticRun(trigger: .timer)
+        try await settle(model)
+        XCTAssertEqual(passes, [.schedule])
+        XCTAssertNotNil(model.scheduleMarks.lastRun)
+        XCTAssertGreaterThan(try XCTUnwrap(model.scheduleTimer).fireDate, Date(), "re-armed for the next one")
+
+        model.automaticRun(trigger: .wake)
+        try await settle(model)
+        XCTAssertEqual(passes, [.schedule], "missed times do not pile up")
+        // A relaunch reads the same time.
+        XCTAssertEqual(AppModel().scheduleMarks, model.scheduleMarks)
+    }
+
+    func testATimeThatPassedDuringAManualRunIsTakenUpAfterIt() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.settings.schedule = daily(hoursFromNow: 1)
+        model.startBackupNow()
+        model.updateScheduleMarks { $0.owe(at: Date().addingTimeInterval(-60)) }
+        try await settle(model)
+        try await settle(model)
+        XCTAssertEqual(passes, [.manual, .schedule])
+    }
+
+    func testAStoppedRunIsNotFollowedByTheDueOne() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.settings.schedule = daily(hoursFromNow: 1)
+        model.startBackupNow()
+        model.updateScheduleMarks { $0.owe(at: Date().addingTimeInterval(-60)) }
+        model.stopBackup()
+        try await settle(model)
+        try await settle(model)
+        XCTAssertEqual(passes.filter { $0 == .schedule }, [])
+    }
+
+    func testAChoiceThatIsDueAsItIsMadeStartsAndThroughTheDayStartsAsBefore() async throws {
+        var passes: [RunTrigger] = []
+        let model = try await scheduledModel { passes.append($0) }
+        model.automaticRun(trigger: .libraryChange)
+        try await settle(model)
+        XCTAssertEqual(passes, [.libraryChange])
+        XCTAssertNil(model.scheduleTimer)
+        // Every 3 hours, an automatic run just started: not due.
+        model.settings.schedule = .every(hours: 3)
+        try await settle(model)
+        XCTAssertEqual(passes, [.libraryChange])
+        // With no automatic run to count from, it is.
+        AppEnvironment.defaults.removeObject(forKey: "scheduleMarks")
+        model.settings.schedule = .every(hours: 6)
+        try await settle(model)
+        XCTAssertEqual(passes, [.libraryChange, .schedule])
+    }
+
+    func testTheAgentFollowsTheSettingsAndTheAccount() async throws {
+        let model = try await scheduledModel { _ in }
+        var wanted: [Bool] = []
+        model.syncAgent = { wanted.append($0) }
+        model.settings.schedule = daily(hoursFromNow: 1)
+        XCTAssertEqual(wanted.last, true)
+        model.settings.automatic = false
+        XCTAssertEqual(wanted.last, false)
+        XCTAssertNil(model.scheduleTimer)
+        XCTAssertNil(model.scheduleMarks.aimedAt, "turned off: the time is forgotten")
+        model.settings.automatic = true
+        XCTAssertEqual(wanted.last, true)
+        await model.removeAllAccounts()
+        XCTAssertEqual(wanted.last, false, "signed out")
+        model.settings.schedule = .throughTheDay
+        XCTAssertEqual(wanted.last, false)
+    }
+
+    func testSettingsSavedBeforeWhenLoadAsThroughTheDay() throws {
+        AppEnvironment.defaults.set(Data(#"{"automatic":true,"threads":4}"#.utf8), forKey: "settings")
+        let settings = BackupSettings.load()
+        XCTAssertEqual(settings.schedule, .throughTheDay)
+        XCTAssertEqual(settings.threads, 4)
+    }
 }

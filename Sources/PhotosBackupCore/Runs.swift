@@ -24,7 +24,7 @@ public enum RunTrigger: String, Codable, Sendable, CaseIterable {
         case .signIn: "After signing in"
         case .automation: "Shortcut or link"
         case .retry: "Retry"
-        case .schedule: "Daily schedule"
+        case .schedule: "On schedule"
         case .background: "In the background"
         case .shortcut: "Back Up Photos shortcut"
         }

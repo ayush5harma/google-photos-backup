@@ -17,6 +17,8 @@ struct BackupSettings: Codable, Equatable {
     var batchSize = 20
     var mirrorAlbums = true
     var automatic = true
+    /// "When": how often automatic backups run.
+    var schedule = BackupSchedule.throughTheDay
     /// Messages is a distinct library that may contain other people's media.
     /// It stays opt-in even when automatic Photos backups are enabled.
     var messagesMedia = false
@@ -64,7 +66,7 @@ struct BackupSettings: Codable, Equatable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case quality, threads, threadsAutomatic, batchSize, mirrorAlbums, automatic, messagesMedia, messagesCursor
+        case quality, threads, threadsAutomatic, batchSize, mirrorAlbums, automatic, schedule, messagesMedia, messagesCursor
         case showInDock, menuBarShowsProgress, notifyWhenFinished, notifyAboutProblems, onboardingCompleted
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case reuploadEdits
@@ -87,6 +89,7 @@ struct BackupSettings: Codable, Equatable {
         batchSize = Self.batchRange.clamp(try value(.batchSize, batchSize))
         mirrorAlbums = try value(.mirrorAlbums, mirrorAlbums)
         automatic = try value(.automatic, automatic)
+        schedule = try value(.schedule, schedule)
         messagesMedia = try value(.messagesMedia, messagesMedia)
         messagesCursor = max(0, try value(.messagesCursor, messagesCursor))
         showInDock = try value(.showInDock, showInDock)
@@ -226,7 +229,10 @@ final class AppModel {
     /// it is active and is handed back here when another account becomes so.
     @ObservationIgnored private var accountLibrary: AccountLibrary
     /// Signed-in accounts in run order; the first is the primary.
-    private(set) var accounts: [BackupAccount] = []
+    private(set) var accounts: [BackupAccount] = [] {
+        // The agent exists only while an account is signed in.
+        didSet { syncScheduleAgent() }
+    }
     /// "Back up to": which accounts a backup that names none goes to.
     private(set) var accountsChoice: AccountsChoice = .all
     /// Whose record `state` is and whose credential `authData` is: the
@@ -236,7 +242,9 @@ final class AppModel {
     private(set) var accountStatuses: [String: AccountStatus] = [:]
     /// Accounts with a credential in the keychain, cached so that drawing a
     /// view never queries the keychain (which can prompt after a re-sign).
-    private(set) var credentialAccounts: Set<String> = []
+    private(set) var credentialAccounts: Set<String> = [] {
+        didSet { syncScheduleAgent() }
+    }
     /// The account the legacy keychain item belongs to when moving it
     /// failed this launch: it is read where it is until the next launch.
     @ObservationIgnored private var unmovedLegacyCredential: String?
@@ -245,6 +253,12 @@ final class AppModel {
     @ObservationIgnored private var heldPicks: (ids: [String], files: [String: URL]) = ([], [:])
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
+    /// Aimed at the time a timed "When" waits for.
+    @ObservationIgnored private(set) var scheduleTimer: Timer?
+    @ObservationIgnored private var clockObservers: [NSObjectProtocol] = []
+    /// Registers or removes the agent that opens the app for a due backup;
+    /// nil until launch, so a half-loaded model never removes it.
+    @ObservationIgnored var syncAgent: ((_ wanted: Bool) -> Void)?
     @ObservationIgnored private var messagesScanGeneration = 0
 
     private(set) var albums: [LibraryAlbum] = [] {
@@ -290,6 +304,7 @@ final class AppModel {
             if settings.showInDock != oldValue.showInDock {
                 applyDockVisibility()
             }
+            scheduleSettingsChanged(from: oldValue)
         }
     }
     private(set) var connectState: ConnectState = .idle
@@ -686,8 +701,23 @@ final class AppModel {
         conditions.start(settings: settings)
         if library.isAuthorized { await connectLibrary() }
         if hasAuthData { await checkAccounts() }
+        startAutomaticTriggers()
+        automaticRun(trigger: .launch)
+    }
+
+    /// The timers and observers that start automatic runs by themselves, and
+    /// the agent that does when the app is not running.
+    func startAutomaticTriggers() {
         timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.automaticRun(trigger: .timer) }
+        }
+        if syncAgent == nil { syncAgent = { ScheduleAgent.shared.sync(wanted: $0) } }
+        syncScheduleAgent()
+        // A time of day moves with the clock and the time zone under the timer.
+        clockObservers = [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.aimScheduleTimer() }
+            }
         }
         // A Mac that slept through the timer catches up shortly after waking,
         // once the network is back.
@@ -697,7 +727,6 @@ final class AppModel {
                 self?.automaticRun(trigger: .wake)
             }
         }
-        automaticRun(trigger: .launch)
     }
 
     /// The run itself holds while a condition blocks it; this only starts
@@ -752,9 +781,87 @@ final class AppModel {
         guard settings.onboardingCompleted else { return }
         if settings.messagesArchive, settings.archiveAutomatically { archive.runIfDue(trigger: trigger) }
         guard settings.automatic, hasAuthData, engine.phase == .idle, !runner.isRunning else { return }
+        // A timed choice keeps its time before judging by it, so that one
+        // which passes with the app closed is still known.
+        keepScheduleSlot()
+        // The 30-minute timer is also what takes up a due time that was
+        // passed over; in the history it is the schedule's run.
+        let trigger: RunTrigger = settings.schedule.waitsForATime && trigger == .timer ? .schedule : trigger
+        let marks = scheduleMarks
+        guard ScheduleStep.of(trigger, schedule: settings.schedule, now: Date(), marks: marks).starts else { return }
         // Automatic runs wait for the conditions; Back Up Now does not.
         guard conditions.blocking(for: settings) == nil else { return }
         runner.start(trigger: trigger, messages: true)
+    }
+
+    // MARK: - When
+
+    /// A backup is due and a condition holds it: it starts when that clears.
+    var isDueRunHeld: Bool {
+        settings.automatic && hasAuthData && conditions.blocking(for: settings) != nil
+            && settings.schedule.isDue(now: Date(), lastRun: scheduleMarks.lastRun, aimedAt: scheduleMarks.aimedAt)
+    }
+
+    /// What "When" is measured against (ScheduleStore).
+    var scheduleMarks: ScheduleMarks { ScheduleStore.marks }
+
+    func updateScheduleMarks(_ change: (inout ScheduleMarks) -> Void) {
+        var marks = ScheduleStore.marks
+        change(&marks)
+        ScheduleStore.marks = marks
+        aimScheduleTimer()
+    }
+
+    private func keepScheduleSlot() {
+        let schedule = settings.schedule
+        updateScheduleMarks { $0.keep(schedule, now: Date()) }
+    }
+
+    /// A run that takes the albums started (the engine says so).
+    func noteRunStarted(_ trigger: RunTrigger) {
+        let schedule = settings.schedule
+        updateScheduleMarks { $0.started(trigger, at: Date(), schedule: schedule) }
+    }
+
+    /// A pass ended without being stopped: a time of "When" that came due
+    /// while a run a person asked for was going is taken up now.
+    func passEnded(_ trigger: RunTrigger) {
+        guard settings.automatic, settings.schedule.startsAfter(trigger, now: Date(), marks: scheduleMarks) else { return }
+        automaticRun(trigger: .schedule)
+    }
+
+    /// One timer for a time still to come. A passed one is left to the
+    /// triggers, so a run that cannot start is not asked for in a loop.
+    private func aimScheduleTimer() {
+        scheduleTimer?.invalidate()
+        scheduleTimer = nil
+        // Not before launch: nothing may start from a model that is not running.
+        guard timer != nil, settings.automatic,
+              let date = ScheduleStep.of(.schedule, schedule: settings.schedule, now: Date(), marks: scheduleMarks).lookAgain
+        else { return }
+        let aimed = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.automaticRun(trigger: .schedule) }
+        }
+        RunLoop.main.add(aimed, forMode: .common)
+        scheduleTimer = aimed
+    }
+
+    private func scheduleSettingsChanged(from old: BackupSettings) {
+        let changed = settings.schedule != old.schedule
+        // The time kept was the old choice's. It is kept again at once: a time
+        // of day first worked out after it passed would wait a day.
+        if changed || (old.automatic && !settings.automatic) { updateScheduleMarks { $0.forget() } }
+        if settings.automatic, changed || !old.automatic { keepScheduleSlot() }
+        guard changed || settings.automatic != old.automatic || settings.onboardingCompleted != old.onboardingCompleted else { return }
+        syncScheduleAgent()
+        // As the Android app does: a choice that is due as it is made starts.
+        // A running backup is left to finish.
+        if changed, settings.schedule.waitsForATime, timer != nil { automaticRun(trigger: .schedule) }
+    }
+
+    private func syncScheduleAgent() {
+        syncAgent?(ScheduledStart.isWanted(automatic: settings.automatic, schedule: settings.schedule,
+                                           onboardingCompleted: settings.onboardingCompleted, signedIn: hasAuthData))
     }
 
     /// Back Up Now: the accounts the choice includes, in turn, and Messages

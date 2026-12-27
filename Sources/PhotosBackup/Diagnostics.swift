@@ -158,6 +158,7 @@ final class Diagnostics {
             .init("Items per batch", "\(settings.batchSize)"),
             .init("Recreate albums", onOff(settings.mirrorAlbums)),
             .init("Back up automatically", onOff(settings.automatic)),
+            .init("When", settings.schedule.reportValue),
             .init("Upload edited photos again", onOff(settings.reuploadEdits)),
             .init("Pause on a metered network", onOff(settings.pauseOnExpensiveNetwork)),
             .init("Pause in Low Data Mode", onOff(settings.pauseInLowDataMode)),

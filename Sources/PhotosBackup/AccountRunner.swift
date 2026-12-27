@@ -82,6 +82,7 @@ final class AccountRunner {
             await self?.run(messages: messages, to: destination, trigger: trigger)
             self?.task = nil
             self?.isRunning = false
+            if let self, !self.stopped { self.model.passEnded(trigger) }
         }
     }
 
