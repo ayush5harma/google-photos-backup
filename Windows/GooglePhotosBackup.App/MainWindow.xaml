@@ -173,7 +173,7 @@
                         <Button x:Name="ICloudPauseButton" Content="Pause" Click="ICloudPause_Click" IsEnabled="False" />
                         <Button x:Name="ICloudResumeButton" Content="Resume" Click="ICloudResume_Click" IsEnabled="False" />
                     </StackPanel>
-                    <TextBlock Text="This is a backup-only transfer. Originals remain in iCloud and no source photo is deleted. A paused or interrupted run can resume from confirmed uploads."
+                    <TextBlock Text="The backup itself deletes nothing: originals remain in iCloud unless you turn on the option below. A paused or interrupted run can resume from confirmed uploads."
                                TextWrapping="Wrap" Opacity="0.75" />
                     <ToggleSwitch x:Name="ICloudAutoReclaimToggle" Header="After confirmed backup, move up to 100 source items to Recently Deleted"
                                   OffContent="Keep originals (recommended)" OnContent="Ask for confirmation when backup starts" />
