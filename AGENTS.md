@@ -3,9 +3,8 @@
 Read this before changing anything. It lists the rules this project learned
 the hard way, each with its reason, so that a later change does not undo an
 earlier fix. [CONTRIBUTING.md](CONTRIBUTING.md) has the build and test commands;
-this file does not repeat them. Keep this file under 200 lines: when you learn
-a rule that cost a release or a review round, add it here in two lines, and
-remove one that the code no longer needs.
+this file does not repeat them. Keep it under 200 lines: add a rule that cost
+a release or a review round in two lines, and remove one the code outgrew.
 
 ## Layout
 
@@ -171,8 +170,7 @@ source list, `scripts/ios-source.py`):
   alert hangs the run.
 - Do not compare whole event lists across threads in a test, and do not
   depend on timing; two such tests were flaky on Windows CI.
-- Do not launch an app's test under a locked phone or before its first unlock
-  after a restart: encrypted storage is not readable yet.
+- A phone must be unlocked once after a restart before a device test runs.
 
 ## Dependencies
 
