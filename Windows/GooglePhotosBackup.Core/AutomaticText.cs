@@ -131,9 +131,15 @@ public static class AutomaticText
     };
 
     /// <summary>The line under "When".</summary>
-    public static string WhenNote(BackupSchedule schedule, bool pickingTime, bool taskFailed) =>
+    public static string WhenNote(BackupSchedule schedule, bool pickingTime, bool taskFailed,
+        bool percentInPath = false, bool unsaved = false) =>
         pickingTime ? "Pick a time. Nothing changes until you confirm it."
         : !schedule.Timed ? "Chosen folders back up when they change, after your PC wakes and every 30 minutes."
+        : unsaved ? "New photos wait for the next time. Settings could not be read, so this is not saved and Windows is "
+            + "not asked to start the app: a backup starts only while this app is running."
+        : percentInPath ? "New photos wait for the next time. Windows cannot schedule a start from a folder with two % "
+            + "signs in its path, so a backup starts only while this app is running. Installing it in another folder "
+            + "changes that."
         : taskFailed ? "New photos wait for the next time. Windows would not create the scheduled task, so a backup "
             + "starts only while this app is running, in its window or next to the clock."
         : "New photos wait for the next time. If you have quit the app, Windows starts the app for it while you are "

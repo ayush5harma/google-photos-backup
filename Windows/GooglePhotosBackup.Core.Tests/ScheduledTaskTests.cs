@@ -32,10 +32,12 @@ public sealed class ScheduledTaskTests
         Assert.Equal(action, ScheduledTask.ActionFor(
             new AppPreferences { AutomaticBackups = automatic, BackupEvery = every, LoadFailed = unreadable }));
 
-    /// <summary>Once the person's change has been saved over an unreadable file, what is in memory is what is on
-    /// disk.</summary>
-    [Fact]
-    public void AfterTheirChangeIsSavedOverAnUnreadableFileTheTaskFollowsIt()
+    /// <summary>A switch pressed in a session whose settings could not be read changes nothing outside the app: what
+    /// Windows was asked before stands, through Quit too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WithUnreadableSettingsTheTaskAndTheSignInEntryAreLeftAsTheyAre(bool automatic)
     {
         var root = Path.Combine(Path.GetTempPath(), "ScheduledTaskTests-" + Guid.NewGuid().ToString("N"));
         try
@@ -45,17 +47,46 @@ public sealed class ScheduledTaskTests
             File.WriteAllText(path, "{ not json");
             var file = new PreferencesFile(path);
             var preferences = file.Load();
+            Assert.Null(StartupCommand.Wanted(preferences));
 
-            preferences.AutomaticBackups = true;
+            preferences.AutomaticBackups = automatic;
+            preferences.StartAtSignIn = automatic;
             preferences.BackupEvery = BackupEvery.SixHours;
             file.Save(preferences);
-            Assert.Equal(ScheduledTaskAction.Register, ScheduledTask.ActionFor(preferences));
-            preferences.AutomaticBackups = false;
-            file.Save(preferences);
 
-            Assert.Equal(ScheduledTaskAction.Remove, ScheduledTask.ActionFor(preferences));
+            Assert.Equal(ScheduledTaskAction.LeaveAlone, ScheduledTask.ActionFor(preferences));
+            Assert.Null(StartupCommand.Wanted(preferences));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    // Opening at sign-in is for automatic backups.
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public void OtherwiseTheSignInEntryFollowsBothSwitches(bool automatic, bool atSignIn, bool wanted)
+    {
+        Assert.Equal(wanted, StartupCommand.Wanted(new AppPreferences
+        {
+            AutomaticBackups = automatic, StartAtSignIn = atSignIn
+        }));
+    }
+
+    /// <summary>Task Scheduler replaces %NAME% in the command and documents no way to write a % that it leaves alone.
+    /// </summary>
+    [Theory]
+    [InlineData(@"C:\Tools\%USERNAME%\GooglePhotosBackup.exe", false)]
+    [InlineData(@"C:\100%\50%\GooglePhotosBackup.exe", false)]
+    [InlineData(@"C:\100% photos\GooglePhotosBackup.exe", true)]
+    public void APathTaskSchedulerWouldRewriteGetsNoTask(string executable, bool registers)
+    {
+        var xml = ScheduledTask.Xml(new BackupSchedule(BackupEvery.Daily), null, DateTimeOffset.UnixEpoch,
+            TimeZoneInfo.Utc, executable, "S-1-5-21-1");
+
+        Assert.Equal(registers, xml is not null);
+        Assert.Equal(registers, ScheduledTask.CanStart(executable));
     }
 
     /// <summary>Task names are one list for the whole PC, so two Windows accounts need two names.</summary>

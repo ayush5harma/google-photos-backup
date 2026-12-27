@@ -115,7 +115,7 @@ public sealed partial class MainWindow : IAutomaticHost
         WatchFolders();
         _scheduler?.Configure(on, _preferences.ConditionFlags, _preferences.Schedule);
         _ = ApplyScheduledTaskAsync();
-        if (!StartupRegistration.Apply(on && _preferences.StartAtSignIn) && on && _preferences.StartAtSignIn)
+        if (StartupCommand.Wanted(_preferences) is { } atSignIn && !StartupRegistration.Apply(atSignIn) && atSignIn)
             ShowNotice("Opening at sign-in could not be set up for this copy of the app.", InfoBarSeverity.Warning,
                 navigate: false);
         RefreshControls();
@@ -142,7 +142,9 @@ public sealed partial class MainWindow : IAutomaticHost
         ScheduleTimePicker.Visibility = every == BackupEvery.Daily ? Visibility.Visible : Visibility.Collapsed;
         ScheduleNote.Text = AutomaticText.WhenNote(new BackupSchedule(every),
             pickingTime: every == BackupEvery.Daily && _preferences.BackupEvery != BackupEvery.Daily,
-            _scheduledTaskFailed);
+            _scheduledTaskFailed,
+            percentInPath: Environment.ProcessPath is { } executable && !ScheduledTask.CanStart(executable),
+            unsaved: _preferences.LoadFailed);
     }
 
     private void Schedule_SelectionChanged(object sender, SelectionChangedEventArgs args)

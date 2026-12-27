@@ -109,7 +109,14 @@ public sealed partial class MainWindow : Window
         InitializeAutomatic();
         InitializeUpdateChecks();
         RefreshControls();
-        if (_accounts.LoadNotice is { } notice) ShowNotice(notice, InfoBarSeverity.Warning);
+        // One bar, so both are said in it.
+        var unread = _preferences.LoadFailed
+            ? "Settings could not be read, so nothing you change is kept, and opening at sign-in and the scheduled task "
+                + $"stay as they were. Quit Photos Backup, repair or delete {Path.Combine(_store.Root, "settings.json")}, "
+                + "and open it again."
+            : null;
+        var notice = string.Join(" ", new[] { unread, _accounts.LoadNotice }.OfType<string>());
+        if (notice.Length > 0) ShowNotice(notice, InfoBarSeverity.Warning);
     }
 
     private void UpdateWindowIcon()

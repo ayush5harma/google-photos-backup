@@ -20,6 +20,11 @@ public static class StartupCommand
         return command.Length <= LongestCommand ? command : null;
     }
 
+    /// <summary>Whether the sign-in entry should be there; null to leave it as it is, because settings that could not
+    /// be read are defaults and say nothing about what was asked for.</summary>
+    public static bool? Wanted(AppPreferences preferences) =>
+        preferences.LoadFailed ? null : preferences.AutomaticBackups && preferences.StartAtSignIn;
+
     public static bool IsBackground(IReadOnlyList<string> arguments) =>
         arguments.Contains(BackgroundSwitch, StringComparer.OrdinalIgnoreCase);
 }

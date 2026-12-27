@@ -6,7 +6,8 @@ namespace GooglePhotosBackup.Core;
 /// tested.</summary>
 public sealed class PreferencesFile(string path)
 {
-    // 2026-12-27: a load that fails answers with defaults; written back unasked they would wipe what was chosen.
+    // 2026-12-28: a load that fails answers with defaults; written back they would wipe what was chosen, also when the
+    // person has since changed one setting. So nothing is written until a load succeeds.
     private bool _unreadable;
 
     public AppPreferences Load()
@@ -14,7 +15,8 @@ public sealed class PreferencesFile(string path)
         _unreadable = false;
         try
         {
-            return (JsonSerializer.Deserialize<AppPreferences>(File.ReadAllText(path)) ?? new AppPreferences()).Normalized();
+            return JsonSerializer.Deserialize<AppPreferences>(File.ReadAllText(path))?.Normalized()
+                ?? throw new JsonException("The settings are null.");
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -28,21 +30,21 @@ public sealed class PreferencesFile(string path)
     }
 
     /// <summary>For a change the person made.</summary>
-    public void Save(AppPreferences preferences)
+    /// <returns>False, with nothing written, after a load that could not read the file.</returns>
+    public bool Save(AppPreferences preferences)
     {
+        if (_unreadable) return false;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(preferences));
         File.Move(temporary, path, true);
-        _unreadable = false;
-        if (preferences.LoadFailed) preferences.SavedSinceFailedLoad = true;
+        return true;
     }
 
-    /// <summary>What the app remembers by itself: the update check, and the schedule's times. Never written over a file
-    /// that could not be read, and a failure to write is not worth interrupting anyone for.</summary>
+    /// <summary>What the app remembers by itself: the update check, and the schedule's times. A failure to write is not
+    /// worth interrupting anyone for.</summary>
     public void SaveUpdateState(AppPreferences preferences)
     {
-        if (_unreadable) return;
         try { Save(preferences); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }

@@ -99,23 +99,58 @@ public sealed class PreferencesFileTests : IDisposable
         Assert.NotNull(saved.LastUpdateCheck);
     }
 
-    /// <summary>A change the person makes is written, as before; the file is then readable again.</summary>
+    /// <summary>What was chosen may still be in it, so not even the person's own change goes over it.</summary>
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("""{"Folders":["a"],"Threads":"many"}""")]
+    public void NothingIsWrittenOverAnUnreadableSettingsFile(string contents)
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Settings, contents);
+        var before = File.ReadAllBytes(Settings);
+        var file = new PreferencesFile(Settings);
+        var preferences = file.Load();
+
+        preferences.Folders = ["b"];
+        preferences.AutomaticBackups = true;
+
+        Assert.True(preferences.LoadFailed);
+        Assert.False(file.Save(preferences));
+        file.SaveUpdateState(preferences);
+        Assert.Equal(before, File.ReadAllBytes(Settings));
+        Assert.Equal([Settings], Directory.GetFiles(_root));
+    }
+
+    /// <summary>What is in memory is still the defaults, which would replace what the person has just put right.
+    /// </summary>
     [Fact]
-    public void AfterThePersonSavesTheUpdateStateIsSavedAgain()
+    public void AFileRepairedWhileTheAppRunsIsNotWrittenOverEither()
     {
         Directory.CreateDirectory(_root);
         File.WriteAllText(Settings, "{ not json");
         var file = new PreferencesFile(Settings);
         var preferences = file.Load();
 
-        preferences.Folders = ["b"];
-        file.Save(preferences);
-        RecordACheck(preferences);
-        file.SaveUpdateState(preferences);
+        File.WriteAllText(Settings, """{"Folders":["a"]}""");
 
-        var saved = new PreferencesFile(Settings).Load();
-        Assert.Equal(["b"], saved.Folders);
-        Assert.NotNull(saved.LastUpdateCheck);
+        Assert.False(file.Save(preferences));
+        Assert.Equal("""{"Folders":["a"]}""", File.ReadAllText(Settings));
+    }
+
+    [Fact]
+    public void ReadAgainAfterTheFileIsRemovedSettingsAreSaved()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Settings, "{ not json");
+        var file = new PreferencesFile(Settings);
+        file.Load();
+
+        File.Delete(Settings);
+
+        Assert.True(file.Save(file.Load()));
+        Assert.True(File.Exists(Settings));
     }
 
     [Theory]
