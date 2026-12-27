@@ -5,6 +5,7 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.photosbackup.domain.Policy
+import com.photosbackup.domain.UpdateSettings
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
@@ -25,6 +26,8 @@ class Store internal constructor(
     private val file = files("queue.json")
     private val vault = CredentialVault(files, key)
     val state = MutableStateFlow(BackupState())
+    /** There is a queue file and it could not be read. */
+    private var unreadable = false
 
     init {
         runCatching { QueueCodec.decode(String(file.read())) }
@@ -32,6 +35,7 @@ class Store internal constructor(
                 state.value = it
                 deleteStrayCredentials(names())
             }
+            .onFailure { unreadable = names().any { it.startsWith("queue.json") } }
     }
 
     /**
@@ -52,8 +56,7 @@ class Store internal constructor(
         val next = change(state.value)
         val bytes = QueueCodec.encode(next).toByteArray()
         try {
-            file.write(bytes)
-            check(file.read().contentEquals(bytes)) { "Queue was not persisted" }
+            persist(next, bytes)
         } catch (e: Exception) {
             state.value =
                 state.value.copy(
@@ -62,8 +65,36 @@ class Store internal constructor(
                 )
             throw e
         }
-        state.value = next
     }
+
+    private fun persist(next: BackupState, bytes: ByteArray) {
+        file.write(bytes)
+        check(file.read().contentEquals(bytes)) { "Queue was not persisted" }
+        state.value = next
+        unreadable = false
+    }
+
+    /**
+     * Writes what is kept about update checks (2026-12-27). Never over a queue that could not be
+     * read: that would replace it with an empty one, and the next start would then delete the
+     * credential files that one no longer names. And quietly: a failed write throws without the
+     * notice, or the end of a run, that [update] gives one.
+     */
+    @Synchronized
+    fun recordUpdateCheck(change: (UpdateSettings) -> UpdateSettings) {
+        check(!unreadable) { "The queue could not be read" }
+        val next = state.value.copy(updates = change(state.value.updates))
+        persist(next, QueueCodec.encode(next).toByteArray())
+    }
+
+    /** With a queue that could not be read nothing can be recorded, so nothing is asked by itself. */
+    @Synchronized
+    fun updateSettings(): UpdateSettings =
+        state.value.updates.let { if (unreadable) it.copy(automatic = false) else it }
+
+    fun skipUpdate(version: String) = recordUpdateCheck { it.copy(skipped = version) }
+
+    fun checkUpdatesAutomatically(on: Boolean) = recordUpdateCheck { it.copy(automatic = on) }
 
     @Synchronized
     fun auth(generation: String, account: String): String {

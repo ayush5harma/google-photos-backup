@@ -11,6 +11,7 @@ import com.photosbackup.domain.UpdateCheck
 import com.photosbackup.domain.UpdateChecker
 import com.photosbackup.domain.UpdateDownload
 import com.photosbackup.domain.UpdateException
+import com.photosbackup.domain.UpdateOffer
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -21,6 +22,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface UpdateUi {
@@ -51,16 +53,58 @@ sealed interface UpdateUi {
 
 /**
  * The update flow, kept in the process rather than in a screen so a rotation
- * does not cancel a download. Manual only: nothing here starts by itself.
+ * does not cancel a download. Only the check starts by itself, when the app is
+ * opened ([opened]); a download or an install takes the person's tap.
  */
 object UpdateController {
     const val BACKUP_RUNNING = "Wait for the backup to finish, or stop it, then update."
     const val REPLICATE_RUNNING = "Wait for Replicate to finish, or stop it, then update."
+    const val SIGN_IN_RUNNING = "Wait for the sign-in to finish, then update."
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutable = MutableStateFlow<UpdateUi>(UpdateUi.Idle)
     val state: StateFlow<UpdateUi> = mutable.asStateFlow()
     private var verified: File? = null
+
+    /** What the banner offers (2026-12-27), apart from [state], which follows the button and the download. */
+    private val offered = MutableStateFlow(UpdateOffer())
+    val offer: StateFlow<UpdateOffer> = offered.asStateFlow()
+    private var watching: UpdateWatch? = null
+    /** Set by the first opening in this process. */
+    private var started = false
+
+    @Synchronized
+    private fun watch(app: Context) =
+        watching
+            ?: UpdateWatch(
+                    fetch = { UpdateNetwork.get(UpdateChecker.RELEASES_URL) },
+                    running = BuildConfig.VERSION_NAME,
+                    settings = Store.get(app)::updateSettings,
+                    save = Store.get(app)::recordUpdateCheck,
+                )
+                .also { watching = it }
+
+    /** The app came to the front. Touches the offer only, never a download or install under way. */
+    fun opened(context: Context) {
+        val starting = !started
+        started = true
+        val app = context.applicationContext
+        // Nothing uncaught may leave this scope: it would end the app.
+        scope.launch {
+            runCatching {
+                val result = watch(app).onOpen(starting) ?: return@runCatching
+                offered.update { it.after(Result.success(result), byButton = false) }
+            }
+        }
+    }
+
+    fun later() = offered.update { it.copy(later = true) }
+
+    /** "Skip this version" also withdraws a press of the button's claim to show it. */
+    fun skip(context: Context, version: String) {
+        offered.update { it.copy(asked = "") }
+        runCatching { Store.get(context.applicationContext).skipUpdate(version) }
+    }
 
     /** The installer session waiting on the person's answer, so it can be dropped rather than left behind. */
     private var session: Int? = null
@@ -101,11 +145,9 @@ object UpdateController {
         scope.launch {
             mutable.value =
                 try {
-                    when (
-                        val result =
-                            UpdateChecker({ UpdateNetwork.get(UpdateChecker.RELEASES_URL) })
-                                .check(BuildConfig.VERSION_NAME)
-                    ) {
+                    val answer = runCatching { watch(app).ask() }
+                    offered.update { it.after(answer, byButton = true) }
+                    when (val result = answer.getOrThrow()) {
                         is UpdateCheck.UpToDate -> UpdateUi.UpToDate(result.version)
                         is UpdateCheck.Available ->
                             UpdateUi.Available(result.version, result.asset, result.releasePage)

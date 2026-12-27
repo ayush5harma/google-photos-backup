@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
         val busy = backingUp || state.working || state.connecting || validating
         val replicate = remember { Replicate.controller(this) }
         val replicating by replicate.screen.collectAsStateWithLifecycle()
+        val updates = rememberUpdates(backingUp, state.replicating, state.connecting || validating)
         // A plan made before an account change or a backup is not shown.
         LaunchedEffect(state.generation, state.backupRuns) { withContext(Dispatchers.IO) { replicate.dropStale() } }
         fun signIn(expected: Account? = null) {
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.imePadding(),
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
+            topBar = { UpdateBanner(updates, state.updates) },
             bottomBar = {
                 NavigationBar {
                     listOf(
@@ -587,7 +589,9 @@ class MainActivity : ComponentActivity() {
                                 "Version ${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                             )
-                            UpdateSection(backingUp, state.replicating)
+                            UpdateSection(updates, state.updates.automatic) { on ->
+                                runCatching { store.checkUpdatesAutomatically(on) }
+                            }
                         }
                     }
                     if (state.notice.isNotBlank()) item { Text(state.notice) }

@@ -3,6 +3,7 @@ package com.photosbackup.data
 import com.photosbackup.domain.AutomaticSettings
 import com.photosbackup.domain.Policy
 import com.photosbackup.domain.RunNotices
+import com.photosbackup.domain.UpdateSettings
 import com.photosbackup.domain.UploadParallelism
 import java.util.UUID
 import org.json.JSONArray
@@ -251,6 +252,7 @@ data class BackupState(
     /** UploadParallelism.AUTOMATIC, or exactly this many uploads at once (issue #59). */
     val parallelUploads: Int = UploadParallelism.AUTOMATIC,
     val automatic: AutomaticSettings = AutomaticSettings(),
+    val updates: UpdateSettings = UpdateSettings(),
     val folders: List<WatchedFolder> = emptyList(),
     /** Items of a watched folder the person took off the list: a refresh does not bring them back. */
     val dismissed: Set<Dismissed> = emptySet(),
@@ -541,6 +543,15 @@ object QueueCodec {
                     .put("notWhenBatteryLow", state.automatic.notWhenBatteryLow),
             )
             .put(
+                "updates",
+                JSONObject()
+                    .put("automatic", state.updates.automatic)
+                    .put("checkedAt", state.updates.checkedAt)
+                    .put("failedAt", state.updates.failedAt)
+                    .put("skipped", state.updates.skipped)
+                    .put("found", state.updates.found),
+            )
+            .put(
                 "folders",
                 JSONArray(state.folders.map { JSONObject().put("id", it.id).put("name", it.name) }),
             )
@@ -673,6 +684,7 @@ object QueueCodec {
                     .map { WatchedFolder(it.folderId, it.albumName) }
         val automatic = j.optJSONObject("automatic") ?: JSONObject()
         val marks = j.optJSONObject("marks") ?: JSONObject()
+        val updates = j.optJSONObject("updates") ?: JSONObject()
         val defaults = AutomaticSettings()
         // Read from the rows as they were stored, before any two are merged.
         val albums =
@@ -689,6 +701,14 @@ object QueueCodec {
                     automatic.optBoolean("wifiOnly", defaults.wifiOnly),
                     automatic.optBoolean("onlyWhileCharging", defaults.onlyWhileCharging),
                     automatic.optBoolean("notWhenBatteryLow", defaults.notWhenBatteryLow),
+                ),
+            updates =
+                UpdateSettings(
+                    updates.optBoolean("automatic", true),
+                    updates.optLong("checkedAt"),
+                    updates.optLong("failedAt"),
+                    updates.optString("skipped"),
+                    updates.optString("found"),
                 ),
             folders = folders,
             // An entry in another shape is dropped: it must not make the whole queue unreadable.
