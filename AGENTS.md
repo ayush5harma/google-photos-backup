@@ -151,8 +151,10 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
   choices only. The Mac's agent (`ScheduleAgent.swift`) stays off (#141).
 - Unreadable settings: nothing is written or removed, and only a person's
   press of Start With New Settings moves the file aside under a dated name.
-- Android's pill: the page scrolls behind it, it hides while the keyboard is
-  up, and tabs are sized by name length (`PillNavigationTest` on a device).
+- Android's pill: the page scrolls behind it, hides with the keyboard, and
+  sizes tabs by name length (`PillNavigationTest` on a device).
+- iPad: pages fill the width they are given (`AdaptiveLayout`, never a device
+  check); check portrait and landscape on a real iPad with fixture data.
 
 ## Mac app icon
 
