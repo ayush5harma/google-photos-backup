@@ -42,9 +42,69 @@ struct AlbumsView: View {
             ContentUnavailableView("No albums", systemImage: "rectangle.stack",
                                    description: Text("Your Photos library is empty."))
         } else {
-            list
+            WidthReader { wide in
+                Group {
+                    if wide { grid } else { list }
+                }
+                .searchable(text: $query, prompt: "Search albums")
+                .overlay {
+                    if filtered.isEmpty { ContentUnavailableView.search(text: query) }
+                }
+            }
         }
     }
+
+    /// The list's sections as panels, with as many albums to a row as fit.
+    private var grid: some View {
+        let library = filtered.filter { $0.snapshot.kind != .user }
+        let mine = filtered.filter { $0.snapshot.kind == .user }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                if query.isEmpty {
+                    HeldAlbumBanners()
+                    Card {
+                        AutomaticLine()
+                    }
+                    Text(subtitle).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 2)
+                    if model.photosStatus == .limited { limitedBanner }
+                }
+                if !library.isEmpty { albumGrid("Library", library) }
+                if !mine.isEmpty {
+                    albumGrid("My Albums", mine)
+                    if model.settings.mirrorAlbums {
+                        Text(Self.mirrorNote).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 2)
+                    }
+                }
+            }
+            .pageLayout(wide: true)
+        }
+        .background(Color.pageBackground)
+    }
+
+    private func albumGrid(_ title: String, _ albums: [LibraryAlbum]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: title)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], spacing: 12) {
+                ForEach(albums) { album in
+                    AlbumToggleRow(album: album)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 2)
+                        // One height along a row, whether or not a card has a bar.
+                        .frame(maxHeight: .infinity)
+                        .panelBackground()
+                }
+            }
+        }
+    }
+
+    private var limitedBanner: some View {
+        Banner(symbol: "photo.badge.exclamationmark",
+               text: "Photos Backup sees only the photos you shared with it, so each album lists those alone.",
+               color: .accentColor, title: "Limited access",
+               action: ("Choose", { PhotoLibrary.presentLimitedPicker() }))
+    }
+
+    private static let mirrorNote = "Your own albums are recreated in Google Photos under the same name. Smart albums and All Photos back up their items only."
 
     private var list: some View {
         let library = filtered.filter { $0.snapshot.kind != .user }
@@ -65,10 +125,7 @@ struct AlbumsView: View {
                 }
                 if model.photosStatus == .limited {
                     Section {
-                        Banner(symbol: "photo.badge.exclamationmark",
-                               text: "Photos Backup sees only the photos you shared with it, so each album lists those alone.",
-                               color: .accentColor, title: "Limited access",
-                               action: ("Choose", { PhotoLibrary.presentLimitedPicker() }))
+                        limitedBanner
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }
@@ -86,16 +143,12 @@ struct AlbumsView: View {
                     Text("My Albums")
                 } footer: {
                     if model.settings.mirrorAlbums {
-                        Text("Your own albums are recreated in Google Photos under the same name. Smart albums and All Photos back up their items only.")
+                        Text(Self.mirrorNote)
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $query, prompt: "Search albums")
-        .overlay {
-            if filtered.isEmpty { ContentUnavailableView.search(text: query) }
-        }
     }
 
     private var filtered: [LibraryAlbum] {

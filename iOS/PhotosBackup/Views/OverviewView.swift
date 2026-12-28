@@ -7,20 +7,24 @@ import SwiftUI
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
 
-    private static let albumRowsShown = 4
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                AttentionBanners()
-                HeldAlbumBanners()
-                OverviewHero()
-                if !model.accounts.isEmpty { AccountsOverview() }
-                stats
-                selectedAlbums
-                RecentRuns()
+        WidthReader { wide in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                    AttentionBanners()
+                    HeldAlbumBanners()
+                    Columns(wide: wide) {
+                        OverviewHero()
+                        if !model.accounts.isEmpty { AccountsOverview() }
+                        stats
+                    } trailing: {
+                        // A column of its own has room for more of both.
+                        selectedAlbums(showing: wide ? 8 : 4)
+                        RecentRuns(showing: wide ? 6 : 3)
+                    }
+                }
+                .pageLayout(wide: wide)
             }
-            .readablePage()
         }
         .background(Color.pageBackground)
         .navigationTitle("Overview")
@@ -37,7 +41,7 @@ struct OverviewView: View {
         }
     }
 
-    private var selectedAlbums: some View {
+    private func selectedAlbums(showing rows: Int) -> some View {
         let albums = model.selectedAlbums
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Selected albums", action: albums.isEmpty ? nil : ("Show All", { model.tab = .albums }))
@@ -51,7 +55,7 @@ struct OverviewView: View {
                     }
                     .padding(14)
                 }
-                ForEach(Array(albums.prefix(Self.albumRowsShown).enumerated()), id: \.element.id) { index, album in
+                ForEach(Array(albums.prefix(rows).enumerated()), id: \.element.id) { index, album in
                     if index > 0 { Divider().padding(.leading, 58) }
                     let progress = model.progress(of: album)
                     AlbumRow(album: album, progress: progress, showsBar: true) {
@@ -245,9 +249,10 @@ private struct AccountsOverview: View {
 /// The last few runs, linking to Activity for the rest.
 private struct RecentRuns: View {
     @Environment(AppModel.self) private var model
+    let showing: Int
 
     var body: some View {
-        let runs = Array(model.diagnostics.runs.prefix(3))
+        let runs = Array(model.diagnostics.runs.prefix(showing))
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Recent activity", action: ("Show All", { model.tab = .activity }))
             Card(padding: 0) {

@@ -9,9 +9,8 @@ import UIKit
 
 enum Metrics {
     static let panelRadius: CGFloat = 12
-    /// The Mac's readable width: on iPad a page stays a column, not a banner.
-    static let readableWidth: CGFloat = 760
     static let pagePadding: CGFloat = 16
+    static let widePagePadding: CGFloat = 20
     static let sectionSpacing: CGFloat = 20
 }
 
@@ -46,10 +45,12 @@ extension View {
         }
     }
 
-    /// The page layout every tab shares: a readable column on iPad.
-    func readablePage() -> some View {
-        padding(Metrics.pagePadding)
-            .frame(maxWidth: Metrics.readableWidth)
+    /// The page layout every scrolling tab shares: the whole width, with
+    /// columns (Columns) where it is wide.
+    func pageLayout(wide: Bool) -> some View {
+        padding(.vertical, Metrics.pagePadding)
+            // A wide page lines up with its large title.
+            .padding(.horizontal, wide ? Metrics.widePagePadding : Metrics.pagePadding)
             .frame(maxWidth: .infinity)
     }
 }
