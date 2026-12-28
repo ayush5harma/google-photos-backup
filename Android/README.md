@@ -93,7 +93,7 @@ Both kinds of check look at stable releases only (tags like `v0.6.5`; previews a
 
 GitHub's download host limits each connection, so the file is fetched in up to eight parts at once, by a job that shows a notification and goes on when you leave the app; if Android will not let it run in the background, it says so and stops. A download in parts that fails or is stopped keeps what arrived, and **Update** continues it. If the host will not give parts, the file comes in one stream, which starts from the beginning each time; what earlier parts left is kept until a whole file has passed.
 
-A downloaded APK that was not installed is kept too, and **Update** installs it without downloading it again. If the download ends while you are elsewhere, a notification says it is ready. The APK and the parts are removed when **Check for updates** finds another release or none (the check made on opening the app does not do this), when **Update** fetches another release, or after seven days untouched. The job, its notifications and the install paths have not been run on a phone.
+A downloaded APK that was not installed is kept too, and **Update** installs it without downloading it again. If the download ends while you are elsewhere, a notification says it is ready. The APK and the parts are removed when **Check for updates** finds another release or none (the check made on opening the app does not do this), when **Update** fetches another release, or after seven days untouched. On a Pixel 9 Pro (Android 17) a download went on with the app in the background, announced that it had finished, and the update installed from that file; resuming an interrupted download and a refused background start have not been tried on a phone.
 
 The checksum is the one GitHub publishes for the release, so it protects against a damaged or swapped download but is the same trust as downloading the APK from the release page yourself. Android asks you to allow installs from Photos Backup once (Settings > Install unknown apps), and then asks you to confirm every update; the app never installs silently. Android only accepts an APK signed with the key the installed app was signed with, and reports the reason in the app if it refuses. A debug build has a different application id (`com.photosbackup.debug`), so a release APK never replaces it: Android refuses the install and the app says so. Update a debug build by building it again.
 
@@ -103,7 +103,7 @@ The checksum is the one GitHub publishes for the release, so it protects against
 
 <img src="../docs/android-overview-dark.png" alt="Android backup overview in dark mode with a demo account and two selected files" width="320">
 
-This image predates the Replicate tab and automatic backups.
+This image predates the Replicate tab, automatic backups and the floating bottom bar.
 
 ## Build
 
