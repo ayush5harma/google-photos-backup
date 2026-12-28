@@ -861,7 +861,7 @@ final class AppModel {
         var files: [String: URL] = [:]
         for id in visibility.unseen.intersection(targets.flatMap(\.assetIDs)) {
             if NativeBackupEngine.belowFreeSpaceFloor() {
-                log(.photos, "This iPhone is almost out of storage, so not every chosen item could be prepared.", problem: true)
+                log(.photos, "This \(AppEnvironment.deviceName) is almost out of storage, so not every chosen item could be prepared.", problem: true)
                 break
             }
             do {

@@ -94,7 +94,7 @@ struct BackupSettingsView: View {
         }
         let cutOff = shownSchedule == .throughTheDay ? ""
             : " A backup iOS cuts off carries on when iOS next gives the app time or you open it."
-        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + cutOff + " iOS picks that moment, usually later than the time asked and mostly while the iPhone is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
+        return (draft.pending == nil ? "" : "The time is not saved until you tap Save This Time. ") + due + cutOff + " iOS picks that moment, usually later than the time asked and mostly while the \(AppEnvironment.deviceName) is not in use. It gives no time at all after you swipe Photos Backup away in the app switcher."
     }
 }
 

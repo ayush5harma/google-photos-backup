@@ -46,6 +46,19 @@ enum AppEnvironment {
 
     static var isSandboxed: Bool { sandbox != nil }
 
+    /// "iPad" or "iPhone", for words about this device. From the model
+    /// identifier: UIDevice is main-actor only and some of these words are
+    /// built off it.
+    static let deviceName: String = {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return simulated.hasPrefix("iPad") ? "iPad" : "iPhone"
+        }
+        var info = utsname()
+        uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return machine.hasPrefix("iPad") ? "iPad" : "iPhone"
+    }()
+
     enum Sheet: String {
         case onboarding, signin
     }
