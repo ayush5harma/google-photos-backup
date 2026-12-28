@@ -7,32 +7,77 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        WidthReader { wide in
+            if wide { split } else { stack }
+        }
+    }
+
+    private var stack: some View {
         @Bindable var model = model
-        NavigationStack(path: $model.settingsPath) {
-            Form {
-                AccountsSection()
-                Section {
-                    link(.backup, "Backup", "photo.on.rectangle.angled", .accentColor)
-                    link(.whenToBackUp, "When to Back Up", "wifi", .green)
-                    link(.notifications, "Notifications", "bell.badge", .red)
-                }
-                Section {
-                    link(.advanced, "Advanced", "wrench.and.screwdriver", .gray)
-                    link(.about, "About", "info.circle", .gray)
-                }
+        return NavigationStack(path: $model.settingsPath) {
+            Form { sections }
+                .navigationTitle("Settings")
+                .navigationDestination(for: SettingsPage.self) { destination($0) }
+        }
+    }
+
+    /// The list and the chosen page beside it, as in the Settings app. The
+    /// model's one path is read both ways (SplitPath), so turning or resizing
+    /// the window keeps the page that was open.
+    private var split: some View {
+        let shown = SplitPath.selection(model.settingsPath, fallback: SettingsPage.backup, exists: exists)
+        return NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(selection: Binding<SettingsPage?>(get: { shown }, set: { page in
+                if let page { model.settingsPath = [page] }
+            })) { sections }
+                .listStyle(.insetGrouped)
+                .navigationTitle("Settings")
+                .toolbar(removing: .sidebarToggle)
+                // 340 points cut a 26-character address in the middle.
+                .navigationSplitViewColumnWidth(min: 320, ideal: 370, max: 400)
+        } detail: {
+            NavigationStack(path: Binding<[SettingsPage]>(
+                get: { SplitPath.detail(model.settingsPath, exists: exists) },
+                set: { model.settingsPath = [shown] + $0 })) {
+                destination(shown)
+                    .navigationDestination(for: SettingsPage.self) { destination($0) }
             }
-            .navigationTitle("Settings")
-            .navigationDestination(for: SettingsPage.self) { page in
-                switch page {
-                case let .account(id): AccountDetailView(accountID: id)
-                case .backup: BackupSettingsView()
-                case .exactTime: ExactTimeView()
-                case .whenToBackUp: WhenToBackUpView()
-                case .notifications: NotificationSettingsView()
-                case .advanced: AdvancedSettingsView()
-                case .about: AboutView()
-                }
-            }
+            // A page's own state starts afresh with each row.
+            .id(shown)
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    /// An account's page goes with the account.
+    private func exists(_ page: SettingsPage) -> Bool {
+        if case let .account(id) = page { return model.accounts.contains { $0.id == id } }
+        return true
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        AccountsSection()
+        Section {
+            link(.backup, "Backup", "photo.on.rectangle.angled", .accentColor)
+            link(.whenToBackUp, "When to Back Up", "wifi", .green)
+            link(.notifications, "Notifications", "bell.badge", .red)
+        }
+        Section {
+            link(.advanced, "Advanced", "wrench.and.screwdriver", .gray)
+            link(.about, "About", "info.circle", .gray)
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ page: SettingsPage) -> some View {
+        switch page {
+        case let .account(id): AccountDetailView(accountID: id)
+        case .backup: BackupSettingsView()
+        case .exactTime: ExactTimeView()
+        case .whenToBackUp: WhenToBackUpView()
+        case .notifications: NotificationSettingsView()
+        case .advanced: AdvancedSettingsView()
+        case .about: AboutView()
         }
     }
 

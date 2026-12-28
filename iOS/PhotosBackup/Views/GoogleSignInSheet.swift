@@ -54,6 +54,7 @@ struct GoogleSignInSheet: View {
             }
         }
         .interactiveDismissDisabled(model.connectState == .connecting)
+        .pageSizedSheet()
     }
 
     @ViewBuilder
