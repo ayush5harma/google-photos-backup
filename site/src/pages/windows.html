@@ -10,7 +10,7 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
 
   <div class="prose">
     <h2 id="install">Install</h2>
-    <p>Download the installer for your PC from the <a href="index.html#download">download section</a>. Not sure which? Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 means Intel or AMD, ARM64 means ARM. Use Windows 11 for ARM64 and for the native Mica look.</p>
+    <p>Download the installer for your PC from the <a href="index.html#download">download section</a>. Not sure which? Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 means Intel or AMD, ARM64 means ARM. For ARM64 use Windows 11, the only Windows the ARM64 build has been run on; it also gives the native Mica look.</p>
     <ol class="steps">
       <li>Run the <code>Setup.exe</code>. The installer is unsigned, so SmartScreen may warn: choose <strong>More info > Run anyway</strong>.</li>
       <li>It installs for your Windows account only, under <code>%LOCALAPPDATA%\Programs\Google Photos Backup</code>, and needs no administrator rights. Uninstall it from Windows Settings.</li>
@@ -21,7 +21,7 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
     <ol class="steps">
       <li>Open <strong>Settings</strong> and choose <strong>Sign in with Google</strong>. Complete Google's sign-in in the embedded window. The app checks the credential before saving it, encrypted with Windows DPAPI for your Windows account.</li>
       <li>Open <strong>Folders</strong> and add the folders you want. Subfolders are included. Symbolic links and reparse points inside a folder are skipped, so pick a real folder as the root.</li>
-      <li>Turn on <strong>Create Google Photos albums for folders</strong> if you want an album per selected folder.</li>
+      <li><strong>Create Google Photos albums for folders</strong>, in Settings, is on by default: each selected folder becomes an album. Turn it off if you do not want that.</li>
       <li>Open <strong>Overview</strong> and choose <strong>Back Up Now</strong>. Keep the app open while it runs. You can pause between batches, resume or stop. <strong>Activity</strong> shows finished runs and failure counts.</li>
     </ol>
     <p>Only confirmed uploads are remembered. A later run skips unchanged files that Google confirmed and retries the rest. Overlapping folder selections are not uploaded twice. A backup uploads copies and never deletes your files or Google Photos media. Check a small first backup in Google Photos before you back up everything.</p>
@@ -47,7 +47,7 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
       <li><strong>Folders.</strong> Any folders you add, with an optional Google album for each.</li>
       <li><strong>iCloud Photos.</strong> Connect Google first, then open <strong>iCloud Photos</strong> and follow the Apple Account password and verification-code prompts. iCloud for Windows is not needed. Apple two-factor authentication is supported; an expired session returns you to sign-in. A backup keeps the iCloud originals; an experimental clean-up, off by default, can move up to 100 items at a time to Recently Deleted after checking the Google copy and asking you.</li>
       <li><strong>Connected phones and cameras.</strong> Media a device exposes through Windows portable storage (DCIM) can be imported. Importing through the app's window on physical Windows hardware has not been verified yet.</li>
-      <li><strong>An Android phone over wireless ADB.</strong> Optional, and only for a connection you have set up yourself.</li>
+      <li><strong>An Android phone paired with adb.</strong> Optional, and only for a connection you have set up yourself.</li>
     </ul>
     <figure class="shot">
       <picture>
@@ -60,14 +60,15 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
     <h2 id="speed">Speed and settings</h2>
     <ul>
       <li><strong>Upload quality.</strong> Original quality by default; Storage saver and Original quality that counts against your storage are the alternatives. Google alone decides storage accounting.</li>
-      <li><strong>Parallel uploads.</strong> <strong>Choose parallel uploads automatically</strong> starts with 4 at once and adds one whenever a measurement shows it is at least 10% faster, up to 32. When Google asks the app to slow down it halves the number, and repeated server errors take one off. Turn it off to use exactly the number you choose.</li>
+      <li><strong>Parallel uploads.</strong> <strong>Choose parallel uploads automatically</strong> starts with 4 at once and adds one whenever a measurement shows it is at least 10% faster, up to 32. When Google asks the app to slow down it halves the number, and repeated server errors take one off. Turn it off to use exactly the number you choose; iCloud backups always choose automatically.</li>
       <li><strong>Items per batch.</strong> 5 to 100, default 50: how many files go to the uploader in one request.</li>
-      <li>One uploader process serves the whole run, so start-up, sign-in and connections to Google are paid once.</li>
+      <li>One uploader process per account serves the whole run, so start-up, sign-in and connections to Google are paid once.</li>
     </ul>
 
     <h2 id="automatic">Automatic backups</h2>
     <p><strong>Settings > Automatic backups > Back up automatically</strong> is off until you turn it on. Chosen folders then back up when they change, after your PC wakes and every 30 minutes, and closing the window keeps the app in the notification area with <strong>Back up now</strong>, <strong>Pause</strong>, <strong>Open</strong> and <strong>Quit</strong>. <strong>Open at sign-in</strong> starts it with Windows.</p>
     <ul>
+      <li><strong>When</strong> can instead run them every 3, 6 or 12 hours, or once a day at a time you pick. For those choices a Windows scheduled task also starts the app after <strong>Quit</strong>, while you are signed in.</li>
       <li>Uploads wait on a metered network or with battery saver on, and, if you choose, on battery. The page says which is holding them.</li>
       <li>Notifications say what was backed up and when something needs you, without account names or file names.</li>
       <li>Checked by CI on synthetic data; not yet run on a real PC with a real account.</li>
@@ -88,7 +89,7 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
     </ul>
 
     <h2 id="data">Where your data is</h2>
-    <p>Settings, history and resume state live in <code>%LOCALAPPDATA%\GooglePhotosBackup</code>. The Google credential is encrypted with DPAPI for the current user and sent to the uploader on standard input, never on a command line. Removing an account deletes it. Deleting the resume state makes the next run reconsider every file, which is safe because Google's hash check skips what it already has. More on the <a href="privacy.html">Privacy and security</a> page.</p>
+    <p>Settings, history and resume state live in <code>%LOCALAPPDATA%\GooglePhotosBackup</code>. The Google credential is encrypted with DPAPI for the current user and sent to the uploader on standard input, never on a command line. Removing an account deletes it. If the settings file cannot be read, the app writes nothing over it; <strong>Start With New Settings</strong> keeps the old file and starts from defaults. Deleting the resume state makes the next run reconsider every file, which is safe because Google's hash check skips what it already has. More on the <a href="privacy.html">Privacy and security</a> page.</p>
 
     <h2 id="update">Updating</h2>
     <p>The app looks for a newer version when you open it, at most once a day, and offers it in a banner with what's new. Nothing installs until you press <strong>Update</strong>. <strong>Settings > About</strong> has <strong>Check for Updates</strong> and the switch that turns the daily check off. Details on the <a href="updating.html#windows">Updating</a> page.</p>

@@ -17,9 +17,8 @@ but a way to leak or misuse the credential on your device is.
 ## What the app holds
 
 - **The Google credential.** `auth_data` contains a long-lived Google master
-  token. It is stored in the login Keychain (this device only, after first
-  unlock) and handed to the uploader over a pipe, never in arguments or the
-  environment. Treat a leaked token as a leaked password and sign out of the
+  token. It is stored in the login Keychain and handed to the uploader over a
+  pipe, never in arguments or the environment. Treat a leaked token as a leaked password and sign out of the
   device in your Google account.
 - **The Windows and Android credential.** On Windows it is encrypted with the
   Windows account's DPAPI key and sent to the uploader on standard input. On

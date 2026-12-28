@@ -15,7 +15,7 @@ SNAPSHOT_FIXTURE=1 scripts/snapshots.sh /tmp/photos-backup-screenshots menubar,o
 ```
 
 The optional second argument limits the groups: `sections`, `settings`,
-`accounts`, `onboarding`, `menubar` and `links`. Every Overview state, section,
+`accounts`, `onboarding`, `menubar`, `links` and `replicate`. Every Overview state, section,
 Settings tab, welcome page and menu bar panel state is written in light and dark.
 The `accounts` group adds four made-up accounts at example.com: idle, at a
 storage check, left out of backups, and three of them backing up at once.
@@ -39,8 +39,8 @@ Images narrower than that, such as the menu bar panel, are used as rendered.
 ## Published set
 
 The iOS, Android and Windows images were rendered before those apps had
-Replicate, so they do not show its tab or page. Replace them the next time each
-is rendered.
+Replicate, so they do not show its tab or page; the Android image also predates
+the floating bottom bar. Replace them the next time each is rendered.
 
 | File | Shows | Fixture render |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ square in the top-left corner of every capture, which was left as it is.
 
 ## Windows preview
 
-`windows-overview.png` and `windows-overview-dark.png` are rendered by the native WinUI app on the Windows CI runner with `--smoke-test <report.json> --screenshot <image.png>`. It uses synthetic folders and an example account, never signs in or uploads, and substitutes an opaque theme background for Mica during capture. The normal app retains Mica. The image was inspected from successful run [38805480000](https://github.com/ayush5harma/google-photos-backup/actions/runs/38805480000).
+The published `windows-overview.png` and `windows-overview-dark.png` come from the Windows refresh of 2026-11-06 below; the Windows CI runner renders the same view with `--smoke-test <report.json> --screenshot <image.png>`. It uses synthetic folders and an example account, never signs in or uploads, and substitutes an opaque theme background for Mica during capture. The normal app retains Mica.
 
 `windows-navigation-collapsed.png` captures the same fixture after collapsing the pane. The smoke test checks that rendered icons remain visible, labels are hidden, and reopening restores them.
 
@@ -104,11 +104,10 @@ The Windows light and dark connected-device images are `ui-smoke.png` and
 `Windows-x64-verification` artifact of successful
 [run 38890780067](https://github.com/ayush5harma/google-photos-backup/actions/runs/38890780067),
 also built from `3d1b3c6`. Despite their generic output names, these captures
-show Connected devices, not Overview. The website no longer uses the older
-Windows overview capture.
+show Connected devices, not Overview.
 
 The Android image is retained from the v0.5.0 device validation in `0f7fd37`;
-it already shows the current release's full-width backup action.
+it shows the full-width backup action.
 
 ## v0.6.4 refresh — 2026-11-07
 

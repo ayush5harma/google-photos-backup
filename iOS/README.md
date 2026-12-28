@@ -12,6 +12,8 @@ backup records, the planner, the timeline and history, the diagnostic report,
   <img src="../docs/ios-settings-dark.png" width="260" alt="Settings with three accounts, in dark mode">
 </p>
 
+The screenshots predate the Replicate tab.
+
 ## What it does
 
 - Backs up the albums you choose (All Photos, smart albums, your own albums)
@@ -45,8 +47,8 @@ backup records, the planner, the timeline and history, the diagnostic report,
   checked and what was not. Photos Backup has to stay open for the whole run,
   which can take 20 minutes or more, and it uses your network for every photo it
   copies, mobile data included. Replicate and backups never run at the same
-  time. It has not yet been run on a real iPhone or against a real Google
-  account.
+  time. Its engine starts on a real iPad; no preview or run has been made on
+  a device or against a real Google account.
 - Pause, Resume, Stop and Retry Failed work as on the Mac. Google's "slow
   down" answers hold the account and the run carries on by itself.
 - When to back up: Wi-Fi only, not in Low Data Mode, only while charging, not
@@ -56,7 +58,9 @@ backup records, the planner, the timeline and history, the diagnostic report,
   the Mac, where a link runs at once), so a Shortcut never spends cellular
   data you chose to spare.
 - Overview, Albums, Replicate, Activity and Settings, light and dark, iPhone and
-  iPad (a sidebar on iPad from iOS 18). Sign-in on Google's own page; each account's
+  iPad (from iOS 18 an iPad's tab bar can turn into a sidebar). On a wide
+  window, such as a full-screen iPad, pages use two columns, albums form a
+  grid and Settings shows its list beside the open page. Sign-in on Google's own page; each account's
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them.
@@ -193,8 +197,10 @@ Then run `python3 -B -m unittest discover -s iOS/Python/tests`,
 answer `version`, plan over two made-up libraries and stop part-way through a
 second plan, in the simulator, without asking any server for anything.
 
-Not verified on a physical device: that sideloading tools sign all 54
-frameworks and the app then loads them, how much memory a plan over a large
+On a physical device, 0.13.1, signed with a development certificate and
+installed from a Mac, opened on an iPad and this engine started. Not verified
+on one: installing through a signing app, including whether it signs all 54
+frameworks so the app loads them, how much memory a plan over a large
 library takes, how long the first start takes (the standard library is
 compiled at each launch), and what becomes of a run when iOS suspends the app
 in the background. Nothing has asked a real Google account for anything
@@ -279,7 +285,7 @@ background tasks (processing, app refresh and, on iOS 26, continued
 processing) on a physical device, how long iOS lets the Back Up Photos action
 run, how much a refresh task's time really sends, an app suspended with a run
 going, the network read after a real suspension, a Shortcuts automation, whether a re-signed build still offers the action
-and keeps its task identifiers, installing the IPA on a device, tapping a held
+and keeps its task identifiers, tapping a held
 album's notification, and Choose Photos with a real picker under limited access or
 with a hidden photo.
 

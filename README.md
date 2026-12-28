@@ -29,7 +29,7 @@ Files are on the [latest release](https://github.com/ayush5harma/google-photos-b
 | Updates | In the app | In the app | In the app | Through [Eider](https://github.com/ayush5harma/eider) or your signing tool |
 | Run against a real account | Backup and Replicate | Backup, 16 October 2026 | Backup, 16 October 2026 | Not yet |
 
-The Windows app is installed as **Google Photos Backup**. Several accounts, Replicate and automatic backups on Windows and Android are tested on synthetic data only, and no Android APK since 0.10.0 has been run on a phone. The iOS app has run only in the iOS Simulator against a fake Google.
+The Windows app is installed as **Google Photos Backup**. Several accounts, Replicate and automatic backups on Windows and Android are tested on synthetic data only, and no Android version since 0.10.0 has been taken through a backup, Replicate or an automatic backup on a phone. The iOS app is tested in the iOS Simulator against a fake Google; 0.13.1, signed with a development certificate and installed from a Mac, opened on one iPad and Replicate's engine started there; no device has run it with a real Google account.
 
 ## Install
 
@@ -62,25 +62,26 @@ Back up a little first and check it in Google Photos.
    https://ayush5harma.github.io/google-photos-backup/apps.json
    ```
 
-Other signing tools work too. Installing through Eider has not yet been run on a device with this app.
+Other signing tools can be used. Installing through Eider or any other signing app has not yet been run on a device with this app.
 
 ## What it does
 
 - Uploads at **Original quality** by default. Storage saver, and Original quality that counts against your storage, are options.
 - Asks Google for each file's hash first, so a repeated or interrupted backup does not upload the same bytes twice.
-- Uploads several files at once (up to 32 on Mac and Windows; 8 per account on Android and iOS), retries passing errors and waits when Google asks it to slow down.
+- Uploads several files at once (up to 32 on Mac and Windows; 8 per account on Android and iOS), retries passing errors (on Android a failed upload goes again on the next run) and eases off when Google asks it to slow down.
+- Automatic backups run through the day, every 3, 6 or 12 hours, or once a day at a time you pick (**When**). On iPhone and iPad the system decides the actual moment; there is also a **Back Up Photos** action for Shortcuts.
 - A backup does not put back photos you remove from a Google album.
 - **[Replicate](docs/REPLICATE.md)** makes your other Google accounts match one reference account (photos, albums, archive and favourites), after a preview.
 
-A backup never deletes from your device or from Google Photos. Two features can remove things, and both ask first: Replicate can move photos on a target account to the Google Photos trash, and the experimental iCloud clean-up (Mac and Windows, off by default) can move items to iCloud Recently Deleted.
+A backup never deletes from your device or from Google Photos. Three features can remove things, and all ask first: Replicate can move photos on a target account to the Google Photos trash; the experimental iCloud clean-up (Mac and Windows, off by default) can move items to iCloud Recently Deleted; and on the Mac, **Remove verified originals from this device after backup** (Connected device, off by default) deletes them from a plugged-in iPhone or camera; that removal has not been run on a real device.
 
-Live Photos upload as their still image only, the Mac app skips shared albums, and the iCloud source may not work with Advanced Data Protection. See [what is not done yet](docs/REFERENCE.md#not-done-yet).
+Live Photos upload as their still image only, the Mac and iOS apps skip shared albums, and the iCloud source may not work with Advanced Data Protection. See [what is not done yet](docs/REFERENCE.md#not-done-yet).
 
 [Updates](docs/REFERENCE.md#updating) install only when you press **Update**. The Mac, Windows and Android apps look for a newer version when you open them, at most once a day, and show what's new in it; one switch turns that off. The apps, and Eider, check each download against its published SHA-256 before installing it.
 
 ## Screenshots
 
-Made-up demo data. The Windows, Android and iPhone images predate the Replicate tab.
+Made-up demo data. The Windows, Android and iPhone images predate the Replicate tab, and the Android one also the floating bottom bar.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/accounts-overview-dark.png">
@@ -89,7 +90,7 @@ Made-up demo data. The Windows, Android and iPhone images predate the Replicate 
 
 | Mac | Windows | Android | iPhone |
 | --- | --- | --- | --- |
-| <img src="docs/menu-bar-panel-light.png" width="200" alt="Mac menu bar panel with everything backed up"> | <img src="docs/windows-overview.png" width="300" alt="Windows overview during a backup, with speed and uploads at a time"> | <img src="docs/android-overview-dark.png" width="130" alt="Android backup screen in dark mode"> | <img src="docs/ios-overview-light.png" width="130" alt="iPhone app backing up to three Google accounts at once"> |
+| <img src="docs/menu-bar-panel-light.png" width="200" alt="Mac menu bar panel with everything backed up"> | <img src="docs/windows-overview.png" width="300" alt="Windows overview during a backup, with speed and uploads at a time"> | <img src="docs/android-overview-dark.png" width="130" alt="Android backup screen in dark mode"> | <img src="docs/ios-overview-light.png" width="130" alt="iPhone app backing up to two Google accounts while a third waits"> |
 
 ## Build from source
 

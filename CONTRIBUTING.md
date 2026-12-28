@@ -50,7 +50,7 @@ Google account, and none of them needs one.
 | Bridge tests | `python3 -B -m unittest discover -s Bridge/tests` | The line protocol against a fake gpmc client, and real bridge runs against `Tests/E2E/fake_gpmc` |
 | .NET tests | `dotnet test Windows/GooglePhotosBackup.Core.Tests/...` | The Windows core library, including the update checker and downloader; the Replicate tests also run the real bridge against the fake Google, with `python3` (`python` on Windows) from `PATH` |
 | Android tests | `./gradlew testDebugUnitTest` in `Android/` | Accounts, the queue, automatic backups, Replicate, the update checker and parallelism; the instrumented tests (`connectedDebugAndroidTest`) need a device you are happy to wipe the app's data on |
-| Fixture screenshots | `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <out> [groups]` | Renders every screen from made-up data; groups are `sections`, `settings`, `onboarding`, `menubar`, `links` and `replicate` |
+| Fixture screenshots | `SNAPSHOT_FIXTURE=1 scripts/snapshots.sh <out> [groups]` | Renders every screen from made-up data; groups are `sections`, `settings`, `accounts`, `onboarding`, `menubar`, `links` and `replicate` |
 | End-to-end | `scripts/e2e.py --app <bundle>` | The real app and the real bridge against a fake Google |
 | iOS end-to-end | `scripts/ios-e2e.sh` | The iOS app in a throwaway simulator, through its native client, against `Tests/E2E/fake_google_photos.py` (needs `ffmpeg`) |
 

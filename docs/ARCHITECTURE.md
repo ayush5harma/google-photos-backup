@@ -6,8 +6,11 @@ This page describes the Mac app. The other apps are covered under
 Photos Backup is a native SwiftUI app that discovers selected PhotoKit albums,
 stages export material privately, and drives Google Photos uploads through the
 bundled gpmc bridge. It can also back up Messages media the same way and write
-a readable Messages archive to a folder on the Mac. It uploads in one
-direction and never deletes sources.
+a readable Messages archive to a folder on the Mac. A backup uploads in one
+direction and by itself deletes nothing; the three features that can remove
+things are Replicate ([REPLICATE.md](REPLICATE.md)), the iCloud clean-up and
+removal of verified originals from a connected device, each behind a
+confirmation.
 
 ```mermaid
 flowchart LR
@@ -46,8 +49,8 @@ its backup; `RunTally` counts each item once per run; `UploadParallelism` picks
 how many uploads go at once from each batch's speed and Google's pushback,
 `ThroughputMeter` turns the bridge's progress into MB/s and time left, and
 `StagingWindow` bounds how far the export runs ahead. The `BackupEngine` in the
-app calls them between bridge requests, all sent to one bridge process per run
-(`BridgeSession`), while `ExportAhead` exports the next batches.
+app calls them between bridge requests, all sent to one bridge process per
+account and run (`BridgeSession`), while `ExportAhead` exports the next batches.
 
 **Conditions.** `ConditionsMonitor` watches the network path and power state
 and feeds `ConditionsEvaluator`. An automatic run that is blocked never starts;

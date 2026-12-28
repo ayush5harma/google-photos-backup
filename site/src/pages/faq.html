@@ -17,7 +17,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Uploads at original quality made this way have not counted against account storage in the project's tests, but only Google decides, and it can change. To check your own account: note your storage at <a href="https://one.google.com/storage">one.google.com/storage</a>, back up one large video at original quality, and look again the next day. Do this before you back up your whole library.</p>
     </details>
     <details id="delete"><summary>Will it delete my photos?</summary>
-      <p>A backup does not: it copies. Deleting a photo on your device does not delete it from Google Photos, and nothing comes back down to the device. Two features can remove things, and both need your confirmation. <strong>Replicate</strong> can move photos that have left the reference account to another account's Google Photos trash. The other is the experimental, opt-in iCloud clean-up on Mac and Windows, which is off by default. When on, it downloads each original from iCloud and from Google Photos again, checks they match byte for byte, and only then moves the iCloud item to Recently Deleted, after a preview you confirm or in automatic runs of up to 100 items. It has not yet been tested end to end with real deletions, so leave it off unless you want to help test.</p>
+      <p>A backup does not: it copies. Deleting a photo on your device does not delete it from Google Photos, and nothing comes back down to the device. Three features can remove things, and all need your confirmation. <strong>Replicate</strong> can move photos that have left the reference account to another account's Google Photos trash. On the Mac, <strong>Remove verified originals from this device after backup</strong> (Connected device, off by default) deletes the selected items from a plugged-in iPhone or camera once each matches a fresh Google original download; with iCloud Photos the deletion can reach your other devices. That removal has not been run on a real device. The third is the experimental, opt-in iCloud clean-up on Mac and Windows, which is off by default. When on, it downloads each original from iCloud and from Google Photos again, checks they match byte for byte, and only then moves the iCloud item to Recently Deleted, after a preview you confirm or in automatic runs of up to 100 items. It has not yet been tested end to end with real deletions, so leave it off unless you want to help test.</p>
     </details>
     <details id="twice"><summary>Will a file be uploaded twice?</summary>
       <p>Not the same bytes. Each file's hash is checked with Google first, so repeated or interrupted backups skip what Google has. An edited photo is a different file: on the Mac it is uploaded again when <strong>Back up edits again</strong> is on, so Google Photos can hold both versions.</p>
@@ -25,15 +25,15 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
     <details id="missing"><summary>Some photos did not upload. Why?</summary>
       <ul>
         <li>Live Photos upload as their still image only.</li>
-        <li>Shared albums and other people's items are skipped on the Mac.</li>
+        <li>Shared albums are not backed up on the Mac, iPhone or iPad. The Mac also skips other people's items.</li>
         <li>Hidden photos go up only when you pick them with <strong>Choose Photos</strong>.</li>
         <li>On Windows, symbolic links and reparse points inside a folder are skipped.</li>
-        <li>A full Google account shows up as failed items. Check your storage, then use <strong>Retry Failed</strong>.</li>
+        <li>A full Google account shows up as failed items. Check your storage, then use <strong>Retry Failed</strong> (Mac, iPhone and iPad), <strong>Back Up Now</strong> (Windows) or <strong>Start backup</strong> (Android).</li>
         <li>On Android, with partial photo access only the media you allowed appears.</li>
       </ul>
     </details>
     <details id="albums"><summary>An album did not appear, or appeared twice.</summary>
-      <p>Albums are created by the first batch that contains them. If you delete a mirrored album in Google Photos, use <strong>Forget Album Links</strong> in Settings > Account on the Mac, so the next run creates a fresh one. Rarely, if the answer to creating an album is lost (a timeout or a crash), the album exists but the app never learns its id, and the next run creates another; the app cannot list albums to find the orphan, so delete the extra one by hand. Google caps an album at 20,000 items.</p>
+      <p>Albums are created by the first batch that contains them. If you delete a mirrored album in Google Photos, use <strong>Forget Album Links</strong> in Settings > Account on the Mac, so the next run creates a fresh one. Rarely, if the answer to creating an album is lost (a timeout or a crash), the album exists but the app never learns its id, and the next run creates another; the app cannot list albums to find the orphan, so delete the extra one by hand. Android instead waits for you to choose <strong>Review &amp; retry album</strong>. Google caps an album at 20,000 items.</p>
     </details>
     <details id="removed"><summary>I removed a photo from a Google album. Will it come back?</summary>
       <p>A backup does not put back a photo it once added. If more than 25 photos are about to be added to an existing album, the Mac and iOS apps wait for you to add or skip them, Android does so for automatic backups only, and Windows adds them. Replicate is different: it fills an album on a target account to match the reference.</p>
@@ -47,7 +47,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>macOS ties both to the app's signature, and release builds have no developer certificate to keep it stable. Allow Photos access again. If you update from a version before 0.6.0, macOS may also ask whether the app may use its keychain item: choose <strong>Always Allow</strong>.</p>
     </details>
     <details id="nothing"><summary>Nothing is backing up automatically.</summary>
-      <p>Automatic backups need the welcome guide to be finished or skipped, and wait while a pause condition applies: a metered network, Low Data Mode, Low Power Mode, and battery power if you chose that. The window says why it is waiting. <strong>Back Up Now</strong> ignores those conditions.</p>
+      <p>Automatic backups need the welcome guide to be finished or skipped, and wait while a pause condition applies: a metered network, Low Data Mode, Low Power Mode, and battery power if you chose that. The window says why it is waiting. With a timed <strong>When</strong> choice (Settings > General), new photos also wait until a backup is due. <strong>Back Up Now</strong> ignores all of these.</p>
     </details>
     <details id="icloud"><summary>The iCloud source will not sign in.</summary>
       <p>It supports Apple two-factor authentication and not the legacy two-step verification. It may not work with Advanced Data Protection. A sign-in from another iCloud tool does not give this app a session, so sign in inside the app, and sign in again if the session expires.</p>
@@ -67,7 +67,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 for Intel or AMD, ARM64 for ARM.</p>
     </details>
     <details id="schedule"><summary>Can Windows back up on a schedule?</summary>
-      <p>Yes. Turn on <strong>Settings > Automatic backups > Back up automatically</strong>: chosen folders back up when they change, after the PC wakes and every 30 minutes while the app runs in the notification area. See <a href="windows.html#automatic">Automatic backups</a>.</p>
+      <p>Yes. Turn on <strong>Settings > Automatic backups > Back up automatically</strong>: chosen folders back up when they change, after the PC wakes and every 30 minutes while the app runs in the notification area. <strong>When</strong> can instead run them every 3, 6 or 12 hours, or once a day at a time you pick; for those choices a Windows scheduled task also starts the app after Quit, while you are signed in. See <a href="windows.html#automatic">Automatic backups</a>.</p>
     </details>
 
     <h2 id="ios">iPhone and iPad</h2>
@@ -75,12 +75,12 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Each release has an unsigned IPA. iOS installs it only after a signing tool signs it with a certificate of your own. <a href="ios.html#install">Install with Eider</a> walks through it: add this project's source to Eider, and Eider signs, installs and later updates the app.</p>
     </details>
     <details id="ios-tested"><summary>Is the iOS app safe to rely on?</summary>
-      <p>Not yet as your only backup. It passes its tests in the iOS Simulator against a fake Google server, but a real sign-in and upload from a phone have not been verified. Back up a small album first and check it in Google Photos.</p>
+      <p>Not yet as your only backup. It passes its tests in the iOS Simulator against a fake Google server, but a real sign-in and upload from an iPhone or iPad have not been verified. Back up a small album first and check it in Google Photos.</p>
     </details>
 
     <h2 id="android">Android</h2>
     <details id="install-unknown"><summary>Android will not install the APK.</summary>
-      <p>Allow your browser or file manager to install apps when Android asks (<strong>Install unknown apps</strong>). If Android says the package conflicts, you probably have a build signed with a different key, such as a debug build; remove it first.</p>
+      <p>Allow your browser or file manager to install apps when Android asks (<strong>Install unknown apps</strong>). If Android says the package conflicts, you probably have a build signed with a different key, such as one you built and signed yourself; uninstall it first.</p>
     </details>
     <details id="stops"><summary>A long backup stops by itself.</summary>
       <p>Android's foreground-service limits and some phones' battery savers can stop it. Start the backup again: confirmed items are kept and the rest continue.</p>
@@ -94,7 +94,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>That is normal. The app has already noticed the sign-in and closes the window once Google Photos accepts the account.</p>
     </details>
     <details id="signin-fails"><summary>Sign-in is rejected.</summary>
-      <p>Google may turn away sign-ins it takes for an embedded browser, and may change this at any time. On the Mac, <strong>Other ways to connect</strong> in Settings > Account accepts the <code>oauth_token</code> cookie copied from Safari's Web Inspector, or a whole <code>auth_data</code> line produced by gpmc's own methods. On Android an obscured <strong>auth_data</strong> field in Settings is the same fallback. Treat that line like a password.</p>
+      <p>Google may turn away sign-ins it takes for an embedded browser, and may change this at any time. On the Mac, <strong>Other ways to connect</strong> in Settings > Account accepts the <code>oauth_token</code> cookie copied from Safari's Web Inspector, or a whole <code>auth_data</code> line produced by gpmc's own methods. On Android the obscured <strong>auth_data</strong> field under <strong>Advanced credentials</strong>, and on Windows <strong>Advanced: gpmc auth_data</strong> with <strong>Connect with credential</strong>, are the same fallback. Treat that line like a password.</p>
     </details>
 
     <h2 id="help">Getting help</h2>
@@ -102,7 +102,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Open an issue on <a href="https://github.com/ayush5harma/google-photos-backup/issues">GitHub</a> with your operating system version, the app version, what you did and what you expected. Use sample media. Never attach tokens, <code>auth_data</code>, personal photos, Messages databases or unredacted logs. Security problems go through <a href="privacy.html#report">private reporting</a>, not an issue.</p>
     </details>
     <details id="uninstall"><summary>How do I remove the app?</summary>
-      <p>Mac: quit it, drag Photos Backup to the Trash, and use <strong>Remove</strong> on each account in Settings first if you want its keychain item deleted. Windows: uninstall from Windows Settings. Android: uninstall as usual. iPhone and iPad: delete the app. Your photos and Google Photos are untouched.</p>
+      <p>Mac: quit it, drag Photos Backup to the Trash, and use <strong>Remove</strong> on each account in Settings first if you want its keychain item deleted. Windows: <strong>Remove</strong> each account, then uninstall from Windows Settings; the uninstaller keeps settings, history and encrypted sign-ins in <code>%LOCALAPPDATA%\GooglePhotosBackup</code>. Android: uninstall as usual. iPhone and iPad: use <strong>Remove Account</strong> on each account, then delete the app. Your photos and Google Photos are untouched.</p>
     </details>
   </div>
 </div>

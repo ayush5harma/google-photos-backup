@@ -7,9 +7,9 @@ For downloads and a quick start, see the [README](../README.md).
 The Mac app needs macOS 14 or later. Download the DMG for your Mac (arm64 for Apple silicon, x86_64 for Intel) from the [latest release](https://github.com/ayush5harma/google-photos-backup/releases/latest), open it and drag **Photos Backup** to Applications. The app is signed ad hoc and not notarized: if macOS blocks it, choose **System Settings > Privacy & Security > Open Anyway** after checking that you trust the download.
 
 1. Open **Photos Backup.app** and follow the welcome guide. Grant Photos access so the app can read the library and albums you want to back up.
-2. Choose **Sign In with Google**. Sign in on Google's page inside the app and complete the consent step. Photos Backup stores the resulting credential in your macOS login Keychain.
-3. Choose **All Photos** for the whole library, or select albums in **Albums**. You can change the selection later. Photos kept only in iCloud are downloaded by Photos when the app exports them.
-4. Choose **Back Up Now** in the window or menu bar panel. The menu bar shows progress, and **Activity** shows recent runs and failed items. Leave the app running for automatic backups; **Settings > General > Open at login** can start it when you sign in to your Mac.
+2. Choose **All Photos** for the whole library, or select albums in **Albums**. You can change the selection later. Photos kept only in iCloud are downloaded by Photos when the app exports them.
+3. Choose **Sign In with Google**. Sign in on Google's page inside the app and complete the consent step. Photos Backup stores the resulting credential in your macOS login Keychain.
+4. Choose **Back Up Now** in the window, or **Back Up Mac** in the menu bar panel. The menu bar shows progress, and **Activity** shows recent runs and failed items. Leave the app running for automatic backups; **Settings > General > Open at login** can start it when you sign in to your Mac.
 
 Automatic backups are on by default after the welcome guide. They run when the library changes, at launch, after wake, and periodically. **Settings > General > When** can instead run them every 3, 6 or 12 hours, or once a day at a time you save; a timed backup starts while the app is running, and one that came due after **Quit** starts when you next open it ([details](REFERENCE.md)). You can pause, stop, or retry failed items. The app reads Apple Photos and uploads copies; a backup never deletes media from your Mac or Google Photos ([Replicate](REPLICATE.md) can move items to the Google Photos trash after you confirm). Edited photos can be uploaded again, so Google Photos may contain both versions.
 
@@ -52,7 +52,7 @@ A successful reclaim moves the item to **Recently Deleted**; it does not permane
 
 ### Connected devices (since v0.5.0)
 
-On macOS, an unlocked and trusted iPhone or camera can supply selected originals through Image Capture/DCIM. This imports files that the connected device exposes; it does not browse PhotoKit albums or cloud-only items. The import path copies originals and retains the device source. A disposable iPhone HEIC passed the complete import path and SHA-256 verification against a fresh Google original download on 16 October 2026. The source was retained; companion-file and device-deletion behavior were not validated.
+On macOS, an unlocked and trusted iPhone or camera can supply selected originals through Image Capture/DCIM. This imports files that the connected device exposes; it does not browse PhotoKit albums or cloud-only items. The import path copies originals and retains the device source, unless you switch on **Remove verified originals from this device after backup** (off by default, confirmed each time; that removal has not been run on a real device). A disposable iPhone HEIC passed the complete import path and SHA-256 verification against a fresh Google original download on 16 October 2026. The source was retained; companion-file behavior was not validated.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="icloud-setup-dark.png">
@@ -66,7 +66,7 @@ The shared provider replaces the earlier iCloud-to-Google-Photos pipeline, using
 
 1. Connect your account and add the folders to keep backed up with **Device folders** on the Backup tab. New items in such a folder go into its Google Photos album, including for anyone you share that album with.
 2. In **Settings > Automatic backups**, switch on **Back up automatically** and allow notifications when Android asks.
-3. Choose the conditions. **Wi-Fi only** and **Pause when the battery is low** start on.
+3. Choose **When** (**Through the day** by default, or every 3, 6 or 12 hours, or once a day at a time you pick) and the conditions. **Wi-Fi only** and **Pause when the battery is low** start on.
 4. For long backups in the background, choose **Open app settings** in the same card and set battery use to **Unrestricted**. Without it Android ends each run after about ten minutes and the rest continues later.
 
 See [Automatic backups](../Android/README.md#automatic-backups) for what starts a run and what stops one.

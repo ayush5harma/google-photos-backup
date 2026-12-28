@@ -568,8 +568,9 @@ What differs:
 
 The iPhone and iPad app has a **Replicate** tab. The controller, its rules and
 the page's wording are the Mac's own (`PhotosBackupCore`), and it sends the same
-three commands to the same Python engine, run inside the app. It has not been
-run on a real iPhone or against a real account. What differs:
+three commands to the same Python engine, run inside the app. Its engine
+starts on a real iPad; no preview or run has been made on a device or against a
+real account. What differs:
 
 - The app has to stay open. iOS suspends an app that is not in front and
   Replicate asks for no background time, so leaving the app pauses a run, which

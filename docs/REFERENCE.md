@@ -17,7 +17,7 @@ storage accounting and can change it. See [ACKNOWLEDGEMENTS.md](../ACKNOWLEDGEME
 for all upstream projects.
 
 <p align="center">
-  <img src="menu-bar-panel-light.png" width="32%" alt="The menu bar panel: everything backed up, Photos and Messages archive status, Back Up Now">
+  <img src="menu-bar-panel-light.png" width="32%" alt="The menu bar panel: everything backed up, Photos and Messages archive status, Back Up Mac">
   <img src="menu-bar-panel-backing-up-dark.png" width="32%" alt="The menu bar panel in dark mode while a backup runs">
   <img src="welcome-guide-light.png" width="32%" alt="The first page of the welcome guide">
 </p>
@@ -40,9 +40,9 @@ for all upstream projects.
 
 ## Media sources added in v0.5.0
 
-**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. With [automatic backups](#automatic-backups-on-android) on, new items in an added folder are picked up by themselves. Android Wi-Fi pairing validation is pending.
+**Android device folders.** The app can enumerate accessible image and video folders through Android MediaStore, then mirror a selected device-folder name as a Google Photos album. A MediaStore folder is a device storage grouping, not a logical Google album. With Android's partial-media permission, the list contains only media the person granted this app access to. With [automatic backups](#automatic-backups-on-android) on, new items in an added folder are picked up by themselves.
 
-**Connected devices.** macOS imports selected originals from an unlocked, trusted iPhone or camera exposed through Image Capture; Windows imports selected media exposed through Windows portable storage/DCIM. These sources are file imports, not access to PhotoKit albums or cloud-only items. Windows also offers an optional ADB source for an explicitly configured wireless Android connection. A single disposable iPhone HEIC passed import and independent Google-original SHA-256 readback on 16 October 2026, with the source retained. Both iPhone and iPad catalogs and explicit device selection were checked; physical Windows import remains unverified.
+**Connected devices.** macOS imports selected originals from an unlocked, trusted iPhone or camera exposed through Image Capture; Windows imports selected media exposed through Windows portable storage/DCIM. These sources are file imports, not access to PhotoKit albums or cloud-only items. Windows also offers an optional ADB source for an Android phone paired with adb, over USB or wirelessly; wireless pairing has not been validated. A single disposable iPhone HEIC passed import and independent Google-original SHA-256 readback on 16 October 2026, with the source retained. The one exception to imports keeping their source is on the Mac: **Remove verified originals from this device after backup** (off by default, confirmed each time) deletes the selected items from the device once each matches a fresh Google original download. iCloud Photos can pass that deletion on to other devices. The removal has not been run on a real device. Both iPhone and iPad catalogs and explicit device selection were checked; physical Windows import remains unverified.
 
 **Verified iCloud reclaim.** iCloud transfer remains copy-only unless reclaim is explicitly requested. A manual preview or an explicitly confirmed automatic run (maximum 100 assets) is required. For each asset and every component, the app freshly obtains the iCloud original, reads back the destination original from Google Photos, and checks SHA-256 and byte count before requesting a move to Recently Deleted. Source changes or incomplete verification retain the asset. An uncertain deletion is reported as unconfirmed and is never automatically retried. Recently Deleted is not a permanent purge, can synchronize to devices on the iCloud Photos library, and does not imply immediate reclaimed space. Synthetic iCloud reclaim synchronization validation remains pending.
 
@@ -67,8 +67,8 @@ Apple Photos ──PhotoKit──▶ Photos Backup.app ──JSON over a pipe─
    starts only while less than 2 GB waits, so the network does not wait on
    Photos. An export ahead stops whenever the run waits or a pause setting
    applies; its batch exports the rest on its turn.
-3. **Upload.** One `Bridge/gpmc_bridge.py` process serves the whole run and
-   hands each batch to gpmc one file at a time, the largest first, several at
+3. **Upload.** One `Bridge/gpmc_bridge.py` process per account serves the
+   whole run and hands each batch to gpmc one file at a time, the largest first, several at
    once (see Parallel uploads). gpmc hashes each file and asks Google whether
    it already has those bytes ("Already backed up"), uploads the rest, and
    returns a media key for every item. The bridge keeps its connections to
@@ -128,8 +128,10 @@ yet know to wait for the network and power conditions.
 Off by default, under **Settings > Automatic backups**. A run is asked for about
 once an hour, when new or changed photos or videos appear (after 20 seconds of
 quiet), when the app is opened, and after you switch it on, change a condition,
-add a folder or sign in. It sends what is listed on the Backup tab and new items
-in the added device folders to the included accounts.
+add a folder or sign in. That is **When: Through the day**, the default; it can
+instead be every 3, 6 or 12 hours, or once a day at a chosen time, and then a
+run starts only when one is due. It sends what is listed on the Backup tab and
+new items in the added device folders to the included accounts.
 
 New items in a watched folder go into its Google Photos album, including for
 anyone that album is shared with. More than 25 at once into an album that
@@ -179,7 +181,7 @@ proportion: two or more that are also at least a tenth of the batch take one
 off, and half the batch or more failing halves it. Automatically, a level
 lowered that way is tried one step higher again after about ten batches without
 a retryable failure; a chosen number stays lowered for the run. A batch smaller than the level uploads at most its own
-size at once. The Activity window and the menu
+size at once. The Activity section and the menu
 bar panel show the speed and the time left, and the diagnostic report adds the
 average speed, the current level and why, and each past run's MB/s.
 
@@ -240,7 +242,7 @@ starts the app in the notification area when you sign in to Windows. It is an
 entry in your account's `Run` registry key, removed when you turn the switch off
 and by the uninstaller. Turning the entry off under **Settings > Apps >
 Startup** or in Task Manager is recorded by Windows separately, so the switch in
-the app still shows on. A portable ZIP copy registers its own path.
+the app still shows on. A copy run from a build ZIP registers its own path.
 
 **Pause uploads when** holds automatic runs. A run that is already uploading
 finishes its current batch first, then waits. A run that is waiting is still a
@@ -459,8 +461,11 @@ the other accounts.
   album after it, automatic ones included, and when an iCloud backup starts:
   preview again. A run with nothing to upload leaves it.
 - Replicate does not start while a backup, an iCloud import or a Messages
-  scan is running, and they do not start while it runs. Stop ends the run
-  after the photo in hand, and the next preview continues from what is there.
+  scan is running, and they do not start while it runs. Stop ends the run,
+  abandoning transfers in progress (an album call already sent is left to
+  finish; on iPhone and iPad a request already waiting on Google is not cut
+  short, which can take minutes), and the next preview continues from what is
+  there.
 
 **Android** has Replicate too, in its own **Replicate** tab, with the same
 preview, confirmations and rules. There a target is every other account with
@@ -559,8 +564,8 @@ it. A real identity matters because macOS ties both the Photos permission and
 the keychain item to the signature. With ad hoc signing, every rebuild asks
 for both again.
 
-On first launch the seven-page welcome guide walks through Photos access, Google
-sign-in, choosing albums (All Photos starts selected), Messages, and menu bar and
+On first launch the seven-page welcome guide walks through Photos access,
+choosing albums (All Photos starts selected), Google sign-in, Messages, and menu bar and
 startup choices. **Settings > General > Show Welcome Guide** reopens it.
 
 ## Updating
@@ -598,10 +603,10 @@ Nothing is downloaded or installed until you press **Update**.
 | Windows | The banner; **Settings > About** | **Update** in the banner, or **Update and Restart** in Settings, downloads the installer for your architecture, checks it, runs it without its wizard pages (Inno Setup's `/SILENT`) and reopens the app when it finishes. Settings, history and sign-in are kept. |
 | Android | The banner; **Settings > About your connection** | **Update** downloads the APK into the app's private cache, checks it and hands it to Android's own installer, which asks you before it installs. |
 
-The Mac app downloads the disk image over up to eight connections, because
-GitHub's download host limits each one. A download that is interrupted goes on
-from where it stopped at the next **Update**, unless it is more than a week old,
-a newer release is offered, or macOS has cleared its temporary folder.
+All three apps download over up to eight connections, because GitHub's download
+host limits each one. A download that is interrupted goes on from where it
+stopped at the next **Update**, unless it is more than a week old or a newer
+release is offered (on the Mac, also if macOS has cleared its temporary folder).
 
 In those three apps:
 
@@ -626,7 +631,7 @@ Platform details:
   downloaded app from a temporary read-only copy until you move it, so move it
   to Applications first.
 - **Windows.** The installer is the same per-user installer you would download
-  yourself and is unsigned. A portable ZIP copy therefore becomes the per-user
+  yourself and is unsigned. A copy run from a build ZIP therefore becomes the per-user
   installation under `%LOCALAPPDATA%\Programs\Google Photos Backup` after an
   update.
 - **Android.** The first time, Android asks you to allow installs from Photos
@@ -645,8 +650,8 @@ carries an Android APK.
 
 ## Settings
 
-Settings are stored as one JSON value under the key `settings` in the app's
-preferences. The names below are the UI labels, then the stored key. A value
+These are the Mac app's settings, stored as one JSON value under the key
+`settings` in its preferences. The names below are the UI labels, then the stored key. A value
 outside its range is clamped when settings load.
 
 ### General
@@ -657,6 +662,7 @@ outside its range is clamped when settings load.
 | Show in Dock | `showInDock` | on | Off gives menu-bar-only mode; the app always stays in the menu bar. |
 | Show progress in the menu bar | `menuBarShowsProgress` | on | |
 | Back up automatically | `automatic` | on | Triggers are listed under How it works. |
+| When | `schedule` | Through the day | Or every 3, 6 or 12 hours, or once a day at a saved time. |
 | When an automatic backup finishes | `notifyWhenFinished` | on | Turning it on asks macOS for permission once. |
 | About problems that need you | `notifyAboutProblems` | on | At most one notification per category per hour. |
 | Show Welcome Guide | `onboardingCompleted` | false on a fresh install | Settings saved before the guide existed count as completed. |
@@ -665,7 +671,7 @@ outside its range is clamped when settings load.
 
 | Setting (UI) | Key | Default | Range |
 |---|---|---|---|
-| Upload quality | `quality` | Pixel XL original quality (`original`) | `original`, `saver` (Storage saver), `quota` (Original, counts against storage). Google controls actual storage accounting. |
+| Upload quality | `quality` | Original, free (`original`, sent as a Pixel XL) | `original`, `saver` (Storage saver), `quota` (Original, counts against storage). Google controls actual storage accounting. |
 | Choose parallel uploads automatically | `threadsAutomatic` | on | Starts at 4 uploads at once and steps up while that is at least 10% faster, up to 32; a 429 halves it for the rest of the run; server errors lower it in proportion to the share of a batch that failed, and it is tried one step higher again after about ten clean batches. Settings saved before it existed decode as on when Parallel uploads was the old default of 2, and keep the chosen number otherwise. |
 | Uploads at once | `threads` | 2 | 1 to 32; used when automatic is off, from a run's first batch, fewer only after a 429 or repeated server errors |
 | Items per batch | `batchSize` | 20 | 5 to 100, in steps of 5 |
@@ -696,7 +702,7 @@ The cursor of the last bounded Messages media scan is kept as `messagesCursor`.
 
 ### Account
 
-No stored settings. Sign in, check or disconnect the Google account; the other
+No stored settings. Sign in, check or remove a Google account; the other
 connection methods; the backup history counts; **Forget Album Links** makes the
 next run create fresh Google albums (use it after deleting the mirrored albums
 in Google Photos); **Re-check Backups** forgets which items are backed up but
@@ -704,11 +710,12 @@ keeps the album links, and the next run re-checks every item by hash.
 
 ### Advanced
 
-No stored settings. Storage use (upload copies, logs, backup history, run history
+**Check for updates automatically** (on by default) is stored under its own key,
+`updates`. Also here: storage use (upload copies, logs, backup history, run history
 and timeline) with **Clean Up**, which removes staging leftovers when no run is
 active, rotated logs and an oversized gpmc failure log. **Export Report** and
 **Copy Report** produce the diagnostic report, **Show Logs in Finder** and
-**View Timeline** open the logs and the Activity timeline, and About shows the
+**View Timeline** open the logs and Activity, and About shows the
 version and the uploader.
 
 ## Messages media
@@ -834,7 +841,7 @@ a link starts is recorded with the trigger "Shortcut or link". The table lives i
 
 | Shortcut | Action | Where |
 |---|---|---|
-| Command-B | Back Up Now | Backup menu, menu bar panel |
+| Command-B | Back Up Now (**Back Up Mac** in the menu bar panel) | Backup menu, menu bar panel |
 | Shift-Command-P | Pause after current uploads, or Resume | Backup menu |
 | Command-. | Stop | Backup menu |
 | Shift-Command-A | Archive Messages now | Messages section |
@@ -854,8 +861,9 @@ shortcuts.
   now a full account shows up as failed items.
 - Shared albums and other people's items are skipped, since PhotoKit does not
   hand out their originals.
-- No App Intents or Shortcuts actions: a SwiftPM build cannot emit their
-  metadata, so `photosbackup://` links are the automation surface.
+- The Mac app has no App Intents or Shortcuts actions: a SwiftPM build cannot
+  emit their metadata, so `photosbackup://` links are its automation surface
+  (the iOS app has a **Back Up Photos** action).
 - Messages attachments that exist only in iCloud cannot be archived or uploaded
   until Messages has downloaded them to this Mac.
 - Google caps an album at 20,000 items. gpmc splits a larger new album into
@@ -885,7 +893,8 @@ shortcuts.
   of the album; one whose state cannot be read stops album creation on that
   account.
 - Replicate has a page in every app. The Windows, Android and iOS ones have not
-  been run on a device or against a real account. On iOS the app has to stay
+  been run against a real account; on a device, only the iOS engine has been
+  started, on an iPad. On iOS the app has to stay
   open for the length of a run ([REPLICATE.md](REPLICATE.md#on-ios)).
 - Automated tests do not cover real Google services. A 2026-10-16 live check
   on macOS, Windows, and Android confirmed selected fixtures as Original

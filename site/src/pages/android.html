@@ -5,25 +5,25 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
   <div class="page-head">
     <p class="eyebrow">Android 8 or later</p>
     <h1>Photos Backup for Android</h1>
-    <p class="lede">A native Kotlin and Compose app for the photos and videos you choose. Nothing uploads until you start a backup.</p>
+    <p class="lede">A native Kotlin and Compose app for the photos and videos you choose. Nothing uploads until you start a backup or a Replicate run, or turn on automatic backups.</p>
   </div>
 
   <div class="hero">
     <div class="prose">
       <h2 id="install">Install</h2>
       <p>Download <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/Photos-Backup-__ANDROID_VERSION__-Android.apk">Photos-Backup-__ANDROID_VERSION__-Android.apk</a> on your phone or tablet and open it. It is one universal APK for ARM64 and x86_64 devices, with its own Python inside. Check it against the <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__ANDROID_VERSION__/SHA256SUMS.txt">SHA256SUMS.txt</a> of the same release if you like.</p>
-      <p>If Android asks, allow your browser or file manager to install apps. The APK is signed with the same key as 0.5.0, so it installs over 0.5.0 as an update.</p>
+      <p>If Android asks, allow your browser or file manager to install apps. Every APK since 0.5.0 is signed with the same key, so it installs over an earlier version as an update.</p>
 
       <h2 id="first-run">First run</h2>
       <ol class="steps">
         <li>Tap <strong>Connect Google Photos</strong> and sign in. Google's page opens inside the app; the app never reads your password or the form fields.</li>
-        <li>Tap <strong>Select media</strong> to pick photos and videos with Android's photo picker, which needs no permission. Or tap <strong>Device folders</strong> to back up whole folders.</li>
+        <li>Tap <strong>Select media</strong> to pick photos and videos with Android's photo picker (up to 100 at a time), which needs no permission. Or tap <strong>Device folders</strong> to back up whole folders.</li>
         <li>Review the list and tap <strong>Start backup</strong>. A notification shows how many items are done and the speed in MB/s, and you can cancel from it.</li>
       </ol>
     </div>
     <figure class="shot phone">
       <img src="assets/android-overview-dark.png" alt="The Android backup screen in dark mode with a demo account, two selected files and a full-width Start backup button">
-      <figcaption>The Android app, dark mode, with demo data.</figcaption>
+      <figcaption>The Android app, dark mode, with demo data. The image predates the Replicate tab and the floating bottom bar.</figcaption>
     </figure>
   </div>
 
@@ -36,13 +36,13 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
     <p>There is no scan of your whole camera roll and no iCloud. Nothing uploads that you did not start, unless you turn on automatic backups.</p>
 
     <h2 id="automatic">Automatic backups</h2>
-    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off by default. With it on, the app looks for new photos and videos in the device folders you added: about once an hour, when Android reports a change, and when you open the app. It can wait for Wi-Fi and for charging. When more than 25 photos would go into a Google album that already exists, they are uploaded but held out of the album until you answer.</p>
+    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off by default. With it on, the app looks for new photos and videos in the device folders you added: about once an hour, when Android reports a change, and when you open the app. That is <strong>When</strong> set to <strong>Through the day</strong>, the default; it can instead run every 3, 6 or 12 hours, or once a day at a time you pick. It can wait for Wi-Fi and for charging. When more than 25 photos would go into a Google album that already exists, they are uploaded but held out of the album until you answer.</p>
 
     <h2 id="accounts">Several Google accounts and Replicate</h2>
     <p><strong>Settings > Google Photos</strong> holds more than one account. <strong>Start backup</strong> sends each item to every account whose <strong>Include in backups</strong> switch is on; an account added next to another starts left out until you turn its switch on.</p>
     <ul>
       <li><strong>Replicate</strong> takes one account as the reference and brings the others in line with it: the same photos, albums, archive and favourites. It previews first, asks before it fills an album matched by title, and moves nothing to the trash without a separate confirmation. The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md">Replicate notes</a> say what is and is not measured.</li>
-      <li>These three are new in 0.10.0. They pass the automated tests on synthetic data and have not yet been run on a phone or against a real account.</li>
+      <li>Several accounts, Replicate and automatic backups are new in 0.10.0. They pass the automated tests on synthetic data and have not yet been run on a phone or against a real account.</li>
     </ul>
 
     <h2 id="speed">Speed</h2>
