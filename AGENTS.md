@@ -71,9 +71,8 @@ Design and reasons: [docs/REPLICATE.md](docs/REPLICATE.md). The planner and
 apply code is `Bridge/replicate.py`; the apps only show and confirm.
 
 - Items are matched only by `dedup_key`. Never by name, date or size.
-- Removals happen only against the ledger, only with `confirm_removals: true`,
-  only to the trash, and stop at the alarm threshold. The Locked Folder is
-  left alone.
+- Removals: only against the ledger, only with `confirm_removals: true`, only
+  to the trash, stopping at the alarm threshold. Never the Locked Folder.
 - A target album is resolved in this order: the ledger, then a title match,
   then create. Filling an album found by title needs `allow_title_fills`.
   Never adopt an album by title alone after a failed create; adoption needs
@@ -197,5 +196,4 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
    (`major*10000 + minor*100 + patch`) before publishing.
 4. Then add the IPA to the iOS source list (`scripts/ios-source.py`, then
    `--check`) and rebuild the site (`scripts/build-site.py`), by pull request.
-5. Merged branches are deleted automatically: open a stacked pull request
-   against `main`.
+5. Merged branches are deleted: open a stacked pull request against `main`.
