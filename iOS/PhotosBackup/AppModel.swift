@@ -479,6 +479,9 @@ final class AppModel {
         if !isFixture { refreshCredentials() } else { credentialAccounts.remove(id) }
         publishAccounts()
         accountStatuses[id] = nil
+        // Its page goes too: beside the list on iPad there is nothing to
+        // pop, and the same address added again would reopen it.
+        if settingsPath.first == .account(id) { settingsPath = [] }
         if activeAccountID == id {
             activeAccountID = primaryAccount?.id
             state = currentRecord()

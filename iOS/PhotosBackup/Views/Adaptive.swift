@@ -14,9 +14,11 @@ struct WidthReader<Content: View>: View {
         // A container of its own: the modifier on `content` alone would be
         // applied to each view it returns.
         ZStack {
-            // The size class stands in until the first measurement, so an
-            // iPad does not draw the phone layout for a frame.
-            content(measured ?? (sizeClass == .regular))
+            // Both: a compact window stays a phone layout however wide it
+            // measures (the foldable iPhone's inner display is 951 points on
+            // its long side). The size class stands in until the first
+            // measurement, so an iPad does not draw the phone layout first.
+            content(sizeClass == .regular && (measured ?? true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: Bool.self) { proxy in

@@ -86,7 +86,7 @@ struct AlbumsView: View {
             SectionHeader(title: title)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], spacing: 12) {
                 ForEach(albums) { album in
-                    AlbumToggleRow(album: album)
+                    AlbumToggleRow(album: album, titleLines: 2)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 2)
                         // One height along a row, whether or not a card has a bar.
@@ -192,11 +192,12 @@ private struct AutomaticLine: View {
 private struct AlbumToggleRow: View {
     @Environment(AppModel.self) private var model
     let album: LibraryAlbum
+    var titleLines = 1
 
     var body: some View {
         let selected = model.state.selectedAlbumIDs.contains(album.id)
         let progress = model.progress(of: album)
-        AlbumRow(album: album, progress: progress, selected: selected, showsBar: true) {
+        AlbumRow(album: album, progress: progress, selected: selected, showsBar: true, titleLines: titleLines) {
             HStack(spacing: 12) {
                 if selected { AlbumStatusMark(backedUp: progress.backedUp, total: progress.total) }
                 Toggle("Back up \(album.title)", isOn: Binding(get: { selected }, set: { _ in model.toggle(album) }))

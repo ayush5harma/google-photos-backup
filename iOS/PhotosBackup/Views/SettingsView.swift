@@ -38,7 +38,11 @@ struct SettingsView: View {
         } detail: {
             NavigationStack(path: Binding<[SettingsPage]>(
                 get: { SplitPath.detail(model.settingsPath, exists: exists) },
-                set: { model.settingsPath = [shown] + $0 })) {
+                set: { pushed in
+                    // Not a late write from the stack of a page just left.
+                    guard SplitPath.selection(model.settingsPath, fallback: .backup, exists: exists) == shown else { return }
+                    model.settingsPath = [shown] + pushed
+                })) {
                 destination(shown)
                     .navigationDestination(for: SettingsPage.self) { destination($0) }
             }

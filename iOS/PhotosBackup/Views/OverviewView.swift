@@ -16,7 +16,7 @@ struct OverviewView: View {
                     Columns(wide: wide) {
                         OverviewHero()
                         if !model.accounts.isEmpty { AccountsOverview() }
-                        stats
+                        stats(wide: wide)
                     } trailing: {
                         // A column of its own has room for more of both.
                         selectedAlbums(showing: wide ? 8 : 4)
@@ -30,9 +30,13 @@ struct OverviewView: View {
         .navigationTitle("Overview")
     }
 
-    private var stats: some View {
+    private func stats(wide: Bool) -> some View {
         let failed = model.status.failedCount
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+        // Two by two in a column of its own: as many as fit left the fourth
+        // count alone on a second row in landscape.
+        let columns = wide ? Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+            : [GridItem(.adaptive(minimum: 150), spacing: 12)]
+        return LazyVGrid(columns: columns, spacing: 12) {
             StatTile(value: model.leadingSummary.backedUp.formatted(), label: "Backed up", symbol: "checkmark.icloud", tint: .green)
             StatTile(value: model.overallSummary.pending.formatted(), label: "To back up", symbol: "arrow.up.circle", tint: .accentColor)
             StatTile(value: model.summary.selectedAlbums.formatted(), label: model.summary.selectedAlbums == 1 ? "Album" : "Albums",
@@ -357,13 +361,14 @@ struct AlbumRow<Trailing: View>: View {
     let progress: AlbumProgress
     var selected = true
     var showsBar = false
+    var titleLines = 1
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 12) {
             AlbumIcon(symbol: album.symbol)
             VStack(alignment: .leading, spacing: 3) {
-                Text(album.title).lineLimit(1).truncationMode(.tail)
+                Text(album.title).lineLimit(titleLines).truncationMode(.tail)
                 Text(selected ? "\(progress.backedUp.formatted()) of \(progress.total.formatted()) backed up" : "\(progress.total.formatted()) items")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
