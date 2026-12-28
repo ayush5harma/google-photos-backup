@@ -29,7 +29,7 @@ Files are on the [latest release](https://github.com/ayush5harma/google-photos-b
 | Updates | In the app | In the app | In the app | Through [Eider](https://github.com/ayush5harma/eider) or your signing tool |
 | Run against a real account | Backup and Replicate | Backup, 16 October 2026 | Backup, 16 October 2026 | Not yet |
 
-The Windows app is installed as **Google Photos Backup**. Several accounts, Replicate and automatic backups on Windows and Android are tested on synthetic data only, and no Android version since 0.10.0 has been taken through a backup, Replicate or an automatic backup on a phone. The iOS app is tested in the iOS Simulator against a fake Google; on one iPad it installs, opens and starts Replicate's engine, and no device has run it with a real Google account.
+The Windows app is installed as **Google Photos Backup**. Several accounts, Replicate and automatic backups on Windows and Android are tested on synthetic data only, and no Android version since 0.10.0 has been taken through a backup, Replicate or an automatic backup on a phone. The iOS app is tested in the iOS Simulator against a fake Google; 0.13.1, signed with a development certificate and installed from a Mac, opened on one iPad and Replicate's engine started there; no device has run it with a real Google account.
 
 ## Install
 
@@ -62,7 +62,7 @@ Back up a little first and check it in Google Photos.
    https://ayush5harma.github.io/google-photos-backup/apps.json
    ```
 
-Other signing tools work too. Installing through Eider has not yet been run on a device with this app.
+Other signing tools can be used. Installing through Eider or any other signing app has not yet been run on a device with this app.
 
 ## What it does
 
@@ -73,7 +73,7 @@ Other signing tools work too. Installing through Eider has not yet been run on a
 - A backup does not put back photos you remove from a Google album.
 - **[Replicate](docs/REPLICATE.md)** makes your other Google accounts match one reference account (photos, albums, archive and favourites), after a preview.
 
-A backup never deletes from your device or from Google Photos. Three features can remove things, and all ask first: Replicate can move photos on a target account to the Google Photos trash; the experimental iCloud clean-up (Mac and Windows, off by default) can move items to iCloud Recently Deleted; and on the Mac, **Remove verified originals from this device after backup** (Connected device, off by default) deletes them from a plugged-in iPhone or camera.
+A backup never deletes from your device or from Google Photos. Three features can remove things, and all ask first: Replicate can move photos on a target account to the Google Photos trash; the experimental iCloud clean-up (Mac and Windows, off by default) can move items to iCloud Recently Deleted; and on the Mac, **Remove verified originals from this device after backup** (Connected device, off by default) deletes them from a plugged-in iPhone or camera; that removal has not been run on a real device.
 
 Live Photos upload as their still image only, the Mac and iOS apps skip shared albums, and the iCloud source may not work with Advanced Data Protection. See [what is not done yet](docs/REFERENCE.md#not-done-yet).
 

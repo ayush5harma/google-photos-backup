@@ -52,7 +52,7 @@ A successful reclaim moves the item to **Recently Deleted**; it does not permane
 
 ### Connected devices (since v0.5.0)
 
-On macOS, an unlocked and trusted iPhone or camera can supply selected originals through Image Capture/DCIM. This imports files that the connected device exposes; it does not browse PhotoKit albums or cloud-only items. The import path copies originals and retains the device source, unless you switch on **Remove verified originals from this device after backup** (off by default, confirmed each time; not validated). A disposable iPhone HEIC passed the complete import path and SHA-256 verification against a fresh Google original download on 16 October 2026. The source was retained; companion-file and device-deletion behavior were not validated.
+On macOS, an unlocked and trusted iPhone or camera can supply selected originals through Image Capture/DCIM. This imports files that the connected device exposes; it does not browse PhotoKit albums or cloud-only items. The import path copies originals and retains the device source, unless you switch on **Remove verified originals from this device after backup** (off by default, confirmed each time; that removal has not been run on a real device). A disposable iPhone HEIC passed the complete import path and SHA-256 verification against a fresh Google original download on 16 October 2026. The source was retained; companion-file behavior was not validated.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="icloud-setup-dark.png">

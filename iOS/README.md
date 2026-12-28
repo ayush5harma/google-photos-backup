@@ -197,9 +197,10 @@ Then run `python3 -B -m unittest discover -s iOS/Python/tests`,
 answer `version`, plan over two made-up libraries and stop part-way through a
 second plan, in the simulator, without asking any server for anything.
 
-On a physical device, a signed build of 0.13.0 installs and opens on an iPad
-and this engine starts. Not verified on one: that every sideloading tool signs
-all 54 frameworks so the app loads them, how much memory a plan over a large
+On a physical device, 0.13.1, signed with a development certificate and
+installed from a Mac, opened on an iPad and this engine started. Not verified
+on one: installing through a signing app, including whether it signs all 54
+frameworks so the app loads them, how much memory a plan over a large
 library takes, how long the first start takes (the standard library is
 compiled at each launch), and what becomes of a run when iOS suspends the app
 in the background. Nothing has asked a real Google account for anything
