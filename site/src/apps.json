@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.13.1",
+          "buildVersion": "48",
+          "date": "2026-12-28",
+          "localizedDescription": "On iPad the app now uses the whole screen in portrait and landscape: counts in one row, two columns on Overview and Replicate, an album grid, and Settings as a list with the chosen page beside it. With no account, Overview shows one way to sign in.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.13.1/Photos-Backup-0.13.1-iOS.ipa",
+          "size": 16238014,
+          "sha256": "e3c93320f2790dff96cd3caca99da253724b2891273211b45074e3fa9a86150c",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.13.0",
           "buildVersion": "47",
           "date": "2026-12-28",
