@@ -2,6 +2,15 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## 0.13.1 (2026-12-28)
+
+- iPad: the app now uses the whole screen in portrait and landscape. Before, every page was the iPhone's single column, either narrow in the middle or stretched from edge to edge. **Overview** shows the four counts in one row, with the status and accounts beside the selected albums and recent activity. **Albums** is a grid, **Activity** shows the current run beside the history, **Replicate** has two columns, and **Settings** shows its list with the chosen page beside it. The welcome guide and the sign-in and removal sheets are sized for the larger screen. A narrow iPad window keeps the iPhone layout, and turning or resizing keeps the page that was open, an unsaved time and an open confirmation.
+- iPhone and iPad: with no account, **Overview** shows one **Sign In with Google** button and a sentence that holds with nothing selected. It said "back up 0 items" and showed two sign-in buttons.
+- iPad: messages name the iPad. They said "iPhone".
+- Mac, Windows and Android: no change beyond the version number.
+- Tested: on an iPad Pro 11-inch (iPadOS 27) every tab in portrait, upside down and both landscapes, with made-up accounts and albums, and the signed-out **Overview**. The published 0.13.0 file, signed for that iPad, installs and opens, and the part that runs Replicate starts there, which had not been tried on a real device. iPhone layouts were compared with 0.13.0 in the simulator.
+- Not tested: a real Google account or photo library on the iPad, Split View and Stage Manager, larger text sizes, the light appearance, other iPad sizes, and removing an account in the new Settings layout.
+
 ## 0.13.0 (2026-12-28)
 
 - Every app: **When**, a new choice under automatic backups. **Through the day** is the default and is what each app did before. **Every 3 hours**, **Every 6 hours**, **Every 12 hours** and **Once a day at** a time you pick make an automatic backup run only when one is due. In those choices new photos, a wake or opening the app start nothing earlier, a backup you start yourself never waits and does not count, and a time that passed (the device was off, asleep or the conditions did not hold) stays due, also past midnight, and is made up once, not once per missed time. Changing **When** lets a running backup finish.

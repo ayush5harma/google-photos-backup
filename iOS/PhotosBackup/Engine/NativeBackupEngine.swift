@@ -518,7 +518,7 @@ final class NativeBackupEngine: BackupEngine {
     /// backup carries on once there is room. The Mac waits for space
     /// another batch will free; a phone has no such batch to wait for.
     private func stopForSpace() {
-        let message = "This iPhone is almost out of storage, so the backup stopped before exporting more photos; "
+        let message = "This \(AppEnvironment.deviceName) is almost out of storage, so the backup stopped before exporting more photos; "
             + "it carries on when there is space again."
         status.lastError = message
         model.log(.photos, message, problem: true)

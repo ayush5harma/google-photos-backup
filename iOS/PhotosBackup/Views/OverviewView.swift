@@ -7,28 +7,38 @@ import SwiftUI
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
 
-    private static let albumRowsShown = 4
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                AttentionBanners()
-                HeldAlbumBanners()
-                OverviewHero()
-                if !model.accounts.isEmpty { AccountsOverview() }
-                stats
-                selectedAlbums
-                RecentRuns()
+        WidthReader { wide in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                    AttentionBanners()
+                    HeldAlbumBanners()
+                    // One row across the page where there is room: inside a
+                    // column they made two, and the second fell below the
+                    // fold of an iPad in landscape (2026-12-28).
+                    if wide { stats(wide: true) }
+                    Columns(wide: wide) {
+                        OverviewHero()
+                        if !model.accounts.isEmpty { AccountsOverview() }
+                        if !wide { stats(wide: false) }
+                    } trailing: {
+                        // A column of its own has room for more of both.
+                        selectedAlbums(showing: wide ? 8 : 4)
+                        RecentRuns(showing: wide ? 6 : 3)
+                    }
+                }
+                .pageLayout(wide: wide)
             }
-            .readablePage()
         }
         .background(Color.pageBackground)
         .navigationTitle("Overview")
     }
 
-    private var stats: some View {
+    private func stats(wide: Bool) -> some View {
         let failed = model.status.failedCount
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+        let columns = wide ? Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+            : [GridItem(.adaptive(minimum: 150), spacing: 12)]
+        return LazyVGrid(columns: columns, spacing: 12) {
             StatTile(value: model.leadingSummary.backedUp.formatted(), label: "Backed up", symbol: "checkmark.icloud", tint: .green)
             StatTile(value: model.overallSummary.pending.formatted(), label: "To back up", symbol: "arrow.up.circle", tint: .accentColor)
             StatTile(value: model.summary.selectedAlbums.formatted(), label: model.summary.selectedAlbums == 1 ? "Album" : "Albums",
@@ -37,7 +47,7 @@ struct OverviewView: View {
         }
     }
 
-    private var selectedAlbums: some View {
+    private func selectedAlbums(showing rows: Int) -> some View {
         let albums = model.selectedAlbums
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Selected albums", action: albums.isEmpty ? nil : ("Show All", { model.tab = .albums }))
@@ -51,7 +61,7 @@ struct OverviewView: View {
                     }
                     .padding(14)
                 }
-                ForEach(Array(albums.prefix(Self.albumRowsShown).enumerated()), id: \.element.id) { index, album in
+                ForEach(Array(albums.prefix(rows).enumerated()), id: \.element.id) { index, album in
                     if index > 0 { Divider().padding(.leading, 58) }
                     let progress = model.progress(of: album)
                     AlbumRow(album: album, progress: progress, showsBar: true) {
@@ -245,9 +255,10 @@ private struct AccountsOverview: View {
 /// The last few runs, linking to Activity for the rest.
 private struct RecentRuns: View {
     @Environment(AppModel.self) private var model
+    let showing: Int
 
     var body: some View {
-        let runs = Array(model.diagnostics.runs.prefix(3))
+        let runs = Array(model.diagnostics.runs.prefix(showing))
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Recent activity", action: ("Show All", { model.tab = .activity }))
             Card(padding: 0) {
@@ -272,7 +283,8 @@ struct AttentionBanners: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let items = model.attention
+        let repeated = !SignedOut.showsSignInBanner(signedIn: model.hasAuthData, idle: model.status.phase == .idle)
+        let items = model.attention.filter { !(repeated && $0.action == .signIn) }
         let error = model.isStorageFull ? nil : (model.status.lastError ?? model.stateError)
         if !items.isEmpty || error != nil {
             VStack(spacing: 8) {
@@ -352,13 +364,14 @@ struct AlbumRow<Trailing: View>: View {
     let progress: AlbumProgress
     var selected = true
     var showsBar = false
+    var titleLines = 1
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 12) {
             AlbumIcon(symbol: album.symbol)
             VStack(alignment: .leading, spacing: 3) {
-                Text(album.title).lineLimit(1).truncationMode(.tail)
+                Text(album.title).lineLimit(titleLines).truncationMode(.tail)
                 Text(selected ? "\(progress.backedUp.formatted()) of \(progress.total.formatted()) backed up" : "\(progress.total.formatted()) items")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

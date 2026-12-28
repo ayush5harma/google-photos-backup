@@ -71,9 +71,8 @@ Design and reasons: [docs/REPLICATE.md](docs/REPLICATE.md). The planner and
 apply code is `Bridge/replicate.py`; the apps only show and confirm.
 
 - Items are matched only by `dedup_key`. Never by name, date or size.
-- Removals happen only against the ledger, only with `confirm_removals: true`,
-  only to the trash, and stop at the alarm threshold. The Locked Folder is
-  left alone.
+- Removals: only against the ledger, only with `confirm_removals: true`, only
+  to the trash, stopping at the alarm threshold. Never the Locked Folder.
 - A target album is resolved in this order: the ledger, then a title match,
   then create. Filling an album found by title needs `allow_title_fills`.
   Never adopt an album by title alone after a failed create; adoption needs
@@ -151,8 +150,10 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
   choices only. The Mac's agent (`ScheduleAgent.swift`) stays off (#141).
 - Unreadable settings: nothing is written or removed, and only a person's
   press of Start With New Settings moves the file aside under a dated name.
-- Android's pill: the page scrolls behind it, it hides while the keyboard is
-  up, and tabs are sized by name length (`PillNavigationTest` on a device).
+- Android's pill: the page scrolls behind it, hides with the keyboard, and
+  sizes tabs by name length (`PillNavigationTest` on a device).
+- iPad: pages fill the width they are given (`AdaptiveLayout`, never a device
+  check); check portrait and landscape on a real iPad with fixture data.
 
 ## Mac app icon
 
@@ -195,5 +196,4 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
    (`major*10000 + minor*100 + patch`) before publishing.
 4. Then add the IPA to the iOS source list (`scripts/ios-source.py`, then
    `--check`) and rebuild the site (`scripts/build-site.py`), by pull request.
-5. Merged branches are deleted automatically: open a stacked pull request
-   against `main`.
+5. Merged branches are deleted: open a stacked pull request against `main`.

@@ -16,25 +16,23 @@ struct ActivityView: View {
     @State private var problemsOnly = false
 
     var body: some View {
-        List {
-            Section {
-                RunPanel()
-            }
-            Section {
-                Picker("Show", selection: $pane) {
-                    ForEach(Pane.allCases) { Text($0.title).tag($0) }
+        WidthReader { wide in
+            if wide {
+                // Side by side, each scrolling by itself.
+                HStack(spacing: 0) {
+                    List { current }
+                        .frame(maxWidth: 440)
+                    List { record }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-            switch pane {
-            case .history: history
-            case .timeline: timeline
+            } else {
+                List {
+                    current
+                    record
+                }
             }
         }
         .listStyle(.insetGrouped)
+        .background(Color.pageBackground)
         .navigationTitle("Activity")
         .toolbar {
             if pane == .timeline {
@@ -43,6 +41,29 @@ struct ActivityView: View {
                         .toggleStyle(.button)
                 }
             }
+        }
+    }
+
+    private var current: some View {
+        Section {
+            RunPanel()
+        }
+    }
+
+    @ViewBuilder
+    private var record: some View {
+        Section {
+            Picker("Show", selection: $pane) {
+                ForEach(Pane.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+        switch pane {
+        case .history: history
+        case .timeline: timeline
         }
     }
 

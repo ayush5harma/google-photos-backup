@@ -26,13 +26,13 @@ struct Attention: Identifiable, Equatable {
 }
 
 extension WaitReason {
-    /// What lets the run continue, in iPhone words.
+    /// What lets the run continue, in this device's words.
     var resumeHint: String {
         switch self {
-        case .offline: "Continues when your iPhone is back online."
+        case .offline: "Continues when your \(AppEnvironment.deviceName) is back online."
         case .expensiveNetwork: "Continues on Wi-Fi."
         case .lowDataMode: "Continues when Low Data Mode is off."
-        case .onBattery: "Continues when your iPhone is charging."
+        case .onBattery: "Continues when your \(AppEnvironment.deviceName) is charging."
         case .lowPowerMode: "Continues when Low Power Mode is off."
         case let .rateLimited(until), let .retrying(until): "Continues \(until.comingDescription)."
         }
@@ -137,7 +137,7 @@ extension AppModel {
             let reason = engine.waitReason
             return [reason?.phoneTitle, reason?.resumeHint ?? "Uploads continue by themselves."].compactMap { $0 }.joined(separator: ". ")
         case .attention:
-            if !hasAuthData { return "Connect your Google account to back up \(summary.total.formatted()) items." }
+            if !hasAuthData { return SignedOut.detail(items: summary.total) }
             if noAccountIncluded, !isStorageFull, !account.isFailed {
                 return "Every account is left out. Include one in Settings > Accounts, or back up to all accounts."
             }

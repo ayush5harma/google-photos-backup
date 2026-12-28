@@ -479,6 +479,9 @@ final class AppModel {
         if !isFixture { refreshCredentials() } else { credentialAccounts.remove(id) }
         publishAccounts()
         accountStatuses[id] = nil
+        // Its page goes too: beside the list on iPad there is nothing to
+        // pop, and the same address added again would reopen it.
+        if settingsPath.first == .account(id) { settingsPath = [] }
         if activeAccountID == id {
             activeAccountID = primaryAccount?.id
             state = currentRecord()
@@ -861,7 +864,7 @@ final class AppModel {
         var files: [String: URL] = [:]
         for id in visibility.unseen.intersection(targets.flatMap(\.assetIDs)) {
             if NativeBackupEngine.belowFreeSpaceFloor() {
-                log(.photos, "This iPhone is almost out of storage, so not every chosen item could be prepared.", problem: true)
+                log(.photos, "This \(AppEnvironment.deviceName) is almost out of storage, so not every chosen item could be prepared.", problem: true)
                 break
             }
             do {

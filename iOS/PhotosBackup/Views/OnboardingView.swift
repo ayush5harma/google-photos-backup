@@ -12,14 +12,21 @@ struct OnboardingView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                content
-                    .padding(.horizontal, 24)
-                    .padding(.top, 12)
-                    .frame(maxWidth: 520)
-                    .frame(maxWidth: .infinity)
+            WidthReader { wide in
+                GeometryReader { space in
+                    ScrollView {
+                        content
+                            .environment(\.onboardingShape, shape(wide: wide, space: space.size))
+                            .padding(.horizontal, wide ? 40 : 24)
+                            .padding(.top, 12)
+                            .frame(maxWidth: !wide ? 520 : space.size.width > space.size.height ? 1100 : 640)
+                            // Centred in a window with room to spare; a phone
+                            // starts at the top.
+                            .frame(maxWidth: .infinity, minHeight: wide ? space.size.height : nil)
+                    }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { controls(wide: wide) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { controls }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if page != .done { Button("Skip") { model.finishOnboarding() } }
@@ -28,6 +35,10 @@ struct OnboardingView: View {
             .animation(.smooth(duration: 0.25), value: page)
         }
         .interactiveDismissDisabled()
+    }
+
+    private func shape(wide: Bool, space: CGSize) -> OnboardingShape {
+        wide && space.width > space.height ? .sideBySide : .stacked
     }
 
     @ViewBuilder
@@ -41,8 +52,8 @@ struct OnboardingView: View {
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 12) {
+    private func controls(wide: Bool) -> some View {
+        BarLayout(wide: wide, spacing: 12) {
             HStack(spacing: 6) {
                 ForEach(Page.allCases, id: \.self) { item in
                     Circle()
@@ -52,6 +63,7 @@ struct OnboardingView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Page \(page.rawValue + 1) of \(Page.allCases.count)")
+        } buttons: {
             HStack(spacing: 10) {
                 if page != .welcome {
                     Button("Back") { move(-1) }
@@ -66,9 +78,8 @@ struct OnboardingView: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, wide ? 40 : 24)
         .padding(.vertical, 14)
-        .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
         .background(.bar)
     }
@@ -76,6 +87,14 @@ struct OnboardingView: View {
     private func move(_ step: Int) {
         page = Page(rawValue: page.rawValue + step) ?? page
     }
+}
+
+/// How a page is arranged: one column, or its heading beside its controls
+/// in a wide, short window.
+private enum OnboardingShape { case stacked, sideBySide }
+
+extension EnvironmentValues {
+    @Entry fileprivate var onboardingShape = OnboardingShape.stacked
 }
 
 /// The frame every page shares: artwork, a title, a sentence or two, then
@@ -86,20 +105,27 @@ private struct PageLayout<Artwork: View, Content: View>: View {
     @ViewBuilder var artwork: Artwork
     @ViewBuilder var content: Content
 
+    @Environment(\.onboardingShape) private var shape
+
     var body: some View {
-        VStack(spacing: 0) {
-            artwork.padding(.bottom, 18).padding(.top, 24)
-            Text(title)
-                .font(.largeTitle.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(message)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+        let layout = shape == .sideBySide ? AnyLayout(HStackLayout(spacing: 48)) : AnyLayout(VStackLayout(spacing: 0))
+        layout {
+            VStack(spacing: 0) {
+                artwork.padding(.bottom, 18).padding(.top, 24)
+                Text(title)
+                    .font(.largeTitle.weight(.bold))
+                    .multilineTextAlignment(.center)
+                Text(message)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            .frame(maxWidth: .infinity)
             content
-                .padding(.top, 26)
+                .padding(.top, shape == .sideBySide ? 0 : 26)
+                .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
     }
