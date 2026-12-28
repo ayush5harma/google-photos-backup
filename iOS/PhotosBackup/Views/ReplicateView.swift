@@ -19,58 +19,11 @@ struct ReplicateView: View, ReplicateWording {
         let title: String
     }
 
-    private static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "this iPad" : "this iPhone" }
+    private static var deviceName: String { "this " + AppEnvironment.deviceName }
 
     var body: some View {
-        let eligibility = replicate.eligibility
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                    Text(Self.introduction(device: Self.deviceName))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if model.settings.replicateInterrupted {
-                        Banner(symbol: "exclamationmark.triangle", text: AppModel.replicateInterruptedText, color: .orange)
-                    }
-                    if eligibility.blocked == .needsTwoAccounts {
-                        needsTwoAccounts
-                    } else {
-                        accountsPanel(eligibility).id(Anchor.accounts)
-                        if let busy = replicate.busyNotice, !replicate.isRunning {
-                            Banner(symbol: "arrow.up.circle", text: busy, color: .blue)
-                        }
-                        if let notice = replicate.notice {
-                            Banner(symbol: "exclamationmark.triangle", text: notice, color: .orange)
-                        }
-                        if model.conditions.network?.expensive == true, replicate.isRunning || replicate.canReplicate {
-                            Banner(symbol: "antenna.radiowaves.left.and.right", text: Self.meteredText, color: .orange)
-                        }
-                        if let reading = replicate.reading { readingPanel(reading).id(Anchor.progress) }
-                        if let applying = replicate.applying { applyingPanel(applying).id(Anchor.progress) }
-                        ForEach(eligibility.targets) { target in
-                            Group {
-                                if let result = replicate.results[target.id] {
-                                    resultPanel(target, result)
-                                } else if let plan = replicate.plans[target.id] {
-                                    planPanel(target, plan)
-                                }
-                            }
-                            .id(Anchor.target(target.id))
-                        }
-                    }
-                    safetyPanel.id(Anchor.safety)
-                }
-                .readablePage()
-            }
-            #if DEBUG
-            .task { await showFixture(scroll, targets: eligibility.targets) }
-            #endif
-        }
-        .background(Color.pageBackground)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if eligibility.blocked != .needsTwoAccounts { controlBar }
-        }
-        .navigationTitle("Replicate")
+        WidthReader { wide in page(wide: wide) }
+            .navigationTitle("Replicate")
         .sheet(item: $reviewing) { review in
             RemovalWarningSheet(accountTitle: review.title, plan: replicate.plans[review.id], onConfirm: {
                 replicate.confirmRemovals(for: review.id)
@@ -89,6 +42,69 @@ struct ReplicateView: View, ReplicateWording {
                 reviewing = nil
                 reviewingAlbums = nil
             }
+        }
+    }
+
+    /// Narrow: one column in reading order. Wide: the accounts on the left and
+    /// what a run reads, plans and did on the right; until there is any of
+    /// that, the right column holds what Replicate does and does not do.
+    private func page(wide: Bool) -> some View {
+        let eligibility = replicate.eligibility
+        let hasWork = replicate.reading != nil || replicate.applying != nil
+            || eligibility.targets.contains { replicate.results[$0.id] != nil || replicate.plans[$0.id] != nil }
+        return ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                    Text(Self.introduction(device: Self.deviceName))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.settings.replicateInterrupted {
+                        Banner(symbol: "exclamationmark.triangle", text: AppModel.replicateInterruptedText, color: .orange)
+                    }
+                    Columns(wide: wide) {
+                        if eligibility.blocked == .needsTwoAccounts {
+                            needsTwoAccounts
+                        } else {
+                            accountsPanel(eligibility).id(Anchor.accounts)
+                            if let busy = replicate.busyNotice, !replicate.isRunning {
+                                Banner(symbol: "arrow.up.circle", text: busy, color: .blue)
+                            }
+                            if let notice = replicate.notice {
+                                Banner(symbol: "exclamationmark.triangle", text: notice, color: .orange)
+                            }
+                            if model.conditions.network?.expensive == true, replicate.isRunning || replicate.canReplicate {
+                                Banner(symbol: "antenna.radiowaves.left.and.right", text: Self.meteredText, color: .orange)
+                            }
+                        }
+                        if wide, hasWork { safetyPanel.id(Anchor.safety) }
+                    } trailing: {
+                        if eligibility.blocked != .needsTwoAccounts {
+                            if let reading = replicate.reading { readingPanel(reading).id(Anchor.progress) }
+                            if let applying = replicate.applying { applyingPanel(applying).id(Anchor.progress) }
+                            ForEach(eligibility.targets) { target in
+                                Group {
+                                    if let result = replicate.results[target.id] {
+                                        resultPanel(target, result)
+                                    } else if let plan = replicate.plans[target.id] {
+                                        planPanel(target, plan)
+                                    }
+                                }
+                                .id(Anchor.target(target.id))
+                            }
+                        }
+                        // One column ends with it, as before.
+                        if !wide || !hasWork { safetyPanel.id(Anchor.safety) }
+                    }
+                }
+                .pageLayout(wide: wide)
+            }
+            #if DEBUG
+            .task { await showFixture(scroll, targets: eligibility.targets) }
+            #endif
+        }
+        .background(Color.pageBackground)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if eligibility.blocked != .needsTwoAccounts { controlBar(wide: wide) }
         }
     }
 
@@ -210,13 +226,14 @@ struct ReplicateView: View, ReplicateWording {
 
     // MARK: - Controls
 
-    private var controlBar: some View {
-        VStack(spacing: 8) {
+    private func controlBar(wide: Bool) -> some View {
+        BarLayout(wide: wide) {
             Text(controlCaption)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(wide ? .leading : .center)
                 .fixedSize(horizontal: false, vertical: true)
+        } buttons: {
             if replicate.isRunning {
                 Button { replicate.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                     .buttonStyle(TintedButtonStyle(color: .red))
@@ -235,9 +252,8 @@ struct ReplicateView: View, ReplicateWording {
                 }
             }
         }
-        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.horizontal, wide ? Metrics.widePagePadding : Metrics.pagePadding)
         .padding(.vertical, 10)
-        .frame(maxWidth: Metrics.readableWidth)
         .frame(maxWidth: .infinity)
         .background(.bar)
     }
@@ -732,5 +748,6 @@ private struct ConfirmationSheet<Content: View>: View {
             }
             .navigationBarTitleDisplayMode(.inline)
         }
+        .pageSizedSheet()
     }
 }
