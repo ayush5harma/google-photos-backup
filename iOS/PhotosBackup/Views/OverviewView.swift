@@ -13,10 +13,14 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                     AttentionBanners()
                     HeldAlbumBanners()
+                    // One row across the page where there is room: inside a
+                    // column they made two, and the second fell below the
+                    // fold of an iPad in landscape (2026-12-28).
+                    if wide { stats(wide: true) }
                     Columns(wide: wide) {
                         OverviewHero()
                         if !model.accounts.isEmpty { AccountsOverview() }
-                        stats(wide: wide)
+                        if !wide { stats(wide: false) }
                     } trailing: {
                         // A column of its own has room for more of both.
                         selectedAlbums(showing: wide ? 8 : 4)
@@ -32,9 +36,7 @@ struct OverviewView: View {
 
     private func stats(wide: Bool) -> some View {
         let failed = model.status.failedCount
-        // Two by two in a column of its own: as many as fit left the fourth
-        // count alone on a second row in landscape.
-        let columns = wide ? Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+        let columns = wide ? Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
             : [GridItem(.adaptive(minimum: 150), spacing: 12)]
         return LazyVGrid(columns: columns, spacing: 12) {
             StatTile(value: model.leadingSummary.backedUp.formatted(), label: "Backed up", symbol: "checkmark.icloud", tint: .green)
@@ -281,7 +283,8 @@ struct AttentionBanners: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let items = model.attention
+        let repeated = !SignedOut.showsSignInBanner(signedIn: model.hasAuthData, idle: model.status.phase == .idle)
+        let items = model.attention.filter { !(repeated && $0.action == .signIn) }
         let error = model.isStorageFull ? nil : (model.status.lastError ?? model.stateError)
         if !items.isEmpty || error != nil {
             VStack(spacing: 8) {

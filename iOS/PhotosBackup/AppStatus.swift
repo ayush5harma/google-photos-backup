@@ -137,7 +137,7 @@ extension AppModel {
             let reason = engine.waitReason
             return [reason?.phoneTitle, reason?.resumeHint ?? "Uploads continue by themselves."].compactMap { $0 }.joined(separator: ". ")
         case .attention:
-            if !hasAuthData { return "Connect your Google account to back up \(summary.total.formatted()) items." }
+            if !hasAuthData { return SignedOut.detail(items: summary.total) }
             if noAccountIncluded, !isStorageFull, !account.isFailed {
                 return "Every account is left out. Include one in Settings > Accounts, or back up to all accounts."
             }

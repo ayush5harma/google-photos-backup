@@ -5,10 +5,26 @@ import SwiftUI
 /// Settings reads. The groups are the Mac's Settings tabs, in iPhone words.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    // What a page holds until it is confirmed lives here, above the two
+    // layouts: a window resized from one to the other builds the page anew.
+    @State private var schedule = ScheduleDraft()
+    @State private var accountConfirmation: AccountDetailView.Confirmation?
+    @State private var confirmingClear = false
 
     var body: some View {
         WidthReader { wide in
             if wide { split } else { stack }
+        }
+        // Leaving a page drops what it had not confirmed.
+        .onChange(of: model.settingsPath) { _, path in
+            if !path.contains(.backup) { schedule = ScheduleDraft() }
+            if !path.contains(.advanced) { confirmingClear = false }
+            if case .account = path.first {} else { accountConfirmation = nil }
+        }
+        // Beside the list, Backup is open without being on the path; a time
+        // waiting to be saved puts it there, so a narrower window keeps it open.
+        .onChange(of: schedule.pending) { _, pending in
+            if pending != nil, model.settingsPath.isEmpty { model.settingsPath = [.backup] }
         }
     }
 
@@ -75,12 +91,12 @@ struct SettingsView: View {
     @ViewBuilder
     private func destination(_ page: SettingsPage) -> some View {
         switch page {
-        case let .account(id): AccountDetailView(accountID: id)
-        case .backup: BackupSettingsView()
+        case let .account(id): AccountDetailView(accountID: id, confirming: $accountConfirmation)
+        case .backup: BackupSettingsView(draft: $schedule)
         case .exactTime: ExactTimeView()
         case .whenToBackUp: WhenToBackUpView()
         case .notifications: NotificationSettingsView()
-        case .advanced: AdvancedSettingsView()
+        case .advanced: AdvancedSettingsView(confirmingClear: $confirmingClear)
         case .about: AboutView()
         }
     }
@@ -184,9 +200,9 @@ struct AccountDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let accountID: String
-    @State private var confirming: Confirmation?
+    @Binding var confirming: Confirmation?
 
-    private enum Confirmation: Identifiable {
+    enum Confirmation: Identifiable {
         case remove, recheck, forget
         var id: Self { self }
     }

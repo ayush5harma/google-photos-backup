@@ -5,7 +5,7 @@ import SwiftUI
 struct BackupSettingsView: View {
     @Environment(AppModel.self) private var model
     /// "Once a day at" before its time is confirmed.
-    @State private var draft = ScheduleDraft()
+    @Binding var draft: ScheduleDraft
 
     var body: some View {
         @Bindable var model = model
@@ -184,7 +184,7 @@ struct NotificationSettingsView: View {
 
 struct AdvancedSettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var confirmingClear = false
+    @Binding var confirmingClear: Bool
 
     var body: some View {
         Form {
