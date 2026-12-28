@@ -28,6 +28,7 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
       <li><strong>Release notes as plain text.</strong> What's New shows them with no web view, no images and no links that open by themselves. Past 20,000 characters the oldest notes are left out and the releases page has the rest.</li>
       <li><strong>Stable releases only.</strong> Only tags of the form <code>v0.6.5</code> are offered. Drafts, pre-releases and previews are ignored, and a release is offered only if it is newer than the version you run.</li>
       <li><strong>Taken from this project's GitHub release.</strong> The download comes over HTTPS from GitHub's release files.</li>
+      <li><strong>Downloads that resume.</strong> The file comes in up to eight parts at once, and an interrupted download goes on from where it stopped at the next Update, for up to a week.</li>
       <li><strong>Checked before it is used.</strong> The app compares the download's SHA-256 with the digest GitHub lists for that file. If they differ, the download is deleted and nothing is installed. If a release carries no file the app can check, it offers only the release page.</li>
       <li><strong>Never during a backup.</strong> An update is refused while a backup runs, because replacing the app would pull the uploader out from under it. Finish or stop the backup first. Windows stops an automatic backup for the update instead.</li>
     </ul>
@@ -38,7 +39,7 @@ description: How Check for Updates works on Mac, Windows and Android, and how th
 
     <h2 id="windows">On Windows</h2>
     <p><strong>Update and Restart</strong> downloads the installer for your architecture, checks it, runs it without its wizard pages and opens the app again when it finishes. Your settings, history and sign-in are kept. The installer is the same unsigned per-user installer you would download yourself, so SmartScreen may ask before it runs.</p>
-    <p>If you run a portable ZIP copy, the update installs the per-user copy under <code>%LOCALAPPDATA%\Programs\Google Photos Backup</code>, and that copy is what opens afterwards.</p>
+    <p>If you run a copy from a build ZIP, the update installs the per-user copy under <code>%LOCALAPPDATA%\Programs\Google Photos Backup</code>, and that copy is what opens afterwards.</p>
 
     <h2 id="android">On Android</h2>
     <p>Android's version can trail the desktop version, so the app offers the newest stable release that carries an Android APK. <strong>Update</strong> downloads it into the app's private cache, checks it, and hands it to Android's installer. Nothing installs by itself:</p>

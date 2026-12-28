@@ -5,7 +5,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
   <div class="page-head">
     <p class="eyebrow">iOS and iPadOS 17 or later</p>
     <h1>Photos Backup for iPhone and iPad</h1>
-    <p class="lede">A native Swift app for the Photos albums you choose, to one or several Google accounts at once. It is new: tested in the iOS Simulator, not yet on a phone.</p>
+    <p class="lede">A native Swift app for the Photos albums you choose, to one or several Google accounts at once. It is new: tested in the iOS Simulator and installed on one iPad, not yet used with a real Google account on a device.</p>
   </div>
 
   <div class="hero">
@@ -26,11 +26,12 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
         <li>Choose <strong>All Photos</strong> or the albums you want in <strong>Albums</strong>.</li>
         <li>Tap <strong>Back Up Now</strong> on <strong>Overview</strong>. Start with a small album and check the result in Google Photos.</li>
       </ol>
+      <p>On a full-screen iPad, pages use two columns, albums form a grid and Settings shows its list beside the open page.</p>
     </div>
     <figure class="shot phone">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/ios-overview-dark.png">
-        <img src="assets/ios-overview-light.png" alt="The iPhone Overview screen during a backup to three Google accounts, 41 percent done, with Pause and Stop buttons">
+        <img src="assets/ios-overview-light.png" alt="The iPhone Overview screen during a backup to two Google accounts while a third waits, 41 percent done, with Pause and Stop buttons">
       </picture>
       <figcaption>The iPhone app, with demo data.</figcaption>
     </figure>
@@ -43,7 +44,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
       <li><strong>To several Google accounts at once.</strong> Each photo is exported from Photos once and sent to every account that needs it.</li>
       <li><strong>Edited photos again</strong> as edited, unless you turn that off in <strong>Settings > Backup</strong>.</li>
     </ul>
-    <p>If you give the app access to selected photos only, it backs up only those and says so. Messages media, iCloud Photos as a separate source and connected devices are on the Mac only.</p>
+    <p>If you give the app access to selected photos only, it backs up only those and says so; <strong>Choose Photos</strong> still reaches the rest. Messages media, iCloud Photos as a separate source and connected devices are on the Mac only.</p>
 
     <h2 id="replicate">Replicate</h2>
     <p>The <strong>Replicate</strong> tab takes one Google account as the reference and brings your other signed-in accounts in line with it: the same photos, albums, archive and favourites, copied at Original quality. It is the Mac app's engine and rules, run inside the app.</p>
@@ -51,19 +52,20 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
       <li><strong>Preview</strong> only reads. Nothing is copied until you tap <strong>Replicate</strong>; albums matched only by title and anything moved to the trash each need their own confirmation.</li>
       <li>Keep the app open for the whole run, which can take 20 minutes or more. The screen stays awake; if you leave the app, iOS suspends it and the run may fail, in which case the page says it did not finish.</li>
       <li>Replicate and backups never run at the same time.</li>
-      <li>New in 0.11.0, tested in the iOS Simulator with synthetic data. It has not yet been run on a phone or against a real account. The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md#on-ios">Replicate notes</a> say what is and is not measured.</li>
+      <li>New in 0.11.0, tested in the iOS Simulator with synthetic data. Its engine starts on a real iPad; it has not copied anything on a device or against a real account. The <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REPLICATE.md#on-ios">Replicate notes</a> say what is and is not measured.</li>
     </ul>
 
     <h2 id="background">In the background</h2>
     <ul>
       <li>A backup you start keeps going after you leave the app on iOS 26 and later, with the system's progress indicator. On earlier versions iOS allows only a short time, so keep the app open until it finishes.</li>
       <li>Automatic backups run when iOS gives the app time, and when Photos changes while the app is open. iOS decides when and for how long; a run it ends early is saved and the next one carries on.</li>
+      <li><strong>Settings > Backup > When</strong> runs automatic backups through the day (the default), every 3, 6 or 12 hours, or once a day at a time you pick; iOS still decides the actual moment. For an exact time, add the <strong>Back Up Photos</strong> action to a Shortcuts automation.</li>
       <li><strong>Settings > When to Back Up</strong> can hold automatic backups for Wi-Fi, charging, and outside Low Data Mode and Low Power Mode.</li>
     </ul>
 
     <h2 id="limits">Good to know</h2>
     <ul>
-      <li><strong>Not yet run on a device.</strong> The app passes its end-to-end test in the iOS Simulator against a fake Google server: a first backup into an album, a repeat run that uploads nothing, a background launch, and a run against refused requests. A real Google sign-in and upload from a phone, and real background runs, have not been verified. Start small and check the result.</li>
+      <li><strong>Not yet used for a real backup on a device.</strong> The app passes its end-to-end test in the iOS Simulator against a fake Google server: a first backup into an album, a repeat run that uploads nothing, a background launch, and a run against refused requests. A real Google sign-in and upload from an iPhone or iPad, and real background runs, have not been verified. Start small and check the result.</li>
       <li>Backups use no Python: the app speaks the same Google Photos protocol as <a href="https://github.com/xob0t/gpmc">gpmc</a> in Swift, and its requests are checked byte for byte against gpmc's. Replicate alone runs the Mac app's engine, which is Python, inside the app; that is why the download grew from about 4 MB to about 16 MB in 0.11.0.</li>
       <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
     </ul>

@@ -19,12 +19,12 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
     <p>The app bundles everything it needs, including its own Python. Nothing else has to be installed.</p>
 
     <h2 id="first-run">First run</h2>
-    <p>The seven-page welcome guide walks through Photos access, Google sign-in, choosing albums (All Photos starts selected), Messages, and menu bar and startup choices. <strong>Settings > General > Show Welcome Guide</strong> opens it again.</p>
+    <p>The seven-page welcome guide walks through Photos access, choosing albums (All Photos starts selected), Google sign-in, Messages, and menu bar and startup choices. <strong>Settings > General > Show Welcome Guide</strong> opens it again.</p>
     <ol class="steps">
       <li>Allow Photos access so the app can read your library and albums.</li>
-      <li>Choose <strong>Sign In with Google</strong>. Google's own sign-in page opens inside the app. Sign in and choose <strong>I agree</strong>; the window closes once Google Photos accepts the account.</li>
       <li>Choose <strong>All Photos</strong>, or pick albums in <strong>Albums</strong>. You can change this later.</li>
-      <li>Choose <strong>Back Up Now</strong> in the window or the menu bar. Progress shows in the menu bar, and <strong>Activity</strong> lists recent runs and failed items.</li>
+      <li>Choose <strong>Sign In with Google</strong>. Google's own sign-in page opens inside the app. Sign in and choose <strong>I agree</strong>; the window closes once Google Photos accepts the account.</li>
+      <li>Choose <strong>Back Up Now</strong> in the window, or <strong>Back Up Mac</strong> in the menu bar panel. Progress shows in the menu bar, and <strong>Activity</strong> lists recent runs and failed items.</li>
     </ol>
     <p>Start with a small album and check the result in Google Photos before you back up everything.</p>
   </div>
@@ -51,7 +51,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       <li><strong>Messages media.</strong> Off by default. Locally available images and videos from Messages are uploaded like any other item. It needs Full Disk Access.</li>
       <li><strong>A Messages archive.</strong> Off by default. A private, readable copy of your conversations in a folder on the Mac (default <code>~/Messages Archive</code>), refreshed once a day. It is never uploaded by the app. It needs Full Disk Access, and contact names need Contacts access. If you put the folder in a synced location, that service gets it too.</li>
       <li><strong>iCloud Photos.</strong> Backs up straight from iCloud with your Apple Account, without signing in to iCloud on the Mac. It works with Apple two-factor authentication, may not work with Advanced Data Protection, and is started by hand.</li>
-      <li><strong>A connected iPhone or camera.</strong> Unlock and trust the device, and the app imports the originals it exposes through Image Capture. It does not browse your Photos albums or cloud-only items.</li>
+      <li><strong>A connected iPhone or camera.</strong> Unlock and trust the device, and the app imports the originals it exposes through Image Capture. It does not browse your Photos albums or cloud-only items. The originals stay on the device unless you turn on <strong>Remove verified originals from this device after backup</strong> (off by default, confirmed each time, not yet validated).</li>
     </ul>
     <div class="shot-row">
       <figure class="shot">
@@ -104,10 +104,11 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       <li>in Low Power Mode (on)</li>
       <li>on battery power (off)</li>
     </ul>
+    <p><strong>When</strong>, in the same tab, runs automatic backups through the day as above (the default), or every 3, 6 or 12 hours, or once a day at a time you save. A timed backup starts while the app is running; one that came due after <strong>Quit</strong> starts when you next open it.</p>
     <p>Back Up Now and links you start yourself go ahead regardless. <strong>Pause</strong> finishes the current batch first; <strong>Stop</strong> abandons files still uploading and keeps everything already confirmed. While a run uploads, the app holds off idle sleep.</p>
 
     <h2 id="speed">Speed</h2>
-    <p>Google limits how fast a single account accepts uploads, so a fast connection alone does not make one account fast. The app uploads several files at once. With <strong>Choose parallel uploads automatically</strong> on, it starts at 4 and steps up to 32 while each step is at least 10% faster, halves the number when Google answers HTTP 429, and lowers it after repeated server errors. Or choose a fixed number from 1 to 32. <strong>Items per batch</strong> (5 to 100, default 20) sets how many files go in one request, and uploads are confirmed with Google up to 20 at a time. The window and the menu bar show the speed and the time left.</p>
+    <p>Google limits how fast a single account accepts uploads, so a fast connection alone does not make one account fast. The app uploads several files at once. With <strong>Choose parallel uploads automatically</strong> on, it starts at 4 and steps up to 32 while each step is at least 10% faster, halves the number when Google answers HTTP 429, and lowers it after repeated server errors. Or choose the number yourself, 1 to 32; the app still lowers it when Google pushes back. <strong>Items per batch</strong> (5 to 100, default 20) sets how many files go in one request, and uploads are confirmed with Google up to 20 at a time. The window and the menu bar show the speed and the time left.</p>
     <p>One measurement, made on 6 November 2026 on a 177 Mbit/s uplink: about 138 Mbit/s and 5.7 photos a second across three accounts at 16 uploads each.</p>
     <figure class="shot">
       <picture>
@@ -121,17 +122,17 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
     <div class="table-scroll"><table>
       <thead><tr><th>Tab</th><th>What it holds</th></tr></thead>
       <tbody>
-        <tr><td>General</td><td>Open at login, Show in Dock, progress in the menu bar, automatic backups, notifications, the welcome guide.</td></tr>
+        <tr><td>General</td><td>Open at login, Show in Dock, progress in the menu bar, automatic backups, When, notifications, the welcome guide.</td></tr>
         <tr><td>Backup</td><td>Upload quality, parallel uploads, items per batch, album mirroring, edits, the four pause conditions.</td></tr>
         <tr><td>Messages</td><td>Messages media, the archive, its folder, daily runs, attachments, contact names, how many database copies to keep.</td></tr>
         <tr><td>Account</td><td>Sign in, add or remove accounts, Back up to, other ways to connect, Forget Album Links, Re-check Backups.</td></tr>
-        <tr><td>Advanced</td><td>Storage use and Clean Up, Export Report, logs and timeline, Check for Updates, the version.</td></tr>
+        <tr><td>Advanced</td><td>Storage use and Clean Up, Export Report, logs and timeline, Check for Updates and its daily-check switch, the version.</td></tr>
       </tbody>
     </table></div>
-    <p>Upload quality is <strong>Original quality</strong> by default; the alternatives are Storage saver and Original quality that counts against your storage. Google alone decides what counts against storage. Every default is listed in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#settings">reference</a>.</p>
+    <p>Upload quality is <strong>Original, free</strong> (original quality) by default; the alternatives are Storage saver and Original quality that counts against your storage. Google alone decides what counts against storage. Every default is listed in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#settings">reference</a>.</p>
 
     <h2 id="links">Shortcuts and links</h2>
-    <p>The menu bar panel offers Back Up Now, pause, stop and the accounts. Keyboard shortcuts: <kbd>Command-B</kbd> Back Up Now, <kbd>Shift-Command-P</kbd> pause or resume, <kbd>Command-.</kbd> stop, <kbd>Shift-Command-A</kbd> archive Messages now, <kbd>Command-,</kbd> Settings.</p>
+    <p>The menu bar panel offers Back Up Mac, pause, stop and the accounts. Keyboard shortcuts: <kbd>Command-B</kbd> Back Up Now, <kbd>Shift-Command-P</kbd> pause or resume, <kbd>Command-.</kbd> stop, <kbd>Shift-Command-A</kbd> archive Messages now, <kbd>Command-,</kbd> Settings.</p>
     <p>Links starting <code>photosbackup://</code> run the same code as the buttons, so Shortcuts, scripts and other apps can drive it: <code>photosbackup://backup</code>, <code>photosbackup://pause</code>, <code>photosbackup://open/activity</code> and more. The full table, including backing up to one account, is in the <a href="https://github.com/ayush5harma/google-photos-backup/blob/main/docs/REFERENCE.md#links">reference</a>.</p>
     <figure class="shot narrow">
       <img src="assets/menu-bar-panel-backing-up-dark.png" alt="The menu bar panel during a backup to three accounts at once, in dark mode">
