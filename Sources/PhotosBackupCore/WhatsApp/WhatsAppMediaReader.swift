@@ -1,0 +1,270 @@
+import Foundation
+
+/// Why a picked folder could not be read. No case carries a path: it would
+/// name a chat, and the folder names hold phone numbers.
+public enum WhatsAppReadError: Error, Equatable, Sendable {
+    /// No ChatStorage.sqlite in the folder or in the WhatsApp folder inside it.
+    case noData
+    /// The folder itself cannot be listed.
+    case unreadable
+    /// The private copy of the database could not be made.
+    case snapshotFailed
+    /// The copy is not a database this reader understands.
+    case databaseUnreadable
+}
+
+public enum WhatsAppMediaKind: Equatable, Sendable {
+    case photo, video
+}
+
+/// Media rows that are not sent, by reason.
+public struct WhatsAppSkips: Equatable, Sendable {
+    /// Never downloaded (most rows), deleted since, or empty.
+    public var noLocalFile: Int
+    public var sticker: Int
+    /// Voice notes, documents and anything else that is no photo or video.
+    public var otherType: Int
+    /// A path, or a symlink, that leads out of the data folder.
+    public var outsideFolder: Int
+    /// The file is there and could not be opened.
+    public var unreadable: Int
+
+    public init(noLocalFile: Int = 0, sticker: Int = 0, otherType: Int = 0, outsideFolder: Int = 0, unreadable: Int = 0) {
+        self.noLocalFile = noLocalFile
+        self.sticker = sticker
+        self.otherType = otherType
+        self.outsideFolder = outsideFolder
+        self.unreadable = unreadable
+    }
+}
+
+/// A chat with at least one media row.
+public struct WhatsAppChat: Equatable, Sendable {
+    /// A hash of the chat's address: what app state may keep.
+    public let key: String
+    public internal(set) var name: String?
+    public internal(set) var albumTitle: String
+    public internal(set) var photos: Int
+    public internal(set) var videos: Int
+    public internal(set) var skipped: WhatsAppSkips
+}
+
+/// One photo or video by its content, however many chats it was sent in: it
+/// is uploaded once and goes into the album of each.
+public struct WhatsAppMediaItem: Equatable, Sendable {
+    public let id: String
+    /// Inside the picked folder. The path holds the chat's address: never
+    /// stored or logged.
+    public let url: URL
+    public let kind: WhatsAppMediaKind
+    /// The earliest message that carried these bytes.
+    public internal(set) var date: Date?
+    public internal(set) var chatKeys: Set<String>
+
+    public var contentHash: String { String(id.dropFirst("whatsapp:".count)) }
+}
+
+/// A file as it was when it was hashed. A change of size or modification time
+/// hashes it again. The path is kept hashed because it holds a phone number.
+public struct WhatsAppFileStamp: Hashable, Codable, Sendable {
+    let path: String
+    let bytes: Int
+    let modified: Double
+}
+
+public struct WhatsAppScanReport: Equatable, Sendable {
+    public let chats: [WhatsAppChat]
+    public let items: [WhatsAppMediaItem]
+    public let skipped: WhatsAppSkips
+    /// Content hashes of the files seen now, to hand to the next read.
+    public let known: [WhatsAppFileStamp: String]
+    /// Files hashed by this read, the rest having been known.
+    public let hashed: Int
+}
+
+public enum WhatsAppDataFolder {
+    /// WhatsApp's and WhatsApp Business's app group folders. With both inside
+    /// the picked folder, the first is read.
+    public static let names = ["group.net.whatsapp.WhatsApp.shared", "group.net.whatsapp.WhatsAppSMB.shared"]
+    static let databaseName = "ChatStorage.sqlite"
+
+    /// The data folder for what the person picked: that folder, or the one
+    /// of the two above directly inside it.
+    public static func resolve(_ picked: URL) throws -> URL {
+        // Listed first: a folder that cannot be opened answers "no such file"
+        // to every lookup in it, which would read as a wrong folder.
+        guard (try? FileManager.default.contentsOfDirectory(atPath: picked.path)) != nil else {
+            throw WhatsAppReadError.unreadable
+        }
+        let root = picked.resolvingSymlinksInPath()
+        for folder in [root] + names.map({ root.appendingPathComponent($0, isDirectory: true) }) {
+            let database = folder.appendingPathComponent(databaseName)
+            if FileManager.default.fileExists(atPath: database.path), isInside(database.resolvingSymlinksInPath(), root) {
+                return folder
+            }
+        }
+        throw WhatsAppReadError.noData
+    }
+
+    static func isInside(_ file: URL, _ folder: URL) -> Bool {
+        let root = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        return file.standardizedFileURL.path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+}
+
+/// Reads the photos and videos of every chat from a WhatsApp data folder.
+/// Nothing is written into the folder and the live database is never opened.
+/// Of the database only the chat's address and name and each media message's
+/// type, date and file path are selected: never any message text.
+public struct WhatsAppMediaReader: Sendable {
+    private let picked: URL
+    private let temporaryDirectory: URL
+    private let known: [WhatsAppFileStamp: String]
+
+    /// `known` is the last report's: files it names are not hashed again. A
+    /// row cursor would not do, because an old message's file can be
+    /// downloaded at any time later.
+    public init(picked: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+                known: [WhatsAppFileStamp: String] = [:]) {
+        self.picked = picked
+        self.temporaryDirectory = temporaryDirectory
+        self.known = known
+    }
+
+    private struct Row {
+        let session: Int64
+        let address: String?
+        let name: String?
+        let type: Int64
+        let date: Double?
+        let path: String?
+    }
+
+    private static let stickerType: Int64 = 15
+    private static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+
+    /// Stops with CancellationError when the task it runs in is cancelled.
+    public func scan() throws -> WhatsAppScanReport {
+        let folder = try WhatsAppDataFolder.resolve(picked)
+        let rows = try rows(in: folder)
+        let messages = folder.appendingPathComponent("Message", isDirectory: true)
+
+        var chats: [String: WhatsAppChat] = [:]
+        var chatOrder: [String] = []
+        var seenInChat: [String: Set<String>] = [:]
+        var items: [String: WhatsAppMediaItem] = [:]
+        var itemOrder: [String] = []
+        var total = WhatsAppSkips()
+        var seen: [WhatsAppFileStamp: String] = [:]
+        var hashed = 0
+
+        for row in rows {
+            try Task.checkCancellation()
+            let key = AccountLibrary.reference(for: row.address ?? "session:\(row.session)")
+            if chats[key] == nil {
+                chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips())
+                chatOrder.append(key)
+            }
+            if chats[key]?.name == nil { chats[key]?.name = WhatsAppAlbumTitle.cleaned(row.name) }
+            func skip(_ reason: WritableKeyPath<WhatsAppSkips, Int>) {
+                total[keyPath: reason] += 1
+                chats[key]?.skipped[keyPath: reason] += 1
+            }
+
+            if row.type == Self.stickerType { skip(\.sticker); continue }
+            guard let path = row.path, !path.isEmpty else { skip(\.noLocalFile); continue }
+            // WhatsApp never writes "..", and after a symlink it would not
+            // mean what the path reads as.
+            if path.split(separator: "/").contains("..") { skip(\.outsideFolder); continue }
+            let file = messages.appendingPathComponent(path).resolvingSymlinksInPath()
+            let type = file.pathExtension.lowercased()
+            guard MessagesMediaScanner.mediaExtensions.contains(type) else { skip(\.otherType); continue }
+            guard FileManager.default.fileExists(atPath: file.path) else { skip(\.noLocalFile); continue }
+            guard WhatsAppDataFolder.isInside(file, folder) else { skip(\.outsideFolder); continue }
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                  let bytes = values.fileSize, let modified = values.contentModificationDate else { skip(\.unreadable); continue }
+            guard values.isRegularFile == true, bytes > 0 else { skip(\.noLocalFile); continue }
+
+            let stamp = WhatsAppFileStamp(path: AccountLibrary.reference(for: path), bytes: bytes,
+                                          modified: modified.timeIntervalSinceReferenceDate)
+            let digest: String
+            if let remembered = seen[stamp] ?? known[stamp] {
+                digest = remembered
+            } else if let computed = MessagesMediaScanner.contentHash(of: file) {
+                digest = computed
+                hashed += 1
+            } else {
+                skip(\.unreadable)
+                continue
+            }
+            seen[stamp] = digest
+
+            let id = "whatsapp:\(digest)"
+            let kind: WhatsAppMediaKind = Self.videoExtensions.contains(type) ? .video : .photo
+            // ZMESSAGEDATE counts from Core Data's reference date, 2001.
+            let date = row.date.map { Date(timeIntervalSinceReferenceDate: $0) }
+            if var item = items[id] {
+                item.chatKeys.insert(key)
+                if let date, item.date.map({ date < $0 }) ?? true { item.date = date }
+                items[id] = item
+            } else {
+                items[id] = WhatsAppMediaItem(id: id, url: file, kind: kind, date: date, chatKeys: [key])
+                itemOrder.append(id)
+            }
+            if seenInChat[key, default: []].insert(id).inserted {
+                if kind == .video { chats[key]?.videos += 1 } else { chats[key]?.photos += 1 }
+            }
+        }
+
+        let titles = WhatsAppAlbumTitle.titles(for: chats.mapValues(\.name))
+        for (key, title) in titles { chats[key]?.albumTitle = title }
+        return WhatsAppScanReport(chats: chatOrder.compactMap { chats[$0] }, items: itemOrder.compactMap { items[$0] },
+                                  skipped: total, known: seen, hashed: hashed)
+    }
+
+    /// Copies the database with its sidecars into a private folder, reads the
+    /// media rows from the copy and removes it. The copy holds every message,
+    /// so it is gone before the first file is hashed.
+    private func rows(in folder: URL) throws -> [Row] {
+        let files = FileManager.default
+        let snapshot = temporaryDirectory.appendingPathComponent("photos-backup-whatsapp-\(UUID().uuidString)", isDirectory: true)
+        do { try files.createDirectory(at: snapshot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        catch { throw WhatsAppReadError.snapshotFailed }
+        defer { try? files.removeItem(at: snapshot) }
+
+        let database = snapshot.appendingPathComponent(WhatsAppDataFolder.databaseName)
+        do {
+            for suffix in ["", "-wal", "-shm"] {
+                let source = folder.appendingPathComponent(WhatsAppDataFolder.databaseName + suffix).resolvingSymlinksInPath()
+                // A sidecar that links elsewhere is left behind, as is one
+                // that does not exist.
+                guard suffix.isEmpty || (files.fileExists(atPath: source.path) && WhatsAppDataFolder.isInside(source, folder)) else { continue }
+                let copy = URL(fileURLWithPath: database.path + suffix)
+                try files.copyItem(at: source, to: copy)
+                try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            }
+            // A database in WAL mode with no -wal, as after a clean close, does
+            // not open read-only until there is one, even an empty one
+            // (measured with the system SQLite, macOS 27, 2026-12-29).
+            if !files.fileExists(atPath: database.path + "-wal") {
+                try Data().write(to: URL(fileURLWithPath: database.path + "-wal"))
+            }
+        } catch { throw WhatsAppReadError.snapshotFailed }
+
+        var rows: [Row] = []
+        do {
+            let connection = try SQLiteDatabase(readOnly: database)
+            try connection.query("""
+            SELECT s.Z_PK, s.ZCONTACTJID, s.ZPARTNERNAME, m.ZMESSAGETYPE, m.ZMESSAGEDATE, i.ZMEDIALOCALPATH
+            FROM ZWAMEDIAITEM i
+            JOIN ZWAMESSAGE m ON i.ZMESSAGE = m.Z_PK
+            JOIN ZWACHATSESSION s ON m.ZCHATSESSION = s.Z_PK
+            ORDER BY i.Z_PK
+            """) { row in
+                rows.append(Row(session: row.int(0), address: row.string(1), name: row.string(2), type: row.int(3),
+                                date: row.optionalDouble(4), path: row.string(5)))
+            }
+        } catch { throw WhatsAppReadError.databaseUnreadable }
+        return rows
+    }
+}

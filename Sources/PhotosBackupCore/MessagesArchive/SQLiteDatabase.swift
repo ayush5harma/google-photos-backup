@@ -137,6 +137,8 @@ final class SQLiteDatabase {
 
         func optionalInt(_ column: Int32) -> Int64? { isNull(column) ? nil : int(column) }
 
+        func optionalDouble(_ column: Int32) -> Double? { isNull(column) ? nil : sqlite3_column_double(statement, column) }
+
         func string(_ column: Int32) -> String? {
             guard !isNull(column), let text = sqlite3_column_text(statement, column) else { return nil }
             return String(cString: text)

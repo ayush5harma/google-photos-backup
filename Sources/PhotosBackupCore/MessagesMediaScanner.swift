@@ -65,7 +65,8 @@ public struct MessagesMediaScanner: Sendable {
     }
 
     private let configuration: Configuration
-    private static let mediaExtensions: Set<String> = ["heic", "heif", "jpg", "jpeg", "png", "gif", "webp", "mov", "mp4", "m4v"]
+    /// What counts as a photo or video, here and in the WhatsApp reader.
+    static let mediaExtensions: Set<String> = ["heic", "heif", "jpg", "jpeg", "png", "gif", "webp", "mov", "mp4", "m4v"]
 
     public init(configuration: Configuration) {
         self.configuration = configuration

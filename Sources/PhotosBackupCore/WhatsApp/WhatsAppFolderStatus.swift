@@ -1,0 +1,39 @@
+import Foundation
+
+/// What the app says about the picked folder. Counts only: no chat is named.
+public enum WhatsAppFolderStatus: Equatable, Sendable {
+    case reading
+    /// Distinct photos and videos, and the chats that have any.
+    case read(items: Int, chats: Int)
+    case noData
+    case unreadable
+    case databaseUnreadable
+
+    public init(report: WhatsAppScanReport) {
+        // Files that are all there and all refused are not "0 photos".
+        if report.items.isEmpty, report.skipped.unreadable > 0 {
+            self = .unreadable
+        } else {
+            self = .read(items: report.items.count, chats: report.chats.count { $0.photos + $0.videos > 0 })
+        }
+    }
+
+    public init(error: any Error) {
+        switch error as? WhatsAppReadError {
+        case .noData: self = .noData
+        case .databaseUnreadable: self = .databaseUnreadable
+        case .unreadable, .snapshotFailed, nil: self = .unreadable
+        }
+    }
+
+    public var text: String {
+        switch self {
+        case .reading: "Reading the folder…"
+        case let .read(items, chats):
+            "\(items.formatted()) \(items == 1 ? "photo or video" : "photos and videos") in \(chats.formatted()) \(chats == 1 ? "chat" : "chats")"
+        case .noData: "This folder has no WhatsApp data"
+        case .unreadable: "Photos Backup cannot read this folder"
+        case .databaseUnreadable: "Photos Backup cannot read the WhatsApp database in this folder"
+        }
+    }
+}
