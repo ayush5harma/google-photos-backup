@@ -18,6 +18,10 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
       - name: Swift tests
         run: swift test
+      # MultiAccountRunTests, which `swift test` skips: several accounts and
+      # WhatsApp runs through the app model and bridge, against the fake gpmc.
+      - name: Multi-account and WhatsApp run tests
+        run: scripts/verify-accounts.sh
       - name: Python bridge tests
         run: python3 -m unittest discover -s Bridge/tests
       # The same suite against the gpmc the apps bundle, so the tests that need
