@@ -2,6 +2,13 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## Unreleased
+
+- iPhone and iPad, **faster uploads** (#152): photos are now prepared while others upload, instead of a batch of 20 being exported, checked and sent before the next one starts. Three originals are exported at a time. An account begins its next batch once the files of the one before are up, without waiting for its filing, or for a slower account until 1 GB is held for it. Uploads at once were 8 per account everywhere; they are now 16 on Wi-Fi, 4 on mobile data or a hotspot and 8 otherwise. What is prepared ahead stays within two batches or 1 GB and leaves the free-space margin alone.
+- iPhone and iPad: **Overview** shows the upload speed while a backup runs, and says **Backing up over mobile data** when it is.
+- iPhone and iPad: the system log now has one line of numbers per batch and per run (items, bytes, time spent exporting, hashing, uploading, committing and waiting), with no names.
+- Tested: the new rules in unit tests with a made-up Google client (what overlaps what, what is held ahead, the caps, the speed line, the timing sums); the app builds for the Simulator and as an unsigned IPA. Not tested: any run of the app with these changes (the end-to-end run stalled while adding test photos to the simulator, so its new overlap scenario has never run); the new line on Overview has not been seen on screen; any iPhone or iPad, any real network or Google account. Whether uploads are faster has not been measured.
+
 ## 0.14.0 (2026-12-29)
 
 - iPhone and iPad, new: **WhatsApp chats as a source** (#148). In **Settings**, choose a WhatsApp data folder in the Files picker, then turn on the chats you want on the **Chats** page. Their photos and videos are backed up into one album per chat, named "WhatsApp – " and the chat's name, each dated by its message. A photo sent in two chats is uploaded once and added to both albums. By default each one is archived once it is in its album, so it shows there and not in the main Google Photos view (**Archive after adding to the album**); a photo Google Photos already had, or one the app knows is also in your Photos library, is left as it is. Stickers, voice notes and documents are skipped, hidden and removed chats are left out, and nothing is ever removed from WhatsApp or from Google Photos. The app never reads message text. This needs a WhatsApp whose folder shows in the Files app; the App Store WhatsApp's does not. Mac, Windows and Android do not have this yet.
