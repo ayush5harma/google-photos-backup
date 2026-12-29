@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.14.1",
+          "buildVersion": "51",
+          "date": "2026-12-30",
+          "localizedDescription": "Faster uploads on iPhone and iPad: photos are prepared while others upload, with up to 16 uploads at once on Wi-Fi. Overview shows the speed. A new install is now asked for notification permission.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.14.1/Photos-Backup-0.14.1-iOS.ipa",
+          "size": 16554350,
+          "sha256": "93674862bca5c85c2ad4aa4f0d7cbffa5d18e775e228bc4f8d2bdb9b541427b4",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.14.0",
           "buildVersion": "49",
           "date": "2026-12-30",
