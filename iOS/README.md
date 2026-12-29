@@ -76,7 +76,8 @@ inside the app.
 
 **Settings > WhatsApp** is for backing up the photos and videos of the chats you
 choose, one Google Photos album per chat, named "WhatsApp – <chat name>".
-iPhone and iPad only for now, and so far run only in the simulator with a
+The [Mac app has it too](../docs/REFERENCE.md#whatsapp); Windows and Android do
+not yet. On iPhone and iPad it has so far run only in the simulator with a
 made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
 
 - You need a WhatsApp whose data folder shows in the Files app. The App Store

@@ -682,6 +682,10 @@ outside its range is clamped when settings load.
 | On battery power | `pauseOnBattery` | off | |
 | In Low Power Mode | `pauseInLowPowerMode` | on | |
 
+The tab's [WhatsApp](#whatsapp) group is not part of `settings`: the folder is a
+bookmark under the preference `whatsAppFolderBookmark`, and the switches are in
+`whatsapp.json`.
+
 Google controls upload availability and storage accounting; no free or unlimited
 storage is guaranteed. The tab also shows the conditions right now, such as
 "Wi-Fi, on power".
@@ -778,18 +782,32 @@ The app mirrors the last archive result in `messages-archive.json` in
 Application Support so the menu bar and Settings can show it without reading the
 folder.
 
-## WhatsApp (iPhone and iPad)
+## WhatsApp
 
-What it backs up and how to set it up: [iOS README](../iOS/README.md#whatsapp).
+The Mac, iPhone and iPad apps back up the photos and videos of the WhatsApp
+chats you turn on, one Google Photos album per chat, named "WhatsApp – <chat
+name>". Windows and Android do not. On iPhone and iPad, set it up as the
+[iOS README](../iOS/README.md#whatsapp) says.
+
+On the Mac, **Settings > Backup > WhatsApp > Choose WhatsApp Folder…** takes a
+folder that holds `ChatStorage.sqlite` and `Message`, or the one that contains
+it: WhatsApp for Mac's own data folder
+(`~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared`; press
+Shift-Command-G in the panel to type it), or a copy of an iPhone's WhatsApp
+folder. macOS may ask you to let Photos Backup read another app's data.
+**Chats…** lists every chat with its switch, all off at first, with search,
+**Turn On All**, **Turn Off All** (hidden while searching) and **Include New
+Chats**. **Forget Folder** drops the folder, the switches and the hashes.
+
 The app copies `ChatStorage.sqlite` (with its `-wal` and `-shm`) to a private
 temporary folder, again if either file moved during the copy, reads it there and
 deletes the copy; one left by a killed app is deleted at the next launch or
 read. It selects each chat's address (kept only as a hash), name and hidden,
 archived and removed flags, and each media message's type, date and file path;
-never message text. It needs a WhatsApp whose data folder shows in Files, with
-its `Message` folder. Skipped: voice messages, stickers, other documents, files
-not on the device, and hidden and removed chats (an address is left out only
-when every one of its sessions is).
+never message text. It needs the `Message` folder beside the database. Skipped:
+voice messages, stickers, other documents, files not on the device, and hidden
+and removed chats (an address is left out only when every one of its sessions
+is).
 
 Only the files of chats that are on are opened and hashed. Other chats are
 counted by file, from what is there, without opening any. The hashes are kept in
@@ -805,6 +823,17 @@ never takes over an album by its title. It does not ask for an album twice in
 one step, but when Google does not answer a create, the next backup creates the
 album again, so Google Photos can end up with a second, empty or partial one.
 
+Where the Mac differs:
+
+- Its uploader takes a file's modified time as the photo's date, so each file
+  is copied into the app's upload staging folder, checked against its hash, the
+  copy dated by the message, and deleted once every account has had it. Nothing
+  in the WhatsApp folder is changed.
+- Chats go in a run that takes your albums, so they need Photos access as the
+  albums do.
+- The Overview's "To back up" and "Backed up" include the chats that are on;
+  there is no separate WhatsApp count as on iPhone and iPad.
+
 ## History, timeline and report
 
 | File (Application Support) | Holds | Limit |
@@ -815,6 +844,8 @@ album again, so Google Photos can end up with a second, empty or partial one.
 | `history.json` | run history: trigger, counts, bytes, outcome, conditions | 40 runs |
 | `events.json` | event timeline | 400 events, none older than 14 days |
 | `messages-archive.json` | summary of the last archive run | one |
+| `whatsapp.json` | hashed chat keys: which are on, which have been seen, Include New Chats | none |
+| `whatsapp-hashes.json` | path inside the folder, size, time and hash of each file read from chats that are on | none |
 | `Logs/` | `bridge.log`, rotated | cleaned by Clean Up |
 
 - When history passes 40 runs, the oldest run that found nothing to do goes

@@ -38,19 +38,22 @@ but a way to leak or misuse the credential on your device is.
   files 0600, but the folder is a normal folder: if you point it at a synced or
   shared location, whoever can read that location can read your messages. It is
   never uploaded by this app. The Messages features need Full Disk Access.
-- **WhatsApp data (iPhone and iPad).** When you choose a WhatsApp data folder,
-  the app asks iOS to keep access to it and reads from its database the chats'
+- **WhatsApp data (Mac, iPhone and iPad).** When you choose a WhatsApp data
+  folder, the app keeps a bookmark to it and reads from its database the chats'
   names and each media message's type, date and file path; it never reads
   message text and writes nothing there. It opens and reads only the files of
   chats that are on (with **Include New Chats**, also chats that appear later);
   of other chats it checks that each file is there, to count it, without opening
   it. The database is copied to a private temporary folder first, and the copy,
   which holds every message, is deleted after reading (one left by a killed app,
-  at the next launch or read). The app's own records hold hashes of chat
-  addresses, file paths and bytes, not the addresses or names. Chat names leave the device only
-  as album titles in your Google Photos, and are kept out of the timeline, logs
-  and notifications. The chat hashes are not salted: someone who holds the
-  app's files and guesses a phone number can confirm it.
+  at the next launch or read). The Mac app also copies each file it sends into
+  its upload staging folder, to date the copy, and deletes it once sent. The
+  app's own records hold hashes of chat addresses, file paths and bytes, not the
+  addresses or names. Chat names are shown only on the Chats list and leave the
+  device only as album titles in your Google Photos; they are kept out of the
+  timeline, logs and notifications. The chat hashes are not salted: someone who
+  holds the app's files and guesses a phone number can confirm it. The Mac app
+  is not sandboxed; it looks at a WhatsApp folder only after you choose it.
 - **Logs and reports.** The timeline and the diagnostic report redact tokens,
   addresses, phone numbers, staging paths and your home folder's name, but read a
   report before you attach it.

@@ -20,7 +20,7 @@ Files are on the [latest release](https://github.com/ayush5harma/google-photos-b
 | Needs | macOS 14+, Apple silicon or Intel | x64: Windows 10 1809+; ARM64: Windows 11 | Android 8+, arm64 or x86_64 | iOS or iPadOS 17+, and a signing tool |
 | Download | `Photos-Backup-<v>-macOS-arm64.dmg` or `-x86_64.dmg` | `Google-Photos-Backup-<v>-Windows-x64-Setup.exe` or `-arm64-` | `Photos-Backup-<v>-Android.apk` | `Photos-Backup-<v>-iOS.ipa` (unsigned) |
 | Backs up | Photos library or albums, iCloud Photos, Messages media, connected iPhone or camera | Folders, iCloud Photos, connected phone or camera | Picked photos and videos, device folders | Photos library or albums |
-| WhatsApp chats, one album each | No | No | No | iPhone and iPad only for now, from a [data folder that shows in Files](iOS/README.md#whatsapp) |
+| WhatsApp chats, one album each | Yes, from a [WhatsApp data folder](docs/REFERENCE.md#whatsapp) | No | No | Yes, from a [data folder that shows in Files](iOS/README.md#whatsapp) |
 | Google Photos albums | From your albums | Optional, one per folder | One per device folder | From your albums |
 | Several Google accounts | Yes, side by side | Yes, side by side | Yes, in turn | Yes, side by side |
 | Replicate | Yes | Yes | Yes | Yes, with the app kept open |
