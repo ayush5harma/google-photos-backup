@@ -70,8 +70,8 @@ public struct WhatsAppTurn: Equatable, Sendable {
 
     /// Asked after a pass that had nothing to send, or sent nothing: whether
     /// to go round again with the chats.
-    public mutating func bringInChats() -> Bool {
-        guard !includesChats else { return false }
+    public mutating func bringInChats(wanted: Bool) -> Bool {
+        guard wanted, !includesChats else { return false }
         includesChats = true
         return true
     }

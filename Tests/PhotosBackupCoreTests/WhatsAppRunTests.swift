@@ -89,9 +89,17 @@ import Testing
         var turn = WhatsAppTurn()
         #expect(!turn.includesChats)
         // A mutating call cannot be made inside #expect.
-        let first = turn.bringInChats()
+        let first = turn.bringInChats(wanted: true)
         #expect(first && turn.includesChats)
-        let second = turn.bringInChats()
+        let second = turn.bringInChats(wanted: true)
         #expect(!second)
+    }
+
+    /// Another pass reloads the albums and plans again: not for someone who
+    /// has no WhatsApp chat on.
+    @Test func aRunWithNoChatWantedMakesNoExtraPass() {
+        var turn = WhatsAppTurn()
+        let again = turn.bringInChats(wanted: false)
+        #expect(!again && !turn.includesChats)
     }
 }

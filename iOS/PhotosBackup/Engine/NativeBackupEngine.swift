@@ -390,13 +390,13 @@ final class NativeBackupEngine: BackupEngine {
             syncStatus()
             announce()
             if pass.isEmpty {
-                if takesAlbums, chats.bringInChats() { continue }
+                if takesAlbums, chats.bringInChats(wanted: model.whatsApp.isWanted) { continue }
                 break
             }
             let progressed = await execute(pass)
             saveAll()
             if shouldHalt { break }
-            if !progressed, !(takesAlbums && chats.bringInChats()) { break }
+            if !progressed, !(takesAlbums && chats.bringInChats(wanted: model.whatsApp.isWanted)) { break }
         }
     }
 
@@ -408,7 +408,7 @@ final class NativeBackupEngine: BackupEngine {
         guard !chatsLeft, model.whatsApp.isWanted else { return }
         // Read again only for a chat turned on since the last read.
         if let chatSource, chatSource.covers(model.whatsApp.state.chatsOn) { return }
-        guard WhatsAppReadOutcome.mayRead(shortTurn: BackgroundCoordinator.shared.isShortTurn,
+        guard WhatsAppReadOutcome.mayRead(shortTurn: BackgroundCoordinator.shared.isShortBackgroundTurn,
                                           ready: model.whatsApp.isReady) else {
             chatsLeft = true
             model.whatsApp.wait()

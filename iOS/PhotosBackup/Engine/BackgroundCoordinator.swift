@@ -339,6 +339,13 @@ final class BackgroundCoordinator: BackupRunObserver {
         UIApplication.shared.applicationState != .active && continued == nil && openTasks.allSatisfy(\.isRefresh)
     }
 
+    /// A short turn with the app really in the background. `.inactive` is the
+    /// app on screen under Control Center or a system alert, where a run has
+    /// the time to read the WhatsApp folder.
+    var isShortBackgroundTurn: Bool {
+        isShortTurn && UIApplication.shared.applicationState == .background
+    }
+
     /// Whether a held action's run may start now that the network allows it.
     func mayStartLate() -> Bool {
         guard let model, leaveToLongerTurn(model) == nil else { return false }
