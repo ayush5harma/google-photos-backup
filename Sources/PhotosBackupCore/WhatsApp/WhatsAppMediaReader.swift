@@ -166,6 +166,8 @@ public struct WhatsAppMediaReader: Sendable {
     private let wants: @Sendable (String) -> Bool
     private let checkpointSeconds: TimeInterval
     private let now: @Sendable () -> TimeInterval
+    /// How a database file is copied: a test changes the database under it.
+    var copyFile: @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
     private let checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)?
 
     /// `known` is the last report's: files it names are not hashed again. A
@@ -405,7 +407,7 @@ public struct WhatsAppMediaReader: Sendable {
                     // A sidecar that links elsewhere is left behind, as is one
                     // that does not exist.
                     guard suffix.isEmpty || (files.fileExists(atPath: source.path) && WhatsAppDataFolder.isInside(source, folder)) else { continue }
-                    try files.copyItem(at: source, to: copy)
+                    try copyFile(source, copy)
                     try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
                 }
             }

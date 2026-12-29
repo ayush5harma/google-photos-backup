@@ -85,4 +85,33 @@ import Testing
         #expect(report.listedChats.map(\.photos) == [1])
         #expect(report.items.map(\.url.lastPathComponent) == ["l.jpg"])
     }
+
+    /// copyUnchanged where the reader uses it: a message that arrives between
+    /// the copy of the database and of its log is in what is read.
+    @Test func aDatabaseThatChangesWhileItIsCopiedIsCopiedAgain() throws {
+        final class Arrival: @unchecked Sendable {
+            let fixture: WhatsAppFixture
+            var chat = 0
+            var rounds = 0
+            init() throws { fixture = try WhatsAppFixture(wal: true) }
+        }
+        let arrival = try Arrival()
+        let fixture = arrival.fixture
+        arrival.chat = try fixture.chat("Chat A", jid: "911111111111@s.whatsapp.net")
+        for index in 1...2 { try fixture.file("Media/a/\(index).jpg", "a\(index)") }
+        try fixture.media(chat: arrival.chat, path: "Media/a/1.jpg")
+
+        var reader = WhatsAppMediaReader(picked: fixture.data, temporaryDirectory: fixture.scratch)
+        reader.copyFile = { from, to in
+            try FileManager.default.copyItem(at: from, to: to)
+            guard to.path.hasSuffix("-wal") else { return }
+            arrival.rounds += 1
+            // After the log was copied: only another round can carry it.
+            if arrival.rounds == 1 { try arrival.fixture.media(chat: arrival.chat, path: "Media/a/2.jpg") }
+        }
+        let report = try reader.scan()
+
+        #expect(arrival.rounds == 2)
+        #expect(report.items.count == 2)
+    }
 }
