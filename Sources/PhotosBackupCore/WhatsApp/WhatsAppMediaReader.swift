@@ -164,22 +164,25 @@ public struct WhatsAppMediaReader: Sendable {
     private let temporaryDirectory: URL
     private let known: [WhatsAppFileStamp: String]
     private let wants: @Sendable (String) -> Bool
-    private let checkpointEvery: Int
+    private let checkpointSeconds: TimeInterval
+    private let now: @Sendable () -> TimeInterval
     private let checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)?
 
     /// `known` is the last report's: files it names are not hashed again. A
     /// row cursor would not do, because an old message's file can be
     /// downloaded at any time later. `wants` says, by chat key, whose files
-    /// are opened, and is asked before each one. `checkpoint` is handed the hashes every few files and when
-    /// the scan is cut off, so that the next one carries on.
+    /// are opened, and is asked before each one. `checkpoint` is handed the hashes about every
+    /// `checkpointSeconds` of hashing and when the scan is cut off, so that the next one carries on.
     public init(picked: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                 known: [WhatsAppFileStamp: String] = [:], wants: @escaping @Sendable (String) -> Bool = { _ in true },
-                checkpointEvery: Int = 50, checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)? = nil) {
+                checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)? = nil, checkpointSeconds: TimeInterval = 10,
+                now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.picked = picked
         self.temporaryDirectory = temporaryDirectory
         self.known = known
         self.wants = wants
-        self.checkpointEvery = checkpointEvery
+        self.checkpointSeconds = checkpointSeconds
+        self.now = now
         self.checkpoint = checkpoint
     }
 
@@ -270,6 +273,7 @@ public struct WhatsAppMediaReader: Sendable {
         var total = WhatsAppSkips()
         var seen: [WhatsAppFileStamp: String] = [:]
         var hashed = 0
+        var saved = now()
         var openFailures = 0
         var opened: Set<String> = []
         var passedBy: Set<String> = []
@@ -340,7 +344,11 @@ public struct WhatsAppMediaReader: Sendable {
                 digest = computed
                 seen[stamp] = digest
                 hashed += 1
-                if hashed % checkpointEvery == 0 { checkpoint?(seen) }
+                let time = now()
+                if time - saved >= checkpointSeconds {
+                    saved = time
+                    checkpoint?(seen)
+                }
             } else {
                 openFailures += 1
                 skip(\.unreadable)

@@ -96,6 +96,37 @@ import Testing
         #expect(report.covered.isEmpty)
     }
 
+    /// The main thread asks for a session before each read and forgets the
+    /// folder: neither may wait for the reading thread's write.
+    @Test func askingForASessionAndForgettingDoNotWaitForAWrite() throws {
+        let fixture = try WhatsAppFixture()
+        let url = fixture.root.appendingPathComponent("hashes.json")
+        let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let store = WhatsAppHashStore(url: url) { data, url in
+            writing.signal()
+            release.wait()
+            try data.write(to: url)
+        }
+        let stamp = WhatsAppFileStamp(path: "a", bytes: 1, modified: 1)
+        Thread.detachNewThread { store.merge([stamp: "hash"], session: 0) }
+        writing.wait()
+
+        let answered = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            _ = store.session()
+            store.remove()
+            answered.signal()
+        }
+        #expect(answered.wait(timeout: .now() + 2) == .success)
+
+        release.signal()
+        store.settle()
+        Thread.sleep(forTimeInterval: 0.2)
+        // The write that was going does not bring the file back.
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(store.known().isEmpty)
+    }
+
     @Test func hashesAreHandedOverAsTheScanGoesAndWhenItIsCutOff() async throws {
         let fixture = try WhatsAppFixture()
         let one = try fixture.chat("Chat A", jid: first)
@@ -110,10 +141,17 @@ import Testing
         try fixture.file("Media/b/2.jpg", "c")
         let picked = fixture.data, scratch = fixture.scratch, last = secondKey
 
+        // By time, not by count: a save rewrites the whole file, so one every
+        // fifty of twenty thousand files wrote 541 MB.
         let periodic = Box<[Int]>([])
-        _ = try WhatsAppMediaReader(picked: picked, temporaryDirectory: scratch, checkpointEvery: 2,
-                                    checkpoint: { periodic.value.append($0.count) }).scan()
-        #expect(periodic.value == [2, 4, 6])
+        let clock = Box(0.0)
+        _ = try WhatsAppMediaReader(picked: picked, temporaryDirectory: scratch,
+                                    checkpoint: { periodic.value.append($0.count) },
+                                    checkpointSeconds: 10, now: {
+                                        clock.value += 4
+                                        return clock.value
+                                    }).scan()
+        #expect(periodic.value == [3, 6])
 
         let cut = Box<[Int]>([])
         let stopped = await Task { () -> Bool in

@@ -793,7 +793,7 @@ when every one of its sessions is).
 
 Only the files of chats that are on are opened and hashed. Other chats are
 counted by file, from what is there, without opening any. The hashes are kept in
-`whatsapp-hashes.json`, saved every 50 files and when a read is cut off, so the
+`whatsapp-hashes.json`, saved about every ten seconds of hashing and when a read is cut off, so the
 next one carries on. A run sends Photos first, then reads WhatsApp.
 
 Each chat that is on goes through the same plan, record and more-than-25 hold as
