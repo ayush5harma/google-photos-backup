@@ -864,6 +864,9 @@ final class NativeBackupEngine: BackupEngine {
                                                 on: model.whatsApp.state.chatsOn, source: chatSource,
                                                 photos: photoHashes, host: host)
         if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
+        if outcome.unarchivable > 0 {
+            model.log(.photos, "WhatsApp items that cannot be archived, their files being gone: \(outcome.unarchivable).")
+        }
         if outcome.failed > 0, !shouldHalt {
             model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
         }

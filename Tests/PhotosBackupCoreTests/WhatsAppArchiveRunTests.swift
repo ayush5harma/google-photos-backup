@@ -89,8 +89,60 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
     }
 
+    @Test func aRecordThatKeptItsHashNeedsNoFileEvenOneDeletedSince() async throws {
+        let run = try ArchiveFixture()
+        run.keepHashes()
+        try run.delete("one")
+        try run.forget("two")
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys) == [[run.key("one"), run.key("two")], [run.key("three")]])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 3))
+    }
+
+    @Test func olderRecordsAreReadFiftyAtATimeAndWhatWasReadIsKept() async throws {
+        let run = try ArchiveFixture(files: (0..<120).map { ("f\($0)", ["a"]) })
+        run.answer = { _, _ throws(GooglePhotosError) in throw .network("offline") }
+        await run.archive()
+        #expect(run.calls.map(\.keys.count) == [50])
+        #expect(run.states["p"]?.uploaded.values.filter { $0.sha1 != nil }.count == 50)
+        run.answer = { _, _ throws(GooglePhotosError) in }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys.count) == [50, 50, 50, 20])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 120))
+    }
+
+    @Test func aFileGoneWithNoHashIsCountedOnceAndNotTriedAgain() async throws {
+        let run = try ArchiveFixture()
+        try run.delete("one")
+        try run.forget("two")
+        let first = await run.archive()
+        #expect(first == WhatsAppArchive.Outcome(archived: 1, unarchivable: 2))
+        let again = await run.archive()
+        #expect(again == WhatsAppArchive.Outcome())
+        #expect(run.calls.map(\.keys) == [[run.key("three")]])
+    }
+
+    /// A file that would not open is missing from the read, not from WhatsApp.
+    @Test func aReadThatCouldNotOpenEverythingWritesNothingOff() async throws {
+        let run = try ArchiveFixture()
+        try run.forget("two")
+        run.complete = false
+        let outcome = await run.archive()
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 2, failed: 1))
+        #expect(run.states["p"]?.uploaded.values.allSatisfy { $0.unarchivable == nil } == true)
+    }
+
+    @Test func theHashReadForAnOlderRecordIsComparedWithPhotosRecords() async throws {
+        let run = try ArchiveFixture()
+        run.states["p"]?.recordUpload(assetID: "8F0C/L0/001", mediaKey: "other", existing: false, sha1: run.sha1("one"))
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys) == [[run.key("two")], [run.key("three")]])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
+        run.keepHashes()
         let outcome = await run.archive()
         #expect(run.calls.map(\.keys.count) == [500, 500, 100])
         #expect(outcome.archived == 1_100)
@@ -109,6 +161,7 @@ import Testing
     var isHalting = false
     var held: Set<String> = []
     var whileAskingHold: @MainActor () -> Void = {}
+    var complete = true
     /// Every archive request, in order.
     private(set) var calls: [(account: String, keys: [String])] = []
     /// What Google says to a request; runs after it is noted.
@@ -143,7 +196,24 @@ import Testing
     var source: WhatsAppSource {
         WhatsAppSource(chats: ["a", "b"].map {
             WhatsAppChat(key: $0, name: nil, albumTitle: $0.uppercased(), photos: 0, videos: 0, skipped: WhatsAppSkips())
-        }, items: names.compactMap { items[$0] })
+        }, items: names.filter { !forgotten.contains($0) }.compactMap { items[$0] }, isComplete: complete)
+    }
+
+    private var forgotten: Set<String> = []
+
+    /// Records as this build writes them, with the SHA-1 of what was sent.
+    func keepHashes() {
+        for account in accounts {
+            for name in names { states[account]?.uploaded[id(name)]?.sha1 = sha1(name) }
+        }
+    }
+
+    func delete(_ name: String) throws { try FileManager.default.removeItem(at: url(name)) }
+
+    /// Deleted from WhatsApp before the folder was read.
+    func forget(_ name: String) throws {
+        try delete(name)
+        forgotten.insert(name)
     }
 
     func id(_ name: String) -> String { items[name]!.id }

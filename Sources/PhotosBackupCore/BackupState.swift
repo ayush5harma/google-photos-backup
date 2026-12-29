@@ -30,6 +30,9 @@ public struct BackupRecord: Codable, Equatable, Sendable {
     public var editStamp: EditStamp?
     /// SHA-1 of the bytes sent: nil for records from before it was kept.
     public var sha1: Data?
+    /// WhatsApp items only: its file was gone before its SHA-1 was read, so
+    /// there is nothing to archive it by.
+    public var unarchivable: Bool?
     /// WhatsApp items only: Google confirmed it left the main view.
     public var archived: Bool?
 
@@ -161,6 +164,18 @@ public struct BackupState: Codable, Equatable, Sendable {
         }
         uploaded[assetID] = BackupRecord(mediaKey: mediaKey, date: date, existing: existing, editStamp: stamp)
         uploaded[assetID]?.sha1 = sha1
+    }
+
+    /// What the archive step read for records made before the SHA-1 was
+    /// kept, and the items it found no file for.
+    public mutating func noteArchiveHashes(_ hashes: [String: Data], gone: [String]) {
+        for (id, hash) in hashes { uploaded[id]?.sha1 = hash }
+        for id in gone { uploaded[id]?.unarchivable = true }
+    }
+
+    /// SHA-1s of the records that are not WhatsApp items.
+    var photoHashes: Set<Data> {
+        Set(uploaded.lazy.filter { !WhatsAppBackup.isItem($0.key) }.compactMap(\.value.sha1))
     }
 
     /// Google confirmed these left the main view. An upload forgotten and
