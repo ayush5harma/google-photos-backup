@@ -510,7 +510,10 @@ final class BackupEngine {
 
     /// While waiting, this ends the wait at once: no bridge is running then.
     func pauseAfterCurrent() {
-        if phase == .running || phase == .waiting { phase = .pausing }
+        if phase == .running || phase == .waiting {
+            phase = .pausing
+            chatRead?.cancel()
+        }
     }
 
     func resume() {
@@ -718,6 +721,11 @@ final class BackupEngine {
     /// The chats this run takes: read when they join it, let go at its end.
     @ObservationIgnored private var chatSource: WhatsAppSource?
     @ObservationIgnored private var chatsLeft = false
+    @ObservationIgnored private var chatsLeftReason: String?
+    /// How long a run waits for the folder, so that one unanswered question
+    /// cannot hold every later backup. A first read of a large folder can take
+    /// longer: what it hashed is kept and the next run carries on.
+    @ObservationIgnored var chatReadLimit: Duration = .seconds(300)
     /// The read a run waits for, which Stop and Pause call off.
     @ObservationIgnored private var chatRead: Task<Bool, Never>?
 
@@ -729,23 +737,45 @@ final class BackupEngine {
     }
 
     private func openWhatsApp() async {
-        guard !chatsLeft, model.whatsApp.isWanted else { return }
+        guard !shouldHalt, !chatsLeft, model.whatsApp.isWanted else { return }
         // Read again only for a chat turned on since the last read.
         if let chatSource, chatSource.covers(model.whatsApp.state.chatsOn) { return }
-        let reading = Task { @MainActor in await self.model.whatsApp.prepareForRun(background: false) }
-        chatRead = reading
-        let ready = await reading.value
-        chatRead = nil
+        var ready = false, tooLong = false, calledOff = false
+        repeat {
+            let reading = Task { @MainActor in await self.model.whatsApp.prepareForRun(background: false) }
+            chatRead = reading
+            let limit = Task { @MainActor () -> Bool in
+                do { try await Task.sleep(for: self.chatReadLimit) } catch { return false }
+                self.model.whatsApp.giveUp()
+                reading.cancel()
+                return true
+            }
+            ready = await reading.value
+            limit.cancel()
+            tooLong = await limit.value
+            calledOff = reading.isCancelled
+            chatRead = nil
+            // Called off by a Pause that was taken back since: read again.
+        } while !ready && calledOff && !tooLong && !shouldHalt
         switch WhatsAppReadOutcome(ready: ready, stopped: shouldHalt, wanted: model.whatsApp.isWanted) {
         case .take:
             model.whatsApp.taken()
             chatSource = model.whatsApp.source
+            chatsLeftReason = nil
         case .unreadable:
-            chatsLeft = true
-            model.log(.photos, "WhatsApp was left for later: its folder could not be read.")
+            leaveChats(tooLong || model.whatsApp.isOverdue ? "reading its folder is taking too long" : "its folder could not be read")
         case .quiet:
             break
         }
+    }
+
+    /// The chats stay out of this run. Said once, not at every automatic run,
+    /// until a read succeeds.
+    private func leaveChats(_ reason: String) {
+        chatsLeft = true
+        guard reason != chatsLeftReason else { return }
+        chatsLeftReason = reason
+        model.log(.photos, "WhatsApp was left for later: \(reason).")
     }
 
     /// One account's steps for the chats, after its Photos albums.

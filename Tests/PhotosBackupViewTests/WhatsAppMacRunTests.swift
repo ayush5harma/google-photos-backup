@@ -6,6 +6,22 @@ import XCTest
 /// WhatsApp as the Mac backs it up (#148): the real model, engine and bridge
 /// against the fake gpmc, with a made-up data folder. Part of
 /// MultiAccountRunTests, so scripts/verify-accounts.sh runs it in its sandbox.
+/// Holds a read on its own thread, as an unanswered permission question does.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var count = 0
+    var reads: Int { lock.withLock { count } }
+
+    func pass() {
+        lock.withLock { count += 1 }
+        semaphore.wait()
+        semaphore.signal()
+    }
+
+    func open() { semaphore.signal() }
+}
+
 extension MultiAccountRunTests {
     private static let sentAt = Date(timeIntervalSinceReferenceDate: 700_000_000)
 
@@ -80,6 +96,9 @@ extension MultiAccountRunTests {
         await model.whatsApp.choose(folder.url).value
         model.whatsApp.set(model.whatsApp.chats.filter { names.contains($0.name ?? "") }.map(\.key), on: true)
         XCTAssertEqual(model.whatsApp.chatsOn, names.count)
+        // Turning a chat on starts a read of its files.
+        for _ in 0..<200 where !model.whatsApp.isReady { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(model.whatsApp.isReady)
     }
 
     /// Stand-ins take the place of the selected Photos albums.
@@ -112,6 +131,136 @@ extension MultiAccountRunTests {
     private func written(_ model: AppModel) -> String {
         let files = ["events.json", "history.json"].map { (try? String(contentsOf: support.appendingPathComponent($0), encoding: .utf8)) ?? "" }
         return (model.diagnostics.events.map(\.message) + [model.engine.lastError ?? ""] + files).joined(separator: "\n")
+    }
+
+    private func oneAccount() async throws -> AppModel {
+        try scenario(["per_account": true])
+        let model = AppModel()
+        model.settings.automatic = false
+        await model.connect(pasted: Self.credential(Self.first))
+        try await settle(model)
+        return model
+    }
+
+    private func until(_ what: String, seconds: TimeInterval = 10, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    private func sentNames() throws -> [String] {
+        try uploads().filter { $0["status"] as? String == "uploaded" }.compactMap { $0["filename"] as? String }
+    }
+
+    private func leftLines(_ model: AppModel) -> [String] {
+        model.diagnostics.events.map(\.message).filter { $0.hasPrefix("WhatsApp was left for later") }
+    }
+
+    /// A folder with one chat on, read, and due to be read again by the next
+    /// run.
+    private func chosen(_ model: AppModel) async throws -> Folder {
+        let whatsApp = try folder()
+        try whatsApp.chat("Secret Club", files: [("alpha-1.jpg", "alpha")])
+        await choose(whatsApp, on: ["Secret Club"], model)
+        model.whatsApp.wait()
+        return whatsApp
+    }
+
+    func testAReadThatNeverReturnsHoldsNoBackup() async throws {
+        let model = try await oneAccount()
+        _ = try await chosen(model)
+        let gate = Gate()
+        model.whatsApp.willScan = { gate.pass() }
+        defer { gate.open() }
+        model.engine.chatReadLimit = .milliseconds(500)
+        standIn(try items(1, tag: "photo", prefix: "photo:"), model)
+
+        model.startBackupNow()
+        try await settle(model, timeout: 15)
+        XCTAssertFalse(model.engine.isActive)
+        XCTAssertEqual(try sentNames().count, 1, "the photo went")
+        XCTAssertEqual(leftLines(model).count, 1)
+        XCTAssertEqual(gate.reads, 1)
+
+        // The next run waits for nothing and starts no second read.
+        standIn(try items(1, tag: "later", prefix: "photo:"), model)
+        let began = Date()
+        model.startBackupNow()
+        try await settle(model, timeout: 15)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 8)
+        XCTAssertEqual(try sentNames().count, 2)
+        XCTAssertEqual(gate.reads, 1)
+        XCTAssertEqual(leftLines(model).count, 1, "said once")
+
+        gate.open()
+        await until("the read came back") { !model.whatsApp.isOverdue }
+        model.startBackupNow()
+        try await settle(model)
+        XCTAssertTrue(try sentNames().contains("alpha-1.jpg"))
+    }
+
+    func testPauseCallsOffTheReadARunWaitsFor() async throws {
+        let model = try await oneAccount()
+        _ = try await chosen(model)
+        let gate = Gate()
+        model.whatsApp.willScan = { gate.pass() }
+        defer { gate.open() }
+        standIn([], model)
+
+        model.startBackupNow()
+        await until("the run reads") { gate.reads == 1 }
+        model.engine.pauseAfterCurrent()
+        await until("paused without the read", seconds: 5) { model.engine.phase == .paused }
+        XCTAssertEqual(leftLines(model), [])
+
+        gate.open()
+        model.engine.resume()
+        try await settle(model)
+        XCTAssertEqual(try sentNames(), ["alpha-1.jpg"])
+    }
+
+    func testResumingStraightAfterAPauseReadsAgain() async throws {
+        let model = try await oneAccount()
+        _ = try await chosen(model)
+        let gate = Gate()
+        model.whatsApp.willScan = { gate.pass() }
+        defer { gate.open() }
+        standIn([], model)
+
+        model.startBackupNow()
+        await until("the run reads") { gate.reads == 1 }
+        model.engine.pauseAfterCurrent()
+        model.engine.resume()
+        gate.open()
+        try await settle(model)
+        XCTAssertEqual(leftLines(model), [], "nothing was wrong with the folder")
+        XCTAssertEqual(try sentNames(), ["alpha-1.jpg"])
+    }
+
+    func testAFolderThatCannotBeReadIsSaidOnceUntilARead() async throws {
+        let model = try await oneAccount()
+        let whatsApp = try await chosen(model)
+        let database = whatsApp.url.appendingPathComponent("ChatStorage.sqlite")
+        let away = whatsApp.url.appendingPathComponent("away")
+        standIn([], model)
+
+        try FileManager.default.moveItem(at: database, to: away)
+        for _ in 0..<2 {
+            model.startBackupNow()
+            try await settle(model)
+        }
+        XCTAssertEqual(leftLines(model).count, 1)
+
+        try FileManager.default.moveItem(at: away, to: database)
+        model.startBackupNow()
+        try await settle(model)
+        XCTAssertEqual(try sentNames(), ["alpha-1.jpg"])
+
+        model.whatsApp.wait()
+        try FileManager.default.moveItem(at: database, to: away)
+        model.startBackupNow()
+        try await settle(model)
+        XCTAssertEqual(leftLines(model).count, 2, "said again after a read that worked")
     }
 
     func testWhatsAppChatsFollowPhotosIntoOneAlbumEachForEveryAccount() async throws {
