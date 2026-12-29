@@ -90,6 +90,10 @@ public enum LaneEnd: Sendable, Equatable {
 ///   one fails; auth and a full account end the account's part, as does a
 ///   network failure that spent its attempts.
 ///
+/// Sends may overlap (the iOS engine, since 2026-12-29, starts a batch while
+/// the one before is being committed): only one of them uploads at a time, so
+/// the account never has more uploads going than `parallelism.current`.
+///
 /// A media key is the only proof of an upload: an item is reported
 /// committed only with the key Google issued for it, so the caller never
 /// records anything without one.
@@ -110,6 +114,16 @@ public actor UploadLane {
     public private(set) var parallelism: UploadParallelism
     public private(set) var retries: RetryTracker
     public private(set) var rateLimiter = RateLimiter()
+    /// When Google last answered 429: a round begun before then says
+    /// nothing about the hold that followed, and must not clear it.
+    private var limitedAt: Date?
+    /// The send whose uploads are going, and those queued behind it.
+    private var uploading = false
+    private var queued: [CheckedContinuation<Void, Never>] = []
+    /// Hashes of files that are up and whose commit has not answered, and
+    /// the send waiting for one of them.
+    private var uncommitted: Set<Data> = []
+    private var awaitingCommit: [CheckedContinuation<Void, Never>] = []
 
     public init(account: String, client: any GooglePhotosUploading, quality: UploadQuality, parallelism: UploadParallelism,
                 retries: RetryTracker = RetryTracker(), now: @escaping @Sendable () -> Date = { Date() }) {
@@ -138,20 +152,37 @@ public actor UploadLane {
 
     /// Sends `items` until each is committed, has failed for this run, or the
     /// lane stops; every item gets exactly one outcome through `report`.
-    public func send(_ items: [StagedItem], wait: Waiter, report: Reporter) async -> LaneEnd {
+    /// `uploadsDone` is said each time the files of a round are up and only
+    /// their commit is left: the moment for the next send to begin.
+    public func send(_ items: [StagedItem], wait: Waiter, report: Reporter,
+                     uploadsDone: (@Sendable () async -> Void)? = nil) async -> LaneEnd {
         // The largest first, so a long video starts early (the Mac's order).
         var pending = StagingWindow.largestFirst(items, size: \.size)
         var retryAt: Date?
         var firstRound = true
         while !pending.isEmpty {
             let until = [retryAt, rateLimiter.hold(at: now())].compactMap { $0 }.max()
-            let mayGo = Task.isCancelled ? false : await wait(until)
+            var mayGo = Task.isCancelled ? false : await wait(until)
+            if mayGo, !Task.isCancelled {
+                var waited = await takeTurn()
+                // The same bytes under another item: once Google has them,
+                // the hash check finds them and they are not sent again.
+                while pending.contains(where: { uncommitted.contains($0.sha1) }) {
+                    await withCheckedContinuation { awaitingCommit.append($0) }
+                    waited = true
+                }
+                if waited {
+                    // What holds or stops a run may have changed meanwhile.
+                    mayGo = Task.isCancelled ? false : await wait(rateLimiter.hold(at: now()))
+                    if !mayGo || Task.isCancelled { giveTurn() }
+                }
+            }
             if !mayGo || Task.isCancelled {
                 await Self.notSent(pending, report)
                 return .stopped
             }
             retryAt = nil
-            let round = await sendRound(pending, report: report)
+            let round = await sendRound(pending, report: report, uploadsDone: uploadsDone)
 
             var next: [StagedItem] = []
             var limited = round.rateLimited
@@ -193,12 +224,13 @@ public actor UploadLane {
                 return .stopped
             }
             if limited {
+                limitedAt = now()
                 rateLimiter.hitLimit(at: now())
                 if rateLimiter.runShouldGiveUp {
                     await Self.notSent(next, report)
                     return .halted(LaneHalt(kind: .rateLimit, message: Self.rateLimitGiveUp))
                 }
-            } else if round.committed > 0 {
+            } else if round.committed > 0, limitedAt.map({ $0 <= round.startedAt }) ?? true {
                 rateLimiter.batchSucceeded()
             }
             pending = next
@@ -218,6 +250,28 @@ public actor UploadLane {
 
     private static func notSent(_ items: [StagedItem], _ report: Reporter) async {
         for item in items { await report(item.assetID, .notSent) }
+    }
+
+    // MARK: - Turns
+
+    /// Waits for the uploads of the send before; true when there was one.
+    private func takeTurn() async -> Bool {
+        guard uploading else {
+            uploading = true
+            return false
+        }
+        // Handed over by giveTurn: `uploading` stays true. A cancelled send
+        // still waits, as the one ahead is cancelled with it and ends.
+        await withCheckedContinuation { queued.append($0) }
+        return true
+    }
+
+    private func giveTurn() {
+        if queued.isEmpty {
+            uploading = false
+        } else {
+            queued.removeFirst().resume()
+        }
     }
 
     // MARK: - One round
@@ -241,27 +295,35 @@ public actor UploadLane {
 
     /// The bridge's one request: hash checks and uploads `parallelism` at a
     /// time, commits gathered 20 at a time as uploads finish, the rest at
-    /// the end.
-    private func sendRound(_ items: [StagedItem], report: Reporter) async -> Round {
+    /// the end, after the turn is given to the next send.
+    private func sendRound(_ items: [StagedItem], report: Reporter, uploadsDone: (@Sendable () async -> Void)?) async -> Round {
         var round = Round(startedAt: now())
         let client = client
         let width = max(1, parallelism.current)
         var gathered: [(StagedItem, UploadedFile)] = []
+        var mine: Set<Data> = []
         await withTaskGroup(of: Step.self) { group in
             var queue = items[...]
+            var going = 0
             func startNext() {
                 guard !Task.isCancelled, let item = queue.popFirst() else { return }
+                going += 1
                 group.addTask { await Self.prepare(item, client: client) }
             }
             for _ in 0..<width { startNext() }
             while let step = await group.next() {
+                going -= 1
                 switch step {
                 case let .existing(item, key):
                     round.committed += 1
                     await report(item.assetID, .committed(mediaKey: key, existing: true))
                 case let .uploaded(item, file):
                     gathered.append((item, file))
-                    if gathered.count >= GooglePhotosClient.commitBatchSize, !Task.isCancelled {
+                    uncommitted.insert(item.sha1)
+                    mine.insert(item.sha1)
+                    // The last uploads are not committed here: the turn is
+                    // given up first.
+                    if gathered.count >= GooglePhotosClient.commitBatchSize, going > 0 || !queue.isEmpty, !Task.isCancelled {
                         await commit(gathered, into: &round, report: report)
                         gathered = []
                     }
@@ -278,6 +340,8 @@ public actor UploadLane {
             // Cancelled: what never started is unanswered too.
             round.unanswered += queue
         }
+        giveTurn()
+        if !Task.isCancelled { await uploadsDone?() }
         if Task.isCancelled {
             // Uploaded bytes without a commit are not a backup; the next run's
             // hash check finds any Google did keep.
@@ -285,6 +349,10 @@ public actor UploadLane {
         } else if !gathered.isEmpty {
             await commit(gathered, into: &round, report: report)
         }
+        // Answered, refused or given up: whoever waited for these may look.
+        uncommitted.subtract(mine)
+        awaitingCommit.forEach { $0.resume() }
+        awaitingCommit = []
         return round
     }
 

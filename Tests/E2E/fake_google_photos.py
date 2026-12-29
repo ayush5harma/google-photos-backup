@@ -13,7 +13,9 @@ one JSON line: path, method, query, headers without Authorization, status
 and a decoded summary of the body. GET /_state answers the library and the
 albums as JSON, for a test to check what was committed; GET
 /_set?put_delay=SECONDS holds every later upload answer that long, for a test
-that has to catch a run part-way.
+that has to catch a run part-way. GET /_set?hold_commit=SECONDS holds the next
+commit until an upload of something outside it begins (or SECONDS pass), so a
+test of overlapping batches reads the order in the log and no clock.
 """
 
 from __future__ import annotations
@@ -145,6 +147,9 @@ class FakeGooglePhotos:
         self.rate_limit_left = rate_limit_first
         self.counter = 0
         self.put_delay = 0.0
+        self.hold_commit = 0.0
+        self.started: set[bytes] = set()  # hashes of every upload begun
+        self.upload_begun = threading.Condition(self.lock)
         self.log_file = open(log_path, "a", encoding="utf-8") if log_path else None
 
     @staticmethod
@@ -212,6 +217,8 @@ class FakeGooglePhotos:
         with self.lock:
             upload_id = f"fake-upload-{self.next_id()}"
             self.uploads[upload_id] = {"sha1": sha1, "size": size}
+            self.started.add(sha1)
+            self.upload_begun.notify_all()
         return 200, b"", {"X-GUploader-UploadID": upload_id}, {"sha1": sha1.hex(), "size": size, "upload_id": upload_id}
 
     def put(self, upload_id: str, data: bytes) -> tuple[int, bytes, dict[str, str], dict[str, Any]]:
@@ -231,6 +238,11 @@ class FakeGooglePhotos:
 
     def commit_upload(self, body: bytes) -> tuple[int, bytes, dict[str, str], dict[str, Any]]:
         items = every(body, 1)
+        with self.lock:
+            hold, self.hold_commit = self.hold_commit, 0.0
+            if hold:
+                inside = {first(item, 3) for item in items}
+                self.upload_begun.wait_for(lambda: bool(self.started - inside), timeout=hold)
         model = text(at(body, 2, 3))
         batch = len(items) > 1
         entries: list[bytes] = []
@@ -328,8 +340,12 @@ def make_handler(fake: FakeGooglePhotos) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802
             if urlsplit(self.path).path == "/_set":
-                fake.put_delay = float((parse_qs(urlsplit(self.path).query).get("put_delay") or ["0"])[0])
-                self.answer(200, b"", {}, {"put_delay": fake.put_delay})
+                query = parse_qs(urlsplit(self.path).query)
+                if "put_delay" in query:
+                    fake.put_delay = float(query["put_delay"][0])
+                if "hold_commit" in query:
+                    fake.hold_commit = float(query["hold_commit"][0])
+                self.answer(200, b"", {}, {"put_delay": fake.put_delay, "hold_commit": fake.hold_commit})
             elif urlsplit(self.path).path == "/_state":
                 self.answer(200, json.dumps(fake.state()).encode(), {}, {})
             else:

@@ -456,8 +456,8 @@ public enum StagingWindow {
     /// over an hour of lead at Google's measured 0.5 photos a second.
     public static let bytesHeld: Int64 = 6_000_000_000
 
-    public static func mayStage(batchesReady: Int, bytesReady: Int64) -> Bool {
-        batchesReady < batchesAhead && bytesReady < bytesAhead
+    public static func mayStage(batchesReady: Int, bytesReady: Int64, limit: Int64 = bytesAhead) -> Bool {
+        batchesReady < batchesAhead && bytesReady < limit
     }
 
     /// Whether an export ahead may write its next item (PR #52 review: the
@@ -468,11 +468,12 @@ public enum StagingWindow {
     ///   - next: the item's size, or nil when it is not known until it is
     ///     written; the window may then pass the cap by that one item.
     ///   - freeSpace: what the staging volume has available, nil if it did not say.
-    public static func mayExportAhead(staged: Int64, next: Int64?, freeSpace: Int64?) -> Bool {
-        let fits = next.map { staged + $0 <= bytesAhead } ?? (staged < bytesAhead)
+    public static func mayExportAhead(staged: Int64, next: Int64?, freeSpace: Int64?,
+                                      limit: Int64 = bytesAhead, floor: Int64 = freeSpaceFloor) -> Bool {
+        let fits = next.map { staged + $0 <= limit } ?? (staged < limit)
         guard fits else { return false }
         guard let freeSpace else { return true }
-        return freeSpace - (next ?? 0) >= freeSpaceFloor
+        return freeSpace - (next ?? 0) >= floor
     }
 
     /// The order a batch goes to the bridge: the largest first, so a long

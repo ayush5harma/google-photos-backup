@@ -81,6 +81,36 @@ def check_archive(chats: set, photos: set, there: set, library: dict, archived: 
     check(not early, f"each was in its album before the request ({len(early)} too early)")
 
 
+def check_overlap(support: Path, state: dict, albums: dict, library: dict, puts: list, log: list, album: str,
+                  system_log: str) -> None:
+    """A batch's uploads begin before the one before is committed (by the
+    order in the fake's log, which held that commit), with one album, one
+    upload an item, nothing left staged and timing lines of numbers only."""
+    commits = [index for index, entry in enumerate(log) if "items" in (entry.get("body") or {})]
+    starts = [(index, entry["body"]["sha1"]) for index, entry in enumerate(log)
+              if entry.get("method") == "POST" and entry.get("path") == UPLOAD_PATH]
+    check(len(commits) > 1, f"the run had more than one batch ({len(commits)} commits)")
+    inside = {item["sha1"] for item in log[commits[0]]["body"]["items"]}
+    early = [sha1 for index, sha1 in starts if index < commits[0] and sha1 not in inside]
+    check(bool(early), f"the next batch began before the first was committed ({len(early)} uploads of {len(inside)} held)")
+    check(len(puts) == len(library), f"each item's bytes went up once ({len(puts)} uploads, {len(library)} items)")
+    keys = {record["mediaKey"] for record in state.get("uploaded", {}).values()}
+    check(keys == set(library.values()), f"each is recorded with its key ({len(keys)})")
+    named = [entry for entry in albums.values() if entry["name"] == album]
+    check(len(named) == 1 and len(albums) == 1, f"one Google album, made once ({len(albums)})")
+    mirror = next(iter(state.get("mirrors", {}).values()), {})
+    check(len(named[0]["media_keys"]) == len(mirror.get("addedAssetIDs", [])) > 20,
+          f"it holds what the record says, from more than one batch ({len(named[0]['media_keys'])})")
+    staging = support.parent.parent / "Caches" / support.name / "Staging"
+    left = [path for path in staging.rglob("*") if path.is_file()] if staging.exists() else []
+    check(not left, f"no staged file is left ({len(left)})")
+    lines = [line.split("timing ", 1)[1].split() for line in system_log.splitlines() if "timing " in line]
+    check(any(fields[0] == "batch" for fields in lines) and any(fields[0] == "run" for fields in lines),
+          f"the system log has timing lines for batches and the run ({len(lines)})")
+    odd = [field for fields in lines for field in fields[1:] if not field.partition("=")[2].isdigit()]
+    check(not odd, f"they hold whole numbers only ({odd[:3]})")
+
+
 def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state: dict, hashes: list,
                    private_text: str, archived: list, log: list, archive_on: bool) -> None:
     """One Google album per chat that is on, holding exactly that chat's files
@@ -135,7 +165,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", required=True,
                         choices=["first", "second", "background", "third", "albums", "picked", "refresh", "held",
-                                 "shortcut", "replicate", "whatsapp", "whatsapp-locked"])
+                                 "shortcut", "replicate", "whatsapp", "whatsapp-locked", "overlap"])
     # The simulator's library comes with sample photos of its own (six on
     # iOS 27.0, 2026-11-26), so the script knows only the ones it added.
     parser.add_argument("--at-least", type=int, help="assets the script added to the simulator library")
@@ -148,7 +178,8 @@ def main() -> int:
     parser.add_argument("--in-album", type=int, help="items in the fake's album")
     parser.add_argument("--held", type=int, help="items the record holds for an answer")
     parser.add_argument("--skipped", type=int, help="items the record only knows of")
-    parser.add_argument("--system-log", type=Path, help="the replicate and whatsapp scenarios: the simulator's log of the app")
+    parser.add_argument("--system-log", type=Path,
+                        help="the replicate, whatsapp and overlap scenarios: the simulator's log of the app")
     parser.add_argument("--whatsapp", type=Path, help="the whatsapp scenarios: the made-up folder's parent")
     parser.add_argument("--archive", choices=["on", "off"], default="on", help="the whatsapp scenarios: the archive switch")
     # The "refresh", "held" and "shortcut" scenarios.
@@ -190,6 +221,13 @@ def main() -> int:
     state = load(args.support / accounts[0]["stateFile"])
     uploaded: dict[str, dict] = state.get("uploaded", {})
     keys = {record["mediaKey"] for record in uploaded.values()}
+
+    if args.scenario == "overlap":
+        if not args.system_log:
+            parser.error("--system-log is needed")
+        check_overlap(args.support, state, albums, library, puts, log, args.album,
+                      args.system_log.read_text(encoding="utf-8", errors="replace"))
+        return 0
 
     if args.scenario == "albums":
         named = [(key, album) for key, album in albums.items() if album["name"] == args.album]

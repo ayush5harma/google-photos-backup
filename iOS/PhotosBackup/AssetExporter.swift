@@ -65,15 +65,16 @@ struct AssetExporter {
     }
 
     /// - Parameters:
-    ///   - shouldStop: checked before each asset; an export in progress (an
-    ///     iCloud download) cannot be interrupted.
+    ///   - mayStart: asked before each asset, in order; the first refusal ends
+    ///     the call. An export in progress (an iCloud download) cannot be
+    ///     interrupted.
     ///   - started: each asset's upload filename, before its export.
     ///   - finished: each asset's result as soon as it has one.
     ///   - pickedFiles: the picker's copies of picks PhotoKit cannot see
     ///     (PickedFile), used only when the lookup misses.
     func export(_ assetIDs: [String], includingHidden: Bool = false, pickedFiles: [String: URL] = [:],
                 into directory: URL = StagingArea.root,
-                shouldStop: () -> Bool,
+                mayStart: (String) -> Bool,
                 started: (String, String) -> Void,
                 finished: (String, Result<ExportedAsset, Error>) -> Void) async {
         do {
@@ -87,7 +88,7 @@ struct AssetExporter {
             .enumerateObjects { asset, _, _ in assets[asset.localIdentifier] = asset }
 
         for (position, id) in assetIDs.enumerated() {
-            if shouldStop() { return }
+            if !mayStart(id) { return }
             guard let asset = assets[id] else {
                 if let file = pickedFiles[id] {
                     let captured = await PickedFile.capturedDate(of: file)

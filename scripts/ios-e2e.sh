@@ -44,6 +44,10 @@
 #      the action joining a person's run, or outlasted by its own, leaves
 #      nothing owed after Stop or completion; a run with no usable sign-in
 #      leaves the backup due;
+#   overlap: a fresh app over the library the scenarios above filled (several
+#      batches): the next batch's uploads begin while the first is not yet
+#      committed (the fake holds that commit), one album is made, no staged
+#      file stays and the timing lines hold numbers only;
 #   7. Replicate's engine inside the app: `version`, a plan over two made-up
 #      libraries and a stop part-way through another, with the system log
 #      read for any file name or album title. It asks nothing of any server.
@@ -676,6 +680,24 @@ sleep 2
 open_app
 wait_for_library "$((held + 1))"
 expect "the backup is still due" "$(library_size)" "$((held + 1))"
+stop_server
+
+# Batches overlap, on a fresh app with the album selected: the fake holds the
+# first commit until an upload of the next batch begins, and answers uploads
+# slowly. The order of the log is read, never a clock.
+echo "scenario overlapping batches:"
+HOOK_ALBUM="$ALBUM"
+HOOK_RUN=1
+HOOK_WHATSAPP=""
+fresh overlap
+put_delay 0.2
+curl -fsS "http://127.0.0.1:$PORT/_set?hold_commit=60" >/dev/null
+launch_with_photos
+wait_for_runs 1
+sleep 3
+xcrun simctl spawn "$UDID" log show --last 5m --style compact --info \
+  --predicate "subsystem == \"$BUNDLE_ID\" AND category == \"engine\"" > "$WORK/overlap-system.log"
+check overlap overlap --system-log "$WORK/overlap-system.log"
 stop_server
 
 # 7. Replicate: CPython, the standard library with ssl, gpmc with requests and

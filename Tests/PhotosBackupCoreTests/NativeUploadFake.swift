@@ -26,6 +26,20 @@ actor FakeUploader: GooglePhotosUploading {
     /// Keys whose read-back fails with something other than a 404.
     var unreadableKeys: Set<String> = []
 
+    /// Uploads of these file names wait until taken out of the set.
+    var gated: Set<String> = []
+    /// How long every upload takes.
+    var uploadPause: Duration?
+    /// Batch commits that do not hold this file answer once its upload began
+    /// (or after 5 s, so that a lane that never gets there fails, not hangs).
+    var holdCommitsUntilUploadOf: String?
+    /// Batch commits wait while true; what one commits, Google then has.
+    var gatedCommits = false
+    /// Uploads begun, batch commits answered, and what a test notes.
+    private(set) var events: [String] = []
+    private(set) var mostUploadsAtOnce = 0
+    private var uploadsNow = 0
+
     private(set) var calls: [String] = []
     private(set) var commitSizes: [Int] = []
     private(set) var albums: [String: [String]] = [:]
@@ -33,6 +47,8 @@ actor FakeUploader: GooglePhotosUploading {
     private var albumCount = 0
 
     func set(_ change: @Sendable (isolated FakeUploader) -> Void) { change(self) }
+
+    func note(_ event: String) { events.append(event) }
 
     static func key(_ fileName: String) -> String { "key-\(fileName)" }
 
@@ -49,6 +65,12 @@ actor FakeUploader: GooglePhotosUploading {
                 progress: (@Sendable (Int64) -> Void)?) async throws(GooglePhotosError) -> UploadedFile {
         calls.append("upload \(fileName)")
         uploadsStarted += 1
+        events.append("upload \(fileName)")
+        uploadsNow += 1
+        mostUploadsAtOnce = max(mostUploadsAtOnce, uploadsNow)
+        defer { uploadsNow -= 1 }
+        if let uploadPause { try? await Task.sleep(for: uploadPause) }
+        while gated.contains(fileName) { try? await Task.sleep(for: .milliseconds(5)) }
         if hanging.contains(fileName) {
             do {
                 try await Task.sleep(for: .seconds(30))
@@ -67,7 +89,13 @@ actor FakeUploader: GooglePhotosUploading {
     func commit(_ files: [UploadedFile], quality: UploadQuality) async throws(GooglePhotosError) -> [String?] {
         calls.append("commit \(files.count)")
         commitSizes.append(files.count)
+        if let name = holdCommitsUntilUploadOf, !files.contains(where: { $0.fileName == name }) {
+            for _ in 0..<1000 where !events.contains("upload \(name)") { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        defer { events.append("committed \(files.count)") }
+        while gatedCommits { try? await Task.sleep(for: .milliseconds(5)) }
         if !commitFailures.isEmpty { throw commitFailures.removeFirst() }
+        for file in files where !batchMisses.contains(file.fileName) { existing[file.sha1] = Self.key(file.fileName) }
         return files.map { batchMisses.contains($0.fileName) ? nil : Self.key($0.fileName) }
     }
 

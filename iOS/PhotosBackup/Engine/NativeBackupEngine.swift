@@ -28,8 +28,8 @@ final class EngineLane {
     var failedAlbums: Set<String> = []
     var albumAddsThisRun: [String: Int] = [:]
     var heldAlbumsLogged: Set<String> = []
-    /// What the send in progress committed, for its album step.
-    var committedInSend: [String] = []
+    /// Its album steps, one at a time.
+    let filing = Turn()
 
     init(account: String, title: String, upload: UploadLane, client: any GooglePhotosUploading, isPrimary: Bool, record: RunRecord) {
         self.account = account
@@ -75,8 +75,11 @@ struct StagedBatch {
 ///
 /// Each pass plans every account with BackupPlanner (the Mac's arguments),
 /// merges the plans into a SharedPass so each photo is exported and hashed
-/// once, and sends each batch to its accounts side by side, one UploadLane
-/// each (Core: dedupe, uploads, batched commits, retries, Google's holds).
+/// once, and prepares the batches ahead of the uploads (StagedFeed,
+/// StagedWindow) while each account sends them through its own UploadLane
+/// (Core: dedupe, uploads, batched commits, retries, Google's holds). An
+/// account begins a batch once the files of the one before are up, and does
+/// not wait for a slower account.
 /// Album steps go through AlbumMirroring. Choose Photos queues its items per
 /// account (PickQueue): they go first in a run, or in a run of their own that
 /// takes no albums. Records are written through the
@@ -91,10 +94,6 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private let makeClient: (GooglePhotosCredential) -> any GooglePhotosUploading
     @ObservationIgnored weak var observer: BackupRunObserver?
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The next batch exported ahead, with the index of the batch it is for:
-    /// a batch skipped (no account left wanting it) must not hand its files
-    /// to the one after it (review finding 3).
-    @ObservationIgnored private var prefetch: (index: Int, task: Task<StagedBatch, Never>)?
     /// The phone fell below its free-space floor while exporting.
     @ObservationIgnored private var lowOnSpace = false
     /// This run's time by part, and what has been logged of it.
@@ -142,14 +141,11 @@ final class NativeBackupEngine: BackupEngine {
     /// The hold each account last announced, so each new one is logged once.
     @ObservationIgnored private var announcedHolds: [String: Date] = [:]
 
-    /// A phone's pass: 20 photos a batch (one commit request each), at most
-    /// 8 uploads at once per account (the Mac allows 32 on a wired uplink),
-    /// one batch exported ahead while it holds under 300 MB and the phone
-    /// keeps 1 GB free.
+    /// A phone's pass: 20 photos a batch (one commit request each) and at
+    /// most 8 uploads at once per account (the Mac allows 32 on a wired
+    /// uplink). What is prepared ahead: StagedWindow.
     static let batchSize = GooglePhotosClient.commitBatchSize
     static let parallelCap = 8
-    static let bytesAhead: Int64 = 300_000_000
-    static let freeSpaceFloor = ReplicatePhoneLimits.freeSpaceFloor
     private static let exportWaiter = "export"
 
     init(model: AppModel, makeClient: @escaping (GooglePhotosCredential) -> any GooglePhotosUploading) {
@@ -275,7 +271,6 @@ final class NativeBackupEngine: BackupEngine {
             return
         }
         status.phase = .stopping
-        prefetch?.task.cancel()
         task?.cancel()
     }
 
@@ -612,47 +607,22 @@ final class NativeBackupEngine: BackupEngine {
         return picked + steps + (withChats ? planChats(for: lane, done: done) : [])
     }
 
-    /// Every batch of the pass, each sent to its accounts side by side, then
-    /// each account's own album adds and edits.
+    /// Every batch of the pass, prepared ahead of the uploads, then each
+    /// account's own album adds and edits.
     private func execute(_ pass: SharedPass) async -> Bool {
         var progressed = false
-        for (index, batch) in pass.batches.enumerated() {
-            let live = batch.accounts.compactMap(lane(for:)).filter { !$0.halted }
-            if live.isEmpty {
-                await dropPrefetch(unless: -1)
-                continue
-            }
-            guard await waitUntilClear(retryAt: nil, waiter: Self.exportWaiter) else { break }
-            await dropPrefetch(unless: index)
-            let staged: StagedBatch
-            timer.begin(.waitForPreparation)
-            if let prefetch, prefetch.index == index {
-                staged = await prefetch.task.value
-                self.prefetch = nil
-            } else {
-                staged = await stage(batch.assetIDs, includingHidden: batch.includingHidden, ahead: false)
-            }
-            timer.end(.waitForPreparation)
-            defer { staged.remove() }
-            if shouldHalt { break }
-            for lane in live { failExports(staged, of: batch.sends(for: lane.account).flatMap(\.assetIDs), lane: lane) }
-            if index + 1 < pass.batches.count, !lowOnSpace, staged.bytes < Self.bytesAhead, !Self.belowFreeSpaceFloor() {
-                let next = pass.batches[index + 1]
-                prefetch = (index + 1, Task { [weak self] in
-                    await self?.stage(next.assetIDs, includingHidden: next.includingHidden, ahead: true)
-                        ?? StagedBatch(directory: StagingArea.root)
-                })
-            }
-            let results = await sideBySide(live) { lane in await self.send(batch, staged: staged, lane: lane) }
-            progressed = progressed || results.contains(true)
+        let sending = lanes.filter { lane in !lane.halted && pass.batches.contains { $0.accounts.contains(lane.account) } }
+        if !sending.isEmpty {
+            let feed = StagedFeed(accounts: Set(sending.map(\.account)))
+            // Stop, pause or an early end: nothing staged stays behind.
+            defer { feed.clear() }
+            async let prepared: Void = prepare(pass.batches, into: feed)
+            let results = await sideBySide(sending) { lane in await self.upload(from: feed, lane: lane) }
+            await prepared
+            progressed = results.contains(true)
             saveAll()
-            await logBatchTiming()
-            if lowOnSpace {
-                stopForSpace()
-                break
-            }
+            if lowOnSpace { stopForSpace() }
         }
-        await dropPrefetch(unless: -1)
         guard !shouldHalt else { return progressed }
         let rest = lanes.filter { !$0.halted && !(pass.rest[$0.account] ?? []).isEmpty }
         let results = await sideBySide(rest) { lane in
@@ -665,12 +635,98 @@ final class NativeBackupEngine: BackupEngine {
         return progressed || results.contains(true)
     }
 
-    /// Lets go of the batch exported ahead unless it is for `index`.
-    private func dropPrefetch(unless index: Int) async {
-        guard let prefetch, prefetch.index != index else { return }
-        self.prefetch = nil
-        prefetch.task.cancel()
-        (await prefetch.task.value).remove()
+    /// Exports and hashes batch after batch while the uploads go, as far
+    /// ahead as StagedWindow allows. A batch that reaches the limit is handed
+    /// over in parts.
+    private func prepare(_ batches: [SharedPass.Batch], into feed: StagedFeed) async {
+        defer { feed.closed = true }
+        for batch in batches {
+            var left = batch.assetIDs
+            while !left.isEmpty {
+                let wanted = Set(batch.accounts.filter { feed.accounts.contains($0) && lane(for: $0)?.halted == false })
+                if wanted.isEmpty { break }
+                guard await waitForRoom(feed), await waitUntilClear(retryAt: nil, waiter: Self.exportWaiter) else { return }
+                let (staged, rest) = await stage(left, includingHidden: batch.includingHidden, held: { feed.window })
+                if shouldHalt { return staged.remove() }
+                if rest.count < left.count {
+                    feed.publish(batch, staged: staged, for: wanted)
+                } else {
+                    staged.remove()
+                    guard await sleepUnlessHalted(0.05) else { return }
+                }
+                left = rest
+                if lowOnSpace { return }
+            }
+        }
+    }
+
+    /// False when nothing more is to be prepared.
+    private func waitForRoom(_ feed: StagedFeed) async -> Bool {
+        var waiting = false
+        defer { if waiting { timer.end(.waitForUploads) } }
+        while !feed.window.mayPrepare(freeSpace: Self.availableSpace()), !feed.accounts.isEmpty {
+            if !waiting { timer.begin(.waitForUploads) }
+            waiting = true
+            guard await sleepUnlessHalted(0.05) else { return false }
+        }
+        return !shouldHalt && !feed.accounts.isEmpty
+    }
+
+    private func chunk(_ index: Int, of feed: StagedFeed) async -> StagedChunk? {
+        var waiting = false
+        defer { if waiting { timer.end(.waitForPreparation) } }
+        while index >= feed.chunks.count {
+            if feed.closed { return nil }
+            if !waiting { timer.begin(.waitForPreparation) }
+            waiting = true
+            guard await sleepUnlessHalted(0.02) else { return nil }
+        }
+        return shouldHalt ? nil : feed.chunks[index]
+    }
+
+    /// One account's side of the feed. The next send begins once the files of
+    /// the one before are up, while that one is committed and filed; no third
+    /// begins before the first is done.
+    private func upload(from feed: StagedFeed, lane: EngineLane) async -> Bool {
+        let progressed = await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
+            var beforeLast: Latch?
+            var last: Latch?
+            var index = 0
+            while !lane.halted, let chunk = await chunk(index, of: feed) {
+                index += 1
+                guard chunk.accounts.contains(lane.account) else { continue }
+                let sends = chunk.batch.sends(for: lane.account)
+                failExports(chunk.staged, of: sends.flatMap(\.assetIDs), lane: lane)
+                var parts: [Latch] = []
+                for send in sends where !lane.halted && !shouldHalt {
+                    await beforeLast?.wait()
+                    feed.started(chunk)
+                    let uploaded = Latch(), done = Latch()
+                    group.addTask { @MainActor in
+                        let moved = await self.send(send, staged: chunk.staged, lane: lane, uploaded: uploaded)
+                        uploaded.open()
+                        done.open()
+                        return moved
+                    }
+                    parts.append(done)
+                    (beforeLast, last) = (last, done)
+                    await uploaded.wait()
+                }
+                guard parts.count == sends.count else { break }
+                group.addTask { @MainActor [parts] in
+                    for part in parts { await part.wait() }
+                    self.saveAll()
+                    if feed.finished(chunk, by: lane.account) { await self.logBatchTiming() }
+                    return false
+                }
+            }
+            var progressed = false
+            for await moved in group { progressed = progressed || moved }
+            return progressed
+        }
+        // Only now: nothing of this account reads the files any more.
+        feed.drop(lane.account)
+        return progressed
     }
 
     /// Review finding 5. A phone below its free-space floor ends the run:
@@ -690,11 +746,8 @@ final class NativeBackupEngine: BackupEngine {
         case let .upload(albumID, title, assetIDs):
             // Another account's picks are looked for with hidden ones too, so
             // that one hidden since it was picked is withheld, not "missing".
-            let staged = await stage(assetIDs, includingHidden: albumID == BackupPlanner.pickedAlbumID, ahead: false)
-            defer { staged.remove() }
-            failExports(staged, of: assetIDs, lane: lane)
-            let share = SharedPass.Send(account: lane.account, albumID: albumID, albumTitle: title, assetIDs: assetIDs)
-            return await send(share, staged: staged, lane: lane)
+            return await stageAndSend(assetIDs, albumID: albumID, title: title,
+                                      includingHidden: albumID == BackupPlanner.pickedAlbumID, lane: lane)
         case let .addToAlbum(albumID, title, assetIDs, _):
             guard !lane.failedAlbums.contains(albumID), !isTurnedOff(albumID) else { return false }
             return await addToAlbum(assetIDs, albumID: albumID, title: title, lane: lane)
@@ -703,12 +756,26 @@ final class NativeBackupEngine: BackupEngine {
             guard !changed.isEmpty else { return false }
             lane.tally.planned(changed.count)
             syncStatus()
-            let staged = await stage(changed, includingHidden: false, ahead: false)
-            defer { staged.remove() }
-            failExports(staged, of: changed, lane: lane)
-            let share = SharedPass.Send(account: lane.account, albumID: "edits", albumTitle: nil, assetIDs: changed)
-            return await send(share, staged: staged, lane: lane)
+            return await stageAndSend(changed, albumID: "edits", title: nil, includingHidden: false, lane: lane)
         }
+    }
+
+    private func stageAndSend(_ assetIDs: [String], albumID: String, title: String?, includingHidden: Bool,
+                              lane: EngineLane) async -> Bool {
+        var left = assetIDs
+        var progressed = false
+        while !left.isEmpty, !shouldHalt, !lane.halted {
+            let (staged, rest) = await stage(left, includingHidden: includingHidden, held: { StagedWindow() })
+            defer { staged.remove() }
+            let part = Array(left.dropLast(rest.count))
+            if part.isEmpty, rest.count == left.count { break }
+            failExports(staged, of: part, lane: lane)
+            let share = SharedPass.Send(account: lane.account, albumID: albumID, albumTitle: title, assetIDs: part)
+            progressed = await send(share, staged: staged, lane: lane) || progressed
+            left = rest
+            if lowOnSpace { break }
+        }
+        return progressed
     }
 
     private func sideBySide(_ lanes: [EngineLane], _ part: @escaping @MainActor (EngineLane) async -> Bool) async -> [Bool] {
@@ -722,17 +789,9 @@ final class NativeBackupEngine: BackupEngine {
 
     // MARK: - Sending
 
-    private func send(_ batch: SharedPass.Batch, staged: StagedBatch, lane: EngineLane) async -> Bool {
-        var progressed = false
-        for send in batch.sends(for: lane.account) where !lane.halted && !shouldHalt {
-            progressed = await self.send(send, staged: staged, lane: lane) || progressed
-        }
-        return progressed
-    }
-
     /// One account's share of a batch: its uploads, then its album step for
     /// what they committed (the bridge's upload request with an album).
-    private func send(_ send: SharedPass.Send, staged: StagedBatch, lane: EngineLane) async -> Bool {
+    private func send(_ send: SharedPass.Send, staged: StagedBatch, lane: EngineLane, uploaded: Latch? = nil) async -> Bool {
         guard !isTurnedOff(send.albumID) else { return false }
         let state = record(lane)
         if !lane.isPrimary { withhold(staged.primaryOnly.intersection(send.assetIDs), from: lane) }
@@ -741,15 +800,16 @@ final class NativeBackupEngine: BackupEngine {
             .map { $0.forced(state.forcedUploads?.contains($0.assetID) == true) }
         guard !items.isEmpty else { return false }
         photoHashes.formUnion(items.lazy.filter { !WhatsAppBackup.isItem($0.assetID) }.map(\.sha1))
-        lane.committedInSend = []
+        let sent = Committed()
         let stamps = staged.stamps
         let end = await lane.upload.send(items, wait: { [weak self] until in
             await self?.waitUntilClear(retryAt: until, waiter: lane.account) ?? false
         }, report: { [weak self] id, outcome in
             let item = items.first { $0.assetID == id }
-            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: item?.size ?? 0, sha1: item?.sha1)
-        })
-        let committed = lane.committedInSend
+            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: item?.size ?? 0, sha1: item?.sha1,
+                                      into: sent)
+        }, uploadsDone: { await uploaded?.open() })
+        let committed = sent.ids
         save(lane)
         switch end {
         case let .halted(reason):
@@ -780,14 +840,15 @@ final class NativeBackupEngine: BackupEngine {
         model.log(.photos, "\(Self.photos(queued.count)) not sent\(to(lane)): hidden photos go to the first account only.")
     }
 
-    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64, sha1: Data?) {
+    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64,
+                               sha1: Data?, into sent: Committed) {
         let row = Self.row(lane.account, id)
         switch outcome {
         case let .committed(mediaKey, existing):
             change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp, sha1: sha1) }
             lane.tally.confirmed(id, existing: existing, bytes: size)
             timer.sent(items: 1, bytes: existing ? 0 : size)
-            lane.committedInSend.append(id)
+            sent.ids.append(id)
             lane.failedAssets.remove(id)
             failures[row] = nil
             if lane.isPrimary, let file = pickedFiles.removeValue(forKey: id) { PickedFile.discard(file) }
@@ -809,6 +870,10 @@ final class NativeBackupEngine: BackupEngine {
     /// Adds the photos `assetIDs` stand for to the album, creating it when it
     /// has no Google album yet. True when anything went in or was found gone.
     private func albumStep(_ assetIDs: [String], albumID: String, title: String, lane: EngineLane) async -> Bool {
+        await lane.filing.take()
+        defer { lane.filing.give() }
+        // The step before may have ended the account's part or lost the album.
+        guard !lane.halted, !lane.failedAlbums.contains(albumID) else { return false }
         let state = record(lane)
         let filed = state.mirrors[albumID]?.addedAssetIDs ?? []
         let pending = assetIDs.filter { state.uploaded[$0] != nil && !filed.contains($0) }
@@ -996,56 +1061,69 @@ final class NativeBackupEngine: BackupEngine {
 
     // MARK: - Export
 
-    /// Exports `assetIDs` once into a private folder and hashes each file.
-    /// Stops before an item when the phone is below its free-space floor
-    /// (the batch being sent as well as one ahead): unexported items are
-    /// simply not staged, so they are not sent and never counted failed.
-    private func stage(_ assetIDs: [String], includingHidden: Bool, ahead: Bool) async -> StagedBatch {
+    /// Exports the front of `assetIDs` into a private folder, hashing each
+    /// file as soon as it is written, for as long as `held` leaves room; the
+    /// second value is what is left for the next time. What is not exported
+    /// is not sent and never counted failed.
+    private func stage(_ assetIDs: [String], includingHidden: Bool,
+                       held: @escaping @MainActor () -> StagedWindow) async -> (StagedBatch, [String]) {
         let directory = StagingArea.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var batch = StagedBatch(directory: directory)
-        var exported: [ExportedAsset] = []
+        var exported: [(asset: ExportedAsset, hash: Task<Data?, Never>)] = []
         let chatIDs = assetIDs.filter(WhatsAppBackup.isItem)
         if !chatIDs.isEmpty {
             status.currentFilename = nil
             await stageChats(chatIDs, into: &batch)
         }
         let photoIDs = assetIDs.filter { !WhatsAppBackup.isItem($0) }
-        guard !photoIDs.isEmpty else { return batch }
+        guard !photoIDs.isEmpty else { return (batch, []) }
+        let picked = includingHidden ? pickedFiles : [:]
+        let sizes = AssetExporter.likelySizes(of: photoIDs, picked: picked)
+        var taken = 0
+        var bytes: Int64 = 0
+        let timer = timer
         timer.begin(.export)
-        await AssetExporter().export(photoIDs, includingHidden: includingHidden,
-                                     pickedFiles: includingHidden ? pickedFiles : [:], into: directory,
-                                     shouldStop: { [weak self] in
-                                         guard let self, !Task.isCancelled, self.status.phase != .stopping else { return true }
-                                         if ahead, self.shouldHalt { return true }
-                                         guard Self.belowFreeSpaceFloor() else { return false }
-                                         // Ahead, it just stops: the batch's turn exports the rest.
-                                         if !ahead { self.lowOnSpace = true }
-                                         return true
+        await AssetExporter().export(photoIDs, includingHidden: includingHidden, pickedFiles: picked, into: directory,
+                                     mayStart: { [weak self] id in
+                                         guard let self, !Task.isCancelled, !self.shouldHalt else { return false }
+                                         switch held().mayExport(building: bytes, inFlight: 0, next: sizes[id],
+                                                                 freeSpace: Self.availableSpace()) {
+                                         case .go:
+                                             taken += 1
+                                             return true
+                                         case .enough:
+                                             return false
+                                         case .outOfSpace:
+                                             self.lowOnSpace = true
+                                             return false
+                                         }
                                      },
                                      started: { [weak self] _, name in self?.status.currentFilename = name },
                                      finished: { id, result in
                                          switch result {
-                                         case let .success(asset): exported.append(asset)
+                                         case let .success(asset):
+                                             bytes += asset.size
+                                             timer.begin(.hash)
+                                             exported.append((asset, Task.detached(priority: .utility) {
+                                                 defer { timer.end(.hash) }
+                                                 return try? ContentHash.sha1(of: asset.url)
+                                             }))
                                          case let .failure(error): batch.failures[id] = error.localizedDescription
                                          }
                                      })
         timer.end(.export)
-        for asset in exported {
-            let url = asset.url
-            timer.begin(.hash)
-            let hash = await Task.detached(priority: .utility) { try? ContentHash.sha1(of: url) }.value
-            timer.end(.hash)
-            guard let hash else {
+        for (asset, hashing) in exported {
+            guard let hash = await hashing.value else {
                 batch.failures[asset.assetID] = "The exported file could not be read."
                 continue
             }
             if asset.primaryOnly { batch.primaryOnly.insert(asset.assetID) }
-            batch.items[asset.assetID] = StagedItem(assetID: asset.assetID, file: url, fileName: asset.filename, sha1: hash,
+            batch.items[asset.assetID] = StagedItem(assetID: asset.assetID, file: asset.url, fileName: asset.filename, sha1: hash,
                                                     timestamp: asset.created ?? Date(), size: asset.size)
             if let stamp = asset.stamp { batch.stamps[asset.assetID] = stamp }
             batch.bytes += asset.size
         }
-        return batch
+        return (batch, Array(photoIDs.dropFirst(taken)))
     }
 
     /// A photo Photos would not hand over fails for each account that wanted
@@ -1063,12 +1141,17 @@ final class NativeBackupEngine: BackupEngine {
         if failed { syncStatus() }
     }
 
-    static func belowFreeSpaceFloor() -> Bool {
+    /// What the planner is told is free.
+    static func availableSpace() -> Int64? {
         #if DEBUG
         // Lets a simulator run prove the floor without filling the disk.
-        if E2EHooks.value("PHOTOS_BACKUP_E2E_LOW_SPACE") == "1" { return true }
+        if E2EHooks.value("PHOTOS_BACKUP_E2E_LOW_SPACE") == "1" { return 0 }
         #endif
-        return (freeSpace() ?? .max) < freeSpaceFloor
+        return freeSpace()
+    }
+
+    static func belowFreeSpaceFloor() -> Bool {
+        (availableSpace() ?? .max) < StagedWindow.freeSpaceFloor
     }
 
     static func freeSpace() -> Int64? {

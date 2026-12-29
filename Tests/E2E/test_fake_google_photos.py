@@ -142,6 +142,24 @@ class FakeGooglePhotosTests(unittest.TestCase):
         self.assertEqual(len(set(keys)), 2)
         self.assertTrue(all(keys))
 
+    def test_a_held_commit_answers_once_an_upload_outside_it_begins(self) -> None:
+        client = self.start()
+        self.assertEqual(client.call("GET", "/_set?hold_commit=30", b"")[0], 200)
+        first = (client.upload(b"one"), hashlib.sha1(b"one").digest(), "1.jpg")
+        keys: list[list[str | None]] = []
+        commit = threading.Thread(target=lambda: keys.append(client.commit([first])), daemon=True)
+        commit.start()
+        client.upload(b"two")
+        commit.join(20)
+        self.assertFalse(commit.is_alive())
+        self.assertTrue(keys[0][0])
+        lines = [json.loads(line) for line in self.log_path.read_text().splitlines()]
+        [held] = [index for index, line in enumerate(lines) if line["path"].endswith(COMMIT)]
+        second = hashlib.sha1(b"two").hexdigest()
+        started = [index for index, line in enumerate(lines)
+                   if line["method"] == "POST" and line["path"] == fake.UPLOAD_PATH and line["body"]["sha1"] == second]
+        self.assertLess(started[0], held)
+
     def test_fail_batch_answers_batches_without_keys(self) -> None:
         client = self.start(fail_batch=True)
         items = [(client.upload(data), hashlib.sha1(data).digest(), f"{i}.jpg") for i, data in enumerate([b"one", b"two"])]
