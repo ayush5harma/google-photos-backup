@@ -103,7 +103,9 @@ made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
   its chat album, the app archives it, including ones filed by an earlier
   backup. An item Google Photos already had when the chat sent it, or one the
   app knows is also one of your Photos items, is left as it is. Turning the
-  switch off unarchives nothing.
+  switch off unarchives nothing. Archiving never holds a backup up: if it is
+  paused, stopped or would have to wait (no network, or a **When to back up**
+  switch in an automatic run), the next backup archives what is left.
 - Known: a chat photo that is archived **before** the same photo is backed up
   from your Photos library (you save it to the camera roll later, or its album
   is turned on later) stays archived. Google Photos keeps one copy of the same
