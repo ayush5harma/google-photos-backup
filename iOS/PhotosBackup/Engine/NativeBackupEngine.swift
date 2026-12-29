@@ -97,6 +97,9 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var prefetch: (index: Int, task: Task<StagedBatch, Never>)?
     /// The phone fell below its free-space floor while exporting.
     @ObservationIgnored private var lowOnSpace = false
+    /// This run's time by part, and what has been logged of it.
+    @ObservationIgnored private var timer = RunTimer()
+    @ObservationIgnored private var loggedTiming = RunTiming().totals(at: .now)
     @ObservationIgnored private(set) var lanes: [EngineLane] = []
     @ObservationIgnored private var destination: BackupDestination = .chosen
     @ObservationIgnored private var trigger: RunTrigger = .manual
@@ -355,6 +358,8 @@ final class NativeBackupEngine: BackupEngine {
         limitedNoted = false
         unstartedReason = nil
         lanes = []
+        timer = RunTimer()
+        loggedTiming = timer.totals()
         // A paused run of picks can be resumed with nothing left to send.
         guard takesAlbums || !picks.isEmpty else { return }
         lanes = makeLanes()
@@ -402,6 +407,25 @@ final class NativeBackupEngine: BackupEngine {
             if !progressed, !(takesAlbums && chats.bringInChats(wanted: model.whatsApp.isWanted)) { break }
         }
         await archiveChats()
+        await logTiming("run", timer.totals())
+    }
+
+    // MARK: - Timing
+
+    /// Numbers only, so all of it is public: items, bytes, milliseconds per
+    /// part, uploads at once and the kind of network (RunTiming.line).
+    private func logTiming(_ kind: StaticString, _ totals: RunTiming.Totals) async {
+        var parallel = 0
+        for lane in lanes { parallel = max(parallel, await lane.upload.parallelism.current) }
+        let line = RunTiming.line(totals, parallel: parallel, accounts: lanes.count, network: model.conditions.network)
+        Log.engine.notice("timing \(kind.description, privacy: .public) \(line, privacy: .public)")
+    }
+
+    private func logBatchTiming() async {
+        let totals = timer.totals()
+        let batch = totals.since(loggedTiming)
+        loggedTiming = totals
+        await logTiming("batch", batch)
     }
 
     // MARK: - WhatsApp
@@ -477,10 +501,12 @@ final class NativeBackupEngine: BackupEngine {
             if Task.isCancelled || status.phase == .stopping { return }
             // Turned off or forgotten since the pass was planned: not even read.
             guard let item = chatSource?.item(id), item.chatKeys.contains(where: model.whatsApp.state.isOn) else { continue }
+            timer.begin(.hash)
             let (check, hash) = await Task.detached(priority: .utility) { () -> (WhatsAppMediaItem.FileCheck, Data?) in
                 let check = item.check()
                 return (check, check == .ready ? try? ContentHash.sha1(of: item.url) : nil)
             }.value
+            timer.end(.hash)
             if let hash {
                 batch.items[id] = StagedItem(assetID: id, file: item.url, fileName: item.url.lastPathComponent, sha1: hash,
                                              timestamp: item.timestamp, size: item.bytes)
@@ -520,7 +546,7 @@ final class NativeBackupEngine: BackupEngine {
                 model.log(.account, "\(account.title) has no usable sign-in on this device; sign in again in Settings.", problem: true)
                 return nil
             }
-            let client = makeClient(credential)
+            let client = TimedUploader(makeClient(credential), timer: timer)
             let upload = UploadLane(account: account.id, client: client, quality: quality,
                                     parallelism: UploadParallelism(cap: Self.parallelCap, automatic: true))
             return EngineLane(account: account.id, title: account.title, upload: upload, client: client,
@@ -599,12 +625,14 @@ final class NativeBackupEngine: BackupEngine {
             guard await waitUntilClear(retryAt: nil, waiter: Self.exportWaiter) else { break }
             await dropPrefetch(unless: index)
             let staged: StagedBatch
+            timer.begin(.waitForPreparation)
             if let prefetch, prefetch.index == index {
                 staged = await prefetch.task.value
                 self.prefetch = nil
             } else {
                 staged = await stage(batch.assetIDs, includingHidden: batch.includingHidden, ahead: false)
             }
+            timer.end(.waitForPreparation)
             defer { staged.remove() }
             if shouldHalt { break }
             for lane in live { failExports(staged, of: batch.sends(for: lane.account).flatMap(\.assetIDs), lane: lane) }
@@ -618,6 +646,7 @@ final class NativeBackupEngine: BackupEngine {
             let results = await sideBySide(live) { lane in await self.send(batch, staged: staged, lane: lane) }
             progressed = progressed || results.contains(true)
             saveAll()
+            await logBatchTiming()
             if lowOnSpace {
                 stopForSpace()
                 break
@@ -757,6 +786,7 @@ final class NativeBackupEngine: BackupEngine {
         case let .committed(mediaKey, existing):
             change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp, sha1: sha1) }
             lane.tally.confirmed(id, existing: existing, bytes: size)
+            timer.sent(items: 1, bytes: existing ? 0 : size)
             lane.committedInSend.append(id)
             lane.failedAssets.remove(id)
             failures[row] = nil
@@ -981,6 +1011,7 @@ final class NativeBackupEngine: BackupEngine {
         }
         let photoIDs = assetIDs.filter { !WhatsAppBackup.isItem($0) }
         guard !photoIDs.isEmpty else { return batch }
+        timer.begin(.export)
         await AssetExporter().export(photoIDs, includingHidden: includingHidden,
                                      pickedFiles: includingHidden ? pickedFiles : [:], into: directory,
                                      shouldStop: { [weak self] in
@@ -998,9 +1029,12 @@ final class NativeBackupEngine: BackupEngine {
                                          case let .failure(error): batch.failures[id] = error.localizedDescription
                                          }
                                      })
+        timer.end(.export)
         for asset in exported {
             let url = asset.url
+            timer.begin(.hash)
             let hash = await Task.detached(priority: .utility) { try? ContentHash.sha1(of: url) }.value
+            timer.end(.hash)
             guard let hash else {
                 batch.failures[asset.assetID] = "The exported file could not be read."
                 continue
