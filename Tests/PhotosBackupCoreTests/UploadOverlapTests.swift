@@ -59,7 +59,8 @@ import Testing
         let one = Task { await lane.send([original], wait: recorder.waiter, report: recorder.reporter, uploadsDone: { await done.set() }) }
         await until { await done.value }
         let two = Task { await lane.send([copy], wait: recorder.waiter, report: recorder.reporter) }
-        try await Task.sleep(for: .milliseconds(50))
+        await until { await lane.sendsAwaitingCommit == 1 }
+        #expect(await lane.sendsAwaitingCommit == 1)
         await fake.set { $0.gatedCommits = false }
         #expect(await [one.value, two.value] == [.finished, .finished])
         let events = await fake.events
@@ -146,8 +147,9 @@ import Testing
                 return first
             }, report: recorder.reporter)
         }
-        await until { await asked.value }
-        try? await Task.sleep(for: .milliseconds(20))
+        await until { await lane.sendsQueued == 1 }
+        #expect(await lane.sendsQueued == 1)
+        #expect(await asked.value)
         await fake.set { $0.gated = [] }
         #expect(await one.value == .finished)
         #expect(await two.value == .stopped)

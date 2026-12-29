@@ -148,8 +148,11 @@ public actor UploadLane {
 
     public func runStarted() { rateLimiter.runStarted() }
 
-    /// True while a send has the turn to upload; read by the tests.
+    /// Where the sends stand, for the tests to wait on: whether one has the
+    /// turn to upload, how many queue for it, how many wait for a commit.
     var turnTaken: Bool { uploading }
+    var sendsQueued: Int { queued.count }
+    var sendsAwaitingCommit: Int { awaitingCommit.count }
 
     /// The network's ceiling, also for the files of a round already going.
     public func recap(_ cap: Int) { parallelism.recap(cap) }
