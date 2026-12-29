@@ -69,8 +69,9 @@ The screenshots predate the Replicate tab and WhatsApp.
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them: both switches in
-  Settings > Notifications start on, but the app asks iOS for permission only
-  when one is turned on, so turn one off and on again to be asked.
+  Settings > Notifications start on, and iOS asks when you finish the welcome
+  guide, next press Back Up Now or allow it on that page. While iOS refuses,
+  the switches show off and the page links to the Settings app.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 

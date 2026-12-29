@@ -184,7 +184,7 @@ private struct OverviewHero: View {
             }
         case .idle:
             if model.hasAuthData {
-                Button { model.backUpNow() } label: { Label("Back Up Now", systemImage: "arrow.up") }
+                Button { model.backUpPressed() } label: { Label("Back Up Now", systemImage: "arrow.up") }
                     .buttonStyle(ProminentButtonStyle())
                     .disabled(!model.canReadPhotos || model.isReplicating)
             } else {

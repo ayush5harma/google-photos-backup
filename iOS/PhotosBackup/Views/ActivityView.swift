@@ -169,7 +169,7 @@ private struct RunPanel: View {
                 Button("Stop", systemImage: "stop.fill", role: .destructive) { model.stop() }
                     .buttonStyle(TintedButtonStyle(color: .red))
             case .idle:
-                Button("Back Up Now", systemImage: "arrow.up") { model.backUpNow() }
+                Button("Back Up Now", systemImage: "arrow.up") { model.backUpPressed() }
                     .buttonStyle(TintedButtonStyle(color: .accentColor))
                     .disabled(!model.hasAuthData || !model.canReadPhotos || model.isReplicating)
                 if engine.failedCount > 0 {
