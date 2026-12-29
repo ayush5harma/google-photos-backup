@@ -99,6 +99,7 @@ struct SettingsView: View {
         case .notifications: NotificationSettingsView()
         case .advanced: AdvancedSettingsView(confirmingClear: $confirmingClear)
         case .about: AboutView()
+        case .whatsAppChats: WhatsAppChatsView()
         }
     }
 

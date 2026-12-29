@@ -31,6 +31,12 @@ struct WhatsAppSection: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("whatsapp.status")
             }
+            if !folder.chats.isEmpty {
+                NavigationLink(value: SettingsPage.whatsAppChats) {
+                    LabeledContent("Chats", value: "\(folder.chatsOn.formatted()) on")
+                }
+                .accessibilityIdentifier("whatsapp.chats")
+            }
             if folder.hasFolder {
                 Button("Forget Folder", role: .destructive) { folder.forget() }
                     .accessibilityIdentifier("whatsapp.forget")

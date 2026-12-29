@@ -39,6 +39,7 @@ enum SettingsPage: Hashable {
     case notifications
     case advanced
     case about
+    case whatsAppChats
 }
 
 enum AccountStatus: Equatable {
@@ -172,7 +173,8 @@ final class AppModel {
         isFixture = fixture
         self.makeReplicateBridge = makeReplicateBridge
         notifier = Notifier(enabled: !fixture)
-        whatsApp = WhatsAppFolderModel(defaults: fixture ? nil : AppEnvironment.defaults)
+        whatsApp = WhatsAppFolderModel(defaults: fixture ? nil : AppEnvironment.defaults,
+                                       directory: fixture ? nil : AppEnvironment.supportDirectory)
         // Before launch ends, so the tap that started the app is delivered.
         notifier.activate()
         let support = AppEnvironment.supportDirectory
