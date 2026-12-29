@@ -28,6 +28,12 @@ public struct RunTally: Equatable, Sendable {
         total += max(0, count)
     }
 
+    /// The pass was interrupted and planned again: `pending` is everything
+    /// still to send, whatever had been planned before.
+    public mutating func replanned(_ pending: Int) {
+        total = done + max(0, pending)
+    }
+
     /// False for an item already confirmed in this run (a repeated report).
     @discardableResult
     public mutating func confirmed(_ id: String, existing alreadyThere: Bool, bytes size: Int64) -> Bool {

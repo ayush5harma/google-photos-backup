@@ -29,16 +29,20 @@ final class Notifier: NSObject {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    func refresh() async {
-        guard enabled else { return }
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+    /// What iOS says now. Disabled (screenshot fixtures), it reads as allowed,
+    /// so nothing is asked and the switches draw as set.
+    @discardableResult
+    func refresh() async -> NotificationAccess {
+        guard enabled else { return .allowed }
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        allowed = [.authorized, .provisional, .ephemeral].contains(status)
+        if status == .notDetermined { return .notAsked }
+        return allowed ? .allowed : .denied
     }
 
     func requestAuthorization() async {
         guard enabled else { return }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-        await refresh()
     }
 
     func runFinished(_ record: RunRecord, settings: BackupSettings) {

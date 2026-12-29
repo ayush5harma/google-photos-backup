@@ -151,6 +151,14 @@ private struct OverviewHero: View {
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
+            if let line = RunWording.link(isRunning: engine.phase == .running, total: engine.runTotal, activity: engine.activity,
+                                          network: engine.network, bytesPerSecond: engine.bytesPerSecond) {
+                Text(line)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -176,7 +184,7 @@ private struct OverviewHero: View {
             }
         case .idle:
             if model.hasAuthData {
-                Button { model.backUpNow() } label: { Label("Back Up Now", systemImage: "arrow.up") }
+                Button { model.backUpPressed() } label: { Label("Back Up Now", systemImage: "arrow.up") }
                     .buttonStyle(ProminentButtonStyle())
                     .disabled(!model.canReadPhotos || model.isReplicating)
             } else {

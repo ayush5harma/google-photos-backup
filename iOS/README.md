@@ -17,12 +17,18 @@ The screenshots predate the Replicate tab and WhatsApp.
 ## What it does
 
 - Backs up the albums you choose (All Photos, smart albums, your own albums)
-  to one or several Google accounts at the same time, with up to 8 uploads at
-  once for each account. Each photo is exported
-  from Photos once, hashed, and sent to every account that needs it; Google
-  is asked first whether it already has the bytes, uploads are committed 20
-  at a time, and nothing is recorded as backed up until Google returns a
-  media key for it.
+  to one or several Google accounts at the same time, with up to 16 uploads at
+  once for each account on Wi-Fi, 4 on mobile data or a hotspot and 8
+  otherwise (Low Data Mode included). A change of network moves that limit for a
+  backup already running. Each photo is exported from Photos once,
+  three at a time, hashed, and sent to every account that needs it; Google is
+  asked first whether it already has the bytes, uploads are committed 20 at a
+  time, and nothing is recorded as backed up until Google returns a media key
+  for it. Photos are prepared ahead while others upload, at most two batches
+  or 1 GB, and an account waits for a slower one only once 1 GB is held for
+  it. The Mac and Android use their own limits.
+- While a run uploads, Overview shows the speed, and says when it is over
+  mobile data.
 - Recreates your own albums in Google Photos, adding new photos to them on
   later runs. Edited photos are uploaded again as edited (Settings > Backup).
 - When more than 25 photos would go at once into a Google album that already
@@ -64,8 +70,9 @@ The screenshots predate the Replicate tab and WhatsApp.
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
   backups and for problems that need you, if you allow them: both switches in
-  Settings > Notifications start on, but the app asks iOS for permission only
-  when one is turned on, so turn one off and on again to be asked.
+  Settings > Notifications start on, and iOS asks when you finish the welcome
+  guide, next press Back Up Now or allow it on that page. While iOS refuses,
+  the switches show off and the page links to the Settings app.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 

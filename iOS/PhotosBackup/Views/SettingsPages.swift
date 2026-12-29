@@ -166,19 +166,41 @@ struct WhenToBackUpView: View {
 
 struct NotificationSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        @Bindable var model = model
+        let access = model.notificationAccess
+        let anyOn = model.settings.notifyWhenFinished || model.settings.notifyAboutProblems
         Form {
             Section {
-                Toggle("When an automatic backup finishes", isOn: $model.settings.notifyWhenFinished)
-                Toggle("About problems that need you", isOn: $model.settings.notifyAboutProblems)
+                toggle("When an automatic backup finishes", \.notifyWhenFinished)
+                toggle("About problems that need you", \.notifyAboutProblems)
             } footer: {
-                Text("iOS asks once before Photos Backup can notify you.")
+                if access == .denied {
+                    Text("Notifications for Photos Backup are off in the Settings app, so it cannot show any. "
+                         + "Allow them there and these switches count again.")
+                } else if access == .notAsked {
+                    Text("iOS has not asked you yet, so nothing is shown.")
+                }
+            }
+            if access == .denied {
+                Button("Open Notification Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            } else if NotificationAsk.asks(access: access, anySwitchOn: anyOn) {
+                Button("Allow Notifications") { model.askForNotifications() }
             }
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await model.refreshNotificationAccess() }
+    }
+
+    private func toggle(_ title: LocalizedStringKey, _ key: WritableKeyPath<BackupSettings, Bool>) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { NotificationAsk.shows(model.settings[keyPath: key], access: model.notificationAccess) },
+            set: { model.settings[keyPath: key] = $0 }))
+            .disabled(model.notificationAccess == .denied)
     }
 }
 

@@ -29,6 +29,20 @@ private final class Gate: @unchecked Sendable {
     }
 }
 
+/// One account with everything the model read uploaded and filed.
+@MainActor
+private final class Account {
+    var state = BackupState()
+    var calls = 0
+
+    init(model: WhatsAppFolderModel) {
+        for item in model.source.items { state.recordUpload(assetID: item.id, mediaKey: item.id, existing: false) }
+        for album in model.source.albums(on: model.state.chatsOn) {
+            state.recordAlbum(album.id, googleAlbumID: album.title, added: album.assetIDs, members: album.assetIDs)
+        }
+    }
+}
+
 /// The folder model over a made-up folder, with a bookmark that is the path.
 @MainActor
 private final class Harness {
@@ -75,6 +89,33 @@ private final class Harness {
 
 @MainActor
 @Suite(.serialized) struct WhatsAppFolderModelTests {
+    /// The app's archive step over a real folder model: its switch and chats
+    /// are the model's own, with every item in its album. `during` runs inside
+    /// each request; returns how many were made.
+    private func archiveCalls(_ during: @escaping @MainActor (WhatsAppFolderModel) -> Void) async throws -> Int {
+        let harness = try Harness()
+        let model = harness.launch()
+        await model.choose(harness.fixture.data).value
+        model.set([harness.firstKey, harness.secondKey], on: true)
+        await harness.until("both chats are read") { model.isReady && model.source.items.count == 2 }
+        let account = Account(model: model)
+        let host = WhatsAppArchiveHost(
+            isOn: { model.archivesNow }, isHalting: { false }, isHeld: { _ in false },
+            chatsOn: { model.state.chatsOn }, record: { _ in account.state },
+            keep: { _, change in change(&account.state) },
+            archive: { _, _ throws(GooglePhotosError) in
+                account.calls += 1
+                during(model)
+            })
+        _ = await WhatsAppArchive.run(accounts: ["p"], source: model.source, photos: [], host: host)
+        return account.calls
+    }
+
+    @Test func forgetFolderEndsARunningArchiveStep() async throws {
+        #expect(try await archiveCalls { $0.forget() } == 1)
+    }
+
+
     /// A refresh task launching the app gives a read ten seconds.
     @Test func aReadCutOffBeforeAnyGoodOneIsMadeAgainWhenTheAppIsOpened() async throws {
         let harness = try Harness()

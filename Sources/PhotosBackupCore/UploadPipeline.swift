@@ -141,7 +141,7 @@ public struct UploadParallelism: Equatable, Sendable {
         let bytesPerSecond: Double
     }
 
-    public let cap: Int
+    public private(set) var cap: Int
     /// False: `cap` is the number chosen in Settings, used as it is.
     public let automatic: Bool
     public private(set) var current: Int
@@ -179,6 +179,26 @@ public struct UploadParallelism: Equatable, Sendable {
         current = min(Self.initial, self.cap)
         isClimbing = current < self.cap
         if !isClimbing { reason = .most }
+    }
+
+    /// The network changed, and with it the ceiling (UplinkRule): what was
+    /// found on the old link says nothing about the new one, so it is found
+    /// again. What Google lowered stays lowered. A chosen number is left as
+    /// it is.
+    public mutating func recap(_ newCap: Int) {
+        let limit = min(max(1, newCap), Self.automaticCap)
+        guard automatic, limit != cap else { return }
+        let lowered = switch reason {
+        case .rateLimited, .serverTrouble, .underTrouble: true
+        case .finding, .noFaster, .most, .chosen: false
+        }
+        // Climbing back after trouble still remembers the level it was at.
+        if lowered || troubledAt != nil {
+            cap = limit
+            current = min(current, limit)
+        } else {
+            self = UploadParallelism(cap: limit, automatic: true)
+        }
     }
 
     public mutating func measured(_ sample: UploadSample) {
@@ -395,7 +415,10 @@ public struct ThroughputMeter: Equatable, Sendable {
         let baseline = marks.last(where: { $0.at <= start }) ?? marks[0]
         let span = now.timeIntervalSince(baseline.at)
         guard span >= Self.minimumSpan else { return nil }
-        return Double(latest.total - baseline.total) / span
+        // The baseline can be far older than the window: a hold inside a run
+        // leaves no marks. What was sent since it was all sent inside the
+        // window (seen on 2026-12-30: 2 MB/s shown as tens of KB/s).
+        return Double(latest.total - baseline.total) / min(span, Self.window)
     }
 
     /// The run's average since its first byte, for Diagnostics.
@@ -456,8 +479,8 @@ public enum StagingWindow {
     /// over an hour of lead at Google's measured 0.5 photos a second.
     public static let bytesHeld: Int64 = 6_000_000_000
 
-    public static func mayStage(batchesReady: Int, bytesReady: Int64) -> Bool {
-        batchesReady < batchesAhead && bytesReady < bytesAhead
+    public static func mayStage(batchesReady: Int, bytesReady: Int64, limit: Int64 = bytesAhead) -> Bool {
+        batchesReady < batchesAhead && bytesReady < limit
     }
 
     /// Whether an export ahead may write its next item (PR #52 review: the
@@ -468,11 +491,12 @@ public enum StagingWindow {
     ///   - next: the item's size, or nil when it is not known until it is
     ///     written; the window may then pass the cap by that one item.
     ///   - freeSpace: what the staging volume has available, nil if it did not say.
-    public static func mayExportAhead(staged: Int64, next: Int64?, freeSpace: Int64?) -> Bool {
-        let fits = next.map { staged + $0 <= bytesAhead } ?? (staged < bytesAhead)
+    public static func mayExportAhead(staged: Int64, next: Int64?, freeSpace: Int64?,
+                                      limit: Int64 = bytesAhead, floor: Int64 = freeSpaceFloor) -> Bool {
+        let fits = next.map { staged + $0 <= limit } ?? (staged < limit)
         guard fits else { return false }
         guard let freeSpace else { return true }
-        return freeSpace - (next ?? 0) >= freeSpaceFloor
+        return freeSpace - (next ?? 0) >= floor
     }
 
     /// The order a batch goes to the bridge: the largest first, so a long

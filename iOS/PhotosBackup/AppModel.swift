@@ -145,7 +145,7 @@ final class AppModel {
             settings.save()
             let turnedOn = (settings.notifyWhenFinished && !oldValue.notifyWhenFinished)
                 || (settings.notifyAboutProblems && !oldValue.notifyAboutProblems)
-            if turnedOn { Task { await notifier.requestAuthorization() } }
+            if turnedOn { askForNotifications() }
             // The time kept was the old choice's. It is kept again at once:
             // a time of day first worked out after it passed would wait a day.
             if settings.schedule != oldValue.schedule || (oldValue.automatic && !settings.automatic) {
@@ -162,6 +162,8 @@ final class AppModel {
     private(set) var connectState: ConnectState = .idle
     var showingSignIn = false
     var showingOnboarding = false
+    /// What iOS said about notifications at the last look.
+    private(set) var notificationAccess = NotificationAccess.notAsked
     var tab: AppTab = .overview
     /// The Settings tab's navigation, so a banner or a link can open a page.
     var settingsPath: [SettingsPage] = []
@@ -511,7 +513,7 @@ final class AppModel {
         // it later is a return to the front.
         if UIApplication.shared.applicationState == .background { isInFront = false }
         log(.app, "Launched")
-        await notifier.refresh()
+        await refreshNotificationAccess()
         library.onChange = { [weak self] in self?.libraryChanged() }
         if library.isAuthorized { await connectLibrary() }
         #if DEBUG
@@ -534,6 +536,8 @@ final class AppModel {
         isInFront = active
         BackgroundCoordinator.shared.sceneChanged(active: active)
         if active {
+            // It may have been changed in the Settings app meanwhile.
+            Task { await refreshNotificationAccess() }
             Task { await refreshPhotosStatus() }
             whatsApp.restore()
         }
@@ -951,7 +955,33 @@ final class AppModel {
     func finishOnboarding() {
         settings.onboardingCompleted = true
         showingOnboarding = false
+        askForNotifications()
         automaticRun(trigger: .launch)
+    }
+
+    // MARK: - Notifications
+
+    func refreshNotificationAccess() async {
+        let access = await notifier.refresh()
+        if notificationAccess != access { notificationAccess = access }
+    }
+
+    /// Only from something the person did (NotificationAsk).
+    func askForNotifications() {
+        Task {
+            await refreshNotificationAccess()
+            let anyOn = settings.notifyWhenFinished || settings.notifyAboutProblems
+            guard NotificationAsk.asks(access: notificationAccess, anySwitchOn: anyOn) else { return }
+            await notifier.requestAuthorization()
+            await refreshNotificationAccess()
+        }
+    }
+
+    /// The Back Up Now buttons: an install past the welcome guide is asked
+    /// here. Links, shortcuts and runs iOS starts go to `backUpNow`.
+    func backUpPressed() {
+        askForNotifications()
+        backUpNow()
     }
 
     // MARK: - Diagnostics

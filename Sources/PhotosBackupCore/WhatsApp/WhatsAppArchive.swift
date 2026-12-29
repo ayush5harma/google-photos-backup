@@ -39,6 +39,12 @@ public enum WhatsAppArchive {
     /// had stays as it was there, and so does anything that is also a Photos
     /// item, by its bytes or by its media key.
     public static func due(albums: [AlbumSnapshot], state: BackupState, now: Date = Date()) -> [[String]] {
+        dueByAlbum(albums, state: state, now: now).map(\.ids)
+    }
+
+    /// `due`, each list with the album it was found in.
+    private static func dueByAlbum(_ albums: [AlbumSnapshot], state: BackupState,
+                                   now: Date) -> [(album: String, ids: [String])] {
         let others = state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value)
         let photoKeys = Set(others.map(\.mediaKey)), photoBytes = Set(others.compactMap(\.sha1))
         var unfiled: Set<String> = []
@@ -62,7 +68,7 @@ public enum WhatsAppArchive {
                       !unfiled.contains(id) else { return false }
                 return listed.insert(id).inserted
             }
-            return ids.isEmpty ? nil : ids
+            return ids.isEmpty ? nil : (album.id, ids)
         }
     }
 
@@ -79,12 +85,12 @@ public enum WhatsAppArchive {
     /// nothing.
     /// - Parameters:
     ///   - now: what a refusal is dated by.
-    ///   - on: keys of the chats that are on.
     ///   - photos: SHA-1s of the Photos items this run had in hand.
     @MainActor
-    public static func run(accounts: [String], on: Set<String>, source: WhatsAppSource, photos: Set<Data>,
+    public static func run(accounts: [String], source: WhatsAppSource, photos: Set<Data>,
                            now: Date = Date(), host: WhatsAppArchiveHost) async -> Outcome {
         var outcome = Outcome()
+        let on = host.chatsOn()
         // A chat whose files are all gone has no album from the read; what
         // was filed there is still due.
         var albums = source.albums(on: on)
@@ -95,13 +101,17 @@ public enum WhatsAppArchive {
         let wholeRead = source.isComplete && source.covers(on)
         var stopped: Bool { host.isHalting() || !host.isOn() || Task.isCancelled }
         for account in accounts {
-            let chats = due(albums: albums, state: host.record(account), now: now)
+            let chats = dueByAlbum(albums, state: host.record(account), now: now)
             guard !chats.isEmpty, !stopped else { continue }
-            var left = chats.reduce(0) { $0 + $1.count }
+            var left = chats.reduce(0) { $0 + $1.ids.count }
             // An item Google refused alone is marked only if it took another
             // call of this attempt, so a refusal of everything marks nothing.
             var accepted = false, refusedAlone: [String] = [], refusedInARow = 0
-            attempt: for chat in chats {
+            attempt: for (album, chat) in chats {
+                // Turned off since: nothing more is sent from it, and none of
+                // its files is opened.
+                let key = WhatsAppBackup.chatKey(of: album) ?? ""
+                var chatOff: Bool { !host.chatsOn().contains(key) }
                 let record = host.record(account)
                 let kept = chat.filter { record.uploaded[$0]?.sha1 != nil }
                 let older = chat.filter { record.uploaded[$0]?.sha1 == nil }
@@ -112,10 +122,14 @@ public enum WhatsAppArchive {
                     // holds, which suspends.
                     if stopped { break attempt }
                     if await host.isHeld(account) || stopped { break attempt }
+                    if chatOff {
+                        left -= batch.count
+                        continue
+                    }
                     var hashed: [(id: String, sha1: Data)] = []
                     var found: [String: Data] = [:], gone: [String] = []
                     for id in batch {
-                        if stopped { break }
+                        if stopped || chatOff { break }
                         if let sha1 = record.uploaded[id]?.sha1 {
                             hashed.append((id, sha1))
                             continue
@@ -136,13 +150,14 @@ public enum WhatsAppArchive {
                     left -= batch.count
                     let photoBytes = photos.union(host.record(account).photoHashes)
                     let sent = hashed.filter { !photoBytes.contains($0.sha1) }
-                    guard !sent.isEmpty else { continue }
-                    var call = Call(account: account, host: host, stopped: { stopped })
+                    guard !sent.isEmpty, !chatOff else { continue }
+                    var call = Call(account: account, host: host, stopped: { stopped || chatOff })
                     await call.settle(sent.map { ($0.id, dedupKey(sha1: $0.sha1)) })
                     outcome.archived += call.archived.count
                     refusedAlone += call.refused
                     accepted = accepted || !call.archived.isEmpty
                     if stopped { break attempt }
+                    if chatOff { continue }
                     outcome.failed += sent.count - call.archived.count - call.refused.count
                     refusedInARow = call.archived.isEmpty && !call.ended ? refusedInARow + 1 : 0
                     // Each wholly refused batch costs up to six calls.
@@ -280,6 +295,8 @@ public struct WhatsAppArchiveHost {
     public var isHalting: @MainActor () -> Bool
     /// A "When to back up" condition, or Google's hold on this account.
     public var isHeld: @MainActor (String) async -> Bool
+    /// Keys of the chats that are on.
+    public var chatsOn: @MainActor () -> Set<String>
     public var record: @MainActor (String) -> BackupState
     /// Changes an account's record and saves it.
     public var keep: @MainActor (String, (inout BackupState) -> Void) -> Void
@@ -287,12 +304,14 @@ public struct WhatsAppArchiveHost {
 
     public init(isOn: @escaping @MainActor () -> Bool, isHalting: @escaping @MainActor () -> Bool,
                 isHeld: @escaping @MainActor (String) async -> Bool,
+                chatsOn: @escaping @MainActor () -> Set<String>,
                 record: @escaping @MainActor (String) -> BackupState,
                 keep: @escaping @MainActor (String, (inout BackupState) -> Void) -> Void,
                 archive: @escaping @MainActor (String, [String]) async throws(GooglePhotosError) -> Void) {
         self.isOn = isOn
         self.isHalting = isHalting
         self.isHeld = isHeld
+        self.chatsOn = chatsOn
         self.record = record
         self.keep = keep
         self.archive = archive

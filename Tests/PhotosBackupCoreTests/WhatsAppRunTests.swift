@@ -70,6 +70,19 @@ import Testing
         #expect(!WhatsAppChoices(store: store).state.isOn("a"))
     }
 
+    /// Nothing is saved over choices that cannot be read, but the switch the
+    /// person turned off since is still what they said.
+    @Test func forgettingUnreadableChoicesKeepsTheSwitchTurnedOffSince() throws {
+        let fixture = try WhatsAppFixture()
+        let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))
+        try Data("not json".utf8).write(to: store.url)
+        var choices = WhatsAppChoices(store: store)
+        try choices.change { $0.archivesFiled = false }
+        choices.forget()
+        #expect(!choices.state.archivesFiled)
+        #expect(try !store.load().archivesFiled)
+    }
+
     @Test func choicesAreWrittenOnlyWhenTheyChange() throws {
         let fixture = try WhatsAppFixture()
         let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))
