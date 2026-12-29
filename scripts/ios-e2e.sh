@@ -385,14 +385,16 @@ stop_server
 whatsapp_check() {
   xcrun simctl spawn "$UDID" log show --last 3m --style compact --info --debug \
     --predicate 'process == "PhotosBackup"' > "$WORK/whatsapp-system.log"
-  check "$1" picked --whatsapp "$WORK/whatsapp" --system-log "$WORK/whatsapp-system.log"
+  check "$1" whatsapp --whatsapp "$WORK/whatsapp" --system-log "$WORK/whatsapp-system.log"
 }
 HOOK_PICK=""
 HOOK_ALBUM=""
 HOOK_RUN=1
 python3 -I "$ROOT/scripts/tests/ios_e2e_whatsapp.py" make "$WORK/whatsapp"
 HOOK_WHATSAPP="$WORK/whatsapp"
-fresh picked
+# Its own server name: the log is appended to, and another scenario's uploads
+# would count against this one's.
+fresh whatsapp
 launch_with_photos
 wait_for_runs 1
 sleep 2
