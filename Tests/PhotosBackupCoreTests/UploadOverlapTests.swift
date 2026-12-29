@@ -154,6 +154,25 @@ import Testing
         #expect(await recorder.outcomes[queued.assetID] == .notSent)
         #expect(await !fake.calls.contains("upload QUEUED.JPG"))
     }
+
+    /// Stop can land between any two steps of `send`; wherever it does, the
+    /// turn is free for the next one. A race, so tried many times: it can
+    /// only fail on a turn really kept.
+    @Test func aSendCancelledAtAnyMomentLeavesTheTurnFree() async {
+        let lane = lane(FakeUploader(), parallel: 1)
+        let recorder = LaneRecorder()
+        var kept = false
+        for attempt in 0..<20_000 where !kept {
+            let send = Task {
+                await lane.send([Staged.item("\(attempt).JPG")], wait: { _ in true }, report: recorder.reporter)
+            }
+            for _ in 0..<(attempt % 8) { await Task.yield() }
+            send.cancel()
+            _ = await send.value
+            kept = await lane.turnTaken
+        }
+        #expect(!kept)
+    }
 }
 
 actor Flag {

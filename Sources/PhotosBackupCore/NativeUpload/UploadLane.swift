@@ -148,6 +148,9 @@ public actor UploadLane {
 
     public func runStarted() { rateLimiter.runStarted() }
 
+    /// True while a send has the turn to upload; read by the tests.
+    var turnTaken: Bool { uploading }
+
     /// The network's ceiling, also for the files of a round already going.
     public func recap(_ cap: Int) { parallelism.recap(cap) }
 
@@ -167,8 +170,10 @@ public actor UploadLane {
         while !pending.isEmpty {
             let until = [retryAt, rateLimiter.hold(at: now())].compactMap { $0 }.max()
             var mayGo = Task.isCancelled ? false : await wait(until)
+            var holdsTurn = false
             if mayGo, !Task.isCancelled {
                 var waited = await takeTurn()
+                holdsTurn = true
                 // The same bytes under another item: once Google has them,
                 // the hash check finds them and they are not sent again.
                 while pending.contains(where: { uncommitted.contains($0.sha1) }) {
@@ -178,10 +183,11 @@ public actor UploadLane {
                 if waited {
                     // What holds or stops a run may have changed meanwhile.
                     mayGo = Task.isCancelled ? false : await wait(rateLimiter.hold(at: now()))
-                    if !mayGo || Task.isCancelled { giveTurn() }
                 }
             }
             if !mayGo || Task.isCancelled {
+                // A cancel can land at any point after the turn was taken.
+                if holdsTurn { giveTurn() }
                 await Self.notSent(pending, report)
                 return .stopped
             }
