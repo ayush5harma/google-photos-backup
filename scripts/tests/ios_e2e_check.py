@@ -11,6 +11,7 @@ its output beyond counts and the album title the script chose.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -54,11 +55,40 @@ def check_replicate(folder: Path, system_log: str) -> None:
     check(not private, f"no file name or album title is in the system log ({private})")
 
 
+def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state: dict, private_text: str) -> None:
+    """One Google album per chat that is on, holding exactly that chat's files
+    by their bytes; nothing of a chat that is off or hidden; no chat name,
+    number or file name in the app's records or the system log."""
+    manifest = load(folder / "manifest.json")
+    data = folder / "group.net.whatsapp.WhatsApp.shared" / "Message"
+
+    def digest(path: str, kind: str) -> str:
+        return hashlib.new(kind, (data / path).read_bytes()).hexdigest()
+
+    wanted = manifest["albums"]
+    check(len(albums) == len(wanted), f"one album per chat that is on and no other ({len(albums)})")
+    for name, paths in wanted.items():
+        matched = [album for album in albums.values() if album["name"] == name]
+        check(len(matched) == 1, f"one Google album named {name!r} ({len(matched)})")
+        expected = {library.get(digest(path, "sha1")) for path in paths}
+        check(None not in expected and set(matched[0]["media_keys"]) == expected,
+              f"it holds that chat's {len(expected)} files ({len(matched[0]['media_keys'])})")
+    check(not [path for path in manifest["absent"] if digest(path, "sha1") in library],
+          "nothing of a chat that is off or hidden went up")
+    check(len(puts) == len(library), f"each item's bytes went up once ({len(puts)} uploads, {len(library)} items)")
+    ids = {"whatsapp:" + digest(path, "sha256") for paths in wanted.values() for path in paths}
+    check(ids <= set(state.get("uploaded", {})), f"the record has all {len(ids)} chat items")
+    linked = [key for key in state.get("mirrors", {}) if key.startswith("whatsapp-chat:")]
+    check(len(linked) == len(wanted), f"the record remembers each chat's album ({len(linked)})")
+    leaked = [word for word in manifest["private"] if word in private_text]
+    check(not leaked, f"no chat name, number or file name in the records or the system log ({leaked})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", required=True,
                         choices=["first", "second", "background", "third", "albums", "picked", "refresh", "held",
-                                 "shortcut", "replicate"])
+                                 "shortcut", "replicate", "whatsapp", "whatsapp-locked"])
     # The simulator's library comes with sample photos of its own (six on
     # iOS 27.0, 2026-11-26), so the script knows only the ones it added.
     parser.add_argument("--at-least", type=int, help="assets the script added to the simulator library")
@@ -71,7 +101,8 @@ def main() -> int:
     parser.add_argument("--in-album", type=int, help="items in the fake's album")
     parser.add_argument("--held", type=int, help="items the record holds for an answer")
     parser.add_argument("--skipped", type=int, help="items the record only knows of")
-    parser.add_argument("--system-log", type=Path, help="the replicate scenario: the simulator's log of the app")
+    parser.add_argument("--system-log", type=Path, help="the replicate and whatsapp scenarios: the simulator's log of the app")
+    parser.add_argument("--whatsapp", type=Path, help="the whatsapp scenarios: the made-up folder's parent")
     # The "refresh", "held" and "shortcut" scenarios.
     parser.add_argument("--uploads", type=int, help="successful uploads the fake has seen in all")
     parser.add_argument("--runs", type=int, help="finished runs in the history")
@@ -127,6 +158,25 @@ def main() -> int:
         if args.held:
             check(any("Add them or skip them on the Overview" in event["message"] for event in events),
                   "the timeline says where to answer")
+        return 0
+
+    if args.scenario in ("whatsapp", "whatsapp-locked"):
+        if not args.whatsapp or not args.system_log:
+            parser.error("--whatsapp and --system-log are needed")
+        records = [args.support / name for name in ("events.json", "history.json", "whatsapp.json", accounts[0]["stateFile"])]
+        private_text = "".join(path.read_text(encoding="utf-8") for path in records)
+        system_log = args.system_log.read_text(encoding="utf-8", errors="replace")
+        # Without this the leak check below would pass on a log with nothing in it.
+        check("WhatsApp folder" in system_log, "the system log that was read has the app's own line")
+        private_text += system_log
+        check_whatsapp(args.whatsapp, albums, library, puts, state, private_text)
+        latest = [run for run in runs if run.get("finishedAt") and not settling(run)][0]
+        check("completed" in (latest.get("outcome") or {}), f"the latest run completed ({latest.get('outcome')})")
+        left = [event for event in events if "WhatsApp was left for later" in event["message"]]
+        if args.scenario == "whatsapp-locked":
+            check(len(left) == 1, f"the timeline says once that WhatsApp was left for later ({len(left)})")
+        else:
+            check(not left, "WhatsApp was read")
         return 0
 
     if args.scenario in ("refresh", "held", "shortcut"):

@@ -88,9 +88,10 @@ final class WhatsAppFolderModel {
         waitingForApp = true
     }
 
-    func choose(_ folder: URL) {
+    @discardableResult
+    func choose(_ folder: URL) -> Task<Bool, Never> {
         restored = true
-        read(folder, picked: true)
+        return read(folder, picked: true)
     }
 
     func pickFailed() {
