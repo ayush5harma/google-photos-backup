@@ -9,11 +9,14 @@ public enum WhatsAppArchive {
         public var failed = 0
         /// Items newly found to have nothing to be archived by.
         public var unarchivable = 0
+        /// Items Google refused to archive on their own.
+        public var refused = 0
 
-        public init(archived: Int = 0, failed: Int = 0, unarchivable: Int = 0) {
+        public init(archived: Int = 0, failed: Int = 0, unarchivable: Int = 0, refused: Int = 0) {
             self.archived = archived
             self.failed = failed
             self.unarchivable = unarchivable
+            self.refused = refused
         }
     }
 
@@ -26,12 +29,16 @@ public enum WhatsAppArchive {
             .replacingOccurrences(of: "=", with: "")
     }
 
+    /// A refused item is not asked for again every run, but is not written off:
+    /// a refusal that was Google's fault would otherwise hide it for good.
+    public static let refusedRetry: TimeInterval = 7 * 24 * 3600
+
     /// What an account has left to archive, chat by chat: each item Google
     /// confirmed in every chat album of `albums` that holds it, not archived
     /// yet, and new to the account when the chat sent it. What Google already
     /// had stays as it was there, and so does anything that is also a Photos
     /// item, by its bytes or by its media key.
-    public static func due(albums: [AlbumSnapshot], state: BackupState) -> [[String]] {
+    public static func due(albums: [AlbumSnapshot], state: BackupState, now: Date = Date()) -> [[String]] {
         let others = state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value)
         let photoKeys = Set(others.map(\.mediaKey)), photoBytes = Set(others.compactMap(\.sha1))
         var unfiled: Set<String> = []
@@ -49,6 +56,7 @@ public enum WhatsAppArchive {
             let gone = (state.mirrors[album.id]?.addedAssetIDs ?? []).subtracting(album.assetIDs).sorted()
             let ids = (album.assetIDs + gone).filter { id in
                 guard let record = state.uploaded[id], record.archived != true, record.unarchivable != true, !record.existing,
+                      record.archiveRefused.map({ now.timeIntervalSince($0) >= refusedRetry }) ?? true,
                       !photoKeys.contains(record.mediaKey), record.sha1.map({ !photoBytes.contains($0) }) ?? true,
                       !unfiled.contains(id) else { return false }
                 return listed.insert(id).inserted
@@ -69,11 +77,12 @@ public enum WhatsAppArchive {
     /// thrown: what is left is due again next run, and archiving twice changes
     /// nothing.
     /// - Parameters:
+    ///   - now: what a refusal is dated by.
     ///   - on: keys of the chats that are on.
     ///   - photos: SHA-1s of the Photos items this run had in hand.
     @MainActor
     public static func run(accounts: [String], on: Set<String>, source: WhatsAppSource, photos: Set<Data>,
-                           host: WhatsAppArchiveHost) async -> Outcome {
+                           now: Date = Date(), host: WhatsAppArchiveHost) async -> Outcome {
         var outcome = Outcome()
         // A chat whose files are all gone has no album from the read; what
         // was filed there is still due.
@@ -85,7 +94,7 @@ public enum WhatsAppArchive {
         let wholeRead = source.isComplete && source.covers(on)
         var stopped: Bool { host.isHalting() || !host.isOn() || Task.isCancelled }
         for account in accounts {
-            let chats = due(albums: albums, state: host.record(account))
+            let chats = due(albums: albums, state: host.record(account), now: now)
             guard !chats.isEmpty, !stopped else { continue }
             var left = chats.reduce(0) { $0 + $1.count }
             attempt: for chat in chats {
@@ -124,25 +133,98 @@ public enum WhatsAppArchive {
                     let photoBytes = photos.union(host.record(account).photoHashes)
                     let sent = hashed.filter { !photoBytes.contains($0.sha1) }
                     guard !sent.isEmpty else { continue }
-                    let ids = sent.map(\.id)
-                    do {
-                        try await host.archive(account, sent.map { dedupKey(sha1: $0.sha1) })
-                        outcome.archived += ids.count
-                        host.keep(account) { $0.markArchived(ids) }
-                    } catch {
-                        outcome.failed += ids.count
-                        switch error {
-                        case .http, .invalidResponse:
-                            continue
-                        case .auth, .invalidCredential, .storageFull, .rateLimited, .network:
-                            outcome.failed += left
-                            break attempt
-                        }
+                    var call = Call(account: account, host: host, now: now, stopped: { stopped })
+                    await call.settle(sent.map { ($0.id, dedupKey(sha1: $0.sha1)) })
+                    outcome.archived += call.archived.count
+                    outcome.refused += call.refused
+                    if stopped { break attempt }
+                    outcome.failed += sent.count - call.archived.count - call.refused
+                    if call.ended {
+                        outcome.failed += left
+                        break attempt
                     }
                 }
             }
         }
         return outcome
+    }
+
+    /// Whether Google said no to these keys, rather than the account, the
+    /// network or a server in trouble: only then is a smaller call of use.
+    private static func isRefusal(_ error: GooglePhotosError) -> Bool {
+        if case let .http(status, _) = error { return (400..<500).contains(status) && status != 408 }
+        return false
+    }
+
+    /// One batch against one account. A refused call is halved down to single
+    /// items, as Bridge/replicate.py does, so one bad key does not keep its
+    /// neighbours in the main view. When the batch, both halves and three
+    /// single keys are all refused, the refusal is not about a key: nothing is
+    /// marked, and 500 items do not cost a thousand calls.
+    @MainActor
+    private struct Call {
+        let account: String
+        let host: WhatsAppArchiveHost
+        let now: Date
+        let stopped: @MainActor () -> Bool
+        var archived: Set<String> = []
+        var refused = 0
+        /// Stopped, held, or the account cannot be asked any more.
+        var ended = false
+
+        typealias Item = (id: String, key: String)
+
+        private enum Answer { case done, refused, ended }
+
+        private mutating func ask(_ items: [Item]) async -> Answer {
+            if ended || stopped() { return end() }
+            if await host.isHeld(account) || stopped() { return end() }
+            do {
+                try await host.archive(account, items.map(\.key))
+            } catch {
+                return WhatsAppArchive.isRefusal(error) ? .refused : end()
+            }
+            let ids = items.map(\.id)
+            archived.formUnion(ids)
+            host.keep(account) { $0.markArchived(ids) }
+            return .done
+        }
+
+        private mutating func end() -> Answer {
+            ended = true
+            return .ended
+        }
+
+        private mutating func refuse(_ item: Item) {
+            refused += 1
+            let date = now
+            host.keep(account) { $0.markArchiveRefused([item.id], at: date) }
+        }
+
+        mutating func settle(_ items: [Item]) async {
+            guard await ask(items) == .refused else { return }
+            if items.count == 1 { refuse(items[0]) } else { await halve(items, first: true) }
+        }
+
+        private mutating func halve(_ items: [Item], first: Bool) async {
+            let half = items.count / 2
+            let parts = [Array(items[..<half]), Array(items[half...])]
+            var answers: [Answer] = []
+            for part in parts { answers.append(await ask(part)) }
+            if ended { return }
+            if first, answers.allSatisfy({ $0 == .refused }) {
+                var one = false
+                for item in [items[0], items[half], items[items.count - 1]] {
+                    if await ask([item]) == .done { one = true; break }
+                }
+                if ended || !one { return }
+                answers = []
+                for part in parts { answers.append(await ask(part)) }
+            }
+            for (part, answer) in zip(parts, answers) where answer == .refused && !ended {
+                if part.count == 1 { refuse(part[0]) } else { await halve(part, first: false) }
+            }
+        }
     }
 
     private enum Verified: Sendable {

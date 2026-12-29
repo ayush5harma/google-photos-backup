@@ -140,6 +140,63 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
     }
 
+    private func eight() throws -> ArchiveFixture {
+        let run = try ArchiveFixture(files: (0..<8).map { ("f\($0)", ["a"]) })
+        run.keepHashes()
+        return run
+    }
+
+    @Test func aRefusedItemIsFoundByHalvingAndNotAskedForAgainThisWeek() async throws {
+        let run = try eight()
+        run.refuse(["f2"])
+        let first = await run.archive(now: Date(timeIntervalSince1970: 0))
+        #expect(first == WhatsAppArchive.Outcome(archived: 7, refused: 1))
+        #expect(run.archived("p") == ["f0", "f1", "f3", "f4", "f5", "f6", "f7"])
+        let calls = run.calls.count
+        let soon = await run.archive(now: Date(timeIntervalSince1970: 6 * 86_400))
+        #expect(soon == WhatsAppArchive.Outcome())
+        #expect(run.calls.count == calls)
+        run.answer = { _, _ throws(GooglePhotosError) in }
+        let later = await run.archive(now: Date(timeIntervalSince1970: 7 * 86_400))
+        #expect(later == WhatsAppArchive.Outcome(archived: 1))
+    }
+
+    /// The batch, both halves and three single keys: then it is not about a key.
+    @Test func whenEveryKeyIsRefusedNothingIsWrittenOff() async throws {
+        let run = try eight()
+        run.refuse((0..<8).map { "f\($0)" })
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys.count) == [8, 4, 4, 1, 1, 1])
+        #expect(outcome == WhatsAppArchive.Outcome(failed: 8))
+        #expect(run.states["p"]?.uploaded.values.allSatisfy { $0.archiveRefused == nil } == true)
+    }
+
+    @Test func halvesThatAreBothRefusedForTheirOwnKeyAreStillSettled() async throws {
+        let run = try eight()
+        run.refuse(["f1", "f6"])
+        let outcome = await run.archive()
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 6, refused: 2))
+    }
+
+    @Test func aServerInTroubleIsNotARefusal() async throws {
+        let run = try eight()
+        run.answer = { _, _ throws(GooglePhotosError) in throw .http(status: 503, message: "later") }
+        let outcome = await run.archive()
+        #expect(run.calls.count == 1)
+        #expect(outcome == WhatsAppArchive.Outcome(failed: 8))
+    }
+
+    @Test func pauseDuringHalvingAsksNothingMore() async throws {
+        let run = try eight()
+        run.answer = { _, _ throws(GooglePhotosError) in
+            run.isHalting = true
+            throw .http(status: 400, message: "no")
+        }
+        let outcome = await run.archive()
+        #expect(run.calls.count == 1)
+        #expect(outcome == WhatsAppArchive.Outcome())
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         run.keepHashes()
@@ -248,7 +305,15 @@ import Testing
     }
 
     @discardableResult
-    func archive(photos: Set<Data> = []) async -> WhatsAppArchive.Outcome {
-        await WhatsAppArchive.run(accounts: accounts, on: ["a", "b"], source: source, photos: photos, host: host)
+    func archive(photos: Set<Data> = [], now: Date = Date()) async -> WhatsAppArchive.Outcome {
+        await WhatsAppArchive.run(accounts: accounts, on: ["a", "b"], source: source, photos: photos, now: now, host: host)
+    }
+
+    /// Google refuses any call that carries one of these files.
+    func refuse(_ refused: [String]) {
+        let keys = Set(refused.map(key))
+        answer = { _, sent throws(GooglePhotosError) in
+            if !keys.isDisjoint(with: sent) { throw .http(status: 400, message: "no") }
+        }
     }
 }

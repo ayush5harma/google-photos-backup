@@ -867,6 +867,9 @@ final class NativeBackupEngine: BackupEngine {
         if outcome.unarchivable > 0 {
             model.log(.photos, "WhatsApp items that cannot be archived, their files being gone: \(outcome.unarchivable).")
         }
+        if outcome.refused > 0 {
+            model.log(.photos, "WhatsApp items Google would not archive, asked again in a week: \(outcome.refused).")
+        }
         if outcome.failed > 0, !shouldHalt {
             model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
         }

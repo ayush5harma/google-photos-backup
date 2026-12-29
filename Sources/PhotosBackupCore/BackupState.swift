@@ -33,6 +33,8 @@ public struct BackupRecord: Codable, Equatable, Sendable {
     /// WhatsApp items only: its file was gone before its SHA-1 was read, so
     /// there is nothing to archive it by.
     public var unarchivable: Bool?
+    /// WhatsApp items only: when Google refused to archive this item alone.
+    public var archiveRefused: Date?
     /// WhatsApp items only: Google confirmed it left the main view.
     public var archived: Bool?
 
@@ -176,6 +178,10 @@ public struct BackupState: Codable, Equatable, Sendable {
     /// SHA-1s of the records that are not WhatsApp items.
     var photoHashes: Set<Data> {
         Set(uploaded.lazy.filter { !WhatsAppBackup.isItem($0.key) }.compactMap(\.value.sha1))
+    }
+
+    public mutating func markArchiveRefused(_ assetIDs: [String], at date: Date) {
+        for id in assetIDs { uploaded[id]?.archiveRefused = date }
     }
 
     /// Google confirmed these left the main view. An upload forgotten and
