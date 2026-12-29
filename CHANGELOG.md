@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## Unreleased
+
+- Mac and Windows, iCloud sign-in with a text-message code: Apple can answer a correct code with an HTTP 409 status, which the app read as a wrong code. It now accepts that answer when Apple's reply also says the code was right. This fix is from iCloud Photos Downloader, whose authors saw the answer with a real account; here it was tested only against a stand-in for Apple.
+- Windows, iCloud sign-in: the sign-in library can use an old OpenSSL library from the Windows system folder, and with it about 1 account in 256 would be told its correct password was wrong. The app now always uses the sign-in code that does not have this fault. Found upstream and by reading the code; not seen on a Windows PC. The Mac app already used that code.
+- Tested: without a connection to Apple, on the pinned sign-in library with made-up accounts. Not tested: a real iCloud sign-in, and anything on a Windows PC.
+
 ## 0.13.1 (2026-12-28)
 
 - iPad: the app now uses the whole screen in portrait and landscape. Before, every page was the iPhone's single column, either narrow in the middle or stretched from edge to edge. **Overview** shows the four counts in one row, with the status and accounts beside the selected albums and recent activity. **Albums** is a grid, **Activity** shows the current run beside the history, **Replicate** has two columns, and **Settings** shows its list with the chosen page beside it. The welcome guide and the sign-in and removal sheets are sized for the larger screen. A narrow iPad window keeps the iPhone layout, and turning or resizing keeps the page that was open, an unsaved time and an open confirmation.

@@ -302,6 +302,72 @@ class ICloudBridgeTests(unittest.TestCase):
                          {"X-Apple-OAuth-State": "auth-client-3", "scnt": "from-session",
                           "X-Apple-Frame-Id": "auth-client-3"})
 
+    def test_make_service_picks_the_srp_code_that_keeps_the_whole_salt(self):
+        # What the provider picked for itself may drop the salt's leading zero bytes.
+        class PyiCloudService:
+            __module__ = "pyicloud_ipd.base"
+
+            def __init__(self, domain, account, password, cookie_directory):
+                pass
+
+        base = types.ModuleType("pyicloud_ipd.base")
+        base.srp = types.ModuleType("srp")
+        pure = types.ModuleType("srp._pysrp")
+        package = types.ModuleType("pyicloud_ipd")
+        package.PyiCloudService, package.sms = PyiCloudService, types.ModuleType("pyicloud_ipd.sms")
+        with patch.dict(sys.modules, {"pyicloud_ipd": package, "pyicloud_ipd.base": base,
+                                      "pyicloud_ipd.sms": package.sms, "srp": base.srp, "srp._pysrp": pure}):
+            icloud_bridge.make_service("person@example.com", "private-password", Path("cookies"))
+        self.assertIs(base.srp, pure)
+
+    def _sms_provider(self, status, answer, **attributes):
+        class Response:
+            status_code = status
+
+            def json(self):
+                if answer is None:
+                    raise ValueError("no body")
+                return answer
+
+        class Provider:
+            trusted = 0
+
+            def send_request(self, request):
+                return Response()
+
+            def validate_2fa_code_sms(self, device_id, code):
+                # The pinned provider trusts the session for a 2xx answer only.
+                return self.send_request(None).status_code < 300 and self.trust_session()
+
+            def trust_session(self):
+                Provider.trusted += 1
+                return True
+
+        for name, value in attributes.items():
+            setattr(Provider, name, value)
+        return Provider
+
+    def test_a_right_text_message_code_answered_with_409_is_accepted(self):
+        for status in (200, 409):
+            provider = self._sms_provider(status, {"securityCode": {"valid": True}})
+            self.assertTrue(icloud_bridge.with_sms_answer(provider)().validate_2fa_code_sms(1, "123456"))
+            self.assertEqual(provider.trusted, 1)
+
+    def test_a_refused_text_message_code_stays_refused(self):
+        for status, answer in ((409, {"securityCode": {"valid": False}}), (409, {"securityCode": {}}),
+                               (409, {"securityCode": {"valid": True, "securityCodeLocked": True}}),
+                               (409, {"securityCode": {"valid": True, "tooManyCodesValidated": True}}),
+                               (409, {"securityCode": "?"}), (409, []), (409, None),
+                               (401, {"securityCode": {"valid": True}})):
+            with self.subTest(status=status, answer=answer):
+                provider = self._sms_provider(status, answer)
+                self.assertFalse(icloud_bridge.with_sms_answer(provider)().validate_2fa_code_sms(1, "123456"))
+                self.assertEqual(provider.trusted, 0)
+
+    def test_a_provider_that_reads_the_code_answer_itself_is_left_alone(self):
+        provider = self._sms_provider(409, None, _sms_code_is_valid=lambda response: True)
+        self.assertIs(icloud_bridge.with_sms_answer(provider), provider)
+
     def test_a_provider_without_the_text_message_headers_still_signs_in(self):
         sms = types.ModuleType("pyicloud_ipd.sms")
         icloud_bridge.sms_frame_id(sms)

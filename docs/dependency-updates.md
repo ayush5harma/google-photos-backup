@@ -31,7 +31,7 @@ Dependabot does read `iOS/Python/requirements.txt` for security advisories, and 
 
 ## icloudpd (iCloud)
 
-The iCloud sign-in and download code comes from `pyicloud_ipd`, part of [icloud-photos-downloader](https://github.com/icloud-photos-downloader/icloud_photos_downloader), pinned to one commit in `Bridge/requirements.txt`. `Bridge/icloud_bridge.py` also patches its sign-in (`with_frame_id`, `sms_frame_id`). Apple can change its sign-in at any time. In December 2026 it did, and new sign-ins failed for 11 days before anyone here noticed, because people already signed in were not affected.
+The iCloud sign-in and download code comes from `pyicloud_ipd`, part of [icloud-photos-downloader](https://github.com/icloud-photos-downloader/icloud_photos_downloader), pinned to one commit in `Bridge/requirements.txt`. `Bridge/icloud_bridge.py` also patches its sign-in (`with_frame_id`, `sms_frame_id`, and two later upstream fixes the pin lacks, `srp_keeps_salt` and `with_sms_answer`; upstream 1.37.0 refuses to build its service without a password or saved session, so the text-message tests in `test_icloud_pinned_sign_in.py` need a new setup when the pin moves there). Apple can change its sign-in at any time. In December 2026 it did, and new sign-ins failed for 11 days before anyone here noticed, because people already signed in were not affected.
 
 ### Sign-in canary
 
