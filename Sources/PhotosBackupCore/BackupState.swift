@@ -301,6 +301,9 @@ public struct BackupState: Codable, Equatable, Sendable {
     public func splittingAlbumTarget(for albumID: String, title: String) -> AlbumTarget {
         var target = albumTarget(for: albumID, title: title)
         target.splitMissing = true
+        // A chat's album is never found again by its title, so it is asked
+        // for once per step (#148), as on iOS.
+        if WhatsAppBackup.isChatAlbum(albumID) { target.retryCreate = false }
         return target
     }
 }

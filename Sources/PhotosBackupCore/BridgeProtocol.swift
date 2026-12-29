@@ -96,16 +96,21 @@ public struct AlbumTarget: Codable, Equatable, Sendable {
     /// taken out of a shared album by hand. An album request carries no key
     /// but the ones it adds.
     public var splitMissing: Bool?
+    /// false asks the bridge to send a create once (with `splitMissing`): a
+    /// 5xx after Google made the album would otherwise make a second one.
+    public var retryCreate: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name
         case splitMissing = "split_missing"
+        case retryCreate = "retry_create"
     }
 
-    public init(id: String? = nil, name: String? = nil, splitMissing: Bool? = nil) {
+    public init(id: String? = nil, name: String? = nil, splitMissing: Bool? = nil, retryCreate: Bool? = nil) {
         self.id = id
         self.name = name
         self.splitMissing = splitMissing
+        self.retryCreate = retryCreate
     }
 }
 
