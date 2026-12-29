@@ -28,15 +28,14 @@ public enum WhatsAppChatList {
 }
 
 /// What is kept about the WhatsApp source between launches: which chats are
-/// on, by chat key, and the hashes of the files already read. No name, address
-/// or path.
+/// on, by chat key. No name, address or path. The hashes of the files already
+/// read are in WhatsAppHashStore.
 public struct WhatsAppState: Codable, Equatable, Sendable {
     /// Whether a chat seen for the first time is on.
     public var includeNewChats = false
     /// Every chat seen so far, by key, and whether it is on. Turning a chat
     /// off only stops new uploads.
     public private(set) var choices: [String: Bool] = [:]
-    public var known: [WhatsAppFileStamp: String] = [:]
     /// A background backup left WhatsApp out: the next one that can read the
     /// folder is still owed, also after a relaunch.
     public var owed: Bool?
@@ -46,6 +45,10 @@ public struct WhatsAppState: Codable, Equatable, Sendable {
     public var chatsOn: Set<String> { Set(choices.filter(\.value).keys) }
 
     public func isOn(_ key: String) -> Bool { choices[key] == true }
+
+    /// Whether a read opens this chat's files: it is on, or it has never been
+    /// seen and new chats are included.
+    public func wants(_ key: String) -> Bool { choices[key] ?? includeNewChats }
 
     /// Records the chats of a read, so that "Include New Chats" reaches only
     /// the ones that appear after it was switched on.

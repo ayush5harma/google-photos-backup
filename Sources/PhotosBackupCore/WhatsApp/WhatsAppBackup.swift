@@ -4,16 +4,25 @@ import Foundation
 public struct WhatsAppSource: Equatable, Sendable {
     public let chats: [WhatsAppChat]
     public let items: [WhatsAppMediaItem]
+    /// The chats whose files this read opened.
+    private let covered: Set<String>
     private let index: [String: Int]
 
-    public init(chats: [WhatsAppChat], items: [WhatsAppMediaItem]) {
+    public init(chats: [WhatsAppChat], items: [WhatsAppMediaItem], covered: Set<String>? = nil) {
         self.chats = chats
         self.items = items
+        self.covered = covered ?? Set(chats.map(\.key))
         index = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
     }
 
     public init(report: WhatsAppScanReport) {
-        self.init(chats: report.listedChats, items: report.items)
+        self.init(chats: report.listedChats, items: report.items, covered: report.covered)
+    }
+
+    /// Whether every chat that is on, of those there are, has its items here:
+    /// a chat turned on since the read needs another.
+    public func covers(_ on: Set<String>) -> Bool {
+        on.intersection(chats.map(\.key)).isSubset(of: covered)
     }
 
     public func item(_ id: String) -> WhatsAppMediaItem? {

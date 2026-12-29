@@ -27,6 +27,7 @@ final class WhatsAppFolderModel {
     /// Both nil in fixture mode, which reads and writes nothing of the person's.
     @ObservationIgnored private let bookmark: WhatsAppFolderBookmark?
     @ObservationIgnored private let store: WhatsAppStore?
+    @ObservationIgnored private let hashes: WhatsAppHashStore
     /// A state file that is there and cannot be read is never written over.
     @ObservationIgnored private var mayWrite = true
     /// The read going now, and how many have been started or called off: a
@@ -39,7 +40,10 @@ final class WhatsAppFolderModel {
     init(defaults: UserDefaults?, directory: URL?) {
         bookmark = defaults.map { WhatsAppFolderBookmark(defaults: $0) }
         store = directory.map { WhatsAppStore(url: $0.appendingPathComponent("whatsapp.json")) }
+        hashes = WhatsAppHashStore(url: directory?.appendingPathComponent("whatsapp-hashes.json"))
         hasFolder = bookmark?.isSet ?? false
+        // A copy of the database a killed app left behind.
+        if directory != nil { WhatsAppMediaReader.sweep() }
         do {
             state = try store?.load() ?? WhatsAppState()
         } catch {
@@ -79,30 +83,28 @@ final class WhatsAppFolderModel {
     /// readable, which never fails the run.
     func prepareForRun(background: Bool) async -> Bool {
         guard isWanted, let bookmark else { return false }
-        // Twice: a folder picked while this run reads replaces its read, and a
-        // pick that turns out wrong leaves the saved folder to be read.
-        for _ in 0..<2 {
+        var mine: Int?
+        while true {
+            // A pick or a switch may replace this run's read with its own.
             await settle()
-            if Task.isCancelled { return false }
-            if isFresh { break }
+            if Task.isCancelled {
+                // Stopped: nobody else wants this run's own read.
+                if reads == mine { cancelRead() }
+                return false
+            }
+            // The latest read was this run's and is still not enough: it failed.
+            if isReady || reads == mine { break }
             do {
                 guard let folder = try bookmark.resolve() else { break }
                 restored = true
                 read(folder, picked: false)
-                let mine = reads
-                await settle()
-                if Task.isCancelled {
-                    // Stopped: nobody else wants this run's own read.
-                    if reads == mine { cancelRead() }
-                    return false
-                }
-                if reads == mine { break }
+                mine = reads
             } catch {
                 status = .unreadable
                 break
             }
         }
-        guard isFresh else {
+        guard isReady else {
             if background { wait() }
             return false
         }
@@ -111,6 +113,8 @@ final class WhatsAppFolderModel {
     }
 
     private var isFresh: Bool { lastGoodRead.map { -$0.timeIntervalSinceNow < 30 } ?? false }
+    /// Whether a run can take the chats that are on without another read.
+    private var isReady: Bool { isFresh && source.covers(state.chatsOn) }
 
     /// Waits for the read going now. Polled, so that stopping the run returns
     /// at once, which awaiting the read's task would not.
@@ -142,12 +146,13 @@ final class WhatsAppFolderModel {
         status = .unreadable
     }
 
-    /// Lets the folder go, with its chats and switches: a folder picked later
+    /// Lets the folder go, with its chats, switches and hashes: a folder picked later
     /// starts with everything off.
     func forget() {
         cancelRead()
         bookmark?.forget()
         store?.remove()
+        hashes.remove()
         mayWrite = true
         hasFolder = false
         waitingForApp = false
@@ -162,7 +167,10 @@ final class WhatsAppFolderModel {
     func set(_ keys: [String], on: Bool) {
         change { $0.set(keys, on: on) }
         makeAlbums()
-        if on { hasNewWork() }
+        guard on else { return }
+        // Its files have not been opened: read before a run can take it.
+        if !source.covers(state.chatsOn), let folder = (try? bookmark?.resolve()) ?? folder { read(folder, picked: false) }
+        hasNewWork()
     }
 
     func includeNewChats(_ include: Bool) {
@@ -200,8 +208,8 @@ final class WhatsAppFolderModel {
         status = .reading
         // Held until the bookmark is made, which needs it.
         let accessing = folder.startAccessingSecurityScopedResource()
-        let known = state.known
-        let scan = Task.detached(priority: .userInitiated) { Self.scan(folder, known: known) }
+        let choices = state, hashes = hashes, session = hashes.session()
+        let scan = Task.detached(priority: .userInitiated) { Self.scan(folder, choices: choices, hashes: hashes, session: session) }
         scanning = scan
         return Task {
             defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
@@ -228,23 +236,22 @@ final class WhatsAppFolderModel {
             lastGoodRead = Date()
             source = WhatsAppSource(report: report)
             leftOutChats = report.leftOutChats
-            change {
-                $0.known = report.known
-                $0.meet(report.listedChats.map(\.key))
-            }
+            change { $0.meet(report.listedChats.map(\.key)) }
             makeAlbums()
         }
     }
 
     /// Logs counts and the kind of a failure, never a path or a chat.
-    private nonisolated static func scan(_ folder: URL,
-                                         known: [WhatsAppFileStamp: String]) -> (WhatsAppFolderStatus, WhatsAppScanReport?) {
+    private nonisolated static func scan(_ folder: URL, choices: WhatsAppState, hashes: WhatsAppHashStore,
+                                         session: Int) -> (WhatsAppFolderStatus, WhatsAppScanReport?) {
         let started = Date()
         do {
-            let report = try WhatsAppMediaReader(picked: folder, known: known).scan()
+            let report = try WhatsAppMediaReader(picked: folder, known: hashes.known(), wants: { choices.wants($0) },
+                                                 checkpoint: { hashes.merge($0, session: session) }).scan()
+            if WhatsAppFolderStatus(report: report).mayBeKept { hashes.replace(report.known, session: session) }
             let skipped = report.skipped
             Log.photos.notice("""
-            WhatsApp folder read in \(Int(Date().timeIntervalSince(started))) s: \(report.items.count) items, \
+            WhatsApp folder read in \(Int(Date().timeIntervalSince(started))) s: \(report.files) files, \(report.items.count) items, \
             \(report.chats.count) chats (\(report.leftOutChats) left out), \(report.hashed) files hashed; \
             skipped: \(skipped.noLocalFile) without a file, \(skipped.sticker) stickers, \
             \(skipped.otherType) of another type, \(skipped.outsideFolder) outside, \(skipped.unreadable) unreadable

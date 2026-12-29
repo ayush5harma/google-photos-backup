@@ -3,7 +3,7 @@ import Foundation
 /// What the app says about the picked folder. Counts only: no chat is named.
 public enum WhatsAppFolderStatus: Equatable, Sendable {
     case reading
-    /// Distinct photos and videos, and the chats that have any.
+    /// Photo and video files, and the chats that have any.
     case read(items: Int, chats: Int)
     case noData
     case unreadable
@@ -13,10 +13,10 @@ public enum WhatsAppFolderStatus: Equatable, Sendable {
 
     public init(report: WhatsAppScanReport) {
         // Files that are all there and all refused are not "0 photos".
-        if report.items.isEmpty, report.skipped.unreadable > 0 {
+        if report.items.isEmpty, report.skipped.unreadable > 0, report.files == 0 || report.openFailures > 0 {
             self = .unreadable
         } else {
-            self = .read(items: report.items.count, chats: report.chats.count { $0.photos + $0.videos > 0 })
+            self = .read(items: report.files, chats: report.chats.count { $0.photos + $0.videos > 0 })
         }
     }
 

@@ -111,6 +111,12 @@ public struct WhatsAppScanReport: Equatable, Sendable {
     public let known: [WhatsAppFileStamp: String]
     /// Files hashed by this read, the rest having been known.
     public let hashed: Int
+    /// Photo and video files of the listed chats that are there.
+    public let files: Int
+    /// Files of a chat that is on that could not be opened.
+    public let openFailures: Int
+    /// The listed chats whose files were read: only they have items.
+    public let covered: Set<String>
 
     /// The chats a person can choose from.
     public var listedChats: [WhatsAppChat] { WhatsAppChatList.listed(chats) }
@@ -148,7 +154,8 @@ public enum WhatsAppDataFolder {
     }
 }
 
-/// Reads the photos and videos of every chat from a WhatsApp data folder.
+/// Reads the photos and videos of a WhatsApp data folder: the files of the
+/// chats that are wanted are hashed, the other chats are only counted.
 /// Nothing is written into the folder and the live database is never opened.
 /// Of the database only the chat's address and name and each media message's
 /// type, date and file path are selected: never any message text.
@@ -156,15 +163,24 @@ public struct WhatsAppMediaReader: Sendable {
     private let picked: URL
     private let temporaryDirectory: URL
     private let known: [WhatsAppFileStamp: String]
+    private let wants: @Sendable (String) -> Bool
+    private let checkpointEvery: Int
+    private let checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)?
 
     /// `known` is the last report's: files it names are not hashed again. A
     /// row cursor would not do, because an old message's file can be
-    /// downloaded at any time later.
+    /// downloaded at any time later. `wants` says, by chat key, whose files
+    /// are opened. `checkpoint` is handed the hashes every few files and when
+    /// the scan is cut off, so that the next one carries on.
     public init(picked: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
-                known: [WhatsAppFileStamp: String] = [:]) {
+                known: [WhatsAppFileStamp: String] = [:], wants: @escaping @Sendable (String) -> Bool = { _ in true },
+                checkpointEvery: Int = 50, checkpoint: (@Sendable ([WhatsAppFileStamp: String]) -> Void)? = nil) {
         self.picked = picked
         self.temporaryDirectory = temporaryDirectory
         self.known = known
+        self.wants = wants
+        self.checkpointEvery = checkpointEvery
+        self.checkpoint = checkpoint
     }
 
     private struct Row {
@@ -254,9 +270,16 @@ public struct WhatsAppMediaReader: Sendable {
         var total = WhatsAppSkips()
         var seen: [WhatsAppFileStamp: String] = [:]
         var hashed = 0
+        var openFailures = 0
+        var wanted: [String: Bool] = [:]
+        var files: Set<String> = []
+        var filesInChat: [String: Set<String>] = [:]
 
         for row in rows {
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                checkpoint?(seen)
+                throw CancellationError()
+            }
             let key = chatKey(row)
             if chats[key] == nil {
                 chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips())
@@ -271,6 +294,8 @@ public struct WhatsAppMediaReader: Sendable {
                 continue
             }
             if row.isArchived { chats[key]?.isArchived = true }
+            let isWanted = wanted[key] ?? wants(key)
+            wanted[key] = isWanted
             if chats[key]?.name == nil { chats[key]?.name = WhatsAppAlbumTitle.cleaned(row.name) }
             func skip(_ reason: WritableKeyPath<WhatsAppSkips, Int>) {
                 total[keyPath: reason] += 1
@@ -293,20 +318,35 @@ public struct WhatsAppMediaReader: Sendable {
 
             let stamp = WhatsAppFileStamp(path: AccountLibrary.reference(for: path), bytes: bytes,
                                           modified: modified.timeIntervalSinceReferenceDate)
+            let kind: WhatsAppMediaKind = Self.videoExtensions.contains(type) ? .video : .photo
+            func count() {
+                if kind == .video { chats[key]?.videos += 1 } else { chats[key]?.photos += 1 }
+            }
+            guard isWanted else {
+                // Counted by file: nothing is opened. A hash already known is
+                // carried, for when the chat is turned on again.
+                if let remembered = known[stamp] { seen[stamp] = remembered }
+                files.insert(file.path)
+                if filesInChat[key, default: []].insert(file.path).inserted { count() }
+                continue
+            }
             let digest: String
             if let remembered = seen[stamp] ?? known[stamp] {
                 digest = remembered
+                seen[stamp] = digest
             } else if let computed = MessagesMediaScanner.contentHash(of: file) {
                 digest = computed
+                seen[stamp] = digest
                 hashed += 1
+                if hashed % checkpointEvery == 0 { checkpoint?(seen) }
             } else {
+                openFailures += 1
                 skip(\.unreadable)
                 continue
             }
-            seen[stamp] = digest
+            files.insert(file.path)
 
             let id = "whatsapp:\(digest)"
-            let kind: WhatsAppMediaKind = Self.videoExtensions.contains(type) ? .video : .photo
             // ZMESSAGEDATE counts from Core Data's reference date, 2001.
             let date = row.date.map { Date(timeIntervalSinceReferenceDate: $0) }
             if var item = items[id] {
@@ -318,15 +358,14 @@ public struct WhatsAppMediaReader: Sendable {
                                               bytes: Int64(bytes), chatKeys: [key])
                 itemOrder.append(id)
             }
-            if seenInChat[key, default: []].insert(id).inserted {
-                if kind == .video { chats[key]?.videos += 1 } else { chats[key]?.photos += 1 }
-            }
+            if seenInChat[key, default: []].insert(id).inserted { count() }
         }
 
         let titles = WhatsAppAlbumTitle.titles(for: chats.filter { !$0.value.isLeftOut }.mapValues(\.name))
         for (key, title) in titles { chats[key]?.albumTitle = title }
         return WhatsAppScanReport(chats: chatOrder.compactMap { chats[$0] }, items: itemOrder.compactMap { items[$0] },
-                                  skipped: total, known: seen, hashed: hashed)
+                                  skipped: total, known: seen, hashed: hashed, files: files.count, openFailures: openFailures,
+                                  covered: Set(wanted.filter(\.value).keys))
     }
 
     /// Copies the database with its sidecars into a private folder, reads the

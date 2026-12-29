@@ -101,14 +101,12 @@ import Testing
         let store = WhatsAppStore(url: fixture.root.appendingPathComponent("state/whatsapp.json"))
         #expect(try store.load() == WhatsAppState())
         var state = WhatsAppState()
-        state.known = report.known
         state.meet(report.listedChats.map(\.key))
         state.set(report.listedChats.map(\.key), on: true)
         state.includeNewChats = true
         try store.save(state)
         let again = try store.load()
         #expect(again == state)
-        #expect(try fixture.scan(known: again.known).hashed == 0)
 
         // Neither names nor addresses nor paths are written.
         let text = try #require(String(data: Data(contentsOf: store.url), encoding: .utf8))

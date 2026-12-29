@@ -399,13 +399,16 @@ final class NativeBackupEngine: BackupEngine {
     private var inBackground: Bool { UIApplication.shared.applicationState != .active }
 
     private func openWhatsApp() async {
-        guard chatSource == nil, !chatsLeft, model.whatsApp.isWanted else { return }
+        guard !chatsLeft, model.whatsApp.isWanted else { return }
+        // Read again only for a chat turned on since the last read.
+        if let chatSource, chatSource.covers(model.whatsApp.state.chatsOn) { return }
         let background = inBackground
         guard await model.whatsApp.prepareForRun(background: background), let folder = model.whatsApp.folder else {
             chatsLeft = true
             model.log(.photos, "WhatsApp was left for later: its folder could not be read.")
             return
         }
+        closeWhatsApp()
         chatSource = model.whatsApp.source
         if folder.startAccessingSecurityScopedResource() { chatFolder = folder }
     }
