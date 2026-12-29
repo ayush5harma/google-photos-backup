@@ -462,6 +462,22 @@ private func sample(_ megabytes: Int64, seconds: TimeInterval = 10, items: Int =
         #expect(meter.bytesSent == 80 * megabyte)
     }
 
+    /// A hold inside a run leaves no marks for a while; the gap is not part
+    /// of the half minute being measured (seen on 2026-12-30: 2 MB/s was
+    /// shown as some tens of KB/s for 30 s after a hold).
+    @Test func aGapLongerThanTheWindowDoesNotDiluteTheSpeed() {
+        var meter = ThroughputMeter()
+        for second in 0...10 {
+            meter.sent(id: "a", total: Int64(second) * 2 * megabyte, at: start.addingTimeInterval(Double(second)))
+        }
+        for second in 200...210 {
+            meter.sent(id: "b", total: Int64(second - 199) * 2 * megabyte, at: start.addingTimeInterval(Double(second)))
+        }
+        let rate = meter.bytesPerSecond(at: start.addingTimeInterval(210))
+        // The window holds what was sent since the hold ended, over 30 s at most.
+        #expect((rate ?? 0) >= Double(22 * megabyte) / 30)
+    }
+
     @Test func parallelFilesAddUpAndARetryIsNotCountedTwice() {
         var meter = ThroughputMeter()
         meter.sent(id: "a", total: 5 * megabyte, at: start)

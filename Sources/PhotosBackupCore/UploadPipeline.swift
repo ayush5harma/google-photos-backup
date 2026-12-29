@@ -415,7 +415,10 @@ public struct ThroughputMeter: Equatable, Sendable {
         let baseline = marks.last(where: { $0.at <= start }) ?? marks[0]
         let span = now.timeIntervalSince(baseline.at)
         guard span >= Self.minimumSpan else { return nil }
-        return Double(latest.total - baseline.total) / span
+        // The baseline can be far older than the window: a hold inside a run
+        // leaves no marks. What was sent since it was all sent inside the
+        // window (seen on 2026-12-30: 2 MB/s shown as tens of KB/s).
+        return Double(latest.total - baseline.total) / min(span, Self.window)
     }
 
     /// The run's average since its first byte, for Diagnostics.
