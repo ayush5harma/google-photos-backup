@@ -7,7 +7,7 @@ import UIKit
 @MainActor
 protocol BackupRunObserver: AnyObject {
     func runStarted(personStarted: Bool)
-    func runProgressed(done: Int, total: Int, waiting: WaitReason?)
+    func runProgressed(done: Int, total: Int, waiting: WaitReason?, reading: Bool)
     /// `anotherFollows`: the next run starts in the same turn.
     func runEnded(anotherFollows: Bool)
 }
@@ -1133,7 +1133,9 @@ final class NativeBackupEngine: BackupEngine {
         status.runDone = lanes.reduce(0) { $0 + $1.tally.done }
         status.accounts = lanes.map { .init(account: $0.account, done: $0.tally.done, total: $0.tally.total) }
         status.failedCount = failures.count
-        observer?.runProgressed(done: status.runDone, total: status.runTotal, waiting: status.waitReason)
+        let reading = takesAlbums && !chatsLeft && model.whatsApp.isWanted
+            && chatSource?.covers(model.whatsApp.state.chatsOn) != true
+        observer?.runProgressed(done: status.runDone, total: status.runTotal, waiting: status.waitReason, reading: reading)
     }
 
     private func announce() {

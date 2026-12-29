@@ -406,9 +406,9 @@ final class BackgroundCoordinator: BackupRunObserver {
         }
     }
 
-    func runProgressed(done: Int, total: Int, waiting: WaitReason?) {
+    func runProgressed(done: Int, total: Int, waiting: WaitReason?, reading: Bool) {
         if #available(iOS 26, *), let session = continued as? ContinuedRun {
-            session.update(done: done, total: total, waiting: waiting)
+            session.update(done: done, total: total, waiting: waiting, reading: reading)
         }
     }
 
@@ -466,14 +466,13 @@ final class BackgroundCoordinator: BackupRunObserver {
 @MainActor
 private final class ContinuedRun {
     static let title = "Backing up to Google Photos"
-    private static let unitsPerItem: Int64 = 1000
-
     private var identifier: String?
     private var task: BGContinuedProcessingTask?
     private var heartbeat: Task<Void, Never>?
-    private var done: Int64 = 0
-    private var total: Int64 = 0
-    private var reported: Int64 = 0
+    private var done = 0
+    private var total = 0
+    private var reading = false
+    private var progress = ContinuedProgress()
 
     func start(prefix: String, onExpired: @escaping @MainActor () -> Void) throws {
         let identifier = prefix + UUID().uuidString
@@ -492,9 +491,10 @@ private final class ContinuedRun {
         try BGTaskScheduler.shared.submit(request)
     }
 
-    func update(done: Int, total: Int, waiting: WaitReason?) {
-        self.done = Int64(done)
-        self.total = Int64(total)
+    func update(done: Int, total: Int, waiting: WaitReason?, reading: Bool) {
+        self.done = done
+        self.total = total
+        self.reading = reading
         report(nudge: false)
         task?.updateTitle(Self.title, subtitle: waiting?.phoneTitle ?? "\(done.formatted()) of \(total.formatted()) done")
     }
@@ -519,15 +519,11 @@ private final class ContinuedRun {
         }
     }
 
-    /// Within the current item's thousand units, so a nudge never reads as
-    /// an item finished.
     private func report(nudge: Bool) {
         guard let task else { return }
-        let floor = done * Self.unitsPerItem
-        let ceiling = max(floor, min((done + 1) * Self.unitsPerItem - 1, total * Self.unitsPerItem))
-        reported = min(max(max(reported, floor) + (nudge ? 1 : 0), floor), ceiling)
-        task.progress.totalUnitCount = max(1, total * Self.unitsPerItem)
-        task.progress.completedUnitCount = reported
+        progress.report(done: done, total: total, reading: reading, nudge: nudge)
+        task.progress.totalUnitCount = progress.total
+        task.progress.completedUnitCount = progress.completed
     }
 }
 
