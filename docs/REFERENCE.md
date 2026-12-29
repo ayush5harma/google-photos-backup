@@ -833,6 +833,13 @@ Where the Mac differs:
   albums do.
 - The Overview's "To back up" and "Backed up" include the chats that are on;
   there is no separate WhatsApp count as on iPhone and iPad.
+- At launch the folder is read only if a chat is on or **Include New Chats**
+  is; otherwise when **Settings > Backup** shows it. For WhatsApp for Mac's own
+  folder, macOS may ask again after a launch, also one at login.
+- A backup waits five minutes for the folder. If the read has not come back (a
+  question of macOS's left unanswered), or the folder is not there (a drive not
+  plugged in), the chats are left for a later backup, the timeline says so
+  once, and the rest of the backup goes on.
 
 ## History, timeline and report
 
@@ -845,7 +852,7 @@ Where the Mac differs:
 | `events.json` | event timeline | 400 events, none older than 14 days |
 | `messages-archive.json` | summary of the last archive run | one |
 | `whatsapp.json` | hashed chat keys: which are on, which have been seen, Include New Chats | none |
-| `whatsapp-hashes.json` | path inside the folder, size, time and hash of each file read from chats that are on | none |
+| `whatsapp-hashes.json` | hashed path, size, time and hash of each file read from chats that are on | none |
 | `Logs/` | `bridge.log`, rotated | cleaned by Clean Up |
 
 - When history passes 40 runs, the oldest run that found nothing to do goes
