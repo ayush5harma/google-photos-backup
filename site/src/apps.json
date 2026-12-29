@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.14.0",
+          "buildVersion": "49",
+          "date": "2026-12-30",
+          "localizedDescription": "WhatsApp chats as a source on iPhone and iPad: one Google Photos album per chat, with chat items archived once they are in their album. Overview shows a run's line only during a run.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.14.0/Photos-Backup-0.14.0-iOS.ipa",
+          "size": 16461235,
+          "sha256": "1f5d66ad6a9ca545c699328ce16bcd020de58afe294f40801b9d46d810390a22",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.13.1",
           "buildVersion": "48",
           "date": "2026-12-28",
