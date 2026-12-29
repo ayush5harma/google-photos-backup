@@ -809,7 +809,7 @@ With **Archive after adding to the album** on (the default), a run ends by
 archiving, per account, each chat item Google confirmed in every chat album on
 that holds it. Never archived: an item Google already had when the chat sent it,
 and one that a Photos record there (by SHA-1, or by media key) or a Photos item
-of the run also is. Records keep the SHA-1 that was sent, so no file is read
+of the run also is, or once was: editing the photo later changes nothing. Records keep the SHA-1 that was sent, so no file is read
 again and one deleted from WhatsApp since is still archived; an older record's
 file is read once, 50 at a time, and one already gone is marked and left.
 

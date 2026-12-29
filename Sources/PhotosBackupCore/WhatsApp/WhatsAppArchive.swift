@@ -56,6 +56,7 @@ public enum WhatsAppArchive {
             let gone = (state.mirrors[album.id]?.addedAssetIDs ?? []).subtracting(album.assetIDs).sorted()
             let ids = (album.assetIDs + gone).filter { id in
                 guard let record = state.uploaded[id], record.archived != true, record.unarchivable != true, !record.existing,
+                      state.neverArchived?.contains(id) != true,
                       record.archiveRefused.map({ now.timeIntervalSince($0) >= refusedRetry }) ?? true,
                       !photoKeys.contains(record.mediaKey), record.sha1.map({ !photoBytes.contains($0) }) ?? true,
                       !unfiled.contains(id) else { return false }
