@@ -61,9 +61,12 @@ public enum AlbumMirroring {
         }
     }
 
+    /// - Parameter retriesCreate: false keeps a create that got a 5xx or 408
+    ///   from being asked again in this step: it may have made the album. The
+    ///   album then stays without a key until a later run creates it.
     public static func add(_ mediaKeys: [String], to albumKey: String?, named name: String, using client: any GooglePhotosUploading,
-                           sleep: @escaping Sleeper = taskSleep) async -> AlbumStepResult {
-        var step = Step(client: client, name: name, known: albumKey, sleep: sleep)
+                           retriesCreate: Bool = true, sleep: @escaping Sleeper = taskSleep) async -> AlbumStepResult {
+        var step = Step(client: client, name: name, known: albumKey, retriesCreate: retriesCreate, sleep: sleep)
         do {
             var start = 0
             while start < mediaKeys.count {
@@ -130,6 +133,7 @@ public enum AlbumMirroring {
         let client: any GooglePhotosUploading
         let name: String
         let known: String?
+        let retriesCreate: Bool
         let sleep: Sleeper
         var albumKey: String?
         var added: [String] = []
@@ -138,10 +142,11 @@ public enum AlbumMirroring {
         var firstRefusal: GooglePhotosError?
         var retriesLeft = AlbumMirroring.retryBudget
 
-        init(client: any GooglePhotosUploading, name: String, known: String?, sleep: @escaping Sleeper) {
+        init(client: any GooglePhotosUploading, name: String, known: String?, retriesCreate: Bool, sleep: @escaping Sleeper) {
             self.client = client
             self.name = name
             self.known = known
+            self.retriesCreate = retriesCreate
             self.sleep = sleep
             albumKey = known
         }
@@ -179,7 +184,9 @@ public enum AlbumMirroring {
         mutating func create(_ keys: [String]) async throws(Stop) {
             let client = client, name = name
             do {
-                albumKey = try await call { () async throws(GooglePhotosError) in try await client.createAlbum(name: name, mediaKeys: keys) }
+                albumKey = try await call(retries: retriesCreate) { () async throws(GooglePhotosError) in
+                    try await client.createAlbum(name: name, mediaKeys: keys)
+                }
             } catch {
                 try refused(error, keys: keys)
                 if keys.count == 1 {
@@ -227,12 +234,13 @@ public enum AlbumMirroring {
         }
 
         /// Waits out Google's passing 5xx and 408, within the step's budget.
-        private mutating func call<T>(_ body: () async throws(GooglePhotosError) -> T) async throws(Stop) -> T {
+        private mutating func call<T>(retries: Bool = true,
+                                      _ body: () async throws(GooglePhotosError) -> T) async throws(Stop) -> T {
             for delay in AlbumMirroring.retryDelays + [nil] {
                 do {
                     return try await body()
                 } catch {
-                    guard let delay, Self.isTransient(error), retriesLeft > 0 else { throw .google(error) }
+                    guard retries, let delay, Self.isTransient(error), retriesLeft > 0 else { throw .google(error) }
                     retriesLeft -= 1
                     guard await sleep(delay) else { throw .stopped }
                 }
