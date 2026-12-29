@@ -84,6 +84,25 @@ public struct WhatsAppState: Codable, Equatable, Sendable {
     }
 }
 
+/// The switches as the read going now sees them. It runs on its own thread and
+/// asks before each file, so that a chat turned off meanwhile is not opened.
+public final class WhatsAppSwitches: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: WhatsAppState
+
+    public init(_ state: WhatsAppState) {
+        self.state = state
+    }
+
+    public func update(_ state: WhatsAppState) {
+        lock.withLock { self.state = state }
+    }
+
+    public func wants(_ key: String) -> Bool {
+        lock.withLock { state.wants(key) }
+    }
+}
+
 /// The choices and the file they live in. One that is there and cannot be read
 /// is never written over, as for the app's settings.
 public struct WhatsAppChoices: Sendable {

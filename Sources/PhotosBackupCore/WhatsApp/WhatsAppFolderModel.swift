@@ -46,6 +46,8 @@ public final class WhatsAppFolderModel {
     /// Both nil in fixture mode, which reads and writes nothing of the person's.
     @ObservationIgnored private let bookmark: WhatsAppFolderBookmark?
     @ObservationIgnored private let hashes: WhatsAppHashStore
+    /// What a read asks before it opens a file.
+    @ObservationIgnored private let switches: WhatsAppSwitches
     /// The read going now, and how many have been started or called off: a
     /// finished read that is no longer the latest is dropped.
     @ObservationIgnored private var scanning: Task<(WhatsAppFolderStatus, WhatsAppScanReport?), Never>?
@@ -60,7 +62,9 @@ public final class WhatsAppFolderModel {
         self.bookmark = bookmark
         self.log = log
         self.temporaryDirectory = temporaryDirectory
-        choices = WhatsAppChoices(store: directory.map { WhatsAppStore(url: $0.appendingPathComponent("whatsapp.json")) })
+        let saved = WhatsAppChoices(store: directory.map { WhatsAppStore(url: $0.appendingPathComponent("whatsapp.json")) })
+        choices = saved
+        switches = WhatsAppSwitches(saved.state)
         hashes = WhatsAppHashStore(url: directory?.appendingPathComponent("whatsapp-hashes.json"))
         hasFolder = bookmark?.isSet ?? false
         // A copy of the database a killed app left behind.
@@ -180,6 +184,7 @@ public final class WhatsAppFolderModel {
         status = nil
         bookmark?.forget()
         choices.forget()
+        switches.update(choices.state)
         hashes.remove()
         hasFolder = false
         waitingForApp = false
@@ -224,6 +229,7 @@ public final class WhatsAppFolderModel {
         } catch {
             log.failure("The WhatsApp choices could not be saved")
         }
+        switches.update(choices.state)
     }
 
     /// A pick replaces the saved folder only once it has been read: a wrong or
@@ -237,13 +243,13 @@ public final class WhatsAppFolderModel {
         status = .reading
         // Held until the bookmark is made, which needs it.
         let accessing = folder.startAccessingSecurityScopedResource()
-        let choices = state, hashes = hashes, session = hashes.session()
+        let switches = switches, hashes = hashes, session = hashes.session()
         let log = log, temporaryDirectory = temporaryDirectory
         let willScan = willScan, didScan = didScan
         let scan = Task.detached(priority: .userInitiated) {
             willScan()
             defer { didScan() }
-            return Self.scan(folder, choices: choices, hashes: hashes, session: session, temporaryDirectory: temporaryDirectory, log: log)
+            return Self.scan(folder, switches: switches, hashes: hashes, session: session, temporaryDirectory: temporaryDirectory, log: log)
         }
         scanning = scan
         return Task {
@@ -277,12 +283,12 @@ public final class WhatsAppFolderModel {
     }
 
     /// Logs counts and the kind of a failure, never a path or a chat.
-    private nonisolated static func scan(_ folder: URL, choices: WhatsAppState, hashes: WhatsAppHashStore, session: Int,
+    private nonisolated static func scan(_ folder: URL, switches: WhatsAppSwitches, hashes: WhatsAppHashStore, session: Int,
                                          temporaryDirectory: URL, log: WhatsAppLog) -> (WhatsAppFolderStatus, WhatsAppScanReport?) {
         let started = Date()
         do {
             let report = try WhatsAppMediaReader(picked: folder, temporaryDirectory: temporaryDirectory, known: hashes.known(),
-                                                 wants: { choices.wants($0) },
+                                                 wants: { switches.wants($0) },
                                                  checkpoint: { hashes.merge($0, session: session) }).scan()
             if WhatsAppFolderStatus(report: report).mayBeKept { hashes.replace(report.known, session: session) }
             let skipped = report.skipped

@@ -170,7 +170,7 @@ public struct WhatsAppMediaReader: Sendable {
     /// `known` is the last report's: files it names are not hashed again. A
     /// row cursor would not do, because an old message's file can be
     /// downloaded at any time later. `wants` says, by chat key, whose files
-    /// are opened. `checkpoint` is handed the hashes every few files and when
+    /// are opened, and is asked before each one. `checkpoint` is handed the hashes every few files and when
     /// the scan is cut off, so that the next one carries on.
     public init(picked: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                 known: [WhatsAppFileStamp: String] = [:], wants: @escaping @Sendable (String) -> Bool = { _ in true },
@@ -271,7 +271,8 @@ public struct WhatsAppMediaReader: Sendable {
         var seen: [WhatsAppFileStamp: String] = [:]
         var hashed = 0
         var openFailures = 0
-        var wanted: [String: Bool] = [:]
+        var opened: Set<String> = []
+        var passedBy: Set<String> = []
         var files: Set<String> = []
         var filesInChat: [String: Set<String>] = [:]
 
@@ -294,8 +295,9 @@ public struct WhatsAppMediaReader: Sendable {
                 continue
             }
             if row.isArchived { chats[key]?.isArchived = true }
-            let isWanted = wanted[key] ?? wants(key)
-            wanted[key] = isWanted
+            // Asked for every file: a switch can be turned off mid-read.
+            let isWanted = wants(key)
+            if isWanted { opened.insert(key) } else { passedBy.insert(key) }
             if chats[key]?.name == nil { chats[key]?.name = WhatsAppAlbumTitle.cleaned(row.name) }
             func skip(_ reason: WritableKeyPath<WhatsAppSkips, Int>) {
                 total[keyPath: reason] += 1
@@ -365,7 +367,7 @@ public struct WhatsAppMediaReader: Sendable {
         for (key, title) in titles { chats[key]?.albumTitle = title }
         return WhatsAppScanReport(chats: chatOrder.compactMap { chats[$0] }, items: itemOrder.compactMap { items[$0] },
                                   skipped: total, known: seen, hashed: hashed, files: files.count, openFailures: openFailures,
-                                  covered: Set(wanted.filter(\.value).keys))
+                                  covered: opened.subtracting(passedBy))
     }
 
     /// Copies the database with its sidecars into a private folder, reads the

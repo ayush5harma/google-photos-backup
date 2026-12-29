@@ -77,6 +77,25 @@ import Testing
         #expect(!state.wants("a") && state.wants("new"))
     }
 
+    /// The switches are asked before every file, not once a chat.
+    @Test func aChatSwitchedOffPartWayHasNoMoreFilesOpenedAndIsNotCovered() throws {
+        let fixture = try WhatsAppFixture()
+        let chat = try fixture.chat("Chat A", jid: first)
+        for index in 1...3 {
+            try fixture.media(chat: chat, path: "Media/a/\(index).jpg")
+            try fixture.file("Media/a/\(index).jpg", "a\(index)")
+        }
+        let asked = Box(0)
+        let report = try WhatsAppMediaReader(picked: fixture.data, temporaryDirectory: fixture.scratch,
+                                             wants: { _ in
+                                                 asked.value += 1
+                                                 return asked.value == 1
+                                             }).scan()
+
+        #expect(report.hashed == 1 && report.items.count == 1)
+        #expect(report.covered.isEmpty)
+    }
+
     @Test func hashesAreHandedOverAsTheScanGoesAndWhenItIsCutOff() async throws {
         let fixture = try WhatsAppFixture()
         let one = try fixture.chat("Chat A", jid: first)

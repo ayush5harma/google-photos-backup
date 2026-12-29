@@ -129,4 +129,23 @@ private final class Harness {
         model.taken()
         #expect(model.state.owed == nil)
     }
+
+    @Test func aChatTurnedOffWhileItsFolderIsReadIsNotOpened() async throws {
+        let harness = try Harness()
+        let model = harness.launch()
+        await model.choose(harness.fixture.data).value
+
+        let gate = harness.gate
+        gate.close()
+        model.willScan = { gate.pass() }
+        model.set([harness.firstKey, harness.secondKey], on: true)
+        await harness.until("the switches start a read") { gate.isHolding }
+        model.turnAllOff()
+        gate.open()
+        await harness.until("the read ends") { model.status != .reading }
+
+        #expect(model.source.items.isEmpty)
+        let hashes = harness.support.appendingPathComponent("whatsapp-hashes.json")
+        #expect(WhatsAppHashStore(url: hashes).known().isEmpty)
+    }
 }
