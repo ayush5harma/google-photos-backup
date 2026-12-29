@@ -20,6 +20,7 @@ struct OverviewView: View {
                     Columns(wide: wide) {
                         OverviewHero()
                         if !model.accounts.isEmpty { AccountsOverview() }
+                        if let counts = model.whatsAppCounts { Card { WhatsAppCountsView(counts: counts) } }
                         if !wide { stats(wide: false) }
                     } trailing: {
                         // A column of its own has room for more of both.
@@ -32,6 +33,7 @@ struct OverviewView: View {
         }
         .background(Color.pageBackground)
         .navigationTitle("Overview")
+        .onAppear { model.whatsApp.restore() }
     }
 
     private func stats(wide: Bool) -> some View {
@@ -328,7 +330,9 @@ struct HeldAlbumBanners: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(photos) waiting to be added to \u{201C}\(notice.held.title)\u{201D}").font(.headline)
+                    Text("\(photos) waiting to be added to "
+                         + WhatsAppBackup.spokenTitle(albumID: notice.held.albumID, title: notice.held.title))
+                        .font(.headline)
                     Text("More than \(BackupPlanner.linkedAlbumAddLimit) photos would have gone at once into a Google album that "
                          + "already exists\(account), so none were sent. If the album is shared, everyone in it would see them.")
                         .font(.subheadline)

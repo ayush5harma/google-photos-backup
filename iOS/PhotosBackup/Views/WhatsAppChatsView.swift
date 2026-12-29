@@ -44,7 +44,7 @@ struct WhatsAppChatsView: View {
                                                       set: { folder.includeNewChats($0) }))
                 .accessibilityIdentifier("whatsapp.newChats")
         } footer: {
-            Text("Turns on chats that appear from now on. Nothing from any chat is uploaded yet.")
+            Text("Turns on chats that appear from now on. Turning a chat off stops new uploads; nothing is removed.")
         }
     }
 

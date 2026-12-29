@@ -198,6 +198,8 @@ final class AppModel {
         }
         engine.observer = BackgroundCoordinator.shared
         self.engine = engine
+        whatsApp.albumsChanged = { [weak self] in self?.chatAlbumsChanged() }
+        whatsApp.turnedOn = { [weak self] in self?.automaticRun(trigger: .albumSelected) }
         if !fixture {
             // Here, not in launch(): a launch for a background task may have
             // no scene, so the root view's .task (launch) may never run, or
@@ -527,7 +529,10 @@ final class AppModel {
         let returned = active && !isInFront
         isInFront = active
         BackgroundCoordinator.shared.sceneChanged(active: active)
-        if active { Task { await refreshPhotosStatus() } }
+        if active {
+            Task { await refreshPhotosStatus() }
+            if whatsApp.waitingForApp { whatsApp.restore() }
+        }
         // In a timed choice nothing but iOS would start a backup that came due
         // while the app was away. A paused one stays paused.
         if returned, settings.schedule != .throughTheDay, status.phase != .paused,
@@ -681,11 +686,13 @@ final class AppModel {
     /// are not mirrored. The Mac's heldAlbumAdds.
     var heldAlbumAdds: [HeldAlbumNotice] {
         let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums
+        let chats = whatsApp.albums
         _ = addedRecordChanges
         let key = accounts.map(\.id) + [mirrored ? "mirrored" : "unmirrored"]
         if let heldCache, heldCache.key == key { return heldCache.notices }
         let notices = BackupPlanner.heldAlbumNotices(albums: albums.map(\.snapshot), accounts: accounts,
                                                      selection: state.selectedAlbumIDs, mirrorAlbums: mirrored) { record(of: $0) }
+            + WhatsAppBackup.heldNotices(albums: chats, accounts: accounts) { record(of: $0) }
         heldCache = (key, notices)
         return notices
     }
@@ -695,7 +702,8 @@ final class AppModel {
     /// albums, one is queued; otherwise one starts for that account.
     func addHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
-        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
+        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to "
+            + "\(WhatsAppBackup.spokenTitle(albumID: notice.held.albumID, title: notice.held.title)), as asked.")
         guard canReadPhotos, runnableAccounts.contains(where: { $0.id == notice.account }) else { return }
         if engine.takesOnlyPicks {
             engine.backUpAfterPicks(to: .only(notice.account))
@@ -708,8 +716,8 @@ final class AppModel {
     /// album; photos added to it later still go in.
     func skipHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.skipAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
-        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for \"\(notice.held.title)\": "
-            + "they stay out of its Google album.")
+        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for "
+            + "\(WhatsAppBackup.spokenTitle(albumID: notice.held.albumID, title: notice.held.title)): they stay out of its Google album.")
     }
 
     func progress(of album: LibraryAlbum) -> AlbumProgress {
@@ -717,9 +725,10 @@ final class AppModel {
     }
 
     var summary: BackupSummary {
-        let albums = albums, state = state
+        let albums = albums, state = state, chats = whatsApp.albums
         if let summaryCache { return summaryCache }
-        let summary = BackupPlanner.summary(albums: albums.map(\.snapshot), state: state, includingHidden: true)
+        let photos = BackupPlanner.summary(albums: albums.map(\.snapshot), state: state, includingHidden: true)
+        let summary = WhatsAppBackup.summary(photos, chats: chats, state: state)
         summaryCache = summary
         return summary
     }
@@ -728,11 +737,12 @@ final class AppModel {
     /// the primary only, as on the Mac: no other account is sent one.
     func summary(of id: String) -> BackupSummary {
         if id == activeAccountID { return summary }
-        let albums = albums, selection = state.selectedAlbumIDs
+        let albums = albums, selection = state.selectedAlbumIDs, chats = whatsApp.albums
         if let cached = accountSummaries[id], cached.selection == selection { return cached.summary }
         var record = accountLibrary.state(for: id) ?? BackupState()
         record.selectedAlbumIDs = selection
-        let summary = BackupPlanner.summary(albums: albums.map(\.snapshot), state: record, includingHidden: false)
+        let photos = BackupPlanner.summary(albums: albums.map(\.snapshot), state: record, includingHidden: false)
+        let summary = WhatsAppBackup.summary(photos, chats: chats, state: record)
         accountSummaries[id] = (selection, summary)
         return summary
     }
@@ -754,6 +764,27 @@ final class AppModel {
         let targets = targetAccounts
         if targets.isEmpty || targets.contains(where: { $0.id == activeAccountID }) { return summary }
         return summary(of: targets[0].id)
+    }
+
+    /// The chats that are on, counted against the accounts a run goes to; nil
+    /// while none is on or the folder has not been read.
+    var whatsAppCounts: WhatsAppCounts? {
+        let chats = whatsApp.albums, failed = engine.failedItems
+        _ = addedRecordChanges
+        guard !chats.isEmpty else { return nil }
+        return WhatsAppBackup.counts(albums: chats, records: targetAccounts.map { record(of: $0.id) ?? BackupState() },
+                                     failed: failed)
+    }
+
+    private func chatAlbumsChanged() {
+        summaryCache = nil
+        heldCache = nil
+        accountSummaries = [:]
+    }
+
+    /// Reads the WhatsApp folder ahead of a run that has to size its backlog.
+    func prepareWhatsApp() async {
+        _ = await whatsApp.prepareForRun(background: UIApplication.shared.applicationState != .active)
     }
 
     /// One account's upload history; the next backup checks everything again.

@@ -23,7 +23,11 @@ struct WhatsAppSection: View {
                 }
             }
             .onAppear { folder.restore() }
-            if let status = folder.status {
+            if folder.waitingForApp {
+                Text("WhatsApp is waiting for the app to be opened")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("whatsapp.status")
+            } else if let status = folder.status {
                 HStack(spacing: 10) {
                     if status == .reading { ProgressView() }
                     Text(status.text).foregroundStyle(.secondary)
@@ -44,7 +48,8 @@ struct WhatsAppSection: View {
         } header: {
             Text("WhatsApp")
         } footer: {
-            Text("This needs a WhatsApp whose folder shows in the Files app. The App Store WhatsApp's does not. Nothing from it is uploaded yet.")
+            Text("This needs a WhatsApp whose folder shows in the Files app. The App Store WhatsApp's does not. "
+                 + "Chats you turn on are backed up, each into its own album.")
         }
     }
 }

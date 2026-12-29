@@ -47,6 +47,7 @@ struct ActivityView: View {
     private var current: some View {
         Section {
             RunPanel()
+            if let counts = model.whatsAppCounts { WhatsAppCountsView(counts: counts) }
         }
     }
 

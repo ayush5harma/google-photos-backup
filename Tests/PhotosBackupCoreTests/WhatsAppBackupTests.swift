@@ -23,6 +23,8 @@ import Testing
         #expect(source.albums(on: []).isEmpty)
         #expect(source.item("whatsapp:3")?.chatKeys == ["b"])
         #expect(WhatsAppBackup.isChatAlbum(a) && !WhatsAppBackup.isChatAlbum("picked"))
+        #expect(WhatsAppBackup.chatKey(of: a) == "a")
+        #expect(WhatsAppBackup.chatKey(of: "picked") == nil)
         #expect(WhatsAppBackup.isItem("whatsapp:1") && !WhatsAppBackup.isItem("8F0C/L0/001"))
     }
 

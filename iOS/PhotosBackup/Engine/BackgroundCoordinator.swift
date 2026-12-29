@@ -216,6 +216,8 @@ final class BackgroundCoordinator: BackupRunObserver {
         Task { @MainActor in
             defer { self.deciding -= 1 }
             await model.reloadAlbums()
+            // Its items count against the half minute too.
+            await model.prepareWhatsApp()
             if !model.status.isActive { await model.conditions.refreshNetwork() }
             guard self.isOpen(id) else { return }
             if !model.status.isActive,
@@ -298,6 +300,7 @@ final class BackgroundCoordinator: BackupRunObserver {
         // network it is on now.
         model.conditions.readPower()
         await model.reloadAlbums()
+        await model.prepareWhatsApp()
         if !model.status.isActive { await model.conditions.refreshNetwork() }
         if let reason = model.conditions.blocking(for: model.settings) {
             model.holdAutomaticRun(.shortcut)

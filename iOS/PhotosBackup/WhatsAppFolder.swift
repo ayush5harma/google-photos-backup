@@ -3,24 +3,33 @@ import Observation
 import PhotosBackupCore
 
 /// The WhatsApp folder picked in Settings: kept as a bookmark, read off the
-/// main thread, with the chats the person turned on. Nothing from it is
-/// uploaded yet.
+/// main thread, with the chats the person turned on. A backup reads it again
+/// as it starts.
 @MainActor
 @Observable
 final class WhatsAppFolderModel {
     private(set) var hasFolder: Bool
     private(set) var status: WhatsAppFolderStatus?
-    /// The chats of the last good read, most media first. Their names live
-    /// here and nowhere else.
-    private(set) var chats: [WhatsAppChat] = []
+    /// The last good read. Chat names live here and nowhere else.
+    private(set) var source = WhatsAppSource(chats: [], items: [])
     private(set) var leftOutChats = 0
     private(set) var state = WhatsAppState()
+    /// The chats that are on, as albums (WhatsAppSource.albums).
+    private(set) var albums: [AlbumSnapshot] = []
+    /// A backup in the background could not read the folder.
+    private(set) var waitingForApp = false
+    /// The folder of the last good read, whose access a run holds.
+    @ObservationIgnored private(set) var folder: URL?
+    /// Called when `albums` changed, and when a chat was turned on.
+    @ObservationIgnored var albumsChanged: () -> Void = {}
+    @ObservationIgnored var turnedOn: () -> Void = {}
     /// Both nil in fixture mode, which reads and writes nothing of the person's.
     @ObservationIgnored private let bookmark: WhatsAppFolderBookmark?
     @ObservationIgnored private let store: WhatsAppStore?
     /// A state file that is there and cannot be read is never written over.
     @ObservationIgnored private var mayWrite = true
-    @ObservationIgnored private var reading: Task<(WhatsAppFolderStatus, WhatsAppScanReport?), Never>?
+    @ObservationIgnored private var work: Task<(WhatsAppFolderStatus, WhatsAppScanReport?), Never>?
+    @ObservationIgnored private var loading: Task<Bool, Never>?
     @ObservationIgnored private var restored = false
 
     init(defaults: UserDefaults?, directory: URL?) {
@@ -35,17 +44,48 @@ final class WhatsAppFolderModel {
         }
     }
 
+    var chats: [WhatsAppChat] { source.chats }
     var chatsOn: Int { chats.count { state.isOn($0.key) } }
+    /// Whether a backup has anything to look for in the folder.
+    var isWanted: Bool { hasFolder && (!state.chatsOn.isEmpty || state.includeNewChats) }
 
-    /// The remembered folder, read once a launch without asking for it again.
+    /// The remembered folder, read once a launch without asking for it again,
+    /// and again when a background backup could not.
     func restore() {
-        guard !restored, let bookmark else { return }
+        guard !restored || waitingForApp, status != .reading, let bookmark else { return }
         restored = true
         do {
             if let folder = try bookmark.resolve() { read(folder, picked: false) }
         } catch {
+            waitingForApp = false
             status = .unreadable
         }
+    }
+
+    /// Reads the folder for a run. False when there is nothing to take from
+    /// it: not wanted, or not readable, which never fails the run.
+    func prepareForRun(background: Bool) async -> Bool {
+        guard isWanted, let bookmark else { return false }
+        var read = false
+        if status == .reading, let loading {
+            read = await loading.value
+        } else {
+            do {
+                if let folder = try bookmark.resolve() {
+                    restored = true
+                    read = await self.read(folder, picked: false).value
+                }
+            } catch {
+                status = .unreadable
+            }
+        }
+        if !read, background { waitingForApp = true }
+        return read
+    }
+
+    /// A file of a run could not be opened in the background.
+    func wait() {
+        waitingForApp = true
     }
 
     func choose(_ folder: URL) {
@@ -60,23 +100,35 @@ final class WhatsAppFolderModel {
     /// Lets the folder go, with its chats and switches: a folder picked later
     /// starts with everything off.
     func forget() {
-        reading?.cancel()
+        work?.cancel()
         bookmark?.forget()
         store?.remove()
         mayWrite = true
         hasFolder = false
+        waitingForApp = false
         status = nil
-        chats = []
+        folder = nil
+        source = WhatsAppSource(chats: [], items: [])
         leftOutChats = 0
         state = WhatsAppState()
+        makeAlbums()
     }
 
     func set(_ keys: [String], on: Bool) {
         change { $0.set(keys, on: on) }
+        makeAlbums()
+        if on { turnedOn() }
     }
 
     func includeNewChats(_ include: Bool) {
         change { $0.includeNewChats = include }
+    }
+
+    private func makeAlbums() {
+        let made = source.albums(on: state.chatsOn)
+        guard made != albums else { return }
+        albums = made
+        albumsChanged()
     }
 
     private func change(_ body: (inout WhatsAppState) -> Void) {
@@ -91,20 +143,22 @@ final class WhatsAppFolderModel {
 
     /// A pick replaces the saved folder only once it has been read: a wrong or
     /// unreadable one shows its line and leaves the saved folder alone.
-    private func read(_ folder: URL, picked: Bool) {
-        reading?.cancel()
+    @discardableResult
+    private func read(_ folder: URL, picked: Bool) -> Task<Bool, Never> {
+        work?.cancel()
         status = .reading
         // Held until the bookmark is made, which needs it.
         let accessing = folder.startAccessingSecurityScopedResource()
         let known = state.known
-        let work = Task.detached(priority: .userInitiated) { Self.scan(folder, known: known) }
-        reading = work
-        Task {
+        let scanning = Task.detached(priority: .userInitiated) { Self.scan(folder, known: known) }
+        work = scanning
+        let finished = Task { () -> Bool in
             defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
-            let (result, report) = await work.value
-            guard !work.isCancelled else { return }
+            let (result, report) = await scanning.value
+            guard !scanning.isCancelled else { return false }
             status = result
-            guard result.mayBeKept, let report else { return }
+            waitingForApp = false
+            guard result.mayBeKept, let report else { return false }
             if picked {
                 do {
                     try bookmark?.save(folder)
@@ -115,13 +169,18 @@ final class WhatsAppFolderModel {
                 }
                 hasFolder = bookmark?.isSet ?? false
             }
-            chats = report.listedChats
+            self.folder = folder
+            source = WhatsAppSource(report: report)
             leftOutChats = report.leftOutChats
             change {
                 $0.known = report.known
                 $0.meet(report.listedChats.map(\.key))
             }
+            makeAlbums()
+            return true
         }
+        loading = finished
+        return finished
     }
 
     /// Logs counts and the kind of a failure, never a path or a chat.

@@ -58,6 +58,9 @@ public enum WhatsAppBackup {
 
     public static func albumID(for chatKey: String) -> String { albumPrefix + chatKey }
     public static func isChatAlbum(_ albumID: String) -> Bool { albumID.hasPrefix(albumPrefix) }
+    public static func chatKey(of albumID: String) -> String? {
+        isChatAlbum(albumID) ? String(albumID.dropFirst(albumPrefix.count)) : nil
+    }
     public static func isItem(_ assetID: String) -> Bool { assetID.hasPrefix("whatsapp:") }
 
     /// How the timeline, a log or a notification refers to an album: a chat
