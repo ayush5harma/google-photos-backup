@@ -44,6 +44,15 @@ public struct WhatsAppState: Codable, Equatable, Sendable {
     /// Every chat seen so far, by key, and whether it is on. Turning a chat
     /// off only stops new uploads.
     public private(set) var choices: [String: Bool] = [:]
+    /// Unset until the person moves the switch, also in choices saved before
+    /// there was one.
+    private var archives: Bool?
+    /// "Archive after adding to the album", on unless turned off. Turning it
+    /// off unarchives nothing.
+    public var archivesFiled: Bool {
+        get { archives ?? true }
+        set { archives = newValue }
+    }
     /// A background backup left WhatsApp out: the next one that can read the
     /// folder is still owed, also after a relaunch.
     public var owed: Bool?

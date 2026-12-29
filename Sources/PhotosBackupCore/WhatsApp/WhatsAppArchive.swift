@@ -1,0 +1,103 @@
+import Foundation
+
+/// Chat items that are in their album leave Google Photos' main view.
+public enum WhatsAppArchive {
+    public struct Outcome: Equatable, Sendable {
+        /// Items Google confirmed, and items left for the next run.
+        public var archived = 0
+        public var failed = 0
+
+        public init(archived: Int = 0, failed: Int = 0) {
+            self.archived = archived
+            self.failed = failed
+        }
+    }
+
+    /// Google's dedup key for a file's bytes: the SHA-1 in URL-safe base64
+    /// without padding (gpmc 0.9.0 utils.urlsafe_base64, its move_to_trash).
+    public static func dedupKey(sha1: Data) -> String {
+        sha1.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// What an account has left to archive, chat by chat: each item Google
+    /// confirmed in every chat album of `albums` that holds it, not archived
+    /// yet, and not also a Photos item. The same bytes get the same media key,
+    /// so a camera-roll photo that was sent in a chat too stays where it is.
+    public static func due(albums: [AlbumSnapshot], state: BackupState) -> [[String]] {
+        let photos = Set(state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value.mediaKey))
+        var unfiled: Set<String> = []
+        for album in albums {
+            // Only what Google confirmed: members held, skipped or taken as
+            // known are not in the album.
+            let mirror = state.mirrors[album.id]
+            let filed = mirror?.googleAlbumID == nil ? [] : mirror?.addedAssetIDs ?? []
+            unfiled.formUnion(album.assetIDs.filter { !filed.contains($0) })
+        }
+        var listed: Set<String> = []
+        return albums.compactMap { album in
+            let ids = album.assetIDs.filter { id in
+                guard let record = state.uploaded[id], record.archived != true,
+                      !photos.contains(record.mediaKey), !unfiled.contains(id) else { return false }
+                return listed.insert(id).inserted
+            }
+            return ids.isEmpty ? nil : ids
+        }
+    }
+
+    /// Archives `chats` (from `due`), one call a chat of at most 500 items.
+    /// `confirmed` gets each call's items once Google answers, so a run cut
+    /// short keeps what it did. A refused call costs only its own items; a
+    /// failure of the account or the network ends the attempt. Nothing is
+    /// thrown: what is left is due again next run, and archiving twice changes
+    /// nothing.
+    /// - Parameters:
+    ///   - photos: SHA-1s of the Photos items this run had in hand.
+    ///   - sha1: nil when the file is gone, changed or unreadable.
+    public static func send(_ chats: [[String]], excluding photos: Set<Data>,
+                            isolation: isolated (any Actor)? = #isolation,
+                            sha1: (String) async -> Data?,
+                            archive: ([String]) async throws(GooglePhotosError) -> Void,
+                            confirmed: ([String]) -> Void) async -> Outcome {
+        var outcome = Outcome()
+        var left = chats.reduce(0) { $0 + $1.count }
+        for chat in chats {
+            for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
+                let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
+                var ids: [String] = [], keys: [String] = []
+                for id in batch {
+                    if Task.isCancelled { break }
+                    guard let hash = await sha1(id) else {
+                        outcome.failed += 1
+                        continue
+                    }
+                    guard !photos.contains(hash) else { continue }
+                    ids.append(id)
+                    keys.append(dedupKey(sha1: hash))
+                }
+                if Task.isCancelled {
+                    outcome.failed += left
+                    return outcome
+                }
+                left -= batch.count
+                guard !keys.isEmpty else { continue }
+                do {
+                    try await archive(keys)
+                    confirmed(ids)
+                    outcome.archived += ids.count
+                } catch {
+                    outcome.failed += ids.count
+                    switch error {
+                    case .http, .invalidResponse: continue
+                    case .auth, .invalidCredential, .storageFull, .rateLimited, .network:
+                        outcome.failed += left
+                        return outcome
+                    }
+                }
+            }
+        }
+        return outcome
+    }
+}

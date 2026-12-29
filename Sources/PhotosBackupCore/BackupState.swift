@@ -28,6 +28,8 @@ public struct BackupRecord: Codable, Equatable, Sendable {
     public var existing: Bool
     /// Photos assets only; Messages items never change.
     public var editStamp: EditStamp?
+    /// WhatsApp items only: Google confirmed it left the main view.
+    public var archived: Bool?
 
     public init(mediaKey: String, date: Date, existing: Bool, editStamp: EditStamp? = nil) {
         self.mediaKey = mediaKey
@@ -155,6 +157,12 @@ public struct BackupState: Codable, Equatable, Sendable {
             }
         }
         uploaded[assetID] = BackupRecord(mediaKey: mediaKey, date: date, existing: existing, editStamp: stamp)
+    }
+
+    /// Google confirmed these left the main view. An upload forgotten and
+    /// sent again starts without it.
+    public mutating func markArchived(_ assetIDs: some Sequence<String>) {
+        for assetID in assetIDs { uploaded[assetID]?.archived = true }
     }
 
     /// The asset changed but Google's copy is still the right version (a

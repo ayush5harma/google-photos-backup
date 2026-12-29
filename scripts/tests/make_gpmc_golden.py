@@ -42,6 +42,9 @@ ALBUM_NAME = "Trips – Jibhi 2026"
 ALBUM_KEY = "AF1QipAlbumKey0001"
 MEDIA_KEYS = ["AF1QipKeyOne", "AF1QipKeyTwo", "AF1QipKeyThree"]
 UPLOAD_ID = "fake-upload-id_42"
+# SHA-1s whose dedup keys (URL-safe base64, unpadded, as gpmc's move_to_trash
+# derives them) exercise both characters that differ from plain base64.
+ARCHIVE_SHA1S = [SHA1_A, SHA1_B, bytes([0xFB, 0xFF] * 10)]
 AUTH_DATA = (
     "androidId=3a1b2c3d4e5f6071&app=com.google.android.apps.photos&callerPkg=com.google.android.apps.photos"
     "&callerSig=38918a453d07199354f8b19af05ec6562ced5788&client_sig=38918a453d07199354f8b19af05ec6562ced5788"
@@ -175,6 +178,13 @@ def record(site_packages: str) -> tuple[list[tuple[str, Recorded]], dict[str, by
     api.add_media_to_album(ALBUM_KEY, MEDIA_KEYS)
     out.append(("addToAlbum", recorder.last()))
 
+    # Archiving, as Replicate's flags() calls it.
+    from gpmc import utils
+    recorder.answers.append(FakeResponse(b""))
+    api.set_archived(dedup_keys=[utils.urlsafe_base64(base64.b64encode(sha1).decode()) for sha1 in ARCHIVE_SHA1S],
+                     is_archived=True)
+    out.append(("archive", recorder.last()))
+
     # The bridge's read-back of a key an album refused (_read_back).
     recorder.answers.append(FakeResponse(_download_answer(bbp)))
     api.get_download_urls(MEDIA_KEYS[0])
@@ -223,6 +233,7 @@ def emit(calls: list[tuple[str, Recorded]], extra: dict[str, bytes], site_packag
         f"    static let albumKey = {swift_string(ALBUM_KEY)}",
         f"    static let mediaKeys = [{', '.join(swift_string(k) for k in MEDIA_KEYS)}]",
         f"    static let uploadID = {swift_string(UPLOAD_ID)}",
+        f"    static let archiveSHA1s = [{', '.join(swift_string(s.hex()) for s in ARCHIVE_SHA1S)}]",
         "",
         "    struct Call {",
         "        let method: String",

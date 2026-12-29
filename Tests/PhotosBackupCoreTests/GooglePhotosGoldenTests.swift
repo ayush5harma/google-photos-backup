@@ -131,11 +131,12 @@ import Testing
         #expect(try await client.createAlbum(name: Golden.albumName, mediaKeys: Golden.mediaKeys) == Golden.albumKey)
         try await client.addToAlbum(Golden.albumKey, mediaKeys: Golden.mediaKeys)
         #expect(try await client.hasOriginalDownload(mediaKey: Golden.mediaKeys[0]))
+        try await client.archive(dedupKeys: Golden.archiveSHA1s.map { WhatsAppArchive.dedupKey(sha1: Data(hex: $0)) })
 
         let sent = stub.requests
         let names = ["auth", "findRemoteMedia", "uploadStart", "uploadPut"]
             + UploadQuality.allCases.flatMap { ["commitOne_\($0.rawValue)", "commitBatch_\($0.rawValue)"] }
-            + ["createAlbum", "addToAlbum", "downloadURLs"]
+            + ["createAlbum", "addToAlbum", "downloadURLs", "archive"]
         try #require(sent.count == names.count)
         for (request, name) in zip(sent, names) {
             if name.hasPrefix("commitBatch_") {

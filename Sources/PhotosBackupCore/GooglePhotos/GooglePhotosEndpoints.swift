@@ -50,4 +50,5 @@ enum GooglePhotosMethod: String, Sendable, CaseIterable {
     case commitUpload = "16538846908252377752"
     case createAlbum = "8386163679468898444"
     case addMediaToAlbum = "484917746253879292"
+    case setArchived = "6715446385130606868"
 }

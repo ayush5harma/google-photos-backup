@@ -212,6 +212,10 @@ public final class WhatsAppFolderModel {
         makeAlbums()
     }
 
+    public func archiveFiled(_ archive: Bool) {
+        change { $0.archivesFiled = archive }
+    }
+
     public func includeNewChats(_ include: Bool) {
         change { $0.includeNewChats = include }
     }
