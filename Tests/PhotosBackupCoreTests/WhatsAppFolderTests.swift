@@ -75,6 +75,7 @@ import Testing
         #expect(WhatsAppFolderStatus(error: WhatsAppReadError.unreadable).text == "Photos Backup cannot read this folder")
         #expect(WhatsAppFolderStatus(error: WhatsAppReadError.databaseUnreadable).text
             == "Photos Backup cannot read the WhatsApp database in this folder")
+        #expect(WhatsAppFolderStatus.notKept.text == "Photos Backup cannot keep access to this folder")
         // Any other failure is said without its text, which can hold a path.
         #expect(WhatsAppFolderStatus(error: CocoaError(.fileReadNoPermission)) == .unreadable)
     }

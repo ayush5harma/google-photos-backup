@@ -71,6 +71,7 @@ enum ConnectState: Equatable {
 final class AppModel {
     let library = PhotoLibrary()
     let conditions = ConditionsMonitor()
+    let whatsApp: WhatsAppFolderModel
     let diagnostics: Diagnostics
     let isFixture: Bool
     @ObservationIgnored let notifier: Notifier
@@ -171,6 +172,7 @@ final class AppModel {
         isFixture = fixture
         self.makeReplicateBridge = makeReplicateBridge
         notifier = Notifier(enabled: !fixture)
+        whatsApp = WhatsAppFolderModel(defaults: fixture ? nil : AppEnvironment.defaults)
         // Before launch ends, so the tap that started the app is delivered.
         notifier.activate()
         let support = AppEnvironment.supportDirectory

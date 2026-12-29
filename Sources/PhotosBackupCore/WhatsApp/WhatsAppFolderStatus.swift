@@ -8,6 +8,8 @@ public enum WhatsAppFolderStatus: Equatable, Sendable {
     case noData
     case unreadable
     case databaseUnreadable
+    /// No bookmark could be made: the folder would be asked for again.
+    case notKept
 
     public init(report: WhatsAppScanReport) {
         // Files that are all there and all refused are not "0 photos".
@@ -34,6 +36,7 @@ public enum WhatsAppFolderStatus: Equatable, Sendable {
         case .noData: "This folder has no WhatsApp data"
         case .unreadable: "Photos Backup cannot read this folder"
         case .databaseUnreadable: "Photos Backup cannot read the WhatsApp database in this folder"
+        case .notKept: "Photos Backup cannot keep access to this folder"
         }
     }
 }
