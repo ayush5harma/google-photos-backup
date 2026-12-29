@@ -436,17 +436,24 @@ final class NativeBackupEngine: BackupEngine {
     private func watchUplink() -> Task<Void, Never> {
         Task { [weak self] in
             while !Task.isCancelled {
-                self?.readUplink()
+                await self?.readUplink()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    private func readUplink() {
+    private func readUplink() async {
         let network = model.conditions.network
         let speed = uplink.bytesPerSecond()
-        if status.network != network { status.network = network }
+        let changed = status.network != network
+        if changed { status.network = network }
         if status.bytesPerSecond != speed { status.bytesPerSecond = speed }
+        // A batch already going narrows too: `send` recaps only as it starts,
+        // and one begun on Wi-Fi would go on starting files 16 wide on mobile
+        // data (review, 2026-12-30).
+        guard changed else { return }
+        let cap = UplinkRule.uploadCap(for: network)
+        for lane in lanes { await lane.upload.recap(cap) }
     }
 
     // MARK: - Timing
