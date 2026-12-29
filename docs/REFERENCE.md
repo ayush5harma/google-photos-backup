@@ -886,8 +886,9 @@ shortcuts.
 
 ## Not done yet
 
-- Live Photos upload as their still image; the motion part is not sent, because
-  gpmc cannot attach it.
+- From the Photos library, Live Photos upload as their still image; the motion
+  part is not sent, because gpmc cannot attach it. The iCloud Photos source
+  sends the still and the motion as two separate files.
 - Google storage-full detection: gpmc 0.9.0 drops the response that tells a
   full account from any other refusal, so the bridge cannot report
   `storage_full`. The app has the wording and an Overview banner ready for it; for

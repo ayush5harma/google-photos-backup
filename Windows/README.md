@@ -49,7 +49,7 @@ The hamburger button switches between labeled navigation and a compact icon rail
 ## Set up and back up
 
 1. Open **Settings** and choose **Sign in with Google**. Complete Google's sign-in in the embedded window. The app checks the resulting credential before saving it, encrypted with Windows DPAPI for your Windows account. **Add account** repeats this for [another account](#several-google-accounts).
-2. Open **Folders** and add the photo or video folders you want to back up. Subfolders are scanned too. Nested symbolic links and reparse points are skipped; select a real folder as the root. An unreadable source stops the scan rather than reporting a successful backup.
+2. Open **Folders** and add the photo or video folders you want to back up. Subfolders are scanned too. It takes JPEG, PNG, HEIC, HEIF, GIF, WebP, TIFF, BMP and AVIF pictures and MP4, MOV, M4V, AVI, MKV and 3GP videos. Nested symbolic links and reparse points are skipped; select a real folder as the root. An unreadable source stops the scan rather than reporting a successful backup.
 3. Choose your upload quality in **Settings**. Original quality uses gpmc's Pixel XL mode. Google determines storage accounting; verify your account after a small initial backup. A finite test is not a guarantee of unlimited storage.
 4. **Create Google Photos albums for folders** in **Settings** is on by default: each selected root folder becomes an album in Google Photos. Turn it off if you do not want that.
 5. Open **Overview** and start a backup. Keep the app open. You can pause between batches, resume, or stop the run. **Activity** shows completed runs and failure counts.
@@ -130,8 +130,12 @@ dotnet test Windows/GooglePhotosBackup.Core.Tests/GooglePhotosBackup.Core.Tests.
 uv run --no-project --python 3.13 python -B -m unittest discover -s Bridge/tests
 ```
 
+## Connected phones and cameras
+
+**Connected devices** lists the media of a phone or camera that Windows exposes as portable storage (DCIM), and of an Android phone you have paired with adb yourself (`adb.exe` must be on `PATH`; it is not bundled). You choose the files; a private copy is staged, 2 GB at most, and sent to the primary account. The originals stay on the device. A list shows at most 2,000 files. Importing through the window on physical Windows hardware has not been verified.
+
 ## iCloud Photos
 
 The Windows preview includes an iCloud Photos source. Connect Google first, then open **iCloud Photos** and follow the Apple Account password and verification-code prompts. An iCloud for Windows installation or existing Windows iCloud sign-in is not required. Expired sessions return you to sign-in rather than silently reporting success.
 
-With several Google accounts, iCloud Photos goes to the primary one. A backup keeps the iCloud originals. An experimental clean-up, off by default, can move up to 100 items at a time to iCloud Recently Deleted after checking the Google copy byte for byte, once you have confirmed it. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup).
+With several Google accounts, iCloud Photos goes to the primary one. It is started by hand, always uploads at Original quality, and sends the motion part of a Live Photo as a separate video. A backup keeps the iCloud originals. An experimental clean-up, off by default, can move up to 100 items at a time to iCloud Recently Deleted after checking the Google copy byte for byte, once you have confirmed it. See [iCloud setup and limitations](../docs/SETUP.md#icloud-photos-backup).

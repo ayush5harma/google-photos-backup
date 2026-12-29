@@ -12,7 +12,7 @@ backup records, the planner, the timeline and history, the diagnostic report,
   <img src="../docs/ios-settings-dark.png" width="260" alt="Settings with three accounts, in dark mode">
 </p>
 
-The screenshots predate the Replicate tab.
+The screenshots predate the Replicate tab and WhatsApp.
 
 ## What it does
 
@@ -63,7 +63,9 @@ The screenshots predate the Replicate tab.
   grid and Settings shows its list beside the open page. Sign-in on Google's own page; each account's
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
-  backups and for problems that need you, if you allow them.
+  backups and for problems that need you, if you allow them: both switches in
+  Settings > Notifications start on, but the app asks iOS for permission only
+  when one is turned on, so turn one off and on again to be asked.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 
@@ -76,8 +78,8 @@ inside the app.
 
 **Settings > WhatsApp** is for backing up the photos and videos of the chats you
 choose, one Google Photos album per chat, named "WhatsApp – <chat name>".
-iPhone and iPad only for now, and so far run only in the simulator with a
-made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
+From version 0.14.0, iPhone and iPad only, and so far run only in the simulator
+with a made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
 
 - You need a WhatsApp whose data folder shows in the Files app. The App Store
   WhatsApp's does not. Choose that folder, or the one that contains it.
