@@ -91,6 +91,8 @@ final class AppModel {
     @ObservationIgnored private var summaryCache: BackupSummary?
     /// heldAlbumAdds, kept like the summary; keyed by what else it reads.
     @ObservationIgnored private var heldCache: (key: [String], notices: [HeldAlbumNotice])?
+    /// whatsAppCounts, kept like the summary: it walks every chat item.
+    @ObservationIgnored private var countsCache: (targets: [String], failed: Set<String>, counts: WhatsAppCounts)?
     /// Bumped when an added account's record changes: those records live in
     /// accountLibrary, which the views do not observe.
     private var addedRecordChanges = 0
@@ -124,6 +126,7 @@ final class AppModel {
         didSet {
             summaryCache = nil
             heldCache = nil
+            countsCache = nil
             accountSummaries = [:]
         }
     }
@@ -133,6 +136,7 @@ final class AppModel {
         didSet {
             summaryCache = nil
             heldCache = nil
+            countsCache = nil
         }
     }
     var settings: BackupSettings {
@@ -199,7 +203,7 @@ final class AppModel {
         engine.observer = BackgroundCoordinator.shared
         self.engine = engine
         whatsApp.albumsChanged = { [weak self] in self?.chatAlbumsChanged() }
-        whatsApp.turnedOn = { [weak self] in self?.automaticRun(trigger: .albumSelected) }
+        whatsApp.hasNewWork = { [weak self] in self?.automaticRun(trigger: .albumSelected) }
         if !fixture {
             // Here, not in launch(): a launch for a background task may have
             // no scene, so the root view's .task (launch) may never run, or
@@ -531,7 +535,7 @@ final class AppModel {
         BackgroundCoordinator.shared.sceneChanged(active: active)
         if active {
             Task { await refreshPhotosStatus() }
-            if whatsApp.waitingForApp { whatsApp.restore() }
+            whatsApp.restore()
         }
         // In a timed choice nothing but iOS would start a backup that came due
         // while the app was away. A paused one stays paused.
@@ -769,14 +773,18 @@ final class AppModel {
     /// The chats that are on, counted against the accounts a run goes to; nil
     /// while none is on or the folder has not been read.
     var whatsAppCounts: WhatsAppCounts? {
-        let chats = whatsApp.albums, failed = engine.failedItems
-        _ = addedRecordChanges
+        let chats = whatsApp.albums, failed = engine.failedItems, targets = targetAccounts.map(\.id)
+        // Read even on a cache hit, so that the views follow the records.
+        _ = (state, addedRecordChanges)
         guard !chats.isEmpty else { return nil }
-        return WhatsAppBackup.counts(albums: chats, records: targetAccounts.map { record(of: $0.id) ?? BackupState() },
-                                     failed: failed)
+        if let countsCache, countsCache.targets == targets, countsCache.failed == failed { return countsCache.counts }
+        let counts = WhatsAppBackup.counts(albums: chats, records: targets.map { record(of: $0) ?? BackupState() }, failed: failed)
+        countsCache = (targets, failed, counts)
+        return counts
     }
 
     private func chatAlbumsChanged() {
+        countsCache = nil
         summaryCache = nil
         heldCache = nil
         accountSummaries = [:]
@@ -840,6 +848,7 @@ final class AppModel {
     private func addedRecordChanged(_ id: String) {
         accountSummaries[id] = nil
         heldCache = nil
+        countsCache = nil
         addedRecordChanges += 1
     }
 

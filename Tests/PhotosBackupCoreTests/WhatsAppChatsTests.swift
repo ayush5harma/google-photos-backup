@@ -115,6 +115,18 @@ import Testing
         for secret in ["Chat A", "15550100", "Media", "a.jpg"] { #expect(!text.contains(secret)) }
     }
 
+    @Test func aChatLeftOutInTheBackgroundIsStillOwedAfterARelaunch() throws {
+        let fixture = try WhatsAppFixture()
+        let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))
+        // A file written before the mark existed still loads.
+        try Data(#"{"includeNewChats":true,"choices":{},"known":[]}"#.utf8).write(to: store.url)
+        var state = try store.load()
+        #expect(state.includeNewChats && state.owed == nil)
+        state.owed = true
+        try store.save(state)
+        #expect(try store.load().owed == true)
+    }
+
     @Test func aDamagedStateFileThrowsRatherThanReadingAsEmpty() throws {
         let fixture = try WhatsAppFixture()
         let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))

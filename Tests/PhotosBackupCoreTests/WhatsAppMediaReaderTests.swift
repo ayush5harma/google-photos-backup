@@ -26,6 +26,26 @@ import Testing
         }
     }
 
+    @Test func aCancelledReadStopsRatherThanFinishing() async throws {
+        let fixture = try WhatsAppFixture()
+        let chat = try fixture.chat("Chat A", jid: "15550100@s.whatsapp.net")
+        try fixture.media(chat: chat, path: "Media/a/1/2/one.jpg")
+        try fixture.file("Media/a/1/2/one.jpg", "one")
+        let picked = fixture.data, scratch = fixture.scratch
+
+        let stopped = await Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try WhatsAppMediaReader(picked: picked, temporaryDirectory: scratch).scan()
+                return false
+            } catch {
+                return error is CancellationError
+            }
+        }.value
+        #expect(stopped)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+    }
+
     @Test func aFolderWithoutTheDatabaseSaysSo() throws {
         let fixture = try WhatsAppFixture()
         fixture.close()

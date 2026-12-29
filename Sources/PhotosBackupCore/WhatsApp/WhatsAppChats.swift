@@ -37,6 +37,9 @@ public struct WhatsAppState: Codable, Equatable, Sendable {
     /// off only stops new uploads.
     public private(set) var choices: [String: Bool] = [:]
     public var known: [WhatsAppFileStamp: String] = [:]
+    /// A background backup left WhatsApp out: the next one that can read the
+    /// folder is still owed, also after a relaunch.
+    public var owed: Bool?
 
     public init() {}
 

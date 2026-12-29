@@ -448,7 +448,8 @@ final class NativeBackupEngine: BackupEngine {
     private func stageChats(_ ids: [String], into batch: inout StagedBatch) async {
         for id in ids {
             if Task.isCancelled || status.phase == .stopping { return }
-            guard let item = chatSource?.item(id) else { continue }
+            // Turned off or forgotten since the pass was planned: not even read.
+            guard let item = chatSource?.item(id), item.chatKeys.contains(where: model.whatsApp.state.isOn) else { continue }
             let (check, hash) = await Task.detached(priority: .utility) { () -> (WhatsAppMediaItem.FileCheck, Data?) in
                 let check = item.check()
                 return (check, check == .ready ? try? ContentHash.sha1(of: item.url) : nil)
@@ -758,7 +759,10 @@ final class NativeBackupEngine: BackupEngine {
         let result = await AlbumMirroring.add(keys, to: state.mirrors[albumID]?.googleAlbumID, named: title, using: lane.client,
                                               retriesCreate: !isChat,
                                               sleep: { [weak self] seconds in await self?.sleepUnlessHalted(seconds) ?? false })
-        let members = isChat ? chatAlbums.first { $0.id == albumID }?.assetIDs ?? []
+        // Without the switch: one turned off while its first batch was sending
+        // must not leave the rest of the chat held once it is on again.
+        let members = isChat ? chatSource?.albums(on: Set([WhatsAppBackup.chatKey(of: albumID)].compactMap { $0 }))
+            .first?.assetIDs ?? []
             : model.albums.first { $0.id == albumID }?.snapshot.visibleAssetIDs ?? []
         let applied = change(lane) { AlbumMirroring.apply(result, albumID: albumID, assetIDs: pending, members: members, to: &$0) }
             ?? AlbumMirroring.Applied()
