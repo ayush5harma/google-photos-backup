@@ -814,8 +814,9 @@ again and one deleted from WhatsApp since is still archived; an older record's
 file is read once, 50 at a time, and one already gone is marked and left.
 
 One call a chat, up to 500 items. A refused call is halved down to single items,
-and an item refused alone is asked again after a week; when the call, both
-halves and three single items are all refused, nothing is marked. A network,
+and an item refused alone is asked again after a week, marked only if another
+call of that attempt went through. Two wholly refused batches in a row end that
+account's attempt. A network,
 sign-in, rate limit or server failure ends that account's attempt. The step
 never waits: Pause, Stop, the switch turned off, no network, a condition or
 Google's hold leave the rest to the next run, and none of it changes the run's

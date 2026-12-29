@@ -197,6 +197,37 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome())
     }
 
+    /// A refusal of everything is not about an item: six calls a batch, and
+    /// the next batch would be refused the same.
+    @Test func twoWhollyRefusedBatchesEndTheAccountsAttempt() async throws {
+        let run = try ArchiveFixture(files: (0..<150).map { ("f\($0)", ["a"]) })
+        run.answer = { _, _ throws(GooglePhotosError) in throw .http(status: 400, message: "no") }
+        let outcome = await run.archive()
+        #expect(run.calls.count == 12)
+        #expect(outcome == WhatsAppArchive.Outcome(failed: 150))
+    }
+
+    @Test func oneItemRefusedIsMarkedOnlyWhenACallWentThrough() async throws {
+        let alone = try ArchiveFixture(files: [("bad", ["a"])])
+        alone.refuse(["bad"])
+        let refused = await alone.archive()
+        #expect(refused == WhatsAppArchive.Outcome(failed: 1))
+        #expect(alone.states["p"]?.uploaded.values.allSatisfy { $0.archiveRefused == nil } == true)
+        // Refused first, something else goes through after it.
+        let run = try ArchiveFixture(files: [("bad", ["a"]), ("good", ["b"])])
+        run.refuse(["bad"])
+        let outcome = await run.archive()
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 1, refused: 1))
+        #expect(run.states["p"]?.uploaded[run.id("bad")]?.archiveRefused != nil)
+    }
+
+    @Test func bothItemsOfATwoItemChatAreMarkedWhenACallWentThrough() async throws {
+        let run = try ArchiveFixture(files: [("bad", ["a"]), ("worse", ["a"]), ("good", ["b"])])
+        run.refuse(["bad", "worse"])
+        let outcome = await run.archive()
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 1, refused: 2))
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         run.keepHashes()
