@@ -19,7 +19,8 @@ The screenshots predate the Replicate tab and WhatsApp.
 - Backs up the albums you choose (All Photos, smart albums, your own albums)
   to one or several Google accounts at the same time, with up to 16 uploads at
   once for each account on Wi-Fi, 4 on mobile data or a hotspot and 8
-  otherwise (Low Data Mode included). Each photo is exported from Photos once,
+  otherwise (Low Data Mode included). A change of network moves that limit for a
+  backup already running. Each photo is exported from Photos once,
   three at a time, hashed, and sent to every account that needs it; Google is
   asked first whether it already has the bytes, uploads are committed 20 at a
   time, and nothing is recorded as backed up until Google returns a media key

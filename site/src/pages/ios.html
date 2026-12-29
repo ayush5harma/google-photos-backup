@@ -31,7 +31,8 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
     <div class="card"><h3>Uploading</h3><ul>
       <li>Original quality by default; Storage saver or counted Original as options</li>
       <li>Asks Google for each hash first, so nothing is sent twice</li>
-      <li>Up to 8 uploads at once for each account, adjusted automatically</li>
+      <li>Up to 16 uploads at once for each account on Wi-Fi, 4 on mobile data or a hotspot and 8 otherwise, adjusted automatically</li>
+      <li>Overview shows the upload speed, and says when a backup is on mobile data</li>
       <li>Edited photos uploaded again (can be turned off)</li>
       <li>Pause, Resume, Stop and Retry Failed</li>
     </ul></div>
@@ -141,7 +142,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
 
     <h2 id="activity">Activity and notifications</h2>
     <p><strong>Activity</strong> keeps the last 40 runs, a timeline of the last 14 days and the items that failed, with <strong>Retry Failed</strong>. <strong>Settings > Advanced > Share Diagnostic Report</strong> makes a report with addresses and tokens removed.</p>
-    <p>Notifications cover finished automatic backups, problems that need you and held album additions. Both switches in <strong>Settings > Notifications</strong> start on, but the app asks iOS for permission only when you turn one on, so switch one off and on again to be asked.</p>
+    <p>Notifications cover finished automatic backups, problems that need you and held album additions. Both switches in <strong>Settings > Notifications</strong> start on. The app asks iOS for permission when you finish the welcome guide, at your next <strong>Back Up Now</strong>, when you turn a switch on, or with <strong>Allow Notifications</strong> on that page; never at launch or during an automatic backup. If you are already set up and use only automatic backups, you are asked at your next <strong>Back Up Now</strong>. While iOS refuses, the switches show off.</p>
 
     <h2 id="limits">Good to know</h2>
     <ul>
