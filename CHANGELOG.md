@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
-## Unreleased
+## 0.14.1 (2026-12-30)
 
 - iPhone and iPad, **faster uploads** (#152): photos are now prepared while others upload, instead of a batch of 20 being exported, checked and sent before the next one starts. Three originals are exported at a time. An account begins its next batch once the files of the one before are up, without waiting for its filing, or for a slower account until 1 GB is held for it. Uploads at once were 8 per account everywhere; they are now 16 on Wi-Fi, 4 on mobile data or a hotspot and 8 otherwise. What is prepared ahead stays within two batches or 1 GB and leaves the free-space margin alone.
 - iPhone and iPad: **Overview** shows the upload speed while a backup runs, and says **Backing up over mobile data** when it is.
@@ -10,6 +10,9 @@ What changed in each release, newest first. Downloads and full notes are on the 
 - iPhone and iPad: the system log now has one line of numbers per batch and per run (items, bytes, time spent exporting, hashing, uploading, committing and waiting), with no names.
 - On an iPhone over Wi-Fi a chat's 451 photos and videos uploaded in about four and a half minutes, about 100 items a minute; the same kind of files went at about 56 a minute before. Not tested: Pause, Stop and a change from Wi-Fi to mobile data during a run on a device.
 - Tested: that run used a build from before the last review's fixes; none of its items failed, **Overview** read "Up to date" afterwards and the speed line was shown. The new rules are tested in unit tests with a made-up Google client (what overlaps what, what is held ahead, the caps, the speed line, the timing sums, a cancelled send, when the notification question is put); the app compiles for iOS. Not tested: the mobile-data wording on a screen; the network-change and end-of-run waiting fixes, which are in the app and have no automated test; an iPad; two Google accounts.
+
+- iPhone and iPad, small fixes to the archive step from its last review: turning a chat off or forgetting the folder now stops a running archive step for that chat, and forgetting unreadable choices no longer turns archiving back on. Tested in unit tests only.
+- Mac, Windows and Android: no change beyond the version number.
 
 ## 0.14.0 (2026-12-29)
 
