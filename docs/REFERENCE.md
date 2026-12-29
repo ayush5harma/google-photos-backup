@@ -778,6 +778,25 @@ The app mirrors the last archive result in `messages-archive.json` in
 Application Support so the menu bar and Settings can show it without reading the
 folder.
 
+## WhatsApp (iPhone and iPad)
+
+What it backs up and how to set it up: [iOS README](../iOS/README.md#whatsapp).
+The app copies `ChatStorage.sqlite` (with its `-wal` and `-shm`) to a private
+temporary folder, reads it there and deletes the copy. It selects each chat's
+address (kept only as a hash), name and hidden, archived and removed flags, and
+each media message's type, date and file path; never message text. It needs a
+WhatsApp whose data folder shows in Files. Skipped: voice messages, stickers,
+other documents, files not on the device, and hidden and removed chats.
+
+Each chat that is on goes through the same plan, record and more-than-25 hold as
+a Photos album, to the accounts a backup goes to, whether or not **Recreate my
+albums** is on. An item is its bytes: it is dated by its earliest message, or
+the file's time, and is uploaded once however many chats carry it. The app
+remembers the album it made for a chat and keeps using it after a rename, and
+never takes over an album by its title. It does not ask for an album twice in
+one step, but when Google does not answer a create, the next backup creates the
+album again, so Google Photos can end up with a second, empty or partial one.
+
 ## History, timeline and report
 
 | File (Application Support) | Holds | Limit |

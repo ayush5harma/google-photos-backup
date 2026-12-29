@@ -72,6 +72,36 @@ Backups upload through a native Swift client for Google Photos' mobile interface
 uses). Replicate alone runs the Mac app's Replicate engine, which is Python,
 inside the app.
 
+## WhatsApp
+
+**Settings > WhatsApp** backs up the photos and videos of the chats you choose,
+one Google Photos album per chat, named "WhatsApp – <chat name>". iPhone and
+iPad only for now.
+
+- You need a WhatsApp whose data folder shows in the Files app. The App Store
+  WhatsApp's does not. Choose that folder, or the one that contains it.
+- The app reads WhatsApp's list of chats and files: chat names, which message a
+  file came with, its date and type, and whether a chat is hidden, archived or
+  removed. It never reads message text. It works on a temporary copy of
+  WhatsApp's database and changes nothing in the folder. A chat is remembered
+  as a short hash, not by its number.
+- **Chats** lists every chat with its own switch. All are off until you turn
+  them on; **Include New Chats** turns on chats that appear later. Chat names
+  are shown on that screen, and in the album names in Google Photos.
+- Backed up: photos, videos and GIFs that are on the device. Skipped: voice
+  messages, stickers, other documents, media WhatsApp never downloaded, and
+  hidden and removed chats. Archived chats count like any other.
+- A file sent in two chats is uploaded once and added to both albums. Turning a
+  chat off stops new uploads and removes nothing.
+- Chat albums are made even with **Recreate my albums** off. More than 25 new
+  files for an album that already exists wait for **Add Them** or **Skip**, as
+  for any album; the Overview calls it "a WhatsApp chat", so two waiting chats
+  look alike there.
+- If a background backup cannot read the folder, it leaves WhatsApp for later
+  and Settings says it is waiting for the app to be opened.
+- Like any backup, it needs access to Photos: without it neither **Back Up
+  Now** nor an automatic backup runs, so WhatsApp alone cannot be backed up.
+
 ## When backups run
 
 ### By itself
@@ -278,7 +308,9 @@ buttons call: no test taps the banners or the system photo picker. Every check
 compares the fake's library and albums with the app's own records. The simulator
 cannot submit a real background task request ("BGTaskScheduler is not
 available on this platform"), hence the stand-in. `swift test` covers the upload and album decisions
-(`Sources/PhotosBackupCore/NativeUpload`).
+(`Sources/PhotosBackupCore/NativeUpload`). A WhatsApp scenario uses a made-up
+data folder that a debug hook picks: two chats on, one off and one hidden, a
+file sent in both, a later photo after a rename, and an unreadable folder.
 
 Not verified: a real Google sign-in followed by a real upload, real
 background tasks (processing, app refresh and, on iOS 26, continued

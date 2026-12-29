@@ -64,6 +64,10 @@ the others in the same release, or that platform's README says how it differs.
 - Automatic runs keep their guards: Android's 25-photo guard, held albums,
   the busy, Replicate and update holds, accounts that need sign-in left out,
   and a newly added account NOT included until the person includes it.
+- WhatsApp: never read message text; a chat is a hash of its address, and its
+  name appears only on the Chats screen and in its album's title.
+- Chat albums ignore "Mirror albums", ask for a create once per step, and are
+  never matched by title.
 
 ## Replicate
 
