@@ -10,6 +10,7 @@ the Photos library too: the same bytes are sent in the second chat.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -51,11 +52,23 @@ def make(folder: Path, photo: Path) -> None:
     shared = media(db, data, 2, "e2e-wa-9", "")
     (data / "Message" / shared).write_bytes(photo.read_bytes())
     two.append(shared)
+    # Google holds these bytes before the chat sends them (the fake is started
+    # with their SHA-1), so they are filed and never archived.
+    there = media(db, data, 2, "e2e-wa-10", "already in Google")
+    two.append(there)
     absent = [media(db, data, 3, "e2e-wa-6", "off"), media(db, data, 4, "e2e-wa-7", "hidden")]
     db.commit()
     db.close()
     save(folder, {"albums": {"WhatsApp \u2013 E2E Chat One": one, "WhatsApp \u2013 E2E Chat Two": two},
-                  "absent": absent, "photos": [shared], "private": ["E2E Chat", "1555010", "e2e-wa-"]})
+                  "absent": absent, "photos": [shared], "existing": [there],
+                  "private": ["E2E Chat", "1555010", "e2e-wa-"]})
+
+
+def existing(folder: Path) -> None:
+    """The SHA-1 Google is to hold already."""
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    for path in manifest["existing"]:
+        print(hashlib.sha1((folder / DATA / "Message" / path).read_bytes()).hexdigest())
 
 
 def grow(folder: Path) -> None:
@@ -75,4 +88,4 @@ def save(folder: Path, manifest: dict) -> None:
 
 
 if __name__ == "__main__":
-    {"make": make, "grow": grow}[sys.argv[1]](*map(Path, sys.argv[2:]))
+    {"make": make, "grow": grow, "existing": existing}[sys.argv[1]](*map(Path, sys.argv[2:]))

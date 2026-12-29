@@ -398,7 +398,7 @@ HOOK_WHATSAPP="$WORK/whatsapp"
 HOOK_WHATSAPP_ARCHIVE=off
 # Its own server name: the log is appended to, and another scenario's uploads
 # would count against this one's.
-fresh whatsapp
+fresh whatsapp --existing-sha1 "$(python3 -I "$ROOT/scripts/tests/ios_e2e_whatsapp.py" existing "$WORK/whatsapp")"
 launch_with_photos
 wait_for_runs 1
 sleep 2

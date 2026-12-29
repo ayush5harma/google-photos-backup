@@ -55,9 +55,10 @@ def check_replicate(folder: Path, system_log: str) -> None:
     check(not private, f"no file name or album title is in the system log ({private})")
 
 
-def check_archive(chats: set, photos: set, library: dict, archived: list, log: list, on: bool) -> None:
-    """Archive requests: only for chat items that are no Photos item, only
-    after that item's album add, and each item once across all the runs."""
+def check_archive(chats: set, photos: set, there: set, library: dict, archived: list, log: list, on: bool) -> None:
+    """Archive requests: only for chat items that are no Photos item and were
+    not in Google before, only after that item's album add, and each item once
+    across all the runs."""
     calls = [(index, entry) for index, entry in enumerate(log) if "actions" in entry.get("body", {})]
     if not on:
         check(not calls and not archived, f"with the switch off nothing is archived ({len(calls)} requests)")
@@ -67,6 +68,7 @@ def check_archive(chats: set, photos: set, library: dict, archived: list, log: l
     sent = [sha1 for _, entry in calls for sha1 in entry["body"]["sha1"]]
     check(set(sent) == chats and set(archived) == chats, f"the {len(chats)} chat items are archived ({len(set(sent))})")
     check(not photos & set(sent), "the photo that is in the Photos library too is not")
+    check(not there & set(sent), "nor is the one Google already had")
     check(len(sent) == len(set(sent)), f"none was asked for a second time ({len(sent)} keys, {len(set(sent))} items)")
     filed: set = set()
     early = []
@@ -100,12 +102,15 @@ def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state:
               f"it holds that chat's {len(expected)} files ({len(matched[0]['media_keys'])})")
     check(not [path for path in manifest["absent"] if digest(path, "sha1") in library],
           "nothing of a chat that is off or hidden went up")
-    check(len(puts) == len(library), f"each item's bytes went up once ({len(puts)} uploads, {len(library)} items)")
+    there = {digest(path, "sha1") for path in manifest["existing"]}
+    check(not there & {entry["body"]["sha1"] for entry in puts}, "what Google already had was not sent again")
+    sent_items = len(library) - len(there)
+    check(len(puts) == sent_items, f"each other item's bytes went up once ({len(puts)} uploads, {sent_items} items)")
     # In the order the fake took them: False for a Photos item, True for a chat's.
     photos = {digest(path, "sha1") for path in manifest["photos"]}
-    chats = {digest(path, "sha1") for paths in wanted.values() for path in paths} - photos
+    chats = {digest(path, "sha1") for paths in wanted.values() for path in paths} - photos - there
     check(photos <= set(library), "the Photos library's file went up as a Photos item")
-    check_archive(chats, photos, library, archived, log, archive_on)
+    check_archive(chats, photos, there, library, archived, log, archive_on)
     order = [entry["body"]["sha1"] in chats for entry in puts]
     check(order.count(False) > 0 and order == sorted(order),
           f"all {order.count(False)} Photos uploads went before the {order.count(True)} from chats")
@@ -114,7 +119,7 @@ def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state:
     check(ids <= set(records), f"the record has all {len(ids)} chat items")
     marked = {key for key, record in records.items() if record.get("archived")}
     own = {"whatsapp:" + digest(path, "sha256") for paths in wanted.values() for path in paths
-           if digest(path, "sha1") not in photos}
+           if digest(path, "sha1") not in photos | there}
     check(marked == (own if archive_on else set()), f"the record says which were archived ({len(marked)})")
     linked = [key for key in state.get("mirrors", {}) if key.startswith("whatsapp-chat:")]
     check(len(linked) == len(wanted), f"the record remembers each chat's album ({len(linked)})")
