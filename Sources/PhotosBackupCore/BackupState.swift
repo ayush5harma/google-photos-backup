@@ -229,7 +229,14 @@ public struct BackupState: Codable, Equatable, Sendable {
         guard !gone.isEmpty else { return [] }
         let forgotten = Set(assetIDs).filter { uploaded[$0].map { gone.contains($0.mediaKey) } ?? false }.sorted()
         for assetID in forgotten {
-            if !WhatsAppBackup.isItem(assetID), let record = uploaded[assetID] { keepChatCopies(of: record) }
+            if let record = uploaded[assetID] {
+                if !WhatsAppBackup.isItem(assetID) {
+                    keepChatCopies(of: record)
+                } else if record.existing {
+                    // The next upload records it as new.
+                    neverArchived = (neverArchived ?? []).union([assetID])
+                }
+            }
             uploaded[assetID] = nil
             forcedUploads = (forcedUploads ?? []).union([assetID])
             if let albumID { mirrors[albumID]?.addedAssetIDs.remove(assetID) }

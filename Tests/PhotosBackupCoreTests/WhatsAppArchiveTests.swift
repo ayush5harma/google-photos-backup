@@ -98,6 +98,17 @@ import Testing
         #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
     }
 
+    /// Google lost the key and the file went up again as new: it was still
+    /// there before the chat first sent it.
+    @Test func aForcedReUploadDoesNotMakeWhatGoogleHadBeforeDue() {
+        var state = filed
+        state.recordUpload(assetID: "whatsapp:1", mediaKey: "key-whatsapp:1", existing: true)
+        state.forgetUploads(withMediaKeys: ["key-whatsapp:1"], among: ["whatsapp:1"], reportedBy: a)
+        state.recordUpload(assetID: "whatsapp:1", mediaKey: "key-new", existing: false)
+        state.recordAlbum(a, googleAlbumID: "A", added: ["whatsapp:1"])
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+    }
+
     @Test func theSwitchIsOnForChoicesSavedBeforeItAndOffStaysOff() throws {
         let old = Data(#"{"includeNewChats":false,"choices":{"a":true}}"#.utf8)
         var state = try JSONDecoder().decode(WhatsAppState.self, from: old)
