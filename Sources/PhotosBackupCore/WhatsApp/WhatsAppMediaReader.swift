@@ -182,11 +182,69 @@ public struct WhatsAppMediaReader: Sendable {
     private static let stickerType: Int64 = 15
     private static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
 
+    private static let snapshotPrefix = "photos-backup-whatsapp-"
+    /// The copies this process is reading now, which the sweep leaves.
+    private static let inUse = InUse()
+
+    private final class InUse: @unchecked Sendable {
+        private let lock = NSLock()
+        private var names: Set<String> = []
+        func add(_ name: String) { lock.withLock { _ = names.insert(name) } }
+        func remove(_ name: String) { lock.withLock { _ = names.remove(name) } }
+        func contains(_ name: String) -> Bool { lock.withLock { names.contains(name) } }
+    }
+
+    /// Removes database copies left by a scan the app was killed in. Called at
+    /// launch and by each scan. Unlike MessagesSnapshot.sweep it does not wait
+    /// for a copy to age: only this app writes into its temporary folder, and
+    /// the copy holds every message.
+    public static func sweep(in temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: temporaryDirectory.path)) ?? []
+        for name in names where name.hasPrefix(snapshotPrefix) && !inUse.contains(name) {
+            try? FileManager.default.removeItem(at: temporaryDirectory.appendingPathComponent(name))
+        }
+    }
+
+    /// Runs `copy` until the files stood still from before it to after it: a
+    /// database and its log copied one after the other can otherwise be from
+    /// two moments. MessagesSnapshot uses SQLite's own backup for this; here
+    /// the live database is never opened.
+    static func copyUnchanged(_ sources: [URL], attempts: Int = 3, copy: () throws -> Void) throws {
+        func states() -> [[Double]?] {
+            // Not URL.resourceValues, which answers from its cache.
+            sources.map { source in
+                guard let values = try? FileManager.default.attributesOfItem(atPath: source.path) else { return nil }
+                return [(values[.size] as? NSNumber)?.doubleValue ?? -1,
+                        (values[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? -1]
+            }
+        }
+        for _ in 0..<attempts {
+            let before = states()
+            try copy()
+            if states() == before { return }
+        }
+        throw WhatsAppReadError.snapshotFailed
+    }
+
     /// Stops with CancellationError when the task it runs in is cancelled.
     public func scan() throws -> WhatsAppScanReport {
+        Self.sweep(in: temporaryDirectory)
         let folder = try WhatsAppDataFolder.resolve(picked)
-        let rows = try rows(in: folder)
         let messages = folder.appendingPathComponent("Message", isDirectory: true)
+        // A database without its media would read as a folder of no media,
+        // and take the place of a good one.
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: messages.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw WhatsAppReadError.noData
+        }
+        guard (try? FileManager.default.contentsOfDirectory(atPath: messages.path)) != nil else {
+            throw WhatsAppReadError.unreadable
+        }
+        let rows = try rows(in: folder)
+        func chatKey(_ row: Row) -> String { AccountLibrary.reference(for: row.address ?? "session:\(row.session)") }
+        // An address can have several sessions: one that is neither hidden nor
+        // removed lists the chat, with that session's media alone.
+        let live = Set(rows.filter { !$0.isHidden && !$0.isRemoved }.map(chatKey))
 
         var chats: [String: WhatsAppChat] = [:]
         var chatOrder: [String] = []
@@ -199,13 +257,20 @@ public struct WhatsAppMediaReader: Sendable {
 
         for row in rows {
             try Task.checkCancellation()
-            let key = AccountLibrary.reference(for: row.address ?? "session:\(row.session)")
+            let key = chatKey(row)
             if chats[key] == nil {
-                chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips(),
-                                          isArchived: row.isArchived, isHidden: row.isHidden, isRemoved: row.isRemoved)
+                chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips())
                 chatOrder.append(key)
             }
-            if row.isHidden || row.isRemoved { continue }
+            if row.isHidden || row.isRemoved {
+                if !live.contains(key) {
+                    if row.isHidden { chats[key]?.isHidden = true }
+                    if row.isRemoved { chats[key]?.isRemoved = true }
+                    if row.isArchived { chats[key]?.isArchived = true }
+                }
+                continue
+            }
+            if row.isArchived { chats[key]?.isArchived = true }
             if chats[key]?.name == nil { chats[key]?.name = WhatsAppAlbumTitle.cleaned(row.name) }
             func skip(_ reason: WritableKeyPath<WhatsAppSkips, Int>) {
                 total[keyPath: reason] += 1
@@ -269,21 +334,31 @@ public struct WhatsAppMediaReader: Sendable {
     /// so it is gone before the first file is hashed.
     private func rows(in folder: URL) throws -> [Row] {
         let files = FileManager.default
-        let snapshot = temporaryDirectory.appendingPathComponent("photos-backup-whatsapp-\(UUID().uuidString)", isDirectory: true)
+        let name = Self.snapshotPrefix + UUID().uuidString
+        let snapshot = temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        Self.inUse.add(name)
+        defer { Self.inUse.remove(name) }
         do { try files.createDirectory(at: snapshot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
         catch { throw WhatsAppReadError.snapshotFailed }
         defer { try? files.removeItem(at: snapshot) }
 
         let database = snapshot.appendingPathComponent(WhatsAppDataFolder.databaseName)
+        let sources = ["", "-wal", "-shm"].map {
+            (suffix: $0, url: folder.appendingPathComponent(WhatsAppDataFolder.databaseName + $0).resolvingSymlinksInPath())
+        }
         do {
-            for suffix in ["", "-wal", "-shm"] {
-                let source = folder.appendingPathComponent(WhatsAppDataFolder.databaseName + suffix).resolvingSymlinksInPath()
-                // A sidecar that links elsewhere is left behind, as is one
-                // that does not exist.
-                guard suffix.isEmpty || (files.fileExists(atPath: source.path) && WhatsAppDataFolder.isInside(source, folder)) else { continue }
-                let copy = URL(fileURLWithPath: database.path + suffix)
-                try files.copyItem(at: source, to: copy)
-                try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            // The shared memory file is rebuilt by readers, so it says nothing
+            // about whether the database moved.
+            try Self.copyUnchanged(sources.filter { $0.suffix != "-shm" }.map(\.url)) {
+                for (suffix, source) in sources {
+                    let copy = URL(fileURLWithPath: database.path + suffix)
+                    try? files.removeItem(at: copy)
+                    // A sidecar that links elsewhere is left behind, as is one
+                    // that does not exist.
+                    guard suffix.isEmpty || (files.fileExists(atPath: source.path) && WhatsAppDataFolder.isInside(source, folder)) else { continue }
+                    try files.copyItem(at: source, to: copy)
+                    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+                }
             }
             // A database in WAL mode with no -wal, as after a clean close, does
             // not open read-only until there is one, even an empty one
