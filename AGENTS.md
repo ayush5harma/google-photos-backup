@@ -65,7 +65,7 @@ the others in the same release, or that platform's README says how it differs.
 - WhatsApp (#148): never read message text or open a file of an off chat; a
   chat is a hash of its address, named only on Chats and as album title. Its
   albums ignore "Mirror albums", create once a step, never match by title.
-  Photos go first. Archive only what its album confirmed, never a Photos item.
+  Photos go first. Archive only what its album confirmed and Google lacked.
 
 ## Replicate
 

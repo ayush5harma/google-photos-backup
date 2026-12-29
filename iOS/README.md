@@ -101,8 +101,13 @@ made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
 - **Archive after adding to the album** (on unless you turn it off) keeps chat
   photos out of your main Google Photos view: once Google confirms an item is in
   its chat album, the app archives it, including ones filed by an earlier
-  backup. An item that is also one of your Photos items is left as it is.
-  Turning the switch off unarchives nothing.
+  backup. An item Google Photos already had when the chat sent it, or one the
+  app knows is also one of your Photos items, is left as it is. Turning the
+  switch off unarchives nothing.
+- Known: a chat photo that is archived **before** the same photo is backed up
+  from your Photos library (you save it to the camera roll later, or its album
+  is turned on later) stays archived. Google Photos keeps one copy of the same
+  file, and the app does not unarchive it. Unarchive it in Google Photos.
 - Chat albums are made even with **Recreate my albums** off. More than 25 new
   files for an album that already exists wait for **Add Them** or **Skip**, as
   for any album; the Overview calls it "a WhatsApp chat", so two waiting chats

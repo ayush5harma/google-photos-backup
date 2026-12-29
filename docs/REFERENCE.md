@@ -807,9 +807,14 @@ album again, so Google Photos can end up with a second, empty or partial one.
 
 With **Archive after adding to the album** on (the default), a run ends by
 archiving, per account, each chat item Google confirmed in every chat album on
-that holds it, unless another record there (a Photos item) has the same media
-key or a Photos item of the run has the same bytes; one call a chat, up to 500
-items, by the item's SHA-1, tried again next run if it fails.
+that holds it. Never archived: an item Google already had when the chat sent it,
+and one that a Photos record there (by SHA-1, or by media key) or a Photos item
+of the run also is. One call a chat, up to 500 items, by the item's SHA-1, tried
+again next run if it fails.
+
+Known limit: Google Photos keeps one item per file content. A chat item archived
+first and backed up from the Photos library later is taken as already there and
+stays archived; the app makes no unarchive call.
 
 ## History, timeline and report
 
