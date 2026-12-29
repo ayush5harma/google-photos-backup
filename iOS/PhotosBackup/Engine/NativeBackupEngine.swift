@@ -845,14 +845,15 @@ final class NativeBackupEngine: BackupEngine {
     /// albums leave the main view, also ones filed by an earlier run. Nothing
     /// here fails the run.
     private func archiveChats() async {
-        guard takesAlbums, model.whatsApp.state.archivesFiled, let chatSource else { return }
+        guard takesAlbums, model.whatsApp.archivesNow, let chatSource else { return }
         let host = WhatsAppArchiveHost(
-            isOn: { self.model.whatsApp.state.archivesFiled },
+            isOn: { self.model.whatsApp.archivesNow },
             isHalting: { self.shouldHalt },
             isHeld: { account in
                 guard let lane = self.lane(for: account), self.holdingCondition() == nil else { return true }
                 return await lane.upload.hold(at: Date()) != nil
             },
+            chatsOn: { self.model.whatsApp.state.chatsOn },
             record: { self.lane(for: $0).map(self.record) ?? BackupState() },
             keep: { account, body in
                 guard let lane = self.lane(for: account) else { return }
@@ -865,8 +866,7 @@ final class NativeBackupEngine: BackupEngine {
         status.activity = .archiving
         defer { status.activity = nil }
         let outcome = await WhatsAppArchive.run(accounts: lanes.filter { !$0.halted }.map(\.account),
-                                                on: model.whatsApp.state.chatsOn, source: chatSource,
-                                                photos: photoHashes, host: host)
+                                                source: chatSource, photos: photoHashes, host: host)
         if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
         if outcome.unarchivable > 0 {
             model.log(.photos, "WhatsApp items that cannot be archived, their files being gone: \(outcome.unarchivable).")
