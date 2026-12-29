@@ -87,8 +87,11 @@ final class WhatsAppFolderModel {
                 if reads == mine { cancelRead() }
                 return false
             }
-            // The latest read was this run's and is still not enough: it failed.
-            if isReady || reads == mine { break }
+            // Forgotten or every chat turned off meanwhile.
+            if !isWanted { return false }
+            // This run's own read failed. One that worked and is not enough
+            // had a chat turned on during it, and is made again.
+            if isReady || (reads == mine && !isFresh) { break }
             do {
                 guard let folder = try bookmark.resolve() else { break }
                 restored = true
@@ -161,8 +164,11 @@ final class WhatsAppFolderModel {
         change { $0.set(keys, on: on) }
         makeAlbums()
         guard on else { return }
-        // Its files have not been opened: read before a run can take it.
-        if !source.covers(state.chatsOn), let folder = (try? bookmark?.resolve()) ?? folder { read(folder, picked: false) }
+        // Its files have not been opened: read before a run can take it. A read
+        // going now may be a pick, so it is left to finish; a run reads again.
+        if scanning == nil, !source.covers(state.chatsOn), let folder = (try? bookmark?.resolve()) ?? folder {
+            read(folder, picked: false)
+        }
         hasNewWork()
     }
 
