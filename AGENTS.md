@@ -91,8 +91,7 @@ apply code is `Bridge/replicate.py`; the apps only show and confirm.
 - Apply re-derives every hold itself (`_check_plan`); a plan from the app is
   not trusted. A previewed plan is discarded when a backup writes.
 - A video's original is at field `1.5.3.5`. A download is accepted only when
-  the SHA-1 of the bytes gives the item's dedup key; up to four addresses are
-  tried.
+  its SHA-1 gives the item's dedup key; up to four addresses are tried.
 - When an account is removed, its ledger is kept with the `title` keys removed.
 - Stop takes effect at once, not at the bridge's next event.
 
