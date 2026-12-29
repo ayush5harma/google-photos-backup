@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Observation
+import os
 import Photos
 import PhotosBackupCore
 
@@ -331,6 +332,8 @@ final class AppModel {
     /// Run history, the event timeline, storage and the diagnostic report.
     @ObservationIgnored lazy var diagnostics = Diagnostics(paths: paths)
     @ObservationIgnored let notifier = Notifier()
+    /// The WhatsApp data folder and the chats that are on (#148).
+    let whatsApp: WhatsAppFolderModel
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
 
     init() {
@@ -340,6 +343,7 @@ final class AppModel {
         let paths = AppPaths.standard
         let store = AccountsStore(directory: paths.support)
         accountsStore = store
+        whatsApp = Self.whatsAppFolder(paths: paths)
         settings = BackupSettings.load()
         photosStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         // The single credential from before accounts, filed under its
@@ -406,6 +410,31 @@ final class AppModel {
         // In the timeline and the diagnostic report too, not only on screen
         // for this launch.
         for problem in problems { log(.account, problem, problem: true) }
+        whatsApp.albumsChanged = { [weak self] in self?.whatsAppAlbumsChanged() }
+        whatsApp.hasNewWork = { [weak self] in self?.automaticRun(trigger: .albumSelected) }
+    }
+
+    /// Not the shared $TMPDIR for the database copy: the reader takes what is
+    /// left there for its own to delete. Fixtures read and keep nothing.
+    private static func whatsAppFolder(paths: AppPaths) -> WhatsAppFolderModel {
+        var fixture = false
+        #if DEBUG
+        fixture = Snapshots.isRequested
+        #endif
+        // Counts and the kind of a failure only, so public in the system log
+        // and left out of the timeline, which a launch would otherwise fill.
+        let logger = Logger(subsystem: AppEnvironment.bundleID, category: "whatsapp")
+        return WhatsAppFolderModel(bookmark: fixture ? nil : WhatsAppFolderBookmark(defaults: AppEnvironment.defaults),
+                                   directory: fixture ? nil : paths.support,
+                                   temporaryDirectory: AppEnvironment.cachesDirectory.appendingPathComponent("WhatsApp", isDirectory: true),
+                                   log: WhatsAppLog(note: { logger.info("\($0, privacy: .public)") },
+                                                    failure: { logger.error("\($0, privacy: .public)") }))
+    }
+
+    private func whatsAppAlbumsChanged() {
+        summaryCache = nil
+        accountSummaries = [:]
+        heldCache = nil
     }
 
     /// A credential in the keychain that accounts.json does not show signed
@@ -476,11 +505,12 @@ final class AppModel {
     /// Hidden photos count for the primary only: no other account is sent one.
     func summary(of id: String) -> BackupSummary {
         if id == activeAccountID { return summary }
-        let albums = albums, selection = state.selectedAlbumIDs, primary = id == primaryAccount?.id
+        let albums = albums, selection = state.selectedAlbumIDs, primary = id == primaryAccount?.id, chats = whatsApp.albums
         if let cached = accountSummaries[id], cached.selection == selection, cached.primary == primary { return cached.summary }
         var record = accountLibrary.state(for: id) ?? BackupState()
         record.selectedAlbumIDs = selection
-        let summary = BackupPlanner.summary(albums: albums.map(\.snapshot), state: record, includingHidden: primary)
+        let summary = WhatsAppBackup.summary(BackupPlanner.summary(albums: albums.map(\.snapshot), state: record,
+                                                                   includingHidden: primary), chats: chats, state: record)
         accountSummaries[id] = (selection, primary, summary)
         return summary
     }
@@ -642,9 +672,10 @@ final class AppModel {
     var summary: BackupSummary {
         // Read both first so a view that only ever hits the cache still
         // observes the changes that invalidate it.
-        let albums = albums, state = state
+        let albums = albums, state = state, chats = whatsApp.albums
         if let summaryCache { return summaryCache }
-        let summary = BackupPlanner.summary(albums: albums.map(\.snapshot), state: state, includingHidden: isPrimaryActive)
+        let summary = WhatsAppBackup.summary(BackupPlanner.summary(albums: albums.map(\.snapshot), state: state,
+                                                                   includingHidden: isPrimaryActive), chats: chats, state: state)
         summaryCache = summary
         return summary
     }
@@ -658,11 +689,12 @@ final class AppModel {
     /// exists, per account and album, each waiting for "Add them" or
     /// "Skip". Empty while albums are not mirrored.
     var heldAlbumAdds: [HeldAlbumNotice] {
-        let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums
+        let albums = albums, state = state, accounts = accounts, mirrored = settings.mirrorAlbums, chats = whatsApp.albums
         let key = accounts.map(\.id) + [mirrored ? "mirrored" : "unmirrored"]
         if let heldCache, heldCache.key == key { return heldCache.notices }
         let notices = BackupPlanner.heldAlbumNotices(albums: albums.map(\.snapshot), accounts: accounts,
                                                      selection: state.selectedAlbumIDs, mirrorAlbums: mirrored) { record(of: $0) }
+            + WhatsAppBackup.heldNotices(albums: chats, accounts: accounts) { record(of: $0) }
         heldCache = (key, notices)
         return notices
     }
@@ -671,7 +703,7 @@ final class AppModel {
     /// nothing is running (a running pass picks them up at its next one).
     func addHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.approveAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
-        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \"\(notice.held.title)\", as asked.")
+        log(.photos, "Adding the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") to \(Self.logName(of: notice.held)), as asked.")
         if !isBackingUp { backUpPhotosNow(to: .only(notice.account), trigger: .manual) }
     }
 
@@ -679,8 +711,14 @@ final class AppModel {
     /// album; photos added to it later still go in.
     func skipHeldPhotos(_ notice: HeldAlbumNotice) {
         changeRecord(of: notice.account) { $0.skipAlbumAdds(notice.held.albumID, assetIDs: notice.held.assetIDs) }
-        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for \"\(notice.held.title)\": "
+        log(.photos, "Skipped the \(notice.count.formatted()) held photo\(notice.count == 1 ? "" : "s") for \(Self.logName(of: notice.held)): "
             + "they stay out of its Google album.")
+    }
+
+    /// An album as a timeline line names it: a WhatsApp chat's never by its
+    /// title, which holds the chat's name.
+    static func logName(of held: HeldAlbumAdds) -> String {
+        WhatsAppBackup.isChatAlbum(held.albumID) ? "a WhatsApp chat" : "\"\(held.title)\""
     }
 
     func progress(of album: LibraryAlbum) -> AlbumProgress {
@@ -703,6 +741,7 @@ final class AppModel {
         replicate.discardLeftovers()
         conditions.onChange = { [weak self] in self?.conditionsChanged() }
         conditions.start(settings: settings)
+        whatsApp.restore()
         if library.isAuthorized { await connectLibrary() }
         if hasAuthData { await checkAccounts() }
         startAutomaticTriggers()

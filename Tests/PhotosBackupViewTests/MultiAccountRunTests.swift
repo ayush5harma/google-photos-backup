@@ -17,16 +17,16 @@ import XCTest
 /// the app's own. No Photos library: Messages-style files stand in for items.
 @MainActor
 final class MultiAccountRunTests: XCTestCase {
-    private static let first = "e2e.tester@example.com"
+    static let first = "e2e.tester@example.com"
     private static let second = "e2e.second@example.com"
 
-    private static func credential(_ email: String) -> String {
+    static func credential(_ email: String) -> String {
         "androidId=0123456789abcdef&app=com.google.android.apps.photos&client_sig=0&Email="
             + email.replacingOccurrences(of: "@", with: "%40") + "&service=oauth2&Token=aas_et/E2E-FAKE-TOKEN-NOT-A-SECRET"
     }
 
-    private var support: URL { AppEnvironment.supportDirectory }
-    private var runtime: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["PHOTOS_BACKUP_BRIDGE"] ?? "/").deletingLastPathComponent() }
+    var support: URL { AppEnvironment.supportDirectory }
+    var runtime: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["PHOTOS_BACKUP_BRIDGE"] ?? "/").deletingLastPathComponent() }
     private var keychain: Keychain { Keychain.app }
 
     override func setUpWithError() throws {
@@ -50,13 +50,13 @@ final class MultiAccountRunTests: XCTestCase {
         AppEnvironment.defaults.removePersistentDomain(forName: AppEnvironment.bundleID + ".sandbox")
     }
 
-    private func scenario(_ values: [String: Any]) throws {
+    func scenario(_ values: [String: Any]) throws {
         var values = values
         values["ledger"] = runtime.appendingPathComponent("fake_gpmc_ledger.json").path
         try JSONSerialization.data(withJSONObject: values).write(to: runtime.appendingPathComponent("fake_gpmc_scenario.json"))
     }
 
-    private func uploads() throws -> [[String: Any]] {
+    func uploads() throws -> [[String: Any]] {
         let url = runtime.appendingPathComponent("fake_gpmc_ledger.json")
         guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { return [] }
         return object["uploads"] as? [[String: Any]] ?? []
@@ -67,7 +67,7 @@ final class MultiAccountRunTests: XCTestCase {
     /// needs failures: BackupEngine.fail records a "messages:" id only for an
     /// item in its Messages queue, so a stand-in that fails with that prefix
     /// leaves nothing for Retry.
-    private func items(_ count: Int, tag: String, prefix: String = "messages:") throws -> [MessagesMediaItem] {
+    func items(_ count: Int, tag: String, prefix: String = "messages:") throws -> [MessagesMediaItem] {
         let folder = support.deletingLastPathComponent().appendingPathComponent("files", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return try (0..<count).map { index in
@@ -79,7 +79,7 @@ final class MultiAccountRunTests: XCTestCase {
         }
     }
 
-    private func settle(_ model: AppModel, timeout: TimeInterval = 90) async throws {
+    func settle(_ model: AppModel, timeout: TimeInterval = 90) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         // Give a pass that was just asked for the moment it takes to start.
         try await Task.sleep(for: .milliseconds(300))
@@ -230,7 +230,7 @@ final class MultiAccountRunTests: XCTestCase {
     }
 
     /// Two signed-in accounts, both through their storage check, no run yet.
-    private func twoAccounts() async throws -> AppModel {
+    func twoAccounts() async throws -> AppModel {
         let model = AppModel()
         model.settings.automatic = false
         await model.connect(pasted: Self.credential(Self.first))
