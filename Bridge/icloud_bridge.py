@@ -25,6 +25,7 @@ import contextlib
 import base64
 import ctypes
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -316,13 +317,70 @@ def sms_frame_id(sms: Any) -> None:
     sms._oauth_headers = headers
 
 
+def srp_keeps_salt(provider: Any) -> None:
+    """Make the provider's module sign in with the pure-Python SRP code.
+
+    2026-12-29: srp 1.0.22 uses its OpenSSL code when it can load a libssl, and
+    that code reads the salt as a number, dropping leading zero bytes: the proof
+    is wrong and a correct password is refused. Upstream imports the pure-Python
+    code instead (icloudpd #1583 and #1584, in 1.37.0); the pinned icloudpd
+    does not. The pinned Mac runtime already got the pure-Python code, as srp
+    finds no libssl it can load there. A provider that already uses it, or uses
+    no srp at all, is left as it is.
+    """
+    if getattr(provider, "srp", None) is not None:
+        provider.srp = importlib.import_module("srp._pysrp")
+
+
+def _sms_code_accepted(response: Any) -> bool:
+    """A 409 whose body says the code was right and nothing is locked."""
+    if getattr(response, "status_code", None) != 409:
+        return False
+    try:
+        answer = response.json()["securityCode"]
+        return answer.get("valid") is True and not answer.get("securityCodeLocked") \
+            and not answer.get("tooManyCodesValidated")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def with_sms_answer(provider: type) -> type:
+    """The provider's service class, reading Apple's answer to a text-message code.
+
+    2026-12-29: Apple can answer a correct code with HTTP 409 and
+    securityCode.valid true, and the pinned icloudpd reads any status but 2xx as
+    a wrong code. Upstream fixed it in 1.36.0 (icloudpd #1384 and #1520), where
+    the answer was seen with a real account; it has not been seen here. Only the
+    409 is read: a 2xx that calls the code wrong still goes to the pinned code,
+    and auth_status then asks for the code again. A provider that reads the
+    answer itself is left alone.
+    """
+    if hasattr(provider, "_sms_code_is_valid"):
+        return provider
+
+    class Service(provider):  # type: ignore[misc, valid-type]
+        def send_request(self, request: Any) -> Any:
+            self._last_response = super().send_request(request)
+            return self._last_response
+
+        def validate_2fa_code_sms(self, device_id: int, code: str) -> bool:
+            self._last_response = None
+            if super().validate_2fa_code_sms(device_id, code):
+                return True
+            return _sms_code_accepted(self._last_response) and self.trust_session()
+
+    return Service
+
+
 def make_service(account: str, password: str | None, cookie_dir: Path) -> Any:
     # 2026-10-15: The 1.32.3 PyPI wheel exposed no pyicloud_ipd import in the
     # local inspection; the pinned source distribution supplies this API.
     from pyicloud_ipd import PyiCloudService, sms
 
     sms_frame_id(sms)
-    return with_frame_id(PyiCloudService)("com", account, lambda: password, cookie_directory=str(cookie_dir))
+    srp_keeps_salt(sys.modules.get(PyiCloudService.__module__))
+    service = with_sms_answer(with_frame_id(PyiCloudService))
+    return service("com", account, lambda: password, cookie_directory=str(cookie_dir))
 
 
 def auth_status(service: Any) -> str:

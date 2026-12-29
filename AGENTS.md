@@ -101,6 +101,9 @@ apply code is `Bridge/replicate.py`; the apps only show and confirm.
 - The first step is retried up to `SIGN_IN_INIT_ATTEMPTS` only for the answer
   without a salt (Apple's `-900007`); the kind `apple_refused` is final.
 - The sign-in canary treats a rate-limit 503 as "not known", not as an outage.
+- Two upstream fixes the pin lacks are patched in the bridge: `srp_keeps_salt`
+  (OpenSSL SRP drops leading zero salt bytes) and `with_sms_answer` (a right
+  code can come back as 409). Keep both until the pin has them.
 
 ## Updates
 
