@@ -57,5 +57,15 @@ private struct DiskImage {
         #expect(throws: (any Error).self) { try bookmark.resolve() }
         #expect(!FileManager.default.fileExists(atPath: "/Volumes/\(image.name)"))
     }
+
+    @Test func aFullDiskIsReportedAsAFullDisk() throws {
+        let chat = try fixture.chat("Chat A", jid: "a@s.whatsapp.net")
+        try fixture.media(chat: chat, path: "Media/a/1.jpg")
+        try fixture.file("Media/a/1.jpg", String(repeating: "x", count: 3_000_000))
+        let item = try #require(try fixture.scan().items.first)
+        let image = try DiskImage(in: fixture.root)
+        defer { image.remove() }
+        #expect(throws: WhatsAppCopyError.diskFull) { try item.stagedCopy(in: image.mount) }
+    }
 }
 #endif

@@ -55,6 +55,12 @@ public struct RunTally: Equatable, Sendable {
         return true
     }
 
+    /// Items the run set out to send and lets go unsent: a chat turned off,
+    /// or a folder that went away.
+    public mutating func dropped(_ count: Int) {
+        total = max(done, total - max(0, count))
+    }
+
     /// Retry took a failure of this run back; the item is planned (and
     /// counted) again when it is sent. False when it had not failed here.
     @discardableResult

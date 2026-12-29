@@ -47,6 +47,16 @@ import Testing
         #expect(abs(try modified(item.stagedCopy(in: staging)).timeIntervalSince(own)) < 1)
     }
 
+    /// An unplugged drive takes every file with it: that is one folder gone,
+    /// not each file removed by WhatsApp.
+    @Test func aFolderThatWentAwayIsNotReportedAsItsFiles() throws {
+        let item = try #require(try items().first)
+        try FileManager.default.removeItem(at: item.url)
+        #expect(throws: WhatsAppCopyError.gone) { try item.stagedCopy(in: staging, from: fixture.data) }
+        try FileManager.default.removeItem(at: fixture.data)
+        #expect(throws: WhatsAppCopyError.folderGone) { try item.stagedCopy(in: staging, from: fixture.data) }
+    }
+
     @Test func otherBytesAreNeverSentUnderTheItem() throws {
         let item = try #require(try items().first)
         try fixture.file("Media/a/1.jpg", "two")

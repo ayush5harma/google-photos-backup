@@ -781,7 +781,7 @@ final class BackupEngine {
     /// One account's steps for the chats, after its Photos albums.
     private func planChats(for lane: AccountLane) -> [PlannedStep] {
         let chats = chatAlbums
-        guard !chats.isEmpty else { return [] }
+        guard !chatsLeft, !chats.isEmpty else { return [] }
         noteRebaselined(change(lane) { WhatsAppBackup.rebaseline(&$0, albums: chats) } ?? [], lane: lane)
         let steps = WhatsAppBackup.plan(albums: chats, state: record(lane), batchSize: model.settings.batchSize,
                                         excludingAssets: lane.failedAssets.union(lane.tally.confirmedIDs),
@@ -797,20 +797,43 @@ final class BackupEngine {
         guard !ids.isEmpty else { return true }
         for id in ids {
             // Turned off or forgotten since the pass was planned: not even read.
-            guard let item = chatSource?.item(id), item.chatKeys.contains(where: model.whatsApp.state.isOn) else { continue }
+            guard !chatsLeft, let item = chatSource?.item(id),
+                  item.chatKeys.contains(where: model.whatsApp.state.isOn) else { continue }
             if stopsExport(ahead: isAhead, exported: exported(), upcoming: item.bytes) { return false }
             let name = item.url.lastPathComponent
             started(id, name)
+            let picked = model.whatsApp.folder
             let copy = await Task.detached(priority: .utility) { () -> Result<URL, Error> in
                 Result {
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                             attributes: [.posixPermissions: 0o700])
-                    return try item.stagedCopy(in: directory)
+                    return try item.stagedCopy(in: directory, from: picked)
                 }
             }.value
+            if case .failure(WhatsAppCopyError.folderGone) = copy {
+                leaveChats("its folder is not there")
+                continue
+            }
             finished(id, copy.map { ExportedAsset(assetID: id, url: $0, filename: name, size: item.bytes, stamp: nil) })
         }
         return true
+    }
+
+    /// Chat files the pass counted and nothing will send now: their chat was
+    /// turned off, or the folder went away before they were copied. Their rows
+    /// would stay on "Checking..." and the run end short of its total.
+    private func dropChatItems(of batch: SharedPass.Batch, staged: [String: BatchItem], lane: AccountLane) {
+        let parts = batch.sends(for: lane.account)
+        let wanted = Set(parts.filter { !isTurnedOff($0.albumID) }.flatMap(\.assetIDs))
+        let unsent = Set(parts.flatMap(\.assetIDs)).filter { id in
+            WhatsAppBackup.isItem(id) && (!wanted.contains(id) || (chatsLeft && staged[id] == nil))
+                && !lane.failedAssets.contains(id) && !lane.tally.confirmedIDs.contains(id)
+                && record(lane).uploaded[id] == nil
+        }
+        guard !unsent.isEmpty else { return }
+        lane.tally.dropped(unsent.count)
+        syncRunCounts(lane)
+        markStopped(unsent.map { Self.row(lane.account, $0) })
     }
 
     private func lane(_ account: String) -> AccountLane? { lanes.first { $0.account == account } }
@@ -1311,6 +1334,7 @@ final class BackupEngine {
             case .halt: return .halt
             }
         }
+        if !shouldHalt, !lane.halted { dropChatItems(of: batch, staged: byID, lane: lane) }
         return progressed ? .progressed : .nothing
     }
 

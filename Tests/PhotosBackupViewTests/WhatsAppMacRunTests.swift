@@ -293,6 +293,45 @@ extension MultiAccountRunTests {
         XCTAssertEqual(gate.reads, before + 1)
     }
 
+    func testAChatTurnedOffAfterItsFilesWereCopiedLeavesNoRowWaiting() async throws {
+        let model = try await oneAccount()
+        let whatsApp = try folder()
+        try whatsApp.chat("Secret Club", files: [("alpha-1.jpg", "alpha")])
+        try whatsApp.chat("Other Club", files: [("beta-1.jpg", "beta")])
+        await choose(whatsApp, on: ["Secret Club", "Other Club"], model)
+        try scenario(["per_account": true, "delay": 1.5])
+        standIn([], model)
+
+        model.startBackupNow()
+        await until("one chat's file is being sent") { model.engine.mostAccountsSendingForTesting == 1 }
+        model.whatsApp.set(model.whatsApp.chats.map(\.key), on: false)
+        try await settle(model)
+        XCTAssertEqual(try sentNames().count, 1)
+        XCTAssertEqual(Set(model.engine.activity.map { $0.status.label }),
+                       [ActivityItem.Status.uploaded.label, ActivityItem.Status.stopped.label])
+        XCTAssertEqual(model.engine.runTotal, 1)
+        XCTAssertEqual(model.engine.runDone, 1)
+    }
+
+    func testAFolderThatWentAwayStopsTheChatsAndFailsNothing() async throws {
+        let model = try await oneAccount()
+        let whatsApp = try folder()
+        try whatsApp.chat("Secret Club", files: [("alpha-1.jpg", "alpha"), ("alpha-2.jpg", "more")])
+        // Read by the pick, so the run takes that read and does not make one.
+        await choose(whatsApp, on: ["Secret Club"], model)
+        try FileManager.default.removeItem(at: whatsApp.url)
+        standIn(try items(1, tag: "photo", prefix: "photo:"), model)
+
+        model.startBackupNow()
+        try await settle(model)
+        XCTAssertEqual(try sentNames().count, 1, "the photo went")
+        XCTAssertEqual(leftLines(model), ["WhatsApp was left for later: its folder is not there."])
+        XCTAssertFalse(model.engine.activity.contains { if case .failed = $0.status { true } else { false } })
+        XCTAssertFalse(model.engine.activity.contains { !$0.status.isFinished })
+        XCTAssertEqual(model.engine.runTotal, 1)
+        XCTAssertEqual(model.engine.runDone, 1)
+    }
+
     func testWhatsAppChatsFollowPhotosIntoOneAlbumEachForEveryAccount() async throws {
         let emails = [Self.first, "e2e.second@example.com"]
         try scenario(["per_account": true])

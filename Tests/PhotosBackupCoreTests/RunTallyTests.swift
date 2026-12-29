@@ -67,4 +67,15 @@ import Testing
         #expect(BackupPlanner.plan(albums: [moved], state: state, mirrorAlbums: true, batchSize: 10,
                                    excludingAssets: tally.confirmedIDs, reuploadEdits: true).isEmpty)
     }
+
+    @Test func whatIsLetGoUnsentLeavesTheCounts() {
+        var tally = RunTally()
+        tally.planned(3)
+        tally.confirmed("a", existing: false, bytes: 1)
+        tally.dropped(2)
+        #expect(tally.total == 1)
+        #expect(tally.done == 1)
+        tally.dropped(5)
+        #expect(tally.total == 1, "never fewer than have an outcome")
+    }
 }
