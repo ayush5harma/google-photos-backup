@@ -165,6 +165,7 @@ HOOK_ALBUM_ADD=""
 HOOK_HELD=""
 HOOK_PICK=""
 HOOK_WHATSAPP=""
+HOOK_WHATSAPP_ARCHIVE=""
 
 launch() {
   SIMCTL_CHILD_PHOTOS_BACKUP_GOOGLE_ENDPOINT="http://127.0.0.1:$PORT" \
@@ -175,6 +176,7 @@ launch() {
   SIMCTL_CHILD_PHOTOS_BACKUP_E2E_HELD="$HOOK_HELD" \
   SIMCTL_CHILD_PHOTOS_BACKUP_E2E_PICK="$HOOK_PICK" \
   SIMCTL_CHILD_PHOTOS_BACKUP_E2E_WHATSAPP="$HOOK_WHATSAPP" \
+  SIMCTL_CHILD_PHOTOS_BACKUP_E2E_WHATSAPP_ARCHIVE="$HOOK_WHATSAPP_ARCHIVE" \
   SIMCTL_CHILD_PHOTOS_BACKUP_TAB=activity \
     xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" >/dev/null
 }
@@ -385,29 +387,33 @@ stop_server
 whatsapp_check() {
   xcrun simctl spawn "$UDID" log show --last 3m --style compact --info --debug \
     --predicate 'process == "PhotosBackup"' > "$WORK/whatsapp-system.log"
-  check "$1" whatsapp --whatsapp "$WORK/whatsapp" --system-log "$WORK/whatsapp-system.log"
+  check "$1" whatsapp --whatsapp "$WORK/whatsapp" --system-log "$WORK/whatsapp-system.log" --archive "${2:-on}"
 }
 HOOK_PICK=""
 HOOK_ALBUM=""
 HOOK_RUN=1
-python3 -I "$ROOT/scripts/tests/ios_e2e_whatsapp.py" make "$WORK/whatsapp"
+python3 -I "$ROOT/scripts/tests/ios_e2e_whatsapp.py" make "$WORK/whatsapp" "$WORK/media/photo-1.jpg"
 HOOK_WHATSAPP="$WORK/whatsapp"
+# Off first, so that the second run has items filed by an earlier one to catch up.
+HOOK_WHATSAPP_ARCHIVE=off
 # Its own server name: the log is appended to, and another scenario's uploads
 # would count against this one's.
 fresh whatsapp
 launch_with_photos
 wait_for_runs 1
 sleep 2
-whatsapp_check whatsapp
+whatsapp_check whatsapp off
 # A later photo and a new name for the first chat: the same album takes it.
 # The folder and the switches are remembered, so the hook is not asked again.
 HOOK_WHATSAPP=""
+HOOK_WHATSAPP_ARCHIVE=on
 python3 -I "$ROOT/scripts/tests/ios_e2e_whatsapp.py" grow "$WORK/whatsapp"
 launch_with_photos
 wait_for_runs 2
 sleep 2
 whatsapp_check whatsapp
 # A folder that cannot be read leaves WhatsApp out and does not fail the run.
+HOOK_WHATSAPP_ARCHIVE=""
 chmod 000 "$WORK/whatsapp"
 launch_with_photos
 wait_for_runs 3

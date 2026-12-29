@@ -55,8 +55,32 @@ def check_replicate(folder: Path, system_log: str) -> None:
     check(not private, f"no file name or album title is in the system log ({private})")
 
 
+def check_archive(chats: set, photos: set, library: dict, archived: list, log: list, on: bool) -> None:
+    """Archive requests: only for chat items that are no Photos item, only
+    after that item's album add, and each item once across all the runs."""
+    calls = [(index, entry) for index, entry in enumerate(log) if "actions" in entry.get("body", {})]
+    if not on:
+        check(not calls and not archived, f"with the switch off nothing is archived ({len(calls)} requests)")
+        return
+    check(all(entry["status"] == 200 and set(entry["body"]["actions"]) == {1} for _, entry in calls),
+          f"every archive request was accepted and archives ({len(calls)})")
+    sent = [sha1 for _, entry in calls for sha1 in entry["body"]["sha1"]]
+    check(set(sent) == chats and set(archived) == chats, f"the {len(chats)} chat items are archived ({len(set(sent))})")
+    check(not photos & set(sent), "the photo that is in the Photos library too is not")
+    check(len(sent) == len(set(sent)), f"none was asked for a second time ({len(sent)} keys, {len(set(sent))} items)")
+    filed: set = set()
+    early = []
+    for entry in log:
+        body = entry.get("body", {})
+        if "actions" in body:
+            early += [sha1 for sha1 in body["sha1"] if library[sha1] not in filed]
+        elif "album" in body and entry.get("status") == 200:
+            filed.update(body.get("keys", []))
+    check(not early, f"each was in its album before the request ({len(early)} too early)")
+
+
 def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state: dict, hashes: list,
-                   private_text: str) -> None:
+                   private_text: str, archived: list, log: list, archive_on: bool) -> None:
     """One Google album per chat that is on, holding exactly that chat's files
     by their bytes; nothing of a chat that is off or hidden; no chat name,
     number or file name in the app's records or the system log."""
@@ -78,12 +102,20 @@ def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state:
           "nothing of a chat that is off or hidden went up")
     check(len(puts) == len(library), f"each item's bytes went up once ({len(puts)} uploads, {len(library)} items)")
     # In the order the fake took them: False for a Photos item, True for a chat's.
-    chats = {digest(path, "sha1") for paths in wanted.values() for path in paths}
+    photos = {digest(path, "sha1") for path in manifest["photos"]}
+    chats = {digest(path, "sha1") for paths in wanted.values() for path in paths} - photos
+    check(photos <= set(library), "the Photos library's file went up as a Photos item")
+    check_archive(chats, photos, library, archived, log, archive_on)
     order = [entry["body"]["sha1"] in chats for entry in puts]
     check(order.count(False) > 0 and order == sorted(order),
           f"all {order.count(False)} Photos uploads went before the {order.count(True)} from chats")
     ids = {"whatsapp:" + digest(path, "sha256") for paths in wanted.values() for path in paths}
-    check(ids <= set(state.get("uploaded", {})), f"the record has all {len(ids)} chat items")
+    records = state.get("uploaded", {})
+    check(ids <= set(records), f"the record has all {len(ids)} chat items")
+    marked = {key for key, record in records.items() if record.get("archived")}
+    own = {"whatsapp:" + digest(path, "sha256") for paths in wanted.values() for path in paths
+           if digest(path, "sha1") not in photos}
+    check(marked == (own if archive_on else set()), f"the record says which were archived ({len(marked)})")
     linked = [key for key in state.get("mirrors", {}) if key.startswith("whatsapp-chat:")]
     check(len(linked) == len(wanted), f"the record remembers each chat's album ({len(linked)})")
     # The file is a list of stamp, hash, stamp, hash.
@@ -113,6 +145,7 @@ def main() -> int:
     parser.add_argument("--skipped", type=int, help="items the record only knows of")
     parser.add_argument("--system-log", type=Path, help="the replicate and whatsapp scenarios: the simulator's log of the app")
     parser.add_argument("--whatsapp", type=Path, help="the whatsapp scenarios: the made-up folder's parent")
+    parser.add_argument("--archive", choices=["on", "off"], default="on", help="the whatsapp scenarios: the archive switch")
     # The "refresh", "held" and "shortcut" scenarios.
     parser.add_argument("--uploads", type=int, help="successful uploads the fake has seen in all")
     parser.add_argument("--runs", type=int, help="finished runs in the history")
@@ -180,7 +213,8 @@ def main() -> int:
         # Without this the leak check below would pass on a log with nothing in it.
         check("WhatsApp folder" in system_log, "the system log that was read has the app's own line")
         private_text += system_log
-        check_whatsapp(args.whatsapp, albums, library, puts, state, load(args.support / "whatsapp-hashes.json"), private_text)
+        check_whatsapp(args.whatsapp, albums, library, puts, state, load(args.support / "whatsapp-hashes.json"), private_text,
+                       server.get("archived", []), log, args.archive == "on")
         latest = [run for run in runs if run.get("finishedAt") and not settling(run)][0]
         check("completed" in (latest.get("outcome") or {}), f"the latest run completed ({latest.get('outcome')})")
         left = [event for event in events if "WhatsApp was left for later" in event["message"]]

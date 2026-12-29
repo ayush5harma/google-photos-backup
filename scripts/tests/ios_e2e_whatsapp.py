@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A made-up WhatsApp data folder for scripts/ios-e2e.sh.
 
-`make FOLDER` writes the three tables with the columns the app reads and tiny
+`make FOLDER PHOTO` writes the three tables with the columns the app reads and tiny
 files that are not real media; `grow FOLDER` adds one photo to the first chat
 and renames it. manifest.json beside the data says what Google should end up
-holding; scripts/tests/ios_e2e_check.py reads it.
+holding; scripts/tests/ios_e2e_check.py reads it. PHOTO is a file that is in
+the Photos library too: the same bytes are sent in the second chat.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ def media(db: sqlite3.Connection, data: Path, chat: int, name: str, content: str
     return path
 
 
-def make(folder: Path) -> None:
+def make(folder: Path, photo: Path) -> None:
     data = folder / DATA
     data.mkdir(parents=True)
     db = sqlite3.connect(data / "ChatStorage.sqlite")
@@ -47,11 +48,14 @@ def make(folder: Path) -> None:
     one = [media(db, data, 1, "e2e-wa-1", "one"), media(db, data, 1, "e2e-wa-2", "two"),
            media(db, data, 1, "e2e-wa-3", "sent in both")]
     two = [media(db, data, 2, "e2e-wa-4", "sent in both"), media(db, data, 2, "e2e-wa-5", "five")]
+    shared = media(db, data, 2, "e2e-wa-9", "")
+    (data / "Message" / shared).write_bytes(photo.read_bytes())
+    two.append(shared)
     absent = [media(db, data, 3, "e2e-wa-6", "off"), media(db, data, 4, "e2e-wa-7", "hidden")]
     db.commit()
     db.close()
     save(folder, {"albums": {"WhatsApp \u2013 E2E Chat One": one, "WhatsApp \u2013 E2E Chat Two": two},
-                  "absent": absent, "private": ["E2E Chat", "1555010", "e2e-wa-"]})
+                  "absent": absent, "photos": [shared], "private": ["E2E Chat", "1555010", "e2e-wa-"]})
 
 
 def grow(folder: Path) -> None:
@@ -71,4 +75,4 @@ def save(folder: Path, manifest: dict) -> None:
 
 
 if __name__ == "__main__":
-    {"make": make, "grow": grow}[sys.argv[1]](Path(sys.argv[2]))
+    {"make": make, "grow": grow}[sys.argv[1]](*map(Path, sys.argv[2:]))

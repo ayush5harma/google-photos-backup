@@ -36,6 +36,7 @@ METHODS = {
     "16538846908252377752": "commit_upload",
     "8386163679468898444": "create_album",
     "484917746253879292": "add_media_to_album",
+    "6715446385130606868": "set_archived",
 }
 BEARER = "fake-bearer"
 
@@ -139,6 +140,7 @@ class FakeGooglePhotos:
         self.uploads: dict[str, dict[str, Any]] = {}  # upload id -> declared sha1/size, then receipt
         self.receipts: dict[bytes, dict[str, Any]] = {}  # upload token -> the upload
         self.albums: dict[str, dict[str, Any]] = {}
+        self.archived: set[bytes] = set()
         self.fail_batch = fail_batch
         self.rate_limit_left = rate_limit_first
         self.counter = 0
@@ -168,6 +170,7 @@ class FakeGooglePhotos:
     def state(self) -> dict[str, Any]:
         with self.lock:
             return {"library": {sha1.hex(): key for sha1, key in self.library.items()},
+                    "archived": sorted(sha1.hex() for sha1 in self.archived),
                     "albums": {key: {"name": album["name"], "media_keys": list(album["media_keys"])}
                                for key, album in self.albums.items()}}
 
@@ -249,6 +252,20 @@ class FakeGooglePhotos:
             summary_items.append({"name": text(first(item, 2)), "sha1": sha1.hex() if isinstance(sha1, bytes) else None,
                                   "timestamp": at(item, 4, 1), "quality": first(item, 7), "key": key})
         return 200, b"".join(entries), {}, {"model": model, "items": summary_items, "batch": batch}
+
+    def set_archived(self, body: bytes) -> tuple[int, bytes, dict[str, str], dict[str, Any]]:
+        """gpmc's request: {1: [{1: dedup key, 2: {1: 1 archive, 2 not}}], 3: 1}."""
+        entries = every(body, 1)
+        with self.lock:
+            known = {base64.urlsafe_b64encode(sha1).decode().rstrip("="): sha1 for sha1 in self.library}
+            keys = [text(first(entry, 1)) for entry in entries]
+            actions = [at(entry, 2, 1) for entry in entries]
+            unknown = [key for key in keys if key not in known]
+            if not entries or first(body, 3) != 1 or unknown or any(action not in (1, 2) for action in actions):
+                return 400, b"bad archive request", {}, {"unknown": unknown, "actions": actions}
+            for key, action in zip(keys, actions):
+                (self.archived.add if action == 1 else self.archived.discard)(known[key])
+        return 200, b"", {}, {"sha1": [known[key].hex() for key in keys], "actions": actions}
 
     def create_album(self, body: bytes) -> tuple[int, bytes, dict[str, str], dict[str, Any]]:
         name = text(first(body, 1)) or ""
