@@ -141,7 +141,7 @@ public struct UploadParallelism: Equatable, Sendable {
         let bytesPerSecond: Double
     }
 
-    public let cap: Int
+    public private(set) var cap: Int
     /// False: `cap` is the number chosen in Settings, used as it is.
     public let automatic: Bool
     public private(set) var current: Int
@@ -179,6 +179,22 @@ public struct UploadParallelism: Equatable, Sendable {
         current = min(Self.initial, self.cap)
         isClimbing = current < self.cap
         if !isClimbing { reason = .most }
+    }
+
+    /// The network changed, and with it the ceiling (UplinkRule): what was
+    /// found on the old link says nothing about the new one, so it is found
+    /// again. What Google lowered stays lowered. A chosen number is left as
+    /// it is.
+    public mutating func recap(_ newCap: Int) {
+        let limit = min(max(1, newCap), Self.automaticCap)
+        guard automatic, limit != cap else { return }
+        switch reason {
+        case .rateLimited, .serverTrouble, .underTrouble:
+            cap = limit
+            current = min(current, limit)
+        case .finding, .noFaster, .most, .chosen:
+            self = UploadParallelism(cap: limit, automatic: true)
+        }
     }
 
     public mutating func measured(_ sample: UploadSample) {

@@ -54,8 +54,9 @@ extension AppModel: ReplicateHost {
         set { settings.replicateTargetsOff = newValue.sorted() }
     }
 
-    /// As many at once as a backup sends to one account from a phone.
-    var replicateThreads: Int { NativeBackupEngine.parallelCap }
+    /// Not raised with the backup's Wi-Fi cap (UplinkRule): a copy also
+    /// downloads, into a small temporary space.
+    var replicateThreads: Int { UplinkRule.otherCap }
 
     var replicateMaxTempBytes: Int64 { ReplicatePhoneLimits.tempBytes(free: NativeBackupEngine.freeSpace()) }
 

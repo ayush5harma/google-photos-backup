@@ -147,6 +147,9 @@ public actor UploadLane {
 
     public func runStarted() { rateLimiter.runStarted() }
 
+    /// The network's ceiling, also for the files of a round already going.
+    public func recap(_ cap: Int) { parallelism.recap(cap) }
+
     public static let rateLimitGiveUp = "\(EventPhrase.rateLimited) through \(RateLimiter.maximumHoldsPerRun) waits in a row, "
         + "so this run stopped; the next run tries again."
 
@@ -299,18 +302,19 @@ public actor UploadLane {
     private func sendRound(_ items: [StagedItem], report: Reporter, uploadsDone: (@Sendable () async -> Void)?) async -> Round {
         var round = Round(startedAt: now())
         let client = client
-        let width = max(1, parallelism.current)
         var gathered: [(StagedItem, UploadedFile)] = []
         var mine: Set<Data> = []
         await withTaskGroup(of: Step.self) { group in
             var queue = items[...]
             var going = 0
-            func startNext() {
-                guard !Task.isCancelled, let item = queue.popFirst() else { return }
-                going += 1
-                group.addTask { await Self.prepare(item, client: client) }
+            // Read each time: a change of network moves the level mid-round.
+            func fill() {
+                while !Task.isCancelled, going < max(1, parallelism.current), let item = queue.popFirst() {
+                    going += 1
+                    group.addTask { await Self.prepare(item, client: client) }
+                }
             }
-            for _ in 0..<width { startNext() }
+            fill()
             while let step = await group.next() {
                 going -= 1
                 switch step {
@@ -335,7 +339,7 @@ public actor UploadLane {
                         round.failures.append((item, error))
                     }
                 }
-                startNext()
+                fill()
             }
             // Cancelled: what never started is unanswered too.
             round.unanswered += queue

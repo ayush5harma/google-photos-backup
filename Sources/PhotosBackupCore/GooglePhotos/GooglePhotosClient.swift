@@ -56,6 +56,7 @@ public actor GooglePhotosClient {
     static func defaultSession() -> URLSession {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = timeout
+        configuration.httpMaximumConnectionsPerHost = UplinkRule.connectionsPerHost
         // Authenticated, stateful protobuf calls: a response cache only
         // keeps private answers on disk.
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData

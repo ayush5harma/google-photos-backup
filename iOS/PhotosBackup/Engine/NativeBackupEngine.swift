@@ -141,11 +141,10 @@ final class NativeBackupEngine: BackupEngine {
     /// The hold each account last announced, so each new one is logged once.
     @ObservationIgnored private var announcedHolds: [String: Date] = [:]
 
-    /// A phone's pass: 20 photos a batch (one commit request each) and at
-    /// most 8 uploads at once per account (the Mac allows 32 on a wired
-    /// uplink). What is prepared ahead: StagedWindow.
+    /// A phone's pass: 20 photos a batch (one commit request each). Uploads
+    /// at once per account: UplinkRule (the Mac allows 32 on a wired uplink).
+    /// What is prepared ahead: StagedWindow.
     static let batchSize = GooglePhotosClient.commitBatchSize
-    static let parallelCap = 8
     private static let exportWaiter = "export"
 
     init(model: AppModel, makeClient: @escaping (GooglePhotosCredential) -> any GooglePhotosUploading) {
@@ -543,7 +542,8 @@ final class NativeBackupEngine: BackupEngine {
             }
             let client = TimedUploader(makeClient(credential), timer: timer)
             let upload = UploadLane(account: account.id, client: client, quality: quality,
-                                    parallelism: UploadParallelism(cap: Self.parallelCap, automatic: true))
+                                    parallelism: UploadParallelism(cap: UplinkRule.uploadCap(for: model.conditions.network),
+                                                                   automatic: true))
             return EngineLane(account: account.id, title: account.title, upload: upload, client: client,
                               isPrimary: account.id == model.primaryAccount?.id, record: record)
         }
@@ -800,6 +800,8 @@ final class NativeBackupEngine: BackupEngine {
             .map { $0.forced(state.forcedUploads?.contains($0.assetID) == true) }
         guard !items.isEmpty else { return false }
         photoHashes.formUnion(items.lazy.filter { !WhatsAppBackup.isItem($0.assetID) }.map(\.sha1))
+        // The network may have changed since the last send.
+        await lane.upload.recap(UplinkRule.uploadCap(for: model.conditions.network))
         let sent = Committed()
         let stamps = staged.stamps
         let end = await lane.upload.send(items, wait: { [weak self] until in
