@@ -64,22 +64,23 @@ public enum WhatsAppArchive {
                            host: WhatsAppArchiveHost) async -> Outcome {
         var outcome = Outcome()
         let albums = source.albums(on: on)
+        var stopped: Bool { host.isHalting() || !host.isOn() || Task.isCancelled }
         for account in accounts {
             let chats = due(albums: albums, state: host.record(account))
-            guard !chats.isEmpty, !host.isHalting() else { continue }
+            guard !chats.isEmpty, !stopped else { continue }
             var left = chats.reduce(0) { $0 + $1.count }
             attempt: for chat in chats {
                 for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
                     // A held step is left for the next run: waiting here
                     // would keep a finished backup from ending.
                     // Pause cancels nothing, so it is asked for, also after
-                    // the answer about holds, which suspends.
-                    if host.isHalting() { break attempt }
-                    if await host.isHeld(account) || host.isHalting() { break attempt }
+                    // the answer about holds, which suspends; the switch too.
+                    if stopped { break attempt }
+                    if await host.isHeld(account) || stopped { break attempt }
                     let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
                     var ids: [String] = [], keys: [String] = []
                     for id in batch {
-                        if Task.isCancelled || host.isHalting() { break attempt }
+                        if stopped { break attempt }
                         guard let hash = await hash(source.item(id)) else {
                             outcome.failed += 1
                             continue
@@ -88,7 +89,7 @@ public enum WhatsAppArchive {
                         ids.append(id)
                         keys.append(dedupKey(sha1: hash))
                     }
-                    if Task.isCancelled || host.isHalting() { break attempt }
+                    if stopped { break attempt }
                     left -= batch.count
                     guard !ids.isEmpty else { continue }
                     do {

@@ -81,6 +81,14 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome())
     }
 
+    @Test func theSwitchTurnedOffMidStepEndsItForEveryAccount() async throws {
+        let run = try ArchiveFixture(accounts: ["p", "q"])
+        run.answer = { _, _ throws(GooglePhotosError) in run.isOn = false }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.account) == ["p"])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         let outcome = await run.archive()
