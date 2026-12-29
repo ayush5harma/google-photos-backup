@@ -1,0 +1,133 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import PhotosBackupCore
+
+/// The archive step as a run takes it: made-up files, a record per account and
+/// a stand-in for the app and Google.
+@MainActor @Suite struct WhatsAppArchiveRunTests {
+    @Test func eachChatIsOneCallAndWhatGoogleConfirmedIsRecorded() async throws {
+        let run = try ArchiveFixture()
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys) == [[run.key("one"), run.key("two")], [run.key("three")]])
+        #expect(run.archived("p") == ["one", "two", "three"])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 3))
+    }
+
+    @Test func oneAccountFailingDoesNotStopTheNext() async throws {
+        let run = try ArchiveFixture(accounts: ["p", "q"])
+        run.answer = { account, _ throws(GooglePhotosError) in
+            if account == "p" { throw .network("offline") }
+        }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.account) == ["p", "q", "q"])
+        #expect(run.archived("p").isEmpty)
+        #expect(run.archived("q") == ["one", "two", "three"])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 3, failed: 3))
+    }
+
+    @Test func whatGoogleAlreadyHadAndWhatPhotosSendsThisRunAreNotSent() async throws {
+        let run = try ArchiveFixture()
+        run.states["p"]?.recordUpload(assetID: run.id("one"), mediaKey: "m", existing: true)
+        run.states["p"]?.recordAlbum(run.album("a"), googleAlbumID: "A", added: [run.id("one")])
+        let outcome = await run.archive(photos: [run.sha1("two")])
+        #expect(run.calls.map(\.keys) == [[run.key("three")]])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 1))
+    }
+
+    @Test func aFileThatChangedSinceIsNotSent() async throws {
+        let run = try ArchiveFixture()
+        try Data("other bytes".utf8).write(to: run.url("two"))
+        await run.archive()
+        #expect(run.calls.flatMap(\.keys) == [run.key("one"), run.key("three")])
+    }
+
+    @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
+        let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys.count) == [500, 500, 100])
+        #expect(outcome.archived == 1_100)
+    }
+}
+
+/// Files "one" (chat a), "two" (chats a and b) and "three" (chat b), uploaded
+/// and in their albums on every account.
+@MainActor final class ArchiveFixture {
+    private let folder: URL
+    private var items: [String: WhatsAppMediaItem] = [:]
+    private var names: [String] = []
+    private let accounts: [String]
+    var states: [String: BackupState] = [:]
+    var isOn = true
+    var isHalting = false
+    var held: Set<String> = []
+    /// Every archive request, in order.
+    private(set) var calls: [(account: String, keys: [String])] = []
+    /// What Google says to a request; runs after it is noted.
+    var answer: @MainActor (String, [String]) throws(GooglePhotosError) -> Void = { _, _ in }
+
+    init(accounts: [String] = ["p"], files: [(String, [String])] = [("one", ["a"]), ("two", ["a", "b"]), ("three", ["b"])]) throws {
+        self.accounts = accounts
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("wa-archive-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (position, (name, chats)) in files.enumerated() {
+            let url = folder.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url)
+            let hash = SHA256.hash(data: Data(name.utf8)).map { String(format: "%02x", $0) }.joined()
+            // Newest first in an album, so the order here is the order sent.
+            items[name] = WhatsAppMediaItem(id: "whatsapp:\(hash)", url: url, kind: .photo,
+                                            date: Date(timeIntervalSince1970: Double(1_000_000 - position)),
+                                            modified: Date(), bytes: Int64(name.utf8.count), chatKeys: Set(chats))
+            names.append(name)
+        }
+        for account in accounts {
+            var state = BackupState()
+            for name in names { state.recordUpload(assetID: id(name), mediaKey: "key-\(name)", existing: false) }
+            for snapshot in source.albums(on: ["a", "b"]) {
+                state.recordAlbum(snapshot.id, googleAlbumID: snapshot.title, added: snapshot.assetIDs, members: snapshot.assetIDs)
+            }
+            states[account] = state
+        }
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    var source: WhatsAppSource {
+        WhatsAppSource(chats: ["a", "b"].map {
+            WhatsAppChat(key: $0, name: nil, albumTitle: $0.uppercased(), photos: 0, videos: 0, skipped: WhatsAppSkips())
+        }, items: names.compactMap { items[$0] })
+    }
+
+    func id(_ name: String) -> String { items[name]!.id }
+    func url(_ name: String) -> URL { items[name]!.url }
+    func album(_ chat: String) -> String { WhatsAppBackup.albumID(for: chat) }
+    func sha1(_ name: String) -> Data { Data(Insecure.SHA1.hash(data: Data(name.utf8))) }
+    func key(_ name: String) -> String { WhatsAppArchive.dedupKey(sha1: sha1(name)) }
+
+    /// Names the account has recorded as archived, in file order.
+    func archived(_ account: String) -> [String] {
+        names.filter { states[account]?.uploaded[id($0)]?.archived == true }
+    }
+
+    var host: WhatsAppArchiveHost {
+        WhatsAppArchiveHost(
+            isOn: { self.isOn },
+            isHalting: { self.isHalting },
+            isHeld: { self.held.contains($0) },
+            record: { self.states[$0] ?? BackupState() },
+            keep: { account, change in
+                var state = self.states[account] ?? BackupState()
+                change(&state)
+                self.states[account] = state
+            },
+            archive: { account, keys throws(GooglePhotosError) in
+                self.calls.append((account, keys))
+                try self.answer(account, keys)
+            })
+    }
+
+    @discardableResult
+    func archive(photos: Set<Data> = []) async -> WhatsAppArchive.Outcome {
+        await WhatsAppArchive.run(accounts: accounts, on: ["a", "b"], source: source, photos: photos, host: host)
+    }
+}

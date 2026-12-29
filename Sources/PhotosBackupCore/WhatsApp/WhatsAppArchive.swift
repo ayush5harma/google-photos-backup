@@ -50,57 +50,95 @@ public enum WhatsAppArchive {
         }
     }
 
-    /// Archives `chats` (from `due`), one call a chat of at most 500 items.
-    /// `confirmed` gets each call's items once Google answers, so a run cut
-    /// short keeps what it did. A refused call costs only its own items; a
-    /// failure of the account or the network ends the attempt. Nothing is
-    /// thrown: what is left is due again next run, and archiving twice changes
-    /// nothing.
+    /// The archive step of a run, account by account: what is due, one call a
+    /// chat of at most 500 items, each recorded and saved once Google answers,
+    /// so a run cut short keeps what it did. A refused call costs only its own
+    /// items; a failure of the account or the network ends that account's
+    /// attempt. Nothing is thrown: what is left is due again next run, and
+    /// archiving twice changes nothing.
     /// - Parameters:
+    ///   - on: keys of the chats that are on.
     ///   - photos: SHA-1s of the Photos items this run had in hand.
-    ///   - sha1: nil when the file is gone, changed or unreadable.
-    public static func send(_ chats: [[String]], excluding photos: Set<Data>,
-                            isolation: isolated (any Actor)? = #isolation,
-                            sha1: (String) async -> Data?,
-                            archive: ([String]) async throws(GooglePhotosError) -> Void,
-                            confirmed: ([String]) -> Void) async -> Outcome {
+    @MainActor
+    public static func run(accounts: [String], on: Set<String>, source: WhatsAppSource, photos: Set<Data>,
+                           host: WhatsAppArchiveHost) async -> Outcome {
         var outcome = Outcome()
-        var left = chats.reduce(0) { $0 + $1.count }
-        for chat in chats {
-            for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
-                let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
-                var ids: [String] = [], keys: [String] = []
-                for id in batch {
-                    if Task.isCancelled { break }
-                    guard let hash = await sha1(id) else {
-                        outcome.failed += 1
-                        continue
+        let albums = source.albums(on: on)
+        for account in accounts {
+            let chats = due(albums: albums, state: host.record(account))
+            guard !chats.isEmpty, !host.isHalting(), !(await host.isHeld(account)) else { continue }
+            var left = chats.reduce(0) { $0 + $1.count }
+            attempt: for chat in chats {
+                for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
+                    let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
+                    var ids: [String] = [], keys: [String] = []
+                    for id in batch {
+                        if Task.isCancelled { break }
+                        guard let hash = await hash(source.item(id)) else {
+                            outcome.failed += 1
+                            continue
+                        }
+                        guard !photos.contains(hash) else { continue }
+                        ids.append(id)
+                        keys.append(dedupKey(sha1: hash))
                     }
-                    guard !photos.contains(hash) else { continue }
-                    ids.append(id)
-                    keys.append(dedupKey(sha1: hash))
-                }
-                if Task.isCancelled {
-                    outcome.failed += left
-                    return outcome
-                }
-                left -= batch.count
-                guard !keys.isEmpty else { continue }
-                do {
-                    try await archive(keys)
-                    confirmed(ids)
-                    outcome.archived += ids.count
-                } catch {
-                    outcome.failed += ids.count
-                    switch error {
-                    case .http, .invalidResponse: continue
-                    case .auth, .invalidCredential, .storageFull, .rateLimited, .network:
-                        outcome.failed += left
-                        return outcome
+                    if Task.isCancelled { break attempt }
+                    left -= batch.count
+                    guard !ids.isEmpty else { continue }
+                    do {
+                        try await host.archive(account, keys)
+                        outcome.archived += ids.count
+                        host.keep(account) { $0.markArchived(ids) }
+                    } catch {
+                        outcome.failed += ids.count
+                        switch error {
+                        case .http, .invalidResponse:
+                            continue
+                        case .auth, .invalidCredential, .storageFull, .rateLimited, .network:
+                            outcome.failed += left
+                            break attempt
+                        }
                     }
                 }
             }
         }
         return outcome
+    }
+
+    /// nil when the file is gone, changed or unreadable.
+    private static func hash(_ item: WhatsAppMediaItem?) async -> Data? {
+        guard let item else { return nil }
+        return await Task.detached(priority: .utility) {
+            item.check() == .ready ? try? ContentHash.sha1(of: item.url) : nil
+        }.value
+    }
+}
+
+/// What the archive step asks of the app. Each answer is read when it is
+/// needed, so a switch turned off or a pause takes effect mid-step.
+@MainActor
+public struct WhatsAppArchiveHost {
+    /// "Archive after adding to the album".
+    public var isOn: @MainActor () -> Bool
+    /// The run is pausing or stopping.
+    public var isHalting: @MainActor () -> Bool
+    /// A "When to back up" condition, or Google's hold on this account.
+    public var isHeld: @MainActor (String) async -> Bool
+    public var record: @MainActor (String) -> BackupState
+    /// Changes an account's record and saves it.
+    public var keep: @MainActor (String, (inout BackupState) -> Void) -> Void
+    public var archive: @MainActor (String, [String]) async throws(GooglePhotosError) -> Void
+
+    public init(isOn: @escaping @MainActor () -> Bool, isHalting: @escaping @MainActor () -> Bool,
+                isHeld: @escaping @MainActor (String) async -> Bool,
+                record: @escaping @MainActor (String) -> BackupState,
+                keep: @escaping @MainActor (String, (inout BackupState) -> Void) -> Void,
+                archive: @escaping @MainActor (String, [String]) async throws(GooglePhotosError) -> Void) {
+        self.isOn = isOn
+        self.isHalting = isHalting
+        self.isHeld = isHeld
+        self.record = record
+        self.keep = keep
+        self.archive = archive
     }
 }

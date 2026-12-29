@@ -843,27 +843,29 @@ final class NativeBackupEngine: BackupEngine {
     /// albums leave the main view, also ones filed by an earlier run. Nothing
     /// here fails the run.
     private func archiveChats() async {
-        guard takesAlbums, model.whatsApp.state.archivesFiled else { return }
-        for lane in lanes where !lane.halted {
-            let due = WhatsAppArchive.due(albums: chatAlbums, state: record(lane))
-            guard !due.isEmpty, !shouldHalt,
-                  await waitUntilClear(retryAt: await lane.upload.hold(at: Date()), waiter: lane.account) else { continue }
-            let client = lane.client, source = chatSource
-            let outcome = await WhatsAppArchive.send(due, excluding: photoHashes, sha1: { id in
-                guard let item = source?.item(id) else { return nil }
-                return await Task.detached(priority: .utility) {
-                    item.check() == .ready ? try? ContentHash.sha1(of: item.url) : nil
-                }.value
-            }, archive: { keys throws(GooglePhotosError) in
-                try await client.archive(dedupKeys: keys)
-            }, confirmed: { ids in
-                change(lane) { $0.markArchived(ids) }
-                save(lane)
+        guard takesAlbums, model.whatsApp.state.archivesFiled, let chatSource else { return }
+        let host = WhatsAppArchiveHost(
+            isOn: { self.model.whatsApp.state.archivesFiled },
+            isHalting: { self.shouldHalt },
+            isHeld: { account in
+                guard let lane = self.lane(for: account) else { return true }
+                return !(await self.waitUntilClear(retryAt: await lane.upload.hold(at: Date()), waiter: account))
+            },
+            record: { self.lane(for: $0).map(self.record) ?? BackupState() },
+            keep: { account, body in
+                guard let lane = self.lane(for: account) else { return }
+                self.change(lane, body)
+                self.save(lane)
+            },
+            archive: { account, keys throws(GooglePhotosError) in
+                try await self.lane(for: account)?.client.archive(dedupKeys: keys)
             })
-            if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
-            if outcome.failed > 0, !shouldHalt {
-                model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
-            }
+        let outcome = await WhatsAppArchive.run(accounts: lanes.filter { !$0.halted }.map(\.account),
+                                                on: model.whatsApp.state.chatsOn, source: chatSource,
+                                                photos: photoHashes, host: host)
+        if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
+        if outcome.failed > 0, !shouldHalt {
+            model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
         }
     }
 
