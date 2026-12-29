@@ -42,6 +42,10 @@ struct BackupEngineStatus: Equatable {
     var currentFilename: String?
     /// Set while the run does something with no item count.
     var activity: RunActivity?
+    /// The network and the uploads' speed while a run goes, for the line
+    /// RunWording.link gives.
+    var network: NetworkConditions?
+    var bytesPerSecond: Double?
     var accounts: [AccountProgress] = []
     var lastError: String?
     var lastRun: Date?

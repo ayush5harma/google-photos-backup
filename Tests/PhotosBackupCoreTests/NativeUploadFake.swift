@@ -35,6 +35,8 @@ actor FakeUploader: GooglePhotosUploading {
     var holdCommitsUntilUploadOf: String?
     /// Batch commits wait while true; what one commits, Google then has.
     var gatedCommits = false
+    /// The running totals every upload reports as sent.
+    var reportsSent: [Int64] = []
     /// Uploads begun, batch commits answered, and what a test notes.
     private(set) var events: [String] = []
     private(set) var mostUploadsAtOnce = 0
@@ -69,6 +71,7 @@ actor FakeUploader: GooglePhotosUploading {
         uploadsNow += 1
         mostUploadsAtOnce = max(mostUploadsAtOnce, uploadsNow)
         defer { uploadsNow -= 1 }
+        for total in reportsSent { progress?(total) }
         if let uploadPause { try? await Task.sleep(for: uploadPause) }
         while gated.contains(fileName) { try? await Task.sleep(for: .milliseconds(5)) }
         if hanging.contains(fileName) {

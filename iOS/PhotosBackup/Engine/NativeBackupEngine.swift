@@ -98,6 +98,7 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var lowOnSpace = false
     /// This run's time by part, and what has been logged of it.
     @ObservationIgnored private var timer = RunTimer()
+    @ObservationIgnored private var uplink = UplinkMeter()
     @ObservationIgnored private var loggedTiming = RunTiming().totals(at: .now)
     @ObservationIgnored private(set) var lanes: [EngineLane] = []
     @ObservationIgnored private var destination: BackupDestination = .chosen
@@ -353,6 +354,7 @@ final class NativeBackupEngine: BackupEngine {
         unstartedReason = nil
         lanes = []
         timer = RunTimer()
+        uplink = UplinkMeter()
         loggedTiming = timer.totals()
         // A paused run of picks can be resumed with nothing left to send.
         guard takesAlbums || !picks.isEmpty else { return }
@@ -375,6 +377,12 @@ final class NativeBackupEngine: BackupEngine {
         if model.photosStatus == .limited, !limitedNoted {
             limitedNoted = true
             model.log(.photos, "Photos access is limited to the photos you chose: only those are backed up.")
+        }
+        let watch = watchUplink()
+        defer {
+            watch.cancel()
+            status.network = nil
+            status.bytesPerSecond = nil
         }
         // Passes repeat because one pass can make work for the next: a photo
         // uploaded for All Photos may also belong to a mirrored album.
@@ -402,6 +410,25 @@ final class NativeBackupEngine: BackupEngine {
         }
         await archiveChats()
         await logTiming("run", timer.totals())
+    }
+
+    // MARK: - The link
+
+    /// Once a second: the speed changes between the engine's own events.
+    private func watchUplink() -> Task<Void, Never> {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                self?.readUplink()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func readUplink() {
+        let network = model.conditions.network
+        let speed = uplink.bytesPerSecond()
+        if status.network != network { status.network = network }
+        if status.bytesPerSecond != speed { status.bytesPerSecond = speed }
     }
 
     // MARK: - Timing
@@ -540,7 +567,7 @@ final class NativeBackupEngine: BackupEngine {
                 model.log(.account, "\(account.title) has no usable sign-in on this device; sign in again in Settings.", problem: true)
                 return nil
             }
-            let client = TimedUploader(makeClient(credential), timer: timer)
+            let client = TimedUploader(makeClient(credential), timer: timer, meter: uplink)
             let upload = UploadLane(account: account.id, client: client, quality: quality,
                                     parallelism: UploadParallelism(cap: UplinkRule.uploadCap(for: model.conditions.network),
                                                                    automatic: true))

@@ -97,14 +97,16 @@ public final class RunTimer: @unchecked Sendable {
 }
 
 /// A client that puts each request's time under uploading, committing or
-/// filing albums.
+/// filing albums, and meters what each upload sends.
 public struct TimedUploader: GooglePhotosUploading {
     private let client: any GooglePhotosUploading
     private let timer: RunTimer
+    private let meter: UplinkMeter?
 
-    public init(_ client: any GooglePhotosUploading, timer: RunTimer) {
+    public init(_ client: any GooglePhotosUploading, timer: RunTimer, meter: UplinkMeter? = nil) {
         self.client = client
         self.timer = timer
+        self.meter = meter
     }
 
     public func findRemoteMedia(sha1: Data) async throws(GooglePhotosError) -> String? {
@@ -117,7 +119,15 @@ public struct TimedUploader: GooglePhotosUploading {
                        progress: (@Sendable (Int64) -> Void)?) async throws(GooglePhotosError) -> UploadedFile {
         timer.begin(.upload)
         defer { timer.end(.upload) }
-        return try await client.upload(file: file, fileName: fileName, sha1: sha1, timestamp: timestamp, progress: progress)
+        guard let meter else {
+            return try await client.upload(file: file, fileName: fileName, sha1: sha1, timestamp: timestamp, progress: progress)
+        }
+        let id = UUID().uuidString
+        defer { meter.finished(id) }
+        return try await client.upload(file: file, fileName: fileName, sha1: sha1, timestamp: timestamp) { total in
+            meter.sent(id, total: total)
+            progress?(total)
+        }
     }
 
     public func commit(_ files: [UploadedFile], quality: UploadQuality) async throws(GooglePhotosError) -> [String?] {
