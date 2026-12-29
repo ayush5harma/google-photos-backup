@@ -188,11 +188,15 @@ public struct UploadParallelism: Equatable, Sendable {
     public mutating func recap(_ newCap: Int) {
         let limit = min(max(1, newCap), Self.automaticCap)
         guard automatic, limit != cap else { return }
-        switch reason {
-        case .rateLimited, .serverTrouble, .underTrouble:
+        let lowered = switch reason {
+        case .rateLimited, .serverTrouble, .underTrouble: true
+        case .finding, .noFaster, .most, .chosen: false
+        }
+        // Climbing back after trouble still remembers the level it was at.
+        if lowered || troubledAt != nil {
             cap = limit
             current = min(current, limit)
-        case .finding, .noFaster, .most, .chosen:
+        } else {
             self = UploadParallelism(cap: limit, automatic: true)
         }
     }

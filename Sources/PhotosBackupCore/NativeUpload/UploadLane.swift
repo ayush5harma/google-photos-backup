@@ -141,6 +141,7 @@ public actor UploadLane {
     /// Google's 429 on a call outside `send` (an album call): holds the
     /// account as a refused upload does. True when the run should give up.
     public func hitRateLimit() -> Bool {
+        limitedAt = now()
         rateLimiter.hitLimit(at: now())
         return rateLimiter.runShouldGiveUp
     }
@@ -228,7 +229,7 @@ public actor UploadLane {
             }
             if limited {
                 limitedAt = now()
-                rateLimiter.hitLimit(at: now())
+                if !round.held { rateLimiter.hitLimit(at: now()) }
                 if rateLimiter.runShouldGiveUp {
                     await Self.notSent(next, report)
                     return .halted(LaneHalt(kind: .rateLimit, message: Self.rateLimitGiveUp))
@@ -288,6 +289,8 @@ public actor UploadLane {
         var uploaded = 0
         var bytes: Int64 = 0
         var rateLimited = false
+        /// The hold for this round's 429 has been started.
+        var held = false
     }
 
     private enum Step: Sendable {
@@ -344,8 +347,16 @@ public actor UploadLane {
             // Cancelled: what never started is unanswered too.
             round.unanswered += queue
         }
+        // The next send begins now, so what this round already knows must be
+        // in force first: a 429 holds it, and a refusal that ends the part
+        // does not call it in at all.
+        if round.rateLimited {
+            limitedAt = now()
+            rateLimiter.hitLimit(at: now())
+            round.held = true
+        }
         giveTurn()
-        if !Task.isCancelled { await uploadsDone?() }
+        if !Task.isCancelled, !round.failures.contains(where: { Self.endsPart($0.1) != nil }) { await uploadsDone?() }
         if Task.isCancelled {
             // Uploaded bytes without a commit are not a backup; the next run's
             // hash check finds any Google did keep.

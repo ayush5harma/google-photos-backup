@@ -60,6 +60,29 @@ import Testing
         #expect(!parallelism.mayRise)
     }
 
+    /// Lowered for server trouble and climbing back: the level Google had
+    /// trouble at is still not tried after a change of network.
+    @Test func aLevelGoogleHadTroubleAtIsRememberedOnANewNetwork() {
+        var parallelism = UploadParallelism(cap: 16, automatic: true)
+        // Each decision is faster than the one before, so it keeps climbing.
+        var bytes: Int64 = 30_000_000
+        func faster() {
+            bytes *= 2
+            parallelism.measured(UploadSample(bytes: bytes, seconds: 5, items: 20, rateLimited: false, serverFailures: 0))
+        }
+        faster()
+        faster()
+        let troubled = parallelism.current
+        #expect(troubled > UploadParallelism.initial)
+        parallelism.measured(UploadSample(bytes: 0, seconds: 1, items: 0, rateLimited: false, serverFailures: 4, requested: 4))
+        let lowered = parallelism.current
+        for _ in 0..<15 where parallelism.current == lowered { faster() }
+        #expect(parallelism.current > lowered && parallelism.current < troubled)
+        parallelism.recap(32)
+        for _ in 0..<8 { faster() }
+        #expect(parallelism.current < troubled)
+    }
+
     @Test func aLaneTakesANewCapForItsNextUploads() async {
         let fake = FakeUploader()
         await fake.set { $0.uploadPause = .milliseconds(5) }

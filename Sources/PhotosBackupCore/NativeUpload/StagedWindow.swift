@@ -96,7 +96,12 @@ public struct StagedWindow: Equatable, Sendable {
         // Alone, an item is judged on the floor only, as it always was.
         let first = building == 0 && inFlight == 0
         if let freeSpace, freeSpace < Self.freeSpaceFloor { return first && staged.isEmpty ? .outOfSpace : .enough }
-        if first { return .go }
+        if first {
+            // Beside something still held, an item the disk cannot take now
+            // would fail: it waits for those files to go.
+            if !staged.isEmpty, let freeSpace, let next, freeSpace - next < Self.freeSpaceFloor { return .enough }
+            return .go
+        }
         let fits = StagingWindow.mayExportAhead(staged: aheadBytes + building + inFlight, next: next,
                                                 freeSpace: freeSpace.map { $0 - inFlight },
                                                 limit: Self.bytesAhead, floor: Self.freeSpaceFloor)

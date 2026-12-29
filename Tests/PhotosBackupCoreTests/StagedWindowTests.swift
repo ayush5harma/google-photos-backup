@@ -107,4 +107,19 @@ import Testing
         #expect(window.isEmpty)
         #expect(window.mayPrepare(freeSpace: nil))
     }
+
+    /// A large video exported beside another with no room would fail; it
+    /// waits for the one going up to be deleted instead.
+    @Test func anItemThatDoesNotFitTheDiskWaitsWhileSomethingIsStillHeld() {
+        var window = StagedWindow()
+        window.add(0, bytes: 4_000_000_000, accounts: ["a"])
+        window.started(0)
+        let free = StagedWindow.freeSpaceFloor + 2_000_000_000
+        let held = window.mayExport(building: 0, inFlight: 0, next: 4_000_000_000, freeSpace: free)
+        #expect(held == .enough)
+        let gone = window.finished(0, by: "a")
+        #expect(gone)
+        let alone = window.mayExport(building: 0, inFlight: 0, next: 4_000_000_000, freeSpace: free)
+        #expect(alone == .go)
+    }
 }

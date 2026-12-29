@@ -68,6 +68,55 @@ import Testing
         #expect(await recorder.outcomes["copy"] == .committed(mediaKey: "key-SAME.JPG", existing: true))
     }
 
+    @Test func aRefusalInARoundHoldsTheAccountBeforeTheNextSendBegins() async {
+        let fake = FakeUploader()
+        await fake.set {
+            $0.gatedCommits = true
+            $0.uploadFailures["A2.JPG"] = [.rateLimited]
+        }
+        let lane = lane(fake, parallel: 2)
+        let first = LaneRecorder(), second = LaneRecorder()
+        let done = Flag()
+        let one = Task {
+            await lane.send([Staged.item("A1.JPG"), Staged.item("A2.JPG")], wait: first.waiter, report: first.reporter,
+                            uploadsDone: { await done.set() })
+        }
+        await until { await done.value }
+        let two = Task { await lane.send([Staged.item("B1.JPG")], wait: second.waiter, report: second.reporter) }
+        await until { await !second.waits.isEmpty }
+        #expect(await second.waits.first != .some(nil))
+        await fake.set { $0.gatedCommits = false }
+        _ = await [one.value, two.value]
+    }
+
+    @Test func aRoundThatEndsTheAccountsPartDoesNotCallTheNextSendIn() async {
+        let fake = FakeUploader()
+        await fake.set { $0.uploadFailures["BAD.JPG"] = [.auth("Signed out.")] }
+        let recorder = LaneRecorder()
+        let done = Flag()
+        let end = await lane(fake, parallel: 2).send([Staged.item("BAD.JPG"), Staged.item("OK.JPG")], wait: recorder.waiter,
+                                                     report: recorder.reporter, uploadsDone: { await done.set() })
+        #expect(end == .halted(LaneHalt(kind: .auth, message: "Signed out.")))
+        #expect(await !done.value)
+    }
+
+    @Test func anAlbumRefusalIsNotClearedByABatchThatWasAlreadyGoing() async {
+        let fake = FakeUploader()
+        await fake.set { $0.gatedCommits = true }
+        let lane = lane(fake, parallel: 2)
+        let recorder = LaneRecorder()
+        let done = Flag()
+        let going = Task {
+            await lane.send([Staged.item("B1.JPG")], wait: recorder.waiter, report: recorder.reporter,
+                            uploadsDone: { await done.set() })
+        }
+        await until { await done.value }
+        _ = await lane.hitRateLimit()
+        await fake.set { $0.gatedCommits = false }
+        _ = await going.value
+        #expect(await lane.hold(at: Date()) != nil)
+    }
+
     @Test func overlappingSendsNeverUploadMoreAtOnceThanTheAccountsLevel() async {
         let fake = FakeUploader()
         await fake.set { $0.uploadPause = .milliseconds(5) }

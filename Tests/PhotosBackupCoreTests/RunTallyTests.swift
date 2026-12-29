@@ -3,6 +3,17 @@ import Testing
 @testable import PhotosBackupCore
 
 @Suite struct RunTallyTests {
+    /// A pause and a resume during a batch: what was not sent is planned again.
+    @Test func whatIsPlannedAgainIsNotCountedTwice() {
+        var tally = RunTally()
+        tally.planned(40)
+        tally.confirmed("a", existing: false, bytes: 1)
+        tally.failed("b")
+        tally.replanned(38)
+        #expect(tally.total == 40)
+        #expect(tally.done == 2)
+    }
+
     @Test func countsEachOutcomeOnce() {
         var tally = RunTally()
         tally.planned(3)
