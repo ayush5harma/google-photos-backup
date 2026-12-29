@@ -205,6 +205,35 @@ import Testing
         #expect(await fake.calls == ["add 3"])
     }
 
+    /// An unanswered create may have made the album: a chat's is not asked
+    /// for again within the step. Photos albums keep retrying, as before.
+    @Test(arguments: [408, 500, 503])
+    func creatingIsRetriedInPlaceOnlyWhenAsked(status: Int) async {
+        let failure = GooglePhotosError.http(status: status, message: "")
+        let retrying = FakeUploader()
+        await retrying.set { $0.albumFailures = [failure] }
+        let retried = await AlbumMirroring.add(Self.keys(2), to: nil, named: "Trip", using: retrying, sleep: Self.noWait)
+        #expect(retried.albumKey == "album-1")
+        #expect(await retrying.calls == ["create 2", "create 2"])
+
+        let once = FakeUploader()
+        await once.set { $0.albumFailures = [failure] }
+        let result = await AlbumMirroring.add(Self.keys(2), to: nil, named: "Chat", using: once, retriesCreate: false, sleep: Self.noWait)
+        #expect(result.albumKey == nil)
+        #expect(result.added.isEmpty)
+        #expect(result.error == failure)
+        #expect(await once.calls == ["create 2"])
+    }
+
+    @Test func addingToAnAlbumIsStillRetriedWhenCreatingIsNot() async {
+        let fake = FakeUploader()
+        await fake.set { $0.albumFailures = [.http(status: 503, message: "")] }
+        let result = await AlbumMirroring.add(Self.keys(2), to: "album-known", named: "Chat", using: fake, retriesCreate: false,
+                                              sleep: Self.noWait)
+        #expect(result.added == Self.keys(2))
+        #expect(await fake.calls == ["add 2", "add 2"])
+    }
+
     @Test func aDeadKeyIsIsolatedByHalvingAndTheLiveOnesGoIn() async {
         let fake = FakeUploader()
         let keys = Self.keys(8)

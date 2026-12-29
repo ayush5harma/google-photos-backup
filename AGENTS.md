@@ -1,10 +1,8 @@
 # Guide for coding agents
 
-Read this before changing anything: the rules this project learned the hard
-way, each with its reason, so a later change does not undo an earlier fix.
-Build and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md). Keep this
-under 200 lines: add a rule that cost a release or a review round in two
-lines, and remove one the code outgrew.
+Read first: rules this project learned the hard way, each with its reason.
+Build and test commands: [CONTRIBUTING.md](CONTRIBUTING.md). Keep this under
+200 lines: a rule takes two lines; remove one the code outgrew.
 
 ## Layout
 
@@ -64,6 +62,10 @@ the others in the same release, or that platform's README says how it differs.
 - Automatic runs keep their guards: Android's 25-photo guard, held albums,
   the busy, Replicate and update holds, accounts that need sign-in left out,
   and a newly added account NOT included until the person includes it.
+- WhatsApp (#148): never read message text or open a file of an off chat; a
+  chat is a hash of its address, named only on Chats and as album title. Its
+  albums ignore "Mirror albums", create once a step, never match by title.
+  Photos go first. Archive only what its album confirmed and Google lacked.
 
 ## Replicate
 
@@ -89,8 +91,7 @@ apply code is `Bridge/replicate.py`; the apps only show and confirm.
 - Apply re-derives every hold itself (`_check_plan`); a plan from the app is
   not trusted. A previewed plan is discarded when a backup writes.
 - A video's original is at field `1.5.3.5`. A download is accepted only when
-  the SHA-1 of the bytes gives the item's dedup key; up to four addresses are
-  tried.
+  its SHA-1 gives the item's dedup key; up to four addresses are tried.
 - When an account is removed, its ledger is kept with the `title` keys removed.
 - Stop takes effect at once, not at the bridge's next event.
 
@@ -118,20 +119,17 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
   check that finds a newer version. A skipped version does not come back.
 - Settings that could not be read are never overwritten with defaults, and no
   automatic check runs on them.
-- A download is accepted only when its SHA-256 equals the digest the release
-  lists (checked at every press of Update, also for a kept file), and every
-  hop is https. Android hashes the file again while copying it into the
-  installer session.
-- A download runs in up to eight ranged parts (Android
-  `domain/SegmentedDownload.kt`, `data/UpdateDownloadWorker.kt`; Windows
-  `UpdateSegments.cs`, `UpdateDownloader.cs`; Mac `SegmentedDownload.swift`,
-  `AppUpdateDownload.swift`), because the release host limits each connection
-  (8 to 45 KB/s measured 2026-12-27, eight parts about 224 KB/s). Each part
-  and retry starts from the original github.com address; only a 206 with the
-  matching `Content-Range` is taken; a 200 falls back to one stream without
-  deleting kept parts. The connect timeout is 6 s per address: one address of
-  that host never connected. A desktop JVM tries only the first address, so
-  prove the Android path with `UpdateDownloadDeviceTest` on a device.
+- A download is accepted only when its SHA-256 equals the release's digest
+  (checked at every press of Update, also for a kept file) and every hop is
+  https. Android hashes it again while copying it into the installer session.
+- A download runs in up to eight ranged parts (`SegmentedDownload.kt`,
+  `UpdateSegments.cs`, `SegmentedDownload.swift`): the release host limits
+  each connection (8 to 45 KB/s measured 2026-12-27, eight parts about 224).
+  Each part and retry starts from the original github.com address; only a 206
+  with the matching `Content-Range` is taken; a 200 falls back to one stream
+  and keeps the parts. Connect timeout 6 s per address: one address never
+  connected. A desktop JVM tries only the first address, so prove the Android
+  path with `UpdateDownloadDeviceTest` on a device.
 - On Android the download is WorkManager foreground work with a notification:
   a plain coroutine was frozen ten seconds after the app left the screen.
 - A failed download keeps its part and resumes when the release's size and
@@ -165,9 +163,8 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
   appearance, and an `.xcassets` set with dark entries compiled without them.
 - On macOS 26 and later the app does not set its own Dock image
   (`AppIconRule`); doing so made the Dock and Finder disagree.
-- A release fails without the dark form (`REQUIRE_APPEARANCE_ICON=1` in
-  `release.yml`, and `scripts/verify-app.py`). Keep both. Regenerate icons
-  only with `scripts/draw-icon.swift`.
+- A release fails without the dark form (`REQUIRE_APPEARANCE_ICON=1`,
+  `scripts/verify-app.py`): keep both. Icons come from `scripts/draw-icon.swift`.
 
 ## Scripts and tests
 

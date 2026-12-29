@@ -97,6 +97,18 @@ th, td { padding: .6rem .8rem; text-align: left; vertical-align: top; border-bot
 th { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .table-scroll table { min-width: 34rem; }
 
+/* Feature comparison: the feature name stays put while a phone scrolls the
+   platforms sideways. */
+.compare table { min-width: 46rem; }
+.compare thead th:first-child, .compare tbody th[scope="row"] { position: sticky; left: 0; z-index: 1; width: 9rem; min-width: 8rem; background: var(--paper-deep); }
+.compare tbody th { font-size: .88rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.compare tr.group th { padding-top: 1.4rem; color: var(--accent); font-size: .76rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.compare tr.group span { position: sticky; left: .8rem; }
+
+/* Full feature lists on the platform pages. */
+.features ul { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+.features li { margin-bottom: .4rem; }
+
 /* Home */
 .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: clamp(2rem, 6vw, 5rem); align-items: center; padding: clamp(1.5rem, 5vw, 4rem) 0 clamp(2rem, 5vw, 4rem); }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.4rem; margin: 1.6rem 0 1rem; }

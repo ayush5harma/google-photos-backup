@@ -214,6 +214,13 @@ public actor GooglePhotosClient {
         _ = try await dataCall(.addMediaToAlbum, body: body, ext: true)
     }
 
+    /// gpmc's set_archived, one request. Sent with the two extension headers,
+    /// as gpmc does.
+    public func archive(dedupKeys: [String]) async throws(GooglePhotosError) {
+        guard !dedupKeys.isEmpty else { return }
+        _ = try await dataCall(.setArchived, body: GooglePhotosRequestBody.archive(dedupKeys: dedupKeys), ext: true)
+    }
+
     /// gpmc's get_download_urls, read-only: whether Google hands out this
     /// item's original (answer field 1.5.2.6). The bridge's _read_back uses it
     /// only to tell a dead key (404) from a deleted album when an album step

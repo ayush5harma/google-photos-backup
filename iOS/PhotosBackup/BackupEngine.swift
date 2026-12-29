@@ -40,6 +40,8 @@ struct BackupEngineStatus: Equatable {
     var failedCount = 0
     /// The file being worked on now, for "Uploading IMG_0042.HEIC".
     var currentFilename: String?
+    /// Set while the run does something with no item count.
+    var activity: RunActivity?
     var accounts: [AccountProgress] = []
     var lastError: String?
     var lastRun: Date?
@@ -86,6 +88,8 @@ protocol BackupEngine: AnyObject {
     /// The likely size of each item a run started now would send, for a
     /// window too short for much (ShortWindow).
     func backlogSizes() -> [Int64]
+    /// Items that failed and still wait for Retry or a later run.
+    var failedItems: Set<String> { get }
     /// Drops what waits for an account being removed.
     func forget(account: String)
     /// Whether the run in progress (or paused) goes to this account.
@@ -109,6 +113,7 @@ protocol BackupEngine: AnyObject {
 @Observable
 final class FixtureBackupEngine: BackupEngine {
     var status: BackupEngineStatus
+    var failedItems: Set<String> { [] }
 
     init(status: BackupEngineStatus) {
         self.status = status

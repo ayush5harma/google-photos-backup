@@ -8,6 +8,56 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
     <p class="lede">A native Swift app for the Photos albums you choose, to one or several Google accounts at once. It is new: tested in the iOS Simulator; 0.13.1, signed with a development certificate and installed from a Mac, has opened on one iPad. It has not been used with a real Google account on a device.</p>
   </div>
 
+  <div class="prose">
+    <h2 id="features">All features</h2>
+    <p>Everything the iPhone and iPad app does, in one place. Details follow below; <a href="index.html#compare">compare it with the other apps</a>.</p>
+  </div>
+
+  <div class="cards features">
+    <div class="card"><h3>Sources</h3><ul>
+      <li>Your whole Photos library (All Photos), smart albums or your own albums</li>
+      <li><strong>Choose Photos</strong> to back up a few once</li>
+      <li><a href="#whatsapp">WhatsApp chats</a>, one album per chat (from 0.14.0, with conditions)</li>
+      <li>Originals kept in iCloud are downloaded as needed</li>
+    </ul></div>
+    <div class="card"><h3>Google accounts and albums</h3><ul>
+      <li>Several accounts at once; each photo is exported from Photos once</li>
+      <li><strong>Back up to</strong> all accounts or the ones you choose</li>
+      <li>A storage check before an added account gets anything</li>
+      <li>Your albums recreated in Google Photos</li>
+      <li>Add Them or Skip when more than 25 photos would join an existing album</li>
+      <li><a href="#replicate">Replicate</a>: make other accounts match one</li>
+    </ul></div>
+    <div class="card"><h3>Uploading</h3><ul>
+      <li>Original quality by default; Storage saver or counted Original as options</li>
+      <li>Asks Google for each hash first, so nothing is sent twice</li>
+      <li>Up to 8 uploads at once for each account, adjusted automatically</li>
+      <li>Edited photos uploaded again (can be turned off)</li>
+      <li>Pause, Resume, Stop and Retry Failed</li>
+    </ul></div>
+    <div class="card"><h3>Automatic and background</h3><ul>
+      <li>On after the welcome guide, when iOS allows</li>
+      <li>Through the day, every 3, 6 or 12 hours, or once a day</li>
+      <li>A backup you start continues in the background on iOS 26 and later</li>
+      <li>A <strong>Back Up Photos</strong> action for Shortcuts</li>
+      <li>Can wait for Wi-Fi, charging, and outside Low Data and Low Power Mode</li>
+    </ul></div>
+    <div class="card"><h3>On the device</h3><ul>
+      <li>Overview, Albums, Replicate, Activity and Settings, light or dark</li>
+      <li>History, timeline and a diagnostic report with addresses removed</li>
+      <li><code>photosbackup://</code> links</li>
+      <li>Notifications, once allowed</li>
+      <li>A two-column iPad layout on wide screens</li>
+    </ul></div>
+    <div class="card"><h3>Not in this app</h3><ul>
+      <li>Messages, iCloud Photos as a separate source, or connected devices (Mac only)</li>
+      <li>A setting for the number of uploads</li>
+      <li>A Home Screen widget</li>
+      <li>An update button (Eider updates it)</li>
+      <li>Languages other than English</li>
+    </ul></div>
+  </div>
+
   <div class="hero">
     <div class="prose">
       <h2 id="install">Install with Eider</h2>
@@ -23,10 +73,10 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
       <h2 id="first-run">First run</h2>
       <ol class="steps">
         <li>Follow the welcome guide: allow Photos access and sign in with Google. Google's page opens inside the app; the app never reads your password or the form fields.</li>
-        <li>Choose <strong>All Photos</strong> or the albums you want in <strong>Albums</strong>.</li>
+        <li>Choose <strong>All Photos</strong> (selected to begin with) or the albums you want in <strong>Albums</strong>.</li>
         <li>Tap <strong>Back Up Now</strong> on <strong>Overview</strong>. Start with a small album and check the result in Google Photos.</li>
       </ol>
-      <p>On a full-screen iPad, pages use two columns, albums form a grid and Settings shows its list beside the open page.</p>
+      <p>On a full-screen iPad, pages use two columns, albums form a grid and Settings shows its list beside the open page; from iPadOS 18 the tab bar can turn into a sidebar. A narrow iPad window keeps the iPhone layout.</p>
     </div>
     <figure class="shot phone">
       <picture>
@@ -40,11 +90,35 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
   <div class="prose">
     <h2 id="sources">What it can back up</h2>
     <ul>
-      <li><strong>Your Photos library or chosen albums</strong>: All Photos, smart albums such as Favorites and Videos, and your own albums, which are recreated in Google Photos with the same names.</li>
+      <li><strong>Your Photos library or chosen albums</strong>: All Photos, smart albums such as Favorites and Videos, and your own albums. Your own albums are recreated in Google Photos with the same names unless you turn <strong>Recreate my albums in Google Photos</strong> off.</li>
+      <li><strong>Choose Photos</strong> on Overview backs up what you pick, once, into no album. It goes to the first account and every account <strong>Back up to</strong> includes; an item that is hidden, or outside a limited Photos selection, goes to the first account only. It goes ahead on cellular data or battery.</li>
+      <li><strong><a href="#whatsapp">WhatsApp chats</a></strong>, from 0.14.0.</li>
       <li><strong>To several Google accounts at once.</strong> Each photo is exported from Photos once and sent to every account that needs it.</li>
       <li><strong>Edited photos again</strong> as edited, unless you turn that off in <strong>Settings > Backup</strong>.</li>
     </ul>
-    <p>If you give the app access to selected photos only, it backs up only those and says so; <strong>Choose Photos</strong> still reaches the rest. Messages media, iCloud Photos as a separate source and connected devices are on the Mac only.</p>
+    <p>If you give the app access to selected photos only, it backs up only those and says so; <strong>Choose Photos</strong> still reaches the rest. Shared albums and hidden photos are not part of an album backup. A Live Photo uploads as its still image only. Messages media, iCloud Photos as a separate source and connected devices are on the Mac only.</p>
+
+    <h2 id="whatsapp">WhatsApp chats</h2>
+    <p>From version 0.14.0, the photos and videos of the chats you choose can be backed up, one Google Photos album per chat.</p>
+    <div class="warn">
+      <p><strong>You need a WhatsApp whose data folder shows in the Files app. The App Store WhatsApp's does not.</strong> So far this has only run in the iOS Simulator and on made-up folders; it has not read a real WhatsApp folder on an iPhone or iPad. Photos Backup is not made or endorsed by WhatsApp or Meta.</p>
+    </div>
+    <ul>
+      <li><strong>Setting up.</strong> In <strong>Settings > WhatsApp</strong>, choose the WhatsApp data folder, or the folder that contains it. Then turn on chats on the <strong>Chats</strong> page. Every chat is off until you do; <strong>Include New Chats</strong> (off by default) turns on chats that appear later.</li>
+      <li><strong>Albums.</strong> Each album is titled "WhatsApp – " and the chat's name. It is made even if <strong>Recreate my albums in Google Photos</strong> is off. A file sent in two chats is uploaded once and added to both.</li>
+      <li><strong>Archived in Google Photos.</strong> <strong>Archive after adding to the album</strong> is on by default: each item is archived once it is in its album, so it shows there and not in the main view. A photo that is also in your Photos library is left as it is. Turning the switch off unarchives nothing.</li>
+      <li><strong>What is read.</strong> Photos, videos and GIFs that are on the device. Voice messages, stickers, other documents, media never downloaded, and hidden or removed chats are skipped. The app never reads message text, and changes nothing in the folder; only the files of chats that are on are opened.</li>
+      <li><strong>When.</strong> A backup sends your Photos items first and reads WhatsApp after. A background run that cannot read the folder, or has no time to, is meant to leave WhatsApp until you open the app. The app needs access to Photos, so WhatsApp cannot be backed up on its own.</li>
+      <li><strong>Privacy.</strong> Chat names leave the device only as album titles in your Google Photos. See <a href="privacy.html#whatsapp">Privacy and security</a>.</li>
+    </ul>
+
+    <h2 id="accounts">Accounts and albums</h2>
+    <ul>
+      <li><strong>Add Account</strong> signs in another Google account. It waits until you choose <strong>Start Backing Up</strong> after its storage check, which links to Google One; Google does not tell the app how much space is free.</li>
+      <li><strong>Back up to</strong> is all accounts, or only the ones you switch on with <strong>Include in Backups</strong>.</li>
+      <li>When more than 25 photos would go at once into a Google album that already exists, they are uploaded but held out of it until you choose <strong>Add Them</strong> or <strong>Skip</strong>.</li>
+      <li><strong>Forget Album Links</strong> and <strong>Check Backups Again</strong> are on each account's page, as is <strong>Remove Account</strong>.</li>
+    </ul>
 
     <h2 id="replicate">Replicate</h2>
     <p>The <strong>Replicate</strong> tab takes one Google account as the reference and brings your other signed-in accounts in line with it: the same photos, albums, archive and favourites, copied at Original quality. It is the Mac app's engine and rules, run inside the app.</p>
@@ -60,12 +134,18 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
       <li>A backup you start keeps going after you leave the app on iOS 26 and later, with the system's progress indicator. On earlier versions iOS allows only a short time, so keep the app open until it finishes.</li>
       <li>Automatic backups run when iOS gives the app time, and when Photos changes while the app is open. iOS decides when and for how long; a run it ends early is saved and the next one carries on.</li>
       <li><strong>Settings > Backup > When</strong> runs automatic backups through the day (the default), every 3, 6 or 12 hours, or once a day at a time you pick; iOS still decides the actual moment. For an exact time, add the <strong>Back Up Photos</strong> action to a Shortcuts automation.</li>
-      <li><strong>Settings > When to Back Up</strong> can hold automatic backups for Wi-Fi, charging, and outside Low Data Mode and Low Power Mode.</li>
+      <li><strong>Settings > When to Back Up</strong> can hold automatic backups for Wi-Fi, charging, and outside Low Data Mode and Low Power Mode. All but charging are on to begin with. <strong>Back Up Now</strong> ignores them.</li>
+      <li>After you swipe the app away in the app switcher, expect no background time until you open it again.</li>
+      <li><code>photosbackup://</code> links back up, pause, resume, stop, retry failed items and open the app or Settings. A backup started by a link waits for the same conditions as an automatic one.</li>
     </ul>
+
+    <h2 id="activity">Activity and notifications</h2>
+    <p><strong>Activity</strong> keeps the last 40 runs, a timeline of the last 14 days and the items that failed, with <strong>Retry Failed</strong>. <strong>Settings > Advanced > Share Diagnostic Report</strong> makes a report with addresses and tokens removed.</p>
+    <p>Notifications cover finished automatic backups, problems that need you and held album additions. Both switches in <strong>Settings > Notifications</strong> start on, but the app asks iOS for permission only when you turn one on, so switch one off and on again to be asked.</p>
 
     <h2 id="limits">Good to know</h2>
     <ul>
-      <li><strong>Not yet used for a real backup on a device.</strong> The app passes its end-to-end test in the iOS Simulator against a fake Google server: a first backup into an album, a repeat run that uploads nothing, a background launch, and a run against refused requests. A real Google sign-in and upload from an iPhone or iPad, and real background runs, have not been verified. Start small and check the result.</li>
+      <li><strong>Run once against a real account, on one iPhone.</strong> On 29 December 2026 a test build backed up about 700 photos and four WhatsApp chats from an iPhone to a real Google account, and the result was checked in Google Photos. The sign-in itself was made with an earlier version. Real background runs, an iPad with a real account and two accounts have not been verified. The app also passes its end-to-end test in the iOS Simulator against a fake Google server. Start small and check the result.</li>
       <li>Backups use no Python: the app speaks the same Google Photos protocol as <a href="https://github.com/xob0t/gpmc">gpmc</a> in Swift, and its requests are checked byte for byte against gpmc's. Replicate alone runs the Mac app's engine, which is Python, inside the app; that is why the download grew from about 4 MB to about 16 MB in 0.11.0.</li>
       <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
     </ul>

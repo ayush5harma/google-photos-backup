@@ -47,6 +47,11 @@ extension AppEnvironment {
 /// - PHOTOS_BACKUP_E2E_NETWORK=stale-wifi|stale-cellular has the intent wake
 ///   the app remembering that network while the path is now the other one.
 /// - PHOTOS_BACKUP_E2E_NO_CREDENTIAL=1 leaves no account a run can use.
+/// - PHOTOS_BACKUP_E2E_WHATSAPP=<folder> turns "Mirror albums" off, picks that
+///   made-up WhatsApp folder (the system picker cannot be driven by simctl)
+///   and turns on every chat whose name does not say "Off".
+/// - PHOTOS_BACKUP_E2E_WHATSAPP_ARCHIVE=off|on moves "Archive after adding to
+///   the album".
 /// - PHOTOS_BACKUP_E2E_REPLICATE=1 drives the Replicate engine inside the app
 ///   (Engine/E2EReplicateHook.swift) and nothing else.
 @MainActor
@@ -95,6 +100,8 @@ enum E2EHooks {
                 model.log(.app, "E2E: could not make the album (\(error.localizedDescription))", problem: true)
             }
         }
+        if let archive = value("PHOTOS_BACKUP_E2E_WHATSAPP_ARCHIVE") { model.whatsApp.archiveFiled(archive == "on") }
+        if let folder = value("PHOTOS_BACKUP_E2E_WHATSAPP") { await chooseWhatsApp(folder, in: model) }
         if run { model.backUpNow(to: .chosen, trigger: .automation) }
         if let held {
             for notice in model.heldAlbumAdds {
@@ -103,6 +110,13 @@ enum E2EHooks {
         }
         if let pick { await choose(newest: pick, in: model) }
         return true
+    }
+
+    private static func chooseWhatsApp(_ path: String, in model: AppModel) async {
+        model.settings.mirrorAlbums = false
+        _ = await model.whatsApp.choose(URL(fileURLWithPath: path, isDirectory: true)).value
+        let keys = model.whatsApp.chats.filter { !$0.displayName.contains("Off") }.map(\.key)
+        model.whatsApp.set(keys, on: true)
     }
 
     private static func choose(newest count: Int, in model: AppModel) async {

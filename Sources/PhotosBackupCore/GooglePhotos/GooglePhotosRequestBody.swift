@@ -89,6 +89,12 @@ enum GooglePhotosRequestBody {
             + Wire.int(7, signed: seconds(now))
     }
 
+    /// gpmc's set_archived with is_archived true:
+    /// {"1": [{"1": dedup key, "2": {"1": 1}}], "3": 1}.
+    static func archive(dedupKeys: [String]) -> Data {
+        dedupKeys.reduce(Data()) { $0 + Wire.bytes(1, Wire.string(1, $1) + Wire.bytes(2, Wire.int(1, 1))) } + Wire.int(3, 1)
+    }
+
     static func seconds(_ date: Date) -> Int64 {
         Int64(date.timeIntervalSince1970.rounded(.towardZero))
     }

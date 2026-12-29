@@ -36,6 +36,10 @@ actor FakeUploader: GooglePhotosUploading {
 
     static func key(_ fileName: String) -> String { "key-\(fileName)" }
 
+    func archive(dedupKeys: [String]) async throws(GooglePhotosError) {
+        calls.append("archive \(dedupKeys.count)")
+    }
+
     func findRemoteMedia(sha1: Data) async throws(GooglePhotosError) -> String? {
         calls.append("find")
         return existing[sha1]

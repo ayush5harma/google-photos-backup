@@ -66,6 +66,9 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// "LongRunningIntent", read 2026-12-27). That protocol, which extends the
     /// time, is iOS 27 and not in the SDK of the Xcode 26.3 CI builds with.
     private static let shortcutWait: Duration = .seconds(25)
+    /// What a WhatsApp read may take of a short turn, leaving most of it to
+    /// send (not measured, 2026-12-29).
+    private static let sizingRead: Duration = .seconds(10)
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var personStarted = false
     private var isActive = true
@@ -216,7 +219,15 @@ final class BackgroundCoordinator: BackupRunObserver {
         Task { @MainActor in
             defer { self.deciding -= 1 }
             await model.reloadAlbums()
-            if !model.status.isActive { await model.conditions.refreshNetwork() }
+            if !model.status.isActive {
+                model.conditions.readPower()
+                await model.conditions.refreshNetwork()
+            }
+            // Read only when a run could go ahead. Its items count against the
+            // half minute, and so does the read.
+            if model.settings.automatic, model.conditions.blocking(for: model.settings) == nil {
+                await model.prepareWhatsApp(within: Self.sizingRead)
+            }
             guard self.isOpen(id) else { return }
             if !model.status.isActive,
                ShortWindow.refreshMayStart(model.engine.backlogSizes(), unfinished: model.scheduleMarks.unfinished) {
@@ -272,7 +283,7 @@ final class BackgroundCoordinator: BackupRunObserver {
         // Given back here when no run came of it.
         defer { if !model.status.isActive { endBackgroundTask() } }
         if !model.status.isActive || model.engine.takesOnlyPicks {
-            if let refusal = await startForShortcut(model) { return refusal }
+            if let refusal = await startForShortcut(model, deadline: deadline) { return refusal }
         }
         while model.status.isActive, ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { break }
@@ -291,7 +302,7 @@ final class BackgroundCoordinator: BackupRunObserver {
     }
 
     /// Starts the action's run; the answer when there is to be none.
-    private func startForShortcut(_ model: AppModel) async -> String? {
+    private func startForShortcut(_ model: AppModel, deadline: ContinuousClock.Instant) async -> String? {
         deciding += 1
         defer { deciding -= 1 }
         // An app iOS woke for this may not have heard of the charger or the
@@ -303,6 +314,8 @@ final class BackgroundCoordinator: BackupRunObserver {
             model.holdAutomaticRun(.shortcut)
             return "Nothing was backed up: \(reason.title)."
         }
+        // Only now: nothing is read for a run that is not going to happen.
+        await model.prepareWhatsApp(within: min(Self.sizingRead, deadline - .now))
         if let waiting = leaveToLongerTurn(model) { return ShortcutReport.tooMuch(waiting: waiting) }
         model.automaticRun(trigger: .shortcut)
         return nil
@@ -312,13 +325,25 @@ final class BackgroundCoordinator: BackupRunObserver {
     /// more than that can hold is owed, and left to the processing task.
     /// - Returns: how many items were left, or nil to go ahead.
     private func leaveToLongerTurn(_ model: AppModel) -> Int? {
-        guard UIApplication.shared.applicationState != .active, continued == nil,
-              openTasks.allSatisfy(\.isRefresh) else { return nil }
+        guard isShortTurn else { return nil }
         let sizes = model.engine.backlogSizes()
         guard !ShortWindow.fits(sizes) else { return nil }
         model.updateScheduleMarks { $0.owe(at: Date()) }
         scheduleProcessing(soon: true)
         return sizes.count
+    }
+
+    /// About half a minute is all there is: the app is not in front and holds
+    /// no longer task.
+    var isShortTurn: Bool {
+        UIApplication.shared.applicationState != .active && continued == nil && openTasks.allSatisfy(\.isRefresh)
+    }
+
+    /// A short turn with the app really in the background. `.inactive` is the
+    /// app on screen under Control Center or a system alert, where a run has
+    /// the time to read the WhatsApp folder.
+    var isShortBackgroundTurn: Bool {
+        isShortTurn && UIApplication.shared.applicationState == .background
     }
 
     /// Whether a held action's run may start now that the network allows it.
@@ -381,9 +406,9 @@ final class BackgroundCoordinator: BackupRunObserver {
         }
     }
 
-    func runProgressed(done: Int, total: Int, waiting: WaitReason?) {
+    func runProgressed(done: Int, total: Int, waiting: WaitReason?, reading: Bool) {
         if #available(iOS 26, *), let session = continued as? ContinuedRun {
-            session.update(done: done, total: total, waiting: waiting)
+            session.update(done: done, total: total, waiting: waiting, reading: reading)
         }
     }
 
@@ -441,14 +466,13 @@ final class BackgroundCoordinator: BackupRunObserver {
 @MainActor
 private final class ContinuedRun {
     static let title = "Backing up to Google Photos"
-    private static let unitsPerItem: Int64 = 1000
-
     private var identifier: String?
     private var task: BGContinuedProcessingTask?
     private var heartbeat: Task<Void, Never>?
-    private var done: Int64 = 0
-    private var total: Int64 = 0
-    private var reported: Int64 = 0
+    private var done = 0
+    private var total = 0
+    private var reading = false
+    private var progress = ContinuedProgress()
 
     func start(prefix: String, onExpired: @escaping @MainActor () -> Void) throws {
         let identifier = prefix + UUID().uuidString
@@ -467,9 +491,10 @@ private final class ContinuedRun {
         try BGTaskScheduler.shared.submit(request)
     }
 
-    func update(done: Int, total: Int, waiting: WaitReason?) {
-        self.done = Int64(done)
-        self.total = Int64(total)
+    func update(done: Int, total: Int, waiting: WaitReason?, reading: Bool) {
+        self.done = done
+        self.total = total
+        self.reading = reading
         report(nudge: false)
         task?.updateTitle(Self.title, subtitle: waiting?.phoneTitle ?? "\(done.formatted()) of \(total.formatted()) done")
     }
@@ -494,15 +519,11 @@ private final class ContinuedRun {
         }
     }
 
-    /// Within the current item's thousand units, so a nudge never reads as
-    /// an item finished.
     private func report(nudge: Bool) {
         guard let task else { return }
-        let floor = done * Self.unitsPerItem
-        let ceiling = max(floor, min((done + 1) * Self.unitsPerItem - 1, total * Self.unitsPerItem))
-        reported = min(max(max(reported, floor) + (nudge ? 1 : 0), floor), ceiling)
-        task.progress.totalUnitCount = max(1, total * Self.unitsPerItem)
-        task.progress.completedUnitCount = reported
+        progress.report(done: done, total: total, reading: reading, nudge: nudge)
+        task.progress.totalUnitCount = progress.total
+        task.progress.completedUnitCount = progress.completed
     }
 }
 

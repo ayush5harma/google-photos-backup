@@ -40,6 +40,11 @@ public struct AnnouncedUploader: GooglePhotosUploading {
         try await client.addToAlbum(albumKey, mediaKeys: mediaKeys)
     }
 
+    public func archive(dedupKeys: [String]) async throws(GooglePhotosError) {
+        await AccountWrites.announce()
+        try await client.archive(dedupKeys: dedupKeys)
+    }
+
     public func hasOriginalDownload(mediaKey: String) async throws(GooglePhotosError) -> Bool {
         try await client.hasOriginalDownload(mediaKey: mediaKey)
     }

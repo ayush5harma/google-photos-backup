@@ -12,7 +12,7 @@ backup records, the planner, the timeline and history, the diagnostic report,
   <img src="../docs/ios-settings-dark.png" width="260" alt="Settings with three accounts, in dark mode">
 </p>
 
-The screenshots predate the Replicate tab.
+The screenshots predate the Replicate tab and WhatsApp.
 
 ## What it does
 
@@ -63,7 +63,9 @@ The screenshots predate the Replicate tab.
   grid and Settings shows its list beside the open page. Sign-in on Google's own page; each account's
   sign-in stays in the Keychain on the device. A shareable diagnostic report
   with addresses and tokens removed. Notifications for finished automatic
-  backups and for problems that need you, if you allow them.
+  backups and for problems that need you, if you allow them: both switches in
+  Settings > Notifications start on, but the app asks iOS for permission only
+  when one is turned on, so turn one off and on again to be asked.
 - With Photos access limited to chosen photos, albums back up only those, and
   the app says so; Choose Photos still reaches the rest.
 
@@ -71,6 +73,57 @@ Backups upload through a native Swift client for Google Photos' mobile interface
 (the same protocol as [gpmc](https://github.com/xob0t/gpmc), which the Mac app
 uses). Replicate alone runs the Mac app's Replicate engine, which is Python,
 inside the app.
+
+## WhatsApp
+
+**Settings > WhatsApp** is for backing up the photos and videos of the chats you
+choose, one Google Photos album per chat, named "WhatsApp – <chat name>".
+From version 0.14.0, iPhone and iPad only, and so far run only in the simulator
+with a made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
+
+- You need a WhatsApp whose data folder shows in the Files app. The App Store
+  WhatsApp's does not. Choose that folder, or the one that contains it.
+- The app reads WhatsApp's list of chats and files: chat names, which message a
+  file came with, its date and type, and whether a chat is hidden, archived or
+  removed. It never reads message text. It works on a temporary copy of
+  WhatsApp's database and changes nothing in the folder. A chat is remembered
+  as a short hash, not by its number.
+- Only the files of chats that are on are opened and read. For every other chat
+  the app checks that each file is there, to count it, without opening it.
+- **Chats** lists every chat with its own switch. All are off until you turn
+  them on; **Include New Chats** turns on chats that appear later. Turning a
+  chat on reads its files first, so its counts can then drop where the same
+  file was there twice. Chat names are shown on that screen, and in the album
+  names in Google Photos.
+- Backed up: photos, videos and GIFs that are on the device. Skipped: voice
+  messages, stickers, other documents, media WhatsApp never downloaded, and
+  hidden and removed chats. Archived chats count like any other.
+- A file sent in two chats is uploaded once and added to both albums. Turning a
+  chat off stops new uploads and removes nothing.
+- **Archive after adding to the album** (on unless you turn it off) keeps chat
+  photos out of your main Google Photos view: once Google confirms an item is in
+  its chat album, the app archives it, including ones filed by an earlier
+  backup. An item Google Photos already had when the chat sent it, or one the
+  app knows is also one of your Photos items, is left as it is. Turning the
+  switch off unarchives nothing. Archiving never holds a backup up: if it is
+  paused, stopped or would have to wait (no network, or a **When to back up**
+  switch in an automatic run), the next backup archives what is left.
+- Known: a chat photo that is archived **before** the same photo is backed up
+  from your Photos library (you save it to the camera roll later, or its album
+  is turned on later) stays archived. Google Photos keeps one copy of the same
+  file, and the app does not unarchive it. Unarchive it in Google Photos.
+- Chat albums are made even with **Recreate my albums** off. More than 25 new
+  files for an album that already exists wait for **Add Them** or **Skip**, as
+  for any album; the Overview calls it "a WhatsApp chat", so two waiting chats
+  look alike there.
+- A backup sends Photos first and reads WhatsApp after. A background task or the
+  **Back Up Photos** action reads it only when the battery and network settings
+  allow a backup, and gives the read ten seconds of a short turn.
+- A background backup that cannot read the folder, or has no time to, is meant
+  to leave WhatsApp for later: Settings says it is waiting for the app to be
+  opened, and opening the app starts it.
+- Like any backup, it needs access to Photos: without it neither **Back Up
+  Now** nor an automatic backup runs, so WhatsApp alone cannot be backed up.
 
 ## When backups run
 
@@ -278,9 +331,21 @@ buttons call: no test taps the banners or the system photo picker. Every check
 compares the fake's library and albums with the app's own records. The simulator
 cannot submit a real background task request ("BGTaskScheduler is not
 available on this platform"), hence the stand-in. `swift test` covers the upload and album decisions
-(`Sources/PhotosBackupCore/NativeUpload`).
+(`Sources/PhotosBackupCore/NativeUpload`). A WhatsApp scenario uses a made-up
+data folder that a debug hook picks: two chats on, one off and one hidden, a
+file sent in both, a later photo after a rename, and an unreadable folder.
 
-Not verified: a real Google sign-in followed by a real upload, real
+Run on one iPhone (iOS 27.4) on 29 December 2026 with test builds and a real
+Google account: the Files picker and a real WhatsApp folder (2,644 photos and
+videos in 54 chats, counted in about six seconds), the folder kept after a
+relaunch, four chats into four albums dated by message, the archive step, and
+about 700 Photos items sent first.
+
+Not verified for WhatsApp: reading the folder in the background or after the
+phone restarts, the All On and All Off buttons on a device, an iPad, and the
+last fixes to the archive step on a device.
+
+Not verified: a real Google sign-in made with this version, real
 background tasks (processing, app refresh and, on iOS 26, continued
 processing) on a physical device, how long iOS lets the Back Up Photos action
 run, how much a refresh task's time really sends, an app suspended with a run

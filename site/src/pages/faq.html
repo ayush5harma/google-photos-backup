@@ -24,7 +24,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
     </details>
     <details id="missing"><summary>Some photos did not upload. Why?</summary>
       <ul>
-        <li>Live Photos upload as their still image only.</li>
+        <li>From the Photos library on a Mac, iPhone or iPad, Live Photos upload as their still image only. The iCloud Photos source (Mac and Windows) also sends the motion, as a separate video.</li>
         <li>Shared albums are not backed up on the Mac, iPhone or iPad. The Mac also skips other people's items.</li>
         <li>Hidden photos go up only when you pick them with <strong>Choose Photos</strong>.</li>
         <li>On Windows, symbolic links and reparse points inside a folder are skipped.</li>
@@ -33,7 +33,7 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       </ul>
     </details>
     <details id="albums"><summary>An album did not appear, or appeared twice.</summary>
-      <p>Albums are created by the first batch that contains them. If you delete a mirrored album in Google Photos, use <strong>Forget Album Links</strong> in Settings > Account on the Mac, so the next run creates a fresh one. Rarely, if the answer to creating an album is lost (a timeout or a crash), the album exists but the app never learns its id, and the next run creates another; the app cannot list albums to find the orphan, so delete the extra one by hand. Android instead waits for you to choose <strong>Review &amp; retry album</strong>. Google caps an album at 20,000 items.</p>
+      <p>Albums are created by the first batch that contains them. If you delete a mirrored album in Google Photos, use <strong>Forget Album Links</strong> (Settings > Account on the Mac, the account's page on iPhone and iPad), so the next run creates a fresh one. Rarely, if the answer to creating an album is lost (a timeout or a crash), the album exists but the app never learns its id, and the next run creates another; the app cannot list albums to find the orphan, so delete the extra one by hand. Android instead waits for you to choose <strong>Review &amp; retry album</strong>. Google caps an album at 20,000 items.</p>
     </details>
     <details id="removed"><summary>I removed a photo from a Google album. Will it come back?</summary>
       <p>A backup does not put back a photo it once added. If more than 25 photos are about to be added to an existing album, the Mac and iOS apps wait for you to add or skip them, Android does so for automatic backups only, and Windows adds them. Replicate is different: it fills an album on a target account to match the reference.</p>
@@ -75,7 +75,17 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
       <p>Each release has an unsigned IPA. iOS installs it only after a signing tool signs it with a certificate of your own. <a href="ios.html#install">Install with Eider</a> walks through it: add this project's source to Eider, and Eider signs, installs and later updates the app.</p>
     </details>
     <details id="ios-tested"><summary>Is the iOS app safe to rely on?</summary>
-      <p>Not yet as your only backup. It passes its tests in the iOS Simulator against a fake Google server, but a real sign-in and upload from an iPhone or iPad have not been verified. Back up a small album first and check it in Google Photos.</p>
+      <p>Not yet as your only backup. It passes its tests in the iOS Simulator against a fake Google server, and on 29 December 2026 a test build backed up about 700 photos and four WhatsApp chats from one iPhone to a real Google account. Background runs and an iPad with a real account have not been verified. Back up a small album first and check it in Google Photos.</p>
+    </details>
+
+    <details id="ios-whatsapp"><summary>Can it back up my WhatsApp chats?</summary>
+      <p>On iPhone and iPad only, from version 0.14.0, and only if your WhatsApp's data folder shows in the Files app. The App Store WhatsApp's does not. Each chat you turn on gets its own album; see <a href="ios.html#whatsapp">WhatsApp chats</a>. It has not yet been run on a real device. The Mac, Windows and Android apps do not have this.</p>
+    </details>
+    <details id="ios-hidden-chat-photos"><summary>I backed up a WhatsApp chat and its photos are not in the main Google Photos view.</summary>
+      <p><strong>Archive after adding to the album</strong> is on by default, so chat photos show in their album and in Google Photos' Archive. Turn it off in <strong>Settings > WhatsApp</strong> for later uploads; turning it off unarchives nothing, so unarchive those in Google Photos.</p>
+    </details>
+    <details id="ios-notifications"><summary>The iPhone or iPad app sends no notifications.</summary>
+      <p>Its two switches start on, but the app asks iOS for permission only when one is turned on. In <strong>Settings > Notifications</strong> turn a switch off and on again. If you said no earlier, allow notifications in iOS Settings.</p>
     </details>
 
     <h2 id="android">Android</h2>

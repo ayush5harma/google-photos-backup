@@ -9,6 +9,59 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
   </div>
 
   <div class="prose">
+    <h2 id="features">All features</h2>
+    <p>Everything the Mac app does, in one place. Details follow below; <a href="index.html#compare">compare it with the other apps</a>.</p>
+  </div>
+
+  <div class="cards features">
+    <div class="card"><h3>Sources</h3><ul>
+      <li>Your whole Photos library (All Photos), smart albums such as Favorites and Videos, or your own albums</li>
+      <li>Photos you pick with <strong>Choose Photos</strong>, hidden ones included</li>
+      <li>iCloud Photos, straight from your Apple Account</li>
+      <li>Media from a connected iPhone or camera</li>
+      <li>Messages photos and videos (off by default)</li>
+      <li>A readable Messages archive kept on the Mac, never uploaded (off by default)</li>
+    </ul></div>
+    <div class="card"><h3>Google accounts and albums</h3><ul>
+      <li>Several accounts at once, each with its own record and pace</li>
+      <li>All accounts or the ones you tick; or back up once to a single account</li>
+      <li>A storage check before an added account gets anything</li>
+      <li>Your albums recreated in Google Photos</li>
+      <li>Asks before adding more than 25 photos to an existing album</li>
+      <li><a href="#replicate">Replicate</a>: make other accounts match one</li>
+    </ul></div>
+    <div class="card"><h3>Uploading</h3><ul>
+      <li>Original quality by default; Storage saver or counted Original as options</li>
+      <li>Asks Google for each hash first, so nothing is sent twice</li>
+      <li>Up to 32 uploads at once, found automatically or chosen by you</li>
+      <li>Edited photos uploaded again (can be turned off)</li>
+      <li>Retries, and waits when Google asks it to slow down</li>
+      <li>Pause, resume, stop and Retry Failed</li>
+    </ul></div>
+    <div class="card"><h3>Automatic backups</h3><ul>
+      <li>On once the welcome guide is done</li>
+      <li>Through the day, every 3, 6 or 12 hours, or once a day at a time you save</li>
+      <li>Waits on metered networks, in Low Data Mode, in Low Power Mode and, if you choose, on battery</li>
+      <li>Runs while the app is running; not after <strong>Quit</strong></li>
+      <li>Notifications for finished runs and for problems</li>
+    </ul></div>
+    <div class="card"><h3>On your Mac</h3><ul>
+      <li>A window and a menu bar panel; optional Dock icon and progress in the menu bar</li>
+      <li>Open at login</li>
+      <li>Keyboard shortcuts and <code>photosbackup://</code> links</li>
+      <li>Activity with history, timeline and failed items</li>
+      <li>A diagnostic report with addresses and tokens removed</li>
+      <li>Welcome guide; in-app updates</li>
+    </ul></div>
+    <div class="card"><h3>Not in the Mac app</h3><ul>
+      <li>WhatsApp chats (iPhone and iPad only)</li>
+      <li>Shortcuts app actions (use the links)</li>
+      <li>Folders as a source</li>
+      <li>Languages other than English</li>
+    </ul></div>
+  </div>
+
+  <div class="prose">
     <h2 id="install">Install</h2>
     <p>Download the disk image for your Mac from the <a href="index.html#download">download section</a>: Apple silicon or Intel.</p>
     <ol class="steps">
@@ -46,11 +99,11 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
   <div class="prose">
     <h2 id="sources">What it can back up</h2>
     <ul>
-      <li><strong>Your Photos library or chosen albums.</strong> Photos kept only in iCloud ("Optimize Mac Storage") are downloaded by Photos when the app exports them. Edited photos go up as edited; a photo you edit later is uploaded again unless you turn <strong>Back up edits again</strong> off, so Google Photos may hold both versions.</li>
+      <li><strong>Your Photos library or chosen albums.</strong> All Photos, smart albums (Favorites, Recently Added, Videos, Selfies, Live Photos, Portrait, Panoramas, Screenshots, Bursts, Slo-mo, Time-lapse, Cinematic, RAW) and your own albums. Photos kept only in iCloud ("Optimize Mac Storage") are downloaded by Photos when the app exports them. Edited photos go up as edited; a photo you edit later is uploaded again unless you turn <strong>Back up edits again</strong> off, so Google Photos may hold both versions.</li>
       <li><strong>Hidden photos.</strong> They go up only when you pick them yourself with <strong>Choose Photos</strong>. They go to the first account only and never into an album.</li>
       <li><strong>Messages media.</strong> Off by default. Locally available images and videos from Messages are uploaded like any other item. It needs Full Disk Access.</li>
       <li><strong>A Messages archive.</strong> Off by default. A private, readable copy of your conversations in a folder on the Mac (default <code>~/Messages Archive</code>), refreshed once a day. It is never uploaded by the app. It needs Full Disk Access, and contact names need Contacts access. If you put the folder in a synced location, that service gets it too.</li>
-      <li><strong>iCloud Photos.</strong> Backs up straight from iCloud with your Apple Account, without signing in to iCloud on the Mac. It works with Apple two-factor authentication, may not work with Advanced Data Protection, and is started by hand.</li>
+      <li><strong>iCloud Photos.</strong> Backs up straight from iCloud with your Apple Account, without signing in to iCloud on the Mac. It works with Apple two-factor authentication, may not work with Advanced Data Protection, and is started by hand. It always uploads at Original quality, to the first account, and sends the motion part of a Live Photo as a separate video. An experimental clean-up, off by default, can move checked items to Recently Deleted after asking you.</li>
       <li><strong>A connected iPhone or camera.</strong> Unlock and trust the device, and the app imports the originals it exposes through Image Capture. It does not browse your Photos albums or cloud-only items. The originals stay on the device unless you turn on <strong>Remove verified originals from this device after backup</strong> (off by default, confirmed each time; that removal has not been run on a real device).</li>
     </ul>
     <div class="shot-row">
@@ -141,7 +194,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
 
     <h2 id="limits">What it does not do yet</h2>
     <ul>
-      <li>Live Photos upload as their still image only; the motion part is not sent.</li>
+      <li>From the Photos library, Live Photos upload as their still image only; the motion part is not sent. The iCloud Photos source sends both.</li>
       <li>Shared albums and other people's items are skipped.</li>
       <li>A full Google account shows up as failed items rather than a clear message.</li>
       <li>Google caps an album at 20,000 items; the app remembers only the first part of a larger one.</li>

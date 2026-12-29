@@ -24,6 +24,7 @@ import fake_google_photos as fake  # noqa: E402
 
 DATA = "/6439526531001121323/"
 FIND, COMMIT, CREATE, ADD = "5084965799730810217", "16538846908252377752", "8386163679468898444", "484917746253879292"
+ARCHIVE = "6715446385130606868"
 AUTH_FORM = b"androidId=1&app=com.google.android.apps.photos&Email=a%40b.c&service=oauth2&Token=aas_et%2Fx"
 
 
@@ -112,6 +113,27 @@ class FakeGooglePhotosTests(unittest.TestCase):
         self.assertEqual([line["method"] for line in lines[:2]], ["POST", "POST"])
         self.assertTrue(all("Authorization" not in line["headers"] for line in lines))
         self.assertEqual(lines[0]["body"]["email"], "a@b.c")
+
+    def test_archive_takes_dedup_keys_of_the_library_alone(self) -> None:
+        client = self.start()
+        sha1 = hashlib.sha1(b"chat photo").digest()
+        [_] = client.commit([(client.upload(b"chat photo"), sha1, "a.jpg")])
+
+        def archive(key: str, action: int = 1) -> int:
+            entry = fake.field_bytes(1, key.encode()) + fake.field_bytes(2, fake.field_int(1, action))
+            return client.call("POST", DATA + ARCHIVE, fake.field_bytes(1, entry) + fake.field_int(3, 1))[0]
+
+        def archived() -> list[str]:
+            return json.loads(client.call("GET", "/_state")[1])["archived"]
+
+        dedup = base64.urlsafe_b64encode(sha1).decode().rstrip("=")
+        self.assertEqual(archive("not-a-key"), 400)
+        self.assertEqual(archive(fake.FakeGooglePhotos.media_key(sha1)), 400)
+        self.assertEqual(archived(), [])
+        self.assertEqual([archive(dedup), archive(dedup)], [200, 200])
+        self.assertEqual(archived(), [sha1.hex()])
+        self.assertEqual(archive(dedup, 2), 200)
+        self.assertEqual(archived(), [])
 
     def test_batched_commits_echo_each_receipt(self) -> None:
         client = self.start()

@@ -8,6 +8,51 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
     <p class="lede">A native Kotlin and Compose app for the photos and videos you choose. Nothing uploads until you start a backup or a Replicate run, or turn on automatic backups.</p>
   </div>
 
+  <div class="prose">
+    <h2 id="features">All features</h2>
+    <p>Everything the Android app does, in one place. Details follow below; <a href="index.html#compare">compare it with the other apps</a>.</p>
+  </div>
+
+  <div class="cards features">
+    <div class="card"><h3>Sources</h3><ul>
+      <li>Photos and videos picked in Android's photo picker, up to 100 at a time, with no storage permission</li>
+      <li>Device folders, watched for new items if automatic backups are on</li>
+    </ul></div>
+    <div class="card"><h3>Google accounts and albums</h3><ul>
+      <li>Several accounts, uploaded one after another, each with its own record</li>
+      <li>An added account is left out until you switch it on</li>
+      <li>One Google Photos album per device folder; picked items go into no album</li>
+      <li>Asks before an automatic backup adds more than 25 photos to an existing album</li>
+      <li><a href="#accounts">Replicate</a>: make other accounts match one</li>
+    </ul></div>
+    <div class="card"><h3>Uploading</h3><ul>
+      <li>Original quality by default; Storage saver or counted Original as options</li>
+      <li>Asks Google for each hash first, so nothing is sent twice</li>
+      <li>Automatic, or 1 to 8 uploads at once; never more than 2 on a metered network</li>
+      <li>Sends the time the photo was taken</li>
+      <li>A progress notification with speed and Cancel</li>
+    </ul></div>
+    <div class="card"><h3>Automatic backups</h3><ul>
+      <li>Off until you turn them on</li>
+      <li>Through the day, every 3, 6 or 12 hours, or once a day at a time you pick</li>
+      <li>Run with the app closed, and are set up again after a restart</li>
+      <li>Can wait for Wi-Fi, charging and a battery that is not low</li>
+      <li>Notifications for results and for what needs you</li>
+    </ul></div>
+    <div class="card"><h3>On your phone</h3><ul>
+      <li>Backup, Activity, Replicate and Settings tabs, light or dark</li>
+      <li>Status of each item on Activity</li>
+      <li>Android's own installer for in-app updates</li>
+    </ul></div>
+    <div class="card"><h3>Not in the Android app</h3><ul>
+      <li>A whole-library choice or iCloud Photos</li>
+      <li>Connected-device import, Messages or WhatsApp chats</li>
+      <li>Pause (Cancel stops a run)</li>
+      <li>Run history, diagnostic report, widgets or a tablet layout</li>
+      <li>Languages other than English</li>
+    </ul></div>
+  </div>
+
   <div class="hero">
     <div class="prose">
       <h2 id="install">Install</h2>
@@ -36,7 +81,7 @@ description: Install and use Photos Backup on Android 8 or later: pick photos an
     <p>There is no scan of your whole camera roll and no iCloud. Nothing uploads that you did not start, unless you turn on automatic backups.</p>
 
     <h2 id="automatic">Automatic backups</h2>
-    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off by default. With it on, the app looks for new photos and videos in the device folders you added: about once an hour, when Android reports a change, and when you open the app. That is <strong>When</strong> set to <strong>Through the day</strong>, the default; it can instead run every 3, 6 or 12 hours, or once a day at a time you pick. It can wait for Wi-Fi and for charging. When more than 25 photos would go into a Google album that already exists, they are uploaded but held out of the album until you answer.</p>
+    <p><strong>Settings > Automatic backups > Back up automatically</strong> is off by default. With it on, the app looks for new photos and videos in the device folders you added: about once an hour, when Android reports a change, and when you open the app. That is <strong>When</strong> set to <strong>Through the day</strong>, the default; it can instead run every 3, 6 or 12 hours, or once a day at a time you pick. Android runs them with the app closed, and they are set up again after a restart. They can wait for Wi-Fi, for charging and for a battery that is not low; a backup you start yourself only needs a connection. For long background runs set the app's battery use to <strong>Unrestricted</strong>, or Android ends each run after about ten minutes and the rest continues later. When more than 25 photos would go into a Google album that already exists, they are uploaded but held out of the album until you answer.</p>
 
     <h2 id="accounts">Several Google accounts and Replicate</h2>
     <p><strong>Settings > Google Photos</strong> holds more than one account. <strong>Start backup</strong> sends each item to every account whose <strong>Include in backups</strong> switch is on; an account added next to another starts left out until you turn its switch on.</p>

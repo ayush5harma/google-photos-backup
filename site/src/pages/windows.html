@@ -9,6 +9,55 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
   </div>
 
   <div class="prose">
+    <h2 id="features">All features</h2>
+    <p>Everything the Windows app does, in one place. Details follow below; <a href="index.html#compare">compare it with the other apps</a>.</p>
+  </div>
+
+  <div class="cards features">
+    <div class="card"><h3>Sources</h3><ul>
+      <li>Any folders you add, subfolders included</li>
+      <li>JPEG, PNG, HEIC, HEIF, GIF, WebP, TIFF, BMP and AVIF pictures; MP4, MOV, M4V, AVI, MKV and 3GP videos</li>
+      <li>iCloud Photos, straight from your Apple Account</li>
+      <li>Phones and cameras that Windows exposes as portable storage</li>
+      <li>An Android phone you have paired with adb (optional)</li>
+    </ul></div>
+    <div class="card"><h3>Google accounts and albums</h3><ul>
+      <li>Several accounts at once, each with its own record</li>
+      <li>All accounts or the ones you switch on</li>
+      <li>One Google Photos album per folder (optional, on by default)</li>
+      <li><a href="#accounts">Replicate</a>: make other accounts match one</li>
+    </ul></div>
+    <div class="card"><h3>Uploading</h3><ul>
+      <li>Original quality by default; Storage saver or counted Original as options</li>
+      <li>Asks Google for each hash first, so nothing is sent twice</li>
+      <li>Up to 32 uploads at once, found automatically or chosen by you</li>
+      <li>Items per batch, 5 to 100</li>
+      <li>Speed, time left, pause, resume and cancel</li>
+    </ul></div>
+    <div class="card"><h3>Automatic backups</h3><ul>
+      <li>Off until you turn them on</li>
+      <li>When folders change, after wake and every 30 minutes; or every 3, 6 or 12 hours, or daily at a time you pick</li>
+      <li>Timed choices also start after <strong>Quit</strong>, while you are signed in to Windows</li>
+      <li>Waits on metered networks, with battery saver on and, if you choose, on battery</li>
+      <li>Notifications for finished runs and problems</li>
+    </ul></div>
+    <div class="card"><h3>On your PC</h3><ul>
+      <li>An icon in the notification area while automatic backups are on</li>
+      <li>Open at sign-in</li>
+      <li>Activity with finished runs and failure counts</li>
+      <li>Per-user install, no administrator rights</li>
+      <li>In-app updates</li>
+    </ul></div>
+    <div class="card"><h3>Not in the Windows app</h3><ul>
+      <li>The Windows Photos library</li>
+      <li>Messages media or archive, WhatsApp chats</li>
+      <li>A review before large album additions</li>
+      <li>A welcome guide or diagnostic report</li>
+      <li>Languages other than English</li>
+    </ul></div>
+  </div>
+
+  <div class="prose">
     <h2 id="install">Install</h2>
     <p>Download the installer for your PC from the <a href="index.html#download">download section</a>. Not sure which? Open <strong>Settings > System > About</strong> and read <strong>System type</strong>: x64 means Intel or AMD, ARM64 means ARM. For ARM64 use Windows 11, the only Windows the ARM64 build has been run on; it also gives the native Mica look.</p>
     <ol class="steps">
@@ -44,9 +93,9 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
   <div class="prose">
     <h2 id="sources">What it can back up</h2>
     <ul>
-      <li><strong>Folders.</strong> Any folders you add, with an optional Google album for each.</li>
-      <li><strong>iCloud Photos.</strong> Connect Google first, then open <strong>iCloud Photos</strong> and follow the Apple Account password and verification-code prompts. iCloud for Windows is not needed. Apple two-factor authentication is supported; an expired session returns you to sign-in. A backup keeps the iCloud originals; an experimental clean-up, off by default, can move up to 100 items at a time to Recently Deleted after checking the Google copy and asking you.</li>
-      <li><strong>Connected phones and cameras.</strong> Media a device exposes through Windows portable storage (DCIM) can be imported. Importing through the app's window on physical Windows hardware has not been verified yet.</li>
+      <li><strong>Folders.</strong> Any folders you add, with an optional Google album for each. A file in a folder is uploaded as it is; a video that sits beside a photo goes up as a video.</li>
+      <li><strong>iCloud Photos.</strong> Connect Google first, then open <strong>iCloud Photos</strong> and follow the Apple Account password and verification-code prompts. iCloud for Windows is not needed. It is started by hand, always uploads at Original quality to the first account, and sends the motion part of a Live Photo as a separate video. Apple two-factor authentication is supported; an expired session returns you to sign-in. A backup keeps the iCloud originals; an experimental clean-up, off by default, can move up to 100 items at a time to Recently Deleted after checking the Google copy and asking you.</li>
+      <li><strong>Connected phones and cameras.</strong> Media a device exposes through Windows portable storage (DCIM) can be imported: you choose the files, a copy is staged (2 GB at most), and the originals stay on the device. Importing through the app's window on physical Windows hardware has not been verified yet.</li>
       <li><strong>An Android phone paired with adb.</strong> Optional, and only for a connection you have set up yourself.</li>
     </ul>
     <figure class="shot">
@@ -84,6 +133,7 @@ description: Install and use Photos Backup on Windows 10 and 11: choose folders,
     <h2 id="limits">What it does not do yet</h2>
     <ul>
       <li>No Windows Photos library integration.</li>
+      <li>No back-up-once to a single account, no diagnostic report, and English only.</li>
       <li>None of the Mac-only Messages features.</li>
       <li>No review before large album additions: the Mac asks above 25 photos, Windows adds them.</li>
     </ul>

@@ -9,6 +9,7 @@ description: A native app for macOS, Windows, Android and iOS that backs up phot
       <p class="lede">Photos Backup is a native app that copies the photos and videos you choose to your Google Photos account at original quality. A backup never deletes anything from your device or from Google Photos.</p>
       <div class="hero-actions">
         <a class="button" href="#download">Download version __VERSION__</a>
+        <a href="#compare">Compare platforms</a>
         <a href="how-it-works.html">How it works</a>
       </div>
       <p class="muted small">macOS 14 or later, Windows 10 (1809) or later, Android 8 or later, iOS 17 or later.</p>
@@ -57,7 +58,7 @@ description: A native app for macOS, Windows, Android and iOS that backs up phot
       </article>
       <article class="platform">
         <h3>iPhone and iPad</h3>
-        <p>Your Photos library or chosen albums, to several Google accounts at once. New: not yet used with a real Google account on a device. Needs iOS 17 or later and a signing tool.</p>
+        <p>Your Photos library or chosen albums, and from 0.14.0 WhatsApp chats, to several Google accounts at once. New: not yet used with a real Google account on a device. Needs iOS 17 or later and a signing tool.</p>
         <div class="links">
           <a href="ios.html#install">Install with Eider <span>source</span></a>
           <a href="https://github.com/ayush5harma/google-photos-backup/releases/download/v__VERSION__/Photos-Backup-__VERSION__-iOS.ipa">iPhone or iPad <span>unsigned IPA</span></a>
@@ -87,7 +88,7 @@ description: A native app for macOS, Windows, Android and iOS that backs up phot
       <div class="card"><h3>Copies only</h3><p>A backup makes copies and never deletes from your device or from Google Photos. Three features remove anything, after you confirm: Replicate's trash step, an opt-in iCloud clean-up, and the Mac's removal of verified originals from a connected device (the last two off by default).</p></div>
       <div class="card"><h3>No repeats</h3><p>Checks each file's hash with Google first, so an interrupted or repeated backup never uploads the same file twice.</p></div>
       <div class="card"><h3>Fast on a good line</h3><p>Runs several uploads at once, finds the fastest level by itself, and eases off when Google asks it to slow down.</p></div>
-      <div class="card"><h3>Albums</h3><p>Albums on Mac, iPhone and iPad, and folders on Windows and Android, can be recreated as Google Photos albums with the same names. A backup never puts back photos you remove from a Google album.</p></div>
+      <div class="card"><h3>Albums</h3><p>Albums on Mac, iPhone and iPad, and folders on Windows and Android, become Google Photos albums with the same names (Android always does this for device folders; the others let you turn it off). A backup never puts back photos you remove from a Google album.</p></div>
       <div class="card"><h3>On your schedule</h3><p>Automatic backups run through the day, every 3, 6 or 12 hours, or once a day at a time you pick. On iPhone and iPad, iOS decides the actual moment.</p></div>
       <div class="card"><h3>Several accounts</h3><p>Every app backs up to several Google accounts, each with its own record of what it holds.</p></div>
       <div class="card"><h3>Replicate</h3><p>Make your other Google accounts match one reference account: photos, albums, archive and favourites, after a preview. So far only the Mac app has run it against real accounts.</p></div>
@@ -96,7 +97,72 @@ description: A native app for macOS, Windows, Android and iOS that backs up phot
   </div>
 </section>
 
-<section class="block band" aria-labelledby="more-heading">
+<section class="block band" id="compare" aria-labelledby="compare-heading">
+  <div class="wrap">
+    <h2 id="compare-heading">Features by platform</h2>
+    <p class="prose">The full lists are on the <a href="mac.html#features">Mac</a>, <a href="windows.html#features">Windows</a>, <a href="android.html#features">Android</a> and <a href="ios.html#features">iPhone and iPad</a> pages. "Yes" says the app has the feature, not that it has been run on every device; each page says what has been tried. On a narrow screen, scroll the table sideways.</p>
+    <div class="table-scroll compare"><table>
+      <thead><tr><th scope="col">Feature</th><th scope="col">Mac</th><th scope="col">Windows</th><th scope="col">Android</th><th scope="col">iPhone and iPad</th></tr></thead>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>What it backs up</span></th></tr>
+        <tr><th scope="row">Photos library and albums</th><td>Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
+        <tr><th scope="row">Folders you choose</th><td>No</td><td>Yes</td><td>Device folders</td><td>No</td></tr>
+        <tr><th scope="row">Photos you pick by hand</th><td>Yes</td><td>No</td><td>Yes, up to 100 at a time</td><td>Yes</td></tr>
+        <tr><th scope="row">iCloud Photos, signed in with your Apple Account</th><td>Yes, started by hand</td><td>Yes, started by hand</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Connected iPhone or camera</th><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Android phone over adb</th><td>No</td><td>Yes, your own adb setup</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Messages photos and videos</th><td>Yes, off by default</td><td>No</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Readable Messages archive on disk</th><td>Yes, off by default</td><td>No</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">WhatsApp chats, one album each</th><td>No</td><td>No</td><td>No</td><td>Yes, from 0.14.0; <a href="ios.html#whatsapp">conditions</a></td></tr>
+      </tbody>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>Accounts and albums</span></th></tr>
+        <tr><th scope="row">Several Google accounts</th><td>Yes, side by side</td><td>Yes, side by side</td><td>Yes, in turn</td><td>Yes, side by side</td></tr>
+        <tr><th scope="row">Choose which accounts get a backup</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">An added account waits for</th><td>A storage check</td><td>Its switch</td><td>Its switch</td><td>A storage check</td></tr>
+        <tr><th scope="row">Google Photos albums</th><td>From your albums, optional</td><td>One per folder, optional</td><td>One per device folder</td><td>From your albums, optional</td></tr>
+        <tr><th scope="row">Asks before adding more than 25 photos to an existing album</th><td>Yes</td><td>No</td><td>Automatic backups only</td><td>Yes</td></tr>
+        <tr><th scope="row">Replicate one account to the others</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, with the app kept open</td></tr>
+        <tr><th scope="row">Replicate run against real accounts</th><td>Yes</td><td>No</td><td>No</td><td>No</td></tr>
+      </tbody>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>Uploading</span></th></tr>
+        <tr><th scope="row">Original, Storage saver, or Original that counts</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Skips bytes Google already has</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Uploads at once</th><td>Automatic up to 32, or 1 to 32</td><td>Automatic up to 32, or 1 to 32</td><td>Automatic or 1 to 8; 2 when metered</td><td>Automatic, up to 8 per account</td></tr>
+        <tr><th scope="row">Motion part of Live Photos</th><td>iCloud source only</td><td>iCloud source only</td><td>Files go up as they are</td><td>No</td></tr>
+        <tr><th scope="row">Pause and resume</th><td>Yes</td><td>Yes</td><td>No, cancel only</td><td>Yes</td></tr>
+      </tbody>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>Automatic backups</span></th></tr>
+        <tr><th scope="row">Turned on</th><td>After the welcome guide</td><td>When you switch it on</td><td>When you switch it on</td><td>After the welcome guide</td></tr>
+        <tr><th scope="row">Every 3, 6 or 12 hours, or daily</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, when iOS allows</td></tr>
+        <tr><th scope="row">Timed backup with the app closed</th><td>No; runs when next opened</td><td>Yes, while signed in to Windows</td><td>Yes</td><td>When iOS allows; not after you swipe it away</td></tr>
+        <tr><th scope="row">Can wait for network and power</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Shortcuts</th><td>Links</td><td>No</td><td>No</td><td>Back Up Photos action and links</td></tr>
+      </tbody>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>In the app</span></th></tr>
+        <tr><th scope="row">Menu bar or notification area</th><td>Menu bar panel</td><td>Icon, while automatic backups are on</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Start when you sign in</th><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
+        <tr><th scope="row">Notifications</th><td>Yes</td><td>Automatic runs</td><td>Yes</td><td>Yes, once allowed</td></tr>
+        <tr><th scope="row">Run history</th><td>History and timeline</td><td>Activity list</td><td>Status of each item</td><td>History and timeline</td></tr>
+        <tr><th scope="row">Diagnostic report</th><td>Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
+        <tr><th scope="row">Welcome guide</th><td>Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
+        <tr><th scope="row">Languages</th><td>English</td><td>English</td><td>English</td><td>English</td></tr>
+      </tbody>
+      <tbody>
+        <tr class="group"><th colspan="5" scope="rowgroup"><span>Install and updates</span></th></tr>
+        <tr><th scope="row">Needs</th><td>macOS 14+, Apple silicon or Intel</td><td>Windows 10 1809+ (x64); Windows 11 (ARM64)</td><td>Android 8+, arm64 or x86_64</td><td>iOS or iPadOS 17+</td></tr>
+        <tr><th scope="row">Signing</th><td>Ad hoc, not notarized</td><td>Unsigned installer</td><td>Signed APK</td><td>Unsigned IPA; you sign it</td></tr>
+        <tr><th scope="row">Updates</th><td>In the app</td><td>In the app</td><td>In the app</td><td>Eider or your signing tool</td></tr>
+        <tr><th scope="row">Backed up to a real Google account</th><td>Yes</td><td>Yes, 16 October 2026</td><td>Yes, 16 October 2026</td><td>Yes, 29 December 2026</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="more-heading">
   <div class="wrap">
     <h2 id="more-heading">More</h2>
     <div class="cards">

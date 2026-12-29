@@ -28,6 +28,15 @@ public struct BackupRecord: Codable, Equatable, Sendable {
     public var existing: Bool
     /// Photos assets only; Messages items never change.
     public var editStamp: EditStamp?
+    /// SHA-1 of the bytes sent: nil for records from before it was kept.
+    public var sha1: Data?
+    /// WhatsApp items only: its file was gone before its SHA-1 was read, so
+    /// there is nothing to archive it by.
+    public var unarchivable: Bool?
+    /// WhatsApp items only: when Google refused to archive this item alone.
+    public var archiveRefused: Date?
+    /// WhatsApp items only: Google confirmed it left the main view.
+    public var archived: Bool?
 
     public init(mediaKey: String, date: Date, existing: Bool, editStamp: EditStamp? = nil) {
         self.mediaKey = mediaKey
@@ -136,12 +145,18 @@ public struct BackupState: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// Chat items never to be archived: also a Photos item once, or held by
+    /// Google before. Apart from the records, so it outlives a forgotten
+    /// upload and any later change to the Photos record.
+    public var neverArchived: Set<String>?
+
     /// Assets whose next upload skips gpmc's hash check: Google lost the key
     /// it had given them (see forgetUploads). Optional so state written
     /// before it decodes.
     public var forcedUploads: Set<String>?
 
-    public mutating func recordUpload(assetID: String, mediaKey: String, existing: Bool, at date: Date = Date(), stamp: EditStamp? = nil) {
+    public mutating func recordUpload(assetID: String, mediaKey: String, existing: Bool, at date: Date = Date(), stamp: EditStamp? = nil,
+                                      sha1: Data? = nil) {
         forcedUploads?.remove(assetID)
         // A re-uploaded edit that Google stored as a new item goes to the
         // library only. Its linked albums keep the photo recorded, as known
@@ -154,7 +169,44 @@ public struct BackupState: Codable, Equatable, Sendable {
                 if mirror.googleAlbumID != nil { mirrors[albumID]?.knownAssetIDs = (mirror.knownAssetIDs ?? []).union([assetID]) }
             }
         }
+        if let previous = uploaded[assetID], !WhatsAppBackup.isItem(assetID),
+           previous.mediaKey != mediaKey || previous.sha1 != sha1 {
+            keepChatCopies(of: previous)
+        }
         uploaded[assetID] = BackupRecord(mediaKey: mediaKey, date: date, existing: existing, editStamp: stamp)
+        uploaded[assetID]?.sha1 = sha1
+    }
+
+    /// A Photos record is about to change or go, and with it what keeps the
+    /// chat copies of its bytes from being archived: keep them for good. Done
+    /// only then, as every upload scanning every record would be too slow.
+    private mutating func keepChatCopies(of record: BackupRecord) {
+        let copies = uploaded.filter { id, chat in
+            WhatsAppBackup.isItem(id) && (chat.mediaKey == record.mediaKey || (record.sha1 != nil && chat.sha1 == record.sha1))
+        }
+        if !copies.isEmpty { neverArchived = (neverArchived ?? []).union(copies.keys) }
+    }
+
+    /// What the archive step read for records made before the SHA-1 was
+    /// kept, and the items it found no file for.
+    public mutating func noteArchiveHashes(_ hashes: [String: Data], gone: [String]) {
+        for (id, hash) in hashes { uploaded[id]?.sha1 = hash }
+        for id in gone { uploaded[id]?.unarchivable = true }
+    }
+
+    /// SHA-1s of the records that are not WhatsApp items.
+    var photoHashes: Set<Data> {
+        Set(uploaded.lazy.filter { !WhatsAppBackup.isItem($0.key) }.compactMap(\.value.sha1))
+    }
+
+    public mutating func markArchiveRefused(_ assetIDs: [String], at date: Date) {
+        for id in assetIDs { uploaded[id]?.archiveRefused = date }
+    }
+
+    /// Google confirmed these left the main view. An upload forgotten and
+    /// sent again starts without it.
+    public mutating func markArchived(_ assetIDs: some Sequence<String>) {
+        for assetID in assetIDs { uploaded[assetID]?.archived = true }
     }
 
     /// The asset changed but Google's copy is still the right version (a
@@ -177,6 +229,14 @@ public struct BackupState: Codable, Equatable, Sendable {
         guard !gone.isEmpty else { return [] }
         let forgotten = Set(assetIDs).filter { uploaded[$0].map { gone.contains($0.mediaKey) } ?? false }.sorted()
         for assetID in forgotten {
+            if let record = uploaded[assetID] {
+                if !WhatsAppBackup.isItem(assetID) {
+                    keepChatCopies(of: record)
+                } else if record.existing {
+                    // The next upload records it as new.
+                    neverArchived = (neverArchived ?? []).union([assetID])
+                }
+            }
             uploaded[assetID] = nil
             forcedUploads = (forcedUploads ?? []).union([assetID])
             if let albumID { mirrors[albumID]?.addedAssetIDs.remove(assetID) }
@@ -286,6 +346,7 @@ public struct BackupState: Codable, Equatable, Sendable {
         fresh.mirrors = mirrors
         fresh.accountEmail = accountEmail
         fresh.forcedUploads = forcedUploads
+        fresh.neverArchived = neverArchived
         return fresh
     }
 

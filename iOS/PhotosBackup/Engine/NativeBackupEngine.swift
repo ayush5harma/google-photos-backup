@@ -1,12 +1,13 @@
 import Foundation
 import Observation
 import PhotosBackupCore
+import UIKit
 
 /// What the background coordinator and the screen follow of a run.
 @MainActor
 protocol BackupRunObserver: AnyObject {
     func runStarted(personStarted: Bool)
-    func runProgressed(done: Int, total: Int, waiting: WaitReason?)
+    func runProgressed(done: Int, total: Int, waiting: WaitReason?, reading: Bool)
     /// `anotherFollows`: the next run starts in the same turn.
     func runEnded(anotherFollows: Bool)
 }
@@ -107,6 +108,16 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var picks = PickQueue()
     /// Picker files for picks PhotoKit cannot see, until Google has them.
     @ObservationIgnored private var pickedFiles: [String: URL] = [:]
+    /// The WhatsApp items this run may take, read as it started, and their
+    /// folder, whose access is held until the run ends (files are sent in
+    /// place).
+    @ObservationIgnored private var chatSource: WhatsAppSource?
+    @ObservationIgnored private var chatFolder: URL?
+    /// The folder could not be read: not tried again in this run.
+    @ObservationIgnored private var chatsLeft = false
+    /// SHA-1s of the Photos items this run had in hand: never archived.
+    @ObservationIgnored private var photoHashes: Set<Data> = []
+    @ObservationIgnored private var chatCache: (on: Set<String>, albums: [AlbumSnapshot])?
     /// Whether this run takes the selected albums, or the picks alone.
     @ObservationIgnored private var takesAlbums = true
     /// Backups asked for while picks alone were going or paused: they start
@@ -347,6 +358,7 @@ final class NativeBackupEngine: BackupEngine {
         // A paused run of picks can be resumed with nothing left to send.
         guard takesAlbums || !picks.isEmpty else { return }
         lanes = makeLanes()
+        defer { closeWhatsApp() }
         guard !lanes.isEmpty else {
             unstartedReason = "Sign in with Google in Settings to start backing up."
             status.lastError = unstartedReason
@@ -359,24 +371,136 @@ final class NativeBackupEngine: BackupEngine {
             model.updateScheduleMarks { $0.started(trigger, at: Date(), schedule: schedule) }
         }
         for lane in lanes { await lane.upload.runStarted() }
+        chatsLeft = false
+        photoHashes = []
         if model.photosStatus == .limited, !limitedNoted {
             limitedNoted = true
             model.log(.photos, "Photos access is limited to the photos you chose: only those are backed up.")
         }
         // Passes repeat because one pass can make work for the next: a photo
         // uploaded for All Photos may also belong to a mirrored album.
+        var chats = WhatsAppTurn()
         while !shouldHalt, lanes.contains(where: { !$0.halted }) {
-            if takesAlbums { await model.reloadAlbums() }
+            if takesAlbums {
+                await model.reloadAlbums()
+                // Each pass, as for albums: a chat may be turned on mid-run.
+                if chats.includesChats { await openWhatsApp() }
+            }
             let working = lanes.filter { !$0.halted }
-            let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0)) }, batchSize: Self.batchSize)
+            let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0, withChats: chats.includesChats)) },
+                                  batchSize: Self.batchSize)
             for lane in working { lane.tally.planned(pass.uploads[lane.account] ?? 0) }
             syncStatus()
             announce()
-            guard !pass.isEmpty else { break }
+            if pass.isEmpty {
+                if takesAlbums, chats.bringInChats(wanted: model.whatsApp.isWanted) { continue }
+                break
+            }
             let progressed = await execute(pass)
             saveAll()
-            if shouldHalt || !progressed { break }
+            if shouldHalt { break }
+            if !progressed, !(takesAlbums && chats.bringInChats(wanted: model.whatsApp.isWanted)) { break }
         }
+        await archiveChats()
+    }
+
+    // MARK: - WhatsApp
+
+    private var inBackground: Bool { UIApplication.shared.applicationState != .active }
+
+    private func openWhatsApp() async {
+        guard !chatsLeft, model.whatsApp.isWanted else { return }
+        // Read again only for a chat turned on since the last read.
+        if let chatSource, chatSource.covers(model.whatsApp.state.chatsOn) { return }
+        guard WhatsAppReadOutcome.mayRead(shortTurn: BackgroundCoordinator.shared.isShortBackgroundTurn,
+                                          ready: model.whatsApp.isReady) else {
+            chatsLeft = true
+            model.whatsApp.wait()
+            model.log(.photos, "WhatsApp was left for later: there was no time to read its folder.")
+            return
+        }
+        status.activity = .readingWhatsApp
+        let ready = await model.whatsApp.prepareForRun(background: inBackground)
+        status.activity = nil
+        let outcome = WhatsAppReadOutcome(ready: ready, stopped: Task.isCancelled || status.phase == .stopping,
+                                          wanted: model.whatsApp.isWanted)
+        guard outcome == .take, let folder = model.whatsApp.folder else {
+            if outcome == .unreadable {
+                chatsLeft = true
+                model.log(.photos, "WhatsApp was left for later: its folder could not be read.")
+            }
+            return
+        }
+        model.whatsApp.taken()
+        closeWhatsApp()
+        chatSource = model.whatsApp.source
+        if folder.startAccessingSecurityScopedResource() { chatFolder = folder }
+    }
+
+    private func closeWhatsApp() {
+        chatFolder?.stopAccessingSecurityScopedResource()
+        chatFolder = nil
+        chatSource = nil
+        chatCache = nil
+    }
+
+    /// The chat albums as the switches stand now: one turned off takes
+    /// nothing more.
+    private var chatAlbums: [AlbumSnapshot] {
+        guard let chatSource else { return [] }
+        let on = model.whatsApp.state.chatsOn
+        if let chatCache, chatCache.on == on { return chatCache.albums }
+        let albums = chatSource.albums(on: on)
+        chatCache = (on, albums)
+        return albums
+    }
+
+    private func isTurnedOff(_ albumID: String) -> Bool {
+        WhatsAppBackup.chatKey(of: albumID).map { !model.whatsApp.state.isOn($0) } ?? false
+    }
+
+    /// One account's steps for the chats, after its Photos albums.
+    private func planChats(for lane: EngineLane, done: Set<String>) -> [PlannedStep] {
+        let chats = chatAlbums
+        guard !chats.isEmpty else { return [] }
+        noteRebaselined(change(lane) { WhatsAppBackup.rebaseline(&$0, albums: chats) } ?? [], lane: lane)
+        let steps = WhatsAppBackup.plan(albums: chats, state: record(lane), batchSize: Self.batchSize, excludingAssets: done,
+                                        excludingAlbums: lane.failedAlbums, albumAddsThisRun: lane.albumAddsThisRun)
+        keepHeld(WhatsAppBackup.heldAdds(albums: chats, state: record(lane), albumAddsThisRun: lane.albumAddsThisRun), lane: lane)
+        return steps
+    }
+
+    /// Chat files are sent where they are, after a second look: nothing is
+    /// copied and nothing in the folder is written.
+    private func stageChats(_ ids: [String], into batch: inout StagedBatch) async {
+        for id in ids {
+            if Task.isCancelled || status.phase == .stopping { return }
+            // Turned off or forgotten since the pass was planned: not even read.
+            guard let item = chatSource?.item(id), item.chatKeys.contains(where: model.whatsApp.state.isOn) else { continue }
+            let (check, hash) = await Task.detached(priority: .utility) { () -> (WhatsAppMediaItem.FileCheck, Data?) in
+                let check = item.check()
+                return (check, check == .ready ? try? ContentHash.sha1(of: item.url) : nil)
+            }.value
+            if let hash {
+                batch.items[id] = StagedItem(assetID: id, file: item.url, fileName: item.url.lastPathComponent, sha1: hash,
+                                             timestamp: item.timestamp, size: item.bytes)
+            } else if check == .gone {
+                batch.failures[id] = "WhatsApp no longer has this file."
+            } else if check == .changed {
+                batch.failures[id] = "This WhatsApp file changed; the next backup reads it again."
+            } else if inBackground {
+                // Locked, most likely: not sent and not failed.
+                model.whatsApp.wait()
+                return
+            } else {
+                batch.failures[id] = "This WhatsApp file could not be read."
+            }
+        }
+    }
+
+    var failedItems: Set<String> {
+        _ = status.failedCount
+        return Set(failures.values.map(\.assetID))
     }
 
     private func makeLanes() -> [EngineLane] {
@@ -414,6 +538,8 @@ final class NativeBackupEngine: BackupEngine {
             let steps = BackupPlanner.plan(picked: picks.plan(for: account.id, excluding: []), state: state, batchSize: Self.batchSize)
                 + BackupPlanner.plan(albums: albums, state: state, mirrorAlbums: settings.mirrorAlbums, batchSize: Self.batchSize,
                                      reuploadEdits: settings.reuploadEdits, uploadsHidden: account.id == model.primaryAccount?.id)
+                + WhatsAppBackup.plan(albums: model.whatsApp.albums, state: state, batchSize: Self.batchSize, excludingAssets: [],
+                                      excludingAlbums: [], albumAddsThisRun: [:])
             for step in steps {
                 switch step {
                 case let .upload(_, _, assets), let .reupload(assets): ids.formUnion(assets)
@@ -425,7 +551,9 @@ final class NativeBackupEngine: BackupEngine {
         let all = Set(wanted.flatMap { $0 })
         // Too many to fit whatever their sizes: not worth asking Photos.
         guard all.count <= ShortWindow.itemLimit else { return Array(repeating: 0, count: all.count) }
-        return ShortWindow.cost(wanted, sizes: AssetExporter.likelySizes(of: Array(all), picked: pickedFiles))
+        var sizes = AssetExporter.likelySizes(of: all.filter { !WhatsAppBackup.isItem($0) }, picked: pickedFiles)
+        for id in all where WhatsAppBackup.isItem(id) { sizes[id] = model.whatsApp.source.item(id)?.bytes }
+        return ShortWindow.cost(wanted, sizes: sizes)
     }
 
     private func usableCredential(for account: String) -> String? {
@@ -438,7 +566,7 @@ final class NativeBackupEngine: BackupEngine {
     /// One account's pass, as the Mac plans it: its picks first, then the
     /// selected albums when the run takes them. What this run already
     /// confirmed is never planned again in it.
-    private func plan(for lane: EngineLane) -> [PlannedStep] {
+    private func plan(for lane: EngineLane, withChats: Bool) -> [PlannedStep] {
         let settings = model.settings
         let done = lane.failedAssets.union(lane.tally.confirmedIDs)
         let picked = BackupPlanner.plan(picked: picks.plan(for: lane.account, excluding: done), state: record(lane),
@@ -451,8 +579,11 @@ final class NativeBackupEngine: BackupEngine {
                                        batchSize: Self.batchSize, excludingAssets: done.union(picks.ids(for: lane.account)),
                                        excludingAlbums: lane.failedAlbums, reuploadEdits: settings.reuploadEdits,
                                        uploadsHidden: lane.isPrimary, albumAddsThisRun: lane.albumAddsThisRun)
-        if settings.mirrorAlbums { holdAlbumAdds(in: albums, lane: lane) }
-        return picked + steps
+        if settings.mirrorAlbums {
+            keepHeld(BackupPlanner.heldAlbumAdds(albums: albums, state: record(lane), albumAddsThisRun: lane.albumAddsThisRun),
+                     lane: lane)
+        }
+        return picked + steps + (withChats ? planChats(for: lane, done: done) : [])
     }
 
     /// Every batch of the pass, each sent to its accounts side by side, then
@@ -536,7 +667,7 @@ final class NativeBackupEngine: BackupEngine {
             let share = SharedPass.Send(account: lane.account, albumID: albumID, albumTitle: title, assetIDs: assetIDs)
             return await send(share, staged: staged, lane: lane)
         case let .addToAlbum(albumID, title, assetIDs, _):
-            guard !lane.failedAlbums.contains(albumID) else { return false }
+            guard !lane.failedAlbums.contains(albumID), !isTurnedOff(albumID) else { return false }
             return await addToAlbum(assetIDs, albumID: albumID, title: title, lane: lane)
         case let .reupload(assetIDs):
             let changed = await checkEdits(assetIDs, lane: lane)
@@ -573,18 +704,21 @@ final class NativeBackupEngine: BackupEngine {
     /// One account's share of a batch: its uploads, then its album step for
     /// what they committed (the bridge's upload request with an album).
     private func send(_ send: SharedPass.Send, staged: StagedBatch, lane: EngineLane) async -> Bool {
+        guard !isTurnedOff(send.albumID) else { return false }
         let state = record(lane)
         if !lane.isPrimary { withhold(staged.primaryOnly.intersection(send.assetIDs), from: lane) }
         let items = send.assetIDs.filter { lane.isPrimary || !staged.primaryOnly.contains($0) }.compactMap { staged.items[$0] }
             .filter { !lane.failedAssets.contains($0.assetID) }
             .map { $0.forced(state.forcedUploads?.contains($0.assetID) == true) }
         guard !items.isEmpty else { return false }
+        photoHashes.formUnion(items.lazy.filter { !WhatsAppBackup.isItem($0.assetID) }.map(\.sha1))
         lane.committedInSend = []
         let stamps = staged.stamps
         let end = await lane.upload.send(items, wait: { [weak self] until in
             await self?.waitUntilClear(retryAt: until, waiter: lane.account) ?? false
         }, report: { [weak self] id, outcome in
-            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: items.first { $0.assetID == id }?.size ?? 0)
+            let item = items.first { $0.assetID == id }
+            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: item?.size ?? 0, sha1: item?.sha1)
         })
         let committed = lane.committedInSend
         save(lane)
@@ -596,7 +730,9 @@ final class NativeBackupEngine: BackupEngine {
             break
         }
         var progressed = !committed.isEmpty
-        if case .finished = end, let title = send.albumTitle, model.settings.mirrorAlbums, !lane.failedAlbums.contains(send.albumID),
+        // "Mirror albums" is about Photos albums; the switches choose chats.
+        if case .finished = end, let title = send.albumTitle,
+           model.settings.mirrorAlbums || WhatsAppBackup.isChatAlbum(send.albumID), !lane.failedAlbums.contains(send.albumID),
            !committed.isEmpty {
             progressed = await albumStep(committed, albumID: send.albumID, title: title, lane: lane) || progressed
         }
@@ -615,11 +751,11 @@ final class NativeBackupEngine: BackupEngine {
         model.log(.photos, "\(Self.photos(queued.count)) not sent\(to(lane)): hidden photos go to the first account only.")
     }
 
-    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64) {
+    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64, sha1: Data?) {
         let row = Self.row(lane.account, id)
         switch outcome {
         case let .committed(mediaKey, existing):
-            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp) }
+            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp, sha1: sha1) }
             lane.tally.confirmed(id, existing: existing, bytes: size)
             lane.committedInSend.append(id)
             lane.failedAssets.remove(id)
@@ -648,9 +784,15 @@ final class NativeBackupEngine: BackupEngine {
         let pending = assetIDs.filter { state.uploaded[$0] != nil && !filed.contains($0) }
         guard !pending.isEmpty else { return false }
         let keys = pending.compactMap { state.uploaded[$0]?.mediaKey }
+        let isChat = WhatsAppBackup.isChatAlbum(albumID)
         let result = await AlbumMirroring.add(keys, to: state.mirrors[albumID]?.googleAlbumID, named: title, using: lane.client,
+                                              retriesCreate: !isChat,
                                               sleep: { [weak self] seconds in await self?.sleepUnlessHalted(seconds) ?? false })
-        let members = model.albums.first { $0.id == albumID }?.snapshot.visibleAssetIDs ?? []
+        // Without the switch: one turned off while its first batch was sending
+        // must not leave the rest of the chat held once it is on again.
+        let members = isChat ? chatSource?.albums(on: Set([WhatsAppBackup.chatKey(of: albumID)].compactMap { $0 }))
+            .first?.assetIDs ?? []
+            : model.albums.first { $0.id == albumID }?.snapshot.visibleAssetIDs ?? []
         let applied = change(lane) { AlbumMirroring.apply(result, albumID: albumID, assetIDs: pending, members: members, to: &$0) }
             ?? AlbumMirroring.Applied()
         if applied.counted > 0 { lane.albumAddsThisRun[albumID, default: 0] += applied.counted }
@@ -675,8 +817,9 @@ final class NativeBackupEngine: BackupEngine {
                 model.log(reason.kind == .auth ? .account : .network, Self.describe(reason), problem: true)
             default:
                 lane.failedAlbums.insert(albumID)
-                status.lastError = "Backed up, but not added to a Google Photos album: \(error.message)"
-                logAlbumRefused(title, error.message, lane: lane)
+                // Google's words could echo the album's name, a chat's.
+                status.lastError = "Backed up, but not added to a Google Photos album" + (isChat ? "." : ": \(error.message)")
+                logAlbumRefused(albumID, title, error.message, lane: lane)
             }
         }
         return !result.added.isEmpty || !applied.forgotten.isEmpty
@@ -698,6 +841,44 @@ final class NativeBackupEngine: BackupEngine {
         return progressed
     }
 
+    /// Last, once everything that could be filed is: chat items in their
+    /// albums leave the main view, also ones filed by an earlier run. Nothing
+    /// here fails the run.
+    private func archiveChats() async {
+        guard takesAlbums, model.whatsApp.state.archivesFiled, let chatSource else { return }
+        let host = WhatsAppArchiveHost(
+            isOn: { self.model.whatsApp.state.archivesFiled },
+            isHalting: { self.shouldHalt },
+            isHeld: { account in
+                guard let lane = self.lane(for: account), self.holdingCondition() == nil else { return true }
+                return await lane.upload.hold(at: Date()) != nil
+            },
+            record: { self.lane(for: $0).map(self.record) ?? BackupState() },
+            keep: { account, body in
+                guard let lane = self.lane(for: account) else { return }
+                self.change(lane, body)
+                self.save(lane)
+            },
+            archive: { account, keys throws(GooglePhotosError) in
+                try await self.lane(for: account)?.client.archive(dedupKeys: keys)
+            })
+        status.activity = .archiving
+        defer { status.activity = nil }
+        let outcome = await WhatsAppArchive.run(accounts: lanes.filter { !$0.halted }.map(\.account),
+                                                on: model.whatsApp.state.chatsOn, source: chatSource,
+                                                photos: photoHashes, host: host)
+        if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
+        if outcome.unarchivable > 0 {
+            model.log(.photos, "WhatsApp items that cannot be archived, their files being gone: \(outcome.unarchivable).")
+        }
+        if outcome.refused > 0 {
+            model.log(.photos, "WhatsApp items Google would not archive, asked again in a week: \(outcome.refused).")
+        }
+        if outcome.failed > 0, !shouldHalt {
+            model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
+        }
+    }
+
     private func logForgotten(_ forgotten: [String], lane: EngineLane) {
         guard !forgotten.isEmpty else { return }
         let later = forgotten.filter { lane.tally.confirmedIDs.contains($0) }.count
@@ -709,33 +890,43 @@ final class NativeBackupEngine: BackupEngine {
                   + parts.joined(separator: ", ") + ".")
     }
 
-    private func logAlbumRefused(_ title: String, _ message: String, lane: EngineLane) {
-        model.log(.photos, "Google Photos refused to add photos to an album (\(message)). Its Google album may have been "
+    private func logAlbumRefused(_ albumID: String, _ title: String, _ message: String, lane: EngineLane) {
+        if WhatsAppBackup.isChatAlbum(albumID), record(lane).mirrors[albumID]?.googleAlbumID == nil {
+            model.log(.photos, "Google Photos did not answer with an album for a WhatsApp chat\(to(lane)). Its items are backed up; "
+                      + "the next backup asks for the album again.", problem: true)
+            return
+        }
+        let said = WhatsAppBackup.isChatAlbum(albumID) ? "" : " (\(message))"
+        model.log(.photos, "Google Photos refused to add photos to an album\(said). Its Google album may have been "
                   + "deleted; nothing was sent again, and the next backup tries once more.", problem: true)
-        model.log(.photos, "The album Google Photos refused is \"\(title)\"\(to(lane)).")
+        model.log(.photos, "The album Google Photos refused is \(WhatsAppBackup.spokenTitle(albumID: albumID, title: title))\(to(lane)).")
     }
 
     private func rebaselineUnknownMirrors(in albums: [AlbumSnapshot], lane: EngineLane) {
-        let rebaselined = change(lane) { $0.rebaselineUnknownMirrors(in: albums) } ?? []
+        noteRebaselined(change(lane) { $0.rebaselineUnknownMirrors(in: albums) } ?? [], lane: lane)
+    }
+
+    private func noteRebaselined(_ rebaselined: [RebaselinedAlbum], lane: EngineLane) {
         guard !rebaselined.isEmpty else { return }
         save(lane)
         for album in rebaselined {
             let photos = Self.photos(album.count)
             model.log(.photos, "A Google album had no record of what it holds, so nothing was added to it: its \(photos) are "
                       + "taken as already there, and only photos added to the album from now on go in.", problem: true)
-            model.log(.photos, "The album taken as already holding its \(photos) is \"\(album.title)\"\(to(lane)).")
+            let name = WhatsAppBackup.spokenTitle(albumID: album.albumID, title: album.title)
+            model.log(.photos, "The album taken as already holding its \(photos) is \(name)\(to(lane)).")
         }
     }
 
-    private func holdAlbumAdds(in albums: [AlbumSnapshot], lane: EngineLane) {
-        let held = BackupPlanner.heldAlbumAdds(albums: albums, state: record(lane), albumAddsThisRun: lane.albumAddsThisRun)
+    private func keepHeld(_ held: [HeldAlbumAdds], lane: EngineLane) {
         let grown = held.filter { album in change(lane) { $0.holdAlbumAdds(album.albumID, assetIDs: album.assetIDs) } ?? false }
         if !grown.isEmpty { save(lane) }
         for album in grown where lane.heldAlbumsLogged.insert(album.albumID).inserted {
             let photos = Self.photos(album.assetIDs.count)
             model.logHeldAlbumAdds("\(photos) waiting to be added to an album: more than \(BackupPlanner.linkedAlbumAddLimit) would have "
                                    + "gone into a Google album that already exists, so none were sent. Add them or skip them on the Overview.")
-            model.log(.photos, "Waiting for Add Them or Skip: \(photos) for \"\(album.title)\"\(to(lane)).")
+            let name = WhatsAppBackup.spokenTitle(albumID: album.albumID, title: album.title)
+            model.log(.photos, "Waiting for Add Them or Skip: \(photos) for \(name)\(to(lane)).")
         }
     }
 
@@ -783,7 +974,14 @@ final class NativeBackupEngine: BackupEngine {
         let directory = StagingArea.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var batch = StagedBatch(directory: directory)
         var exported: [ExportedAsset] = []
-        await AssetExporter().export(assetIDs, includingHidden: includingHidden,
+        let chatIDs = assetIDs.filter(WhatsAppBackup.isItem)
+        if !chatIDs.isEmpty {
+            status.currentFilename = nil
+            await stageChats(chatIDs, into: &batch)
+        }
+        let photoIDs = assetIDs.filter { !WhatsAppBackup.isItem($0) }
+        guard !photoIDs.isEmpty else { return batch }
+        await AssetExporter().export(photoIDs, includingHidden: includingHidden,
                                      pickedFiles: includingHidden ? pickedFiles : [:], into: directory,
                                      shouldStop: { [weak self] in
                                          guard let self, !Task.isCancelled, self.status.phase != .stopping else { return true }
@@ -981,7 +1179,9 @@ final class NativeBackupEngine: BackupEngine {
         status.runDone = lanes.reduce(0) { $0 + $1.tally.done }
         status.accounts = lanes.map { .init(account: $0.account, done: $0.tally.done, total: $0.tally.total) }
         status.failedCount = failures.count
-        observer?.runProgressed(done: status.runDone, total: status.runTotal, waiting: status.waitReason)
+        let reading = takesAlbums && !chatsLeft && model.whatsApp.isWanted
+            && chatSource?.covers(model.whatsApp.state.chatsOn) != true
+        observer?.runProgressed(done: status.runDone, total: status.runTotal, waiting: status.waitReason, reading: reading)
     }
 
     private func announce() {
@@ -1001,8 +1201,11 @@ final class NativeBackupEngine: BackupEngine {
         saveAll()
         waits = [:]
         status.currentFilename = nil
+        status.activity = nil
         let stopping = status.phase == .stopping
         let paused = status.phase == .pausing || status.phase == .paused
+        // A paused run still shows how far each account got.
+        if !paused { status.accounts = [] }
         if lanes.isEmpty, let reason = unstartedReason {
             let record = RunRecord(kind: .photos, trigger: trigger, finishedAt: Date(), outcome: .failed(Redactor().redact(reason)),
                                    conditions: model.conditions.summary)

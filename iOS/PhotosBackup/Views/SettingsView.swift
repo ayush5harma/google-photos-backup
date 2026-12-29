@@ -82,6 +82,7 @@ struct SettingsView: View {
             link(.whenToBackUp, "When to Back Up", "wifi", .green)
             link(.notifications, "Notifications", "bell.badge", .red)
         }
+        WhatsAppSection()
         Section {
             link(.advanced, "Advanced", "wrench.and.screwdriver", .gray)
             link(.about, "About", "info.circle", .gray)
@@ -98,6 +99,7 @@ struct SettingsView: View {
         case .notifications: NotificationSettingsView()
         case .advanced: AdvancedSettingsView(confirmingClear: $confirmingClear)
         case .about: AboutView()
+        case .whatsAppChats: WhatsAppChatsView()
         }
     }
 

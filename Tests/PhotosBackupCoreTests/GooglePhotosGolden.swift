@@ -20,6 +20,7 @@ enum GooglePhotosGolden {
     static let albumKey = "AF1QipAlbumKey0001"
     static let mediaKeys = ["AF1QipKeyOne", "AF1QipKeyTwo", "AF1QipKeyThree"]
     static let uploadID = "fake-upload-id_42"
+    static let archiveSHA1s = ["0102030405060708090a0b0c0d0e0f1011121314", "65666768696a6b6c6d6e6f707172737475767778", "fbfffbfffbfffbfffbfffbfffbfffbfffbfffbff"]
 
     struct Call {
         let method: String
@@ -84,6 +85,12 @@ enum GooglePhotosGolden {
             url: "https://photosdata-pa.googleapis.com/6439526531001121323/484917746253879292",
             headers: ["Accept-Encoding": "gzip", "Accept-Language": "en_US", "Authorization": "Bearer fake-bearer", "Content-Type": "application/x-protobuf", "User-Agent": "com.google.android.apps.photos/49029607 (Linux; U; Android 9; en_US; Pixel XL; Build/PQ2A.190205.001; Cronet/127.0.6510.5) (gzip)", "x-goog-ext-173412678-bin": "CgcIAhClARgC", "x-goog-ext-174067345-bin": "CgIIAg=="],
             body: "0a0c4146315169704b65794f6e650a0c4146315169704b657954776f0a0e4146315169704b657954687265651212414631516970416c62756d4b6579303030312a02080232141a08506978656c20584c2206476f6f676c65281c3880f2d6ca06"
+        ),
+        "archive": Call(
+            method: "POST",
+            url: "https://photosdata-pa.googleapis.com/6439526531001121323/6715446385130606868",
+            headers: ["Accept-Language": "en_US", "Authorization": "Bearer fake-bearer", "User-Agent": "com.google.android.apps.photos/49029607 (Linux; U; Android 9; en_US; Pixel XL; Build/PQ2A.190205.001; Cronet/127.0.6510.5) (gzip)", "accept-encoding": "gzip", "content-type": "application/x-protobuf", "x-goog-ext-173412678-bin": "CgcIAhClARgC", "x-goog-ext-174067345-bin": "CgIIAg=="],
+            body: "0a210a1b41514944424155474277674a4367734d4451345045424553457851120208010a210a1b5a575a6e61476c7161327874626d397763584a7a64485632643367120208010a210a1b2d5f5f375f5f765f2d5f5f375f5f765f2d5f5f375f5f765f2d5f38120208011801"
         ),
         "downloadURLs": Call(
             method: "POST",

@@ -778,6 +778,54 @@ The app mirrors the last archive result in `messages-archive.json` in
 Application Support so the menu bar and Settings can show it without reading the
 folder.
 
+## WhatsApp (iPhone and iPad)
+
+What it backs up and how to set it up: [iOS README](../iOS/README.md#whatsapp).
+The app copies `ChatStorage.sqlite` (with its `-wal` and `-shm`) to a private
+temporary folder, again if either file moved during the copy, reads it there and
+deletes the copy; one left by a killed app is deleted at the next launch or
+read. It selects each chat's address (kept only as a hash), name and hidden,
+archived and removed flags, and each media message's type, date and file path;
+never message text. It needs a WhatsApp whose data folder shows in Files, with
+its `Message` folder. Skipped: voice messages, stickers, other documents, files
+not on the device, and hidden and removed chats (an address is left out only
+when every one of its sessions is).
+
+Only the files of chats that are on are opened and hashed. Other chats are
+counted by file, from what is there, without opening any. The hashes are kept in
+`whatsapp-hashes.json`, saved about every ten seconds of hashing and when a read is cut off, so the
+next one carries on. A run sends Photos first, then reads WhatsApp.
+
+Each chat that is on goes through the same plan, record and more-than-25 hold as
+a Photos album, to the accounts a backup goes to, whether or not **Recreate my
+albums** is on. An item is its bytes: it is dated by its earliest message, or
+the file's time, and is uploaded once however many chats carry it. The app
+remembers the album it made for a chat and keeps using it after a rename, and
+never takes over an album by its title. It does not ask for an album twice in
+one step, but when Google does not answer a create, the next backup creates the
+album again, so Google Photos can end up with a second, empty or partial one.
+
+With **Archive after adding to the album** on (the default), a run ends by
+archiving, per account, each chat item Google confirmed in every chat album on
+that holds it. Never archived: an item Google already had when the chat sent it,
+and one that a Photos record there (by SHA-1, or by media key) or a Photos item
+of the run also is, or once was: editing the photo later changes nothing. Records keep the SHA-1 that was sent, so no file is read
+again and one deleted from WhatsApp since is still archived; an older record's
+file is read once, 50 at a time, and one already gone is marked and left.
+
+One call a chat, up to 500 items. A refused call is halved down to single items,
+and an item refused alone is asked again after a week, marked only if another
+call of that attempt went through. Two wholly refused batches in a row end that
+account's attempt. A network,
+sign-in, rate limit or server failure ends that account's attempt. The step
+never waits: Pause, Stop, the switch turned off, no network, a condition or
+Google's hold leave the rest to the next run, and none of it changes the run's
+result.
+
+Known limit: Google Photos keeps one item per file content. A chat item archived
+first and backed up from the Photos library later is taken as already there and
+stays archived; the app makes no unarchive call.
+
 ## History, timeline and report
 
 | File (Application Support) | Holds | Limit |
@@ -853,8 +901,9 @@ shortcuts.
 
 ## Not done yet
 
-- Live Photos upload as their still image; the motion part is not sent, because
-  gpmc cannot attach it.
+- From the Photos library, Live Photos upload as their still image; the motion
+  part is not sent, because gpmc cannot attach it. The iCloud Photos source
+  sends the still and the motion as two separate files.
 - Google storage-full detection: gpmc 0.9.0 drops the response that tells a
   full account from any other refusal, so the bridge cannot report
   `storage_full`. The app has the wording and an Overview banner ready for it; for
