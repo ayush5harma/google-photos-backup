@@ -66,10 +66,13 @@ public enum WhatsAppArchive {
         let albums = source.albums(on: on)
         for account in accounts {
             let chats = due(albums: albums, state: host.record(account))
-            guard !chats.isEmpty, !host.isHalting(), !(await host.isHeld(account)) else { continue }
+            guard !chats.isEmpty, !host.isHalting() else { continue }
             var left = chats.reduce(0) { $0 + $1.count }
             attempt: for chat in chats {
                 for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
+                    // A held step is left for the next run: waiting here
+                    // would keep a finished backup from ending.
+                    if await host.isHeld(account) { break attempt }
                     let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
                     var ids: [String] = [], keys: [String] = []
                     for id in batch {

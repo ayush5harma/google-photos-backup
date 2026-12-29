@@ -848,8 +848,8 @@ final class NativeBackupEngine: BackupEngine {
             isOn: { self.model.whatsApp.state.archivesFiled },
             isHalting: { self.shouldHalt },
             isHeld: { account in
-                guard let lane = self.lane(for: account) else { return true }
-                return !(await self.waitUntilClear(retryAt: await lane.upload.hold(at: Date()), waiter: account))
+                guard let lane = self.lane(for: account), self.holdingCondition() == nil else { return true }
+                return await lane.upload.hold(at: Date()) != nil
             },
             record: { self.lane(for: $0).map(self.record) ?? BackupState() },
             keep: { account, body in

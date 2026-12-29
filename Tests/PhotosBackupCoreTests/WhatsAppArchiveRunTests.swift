@@ -42,6 +42,26 @@ import Testing
         #expect(run.calls.flatMap(\.keys) == [run.key("one"), run.key("three")])
     }
 
+    /// Offline, or a "When to back up" condition: nothing is waited for, the
+    /// next run archives.
+    @Test func aHoldWhenTheStepStartsSendsNothingAndAFreeAccountStillGoes() async throws {
+        let run = try ArchiveFixture(accounts: ["p", "q"])
+        run.held = ["p"]
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.account) == ["q", "q"])
+        #expect(run.archived("p").isEmpty)
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 3))
+    }
+
+    @Test func aHoldThatArrivesBetweenCallsStopsBeforeTheNext() async throws {
+        let run = try ArchiveFixture()
+        run.answer = { account, _ throws(GooglePhotosError) in run.held = [account] }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys) == [[run.key("one"), run.key("two")]])
+        #expect(run.archived("p") == ["one", "two"])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         let outcome = await run.archive()
