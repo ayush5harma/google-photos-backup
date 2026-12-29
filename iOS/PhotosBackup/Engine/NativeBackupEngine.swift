@@ -697,7 +697,11 @@ final class NativeBackupEngine: BackupEngine {
             while !left.isEmpty {
                 let wanted = Set(batch.accounts.filter { feed.accounts.contains($0) && lane(for: $0)?.halted == false })
                 if wanted.isEmpty { break }
-                guard await waitForRoom(feed), await waitUntilClear(retryAt: nil, waiter: Self.exportWaiter) else { return }
+                // With every account's part over there is nothing to wait
+                // for Wi-Fi or a charger for: the run ends and says why.
+                guard await waitForRoom(feed),
+                      await waitUntilClear(retryAt: nil, waiter: Self.exportWaiter, abandoned: { feed.accounts.isEmpty })
+                else { return }
                 let (staged, rest) = await stage(left, includingHidden: batch.includingHidden, held: { feed.window })
                 if shouldHalt { return staged.remove() }
                 if rest.count < left.count {
@@ -1227,12 +1231,12 @@ final class NativeBackupEngine: BackupEngine {
     /// Holds before the next round while a condition, Google's hold or a
     /// retry's backoff says so; false when the run should not go on (stop,
     /// pause, or no network for two minutes in a run someone started).
-    private func waitUntilClear(retryAt: Date?, waiter: String) async -> Bool {
+    private func waitUntilClear(retryAt: Date?, waiter: String, abandoned: () -> Bool = { false }) async -> Bool {
         defer { endWait(for: waiter) }
         var offlineSince: Date?
         while !shouldHalt {
             // The account's other batch may have ended its part.
-            if lane(for: waiter)?.halted == true { return false }
+            if lane(for: waiter)?.halted == true || abandoned() { return false }
             let now = Date()
             let reason: WaitReason
             if let condition = holdingCondition() {
