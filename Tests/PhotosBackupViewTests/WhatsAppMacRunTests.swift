@@ -263,6 +263,36 @@ extension MultiAccountRunTests {
         XCTAssertEqual(leftLines(model).count, 2, "said again after a read that worked")
     }
 
+    /// A read copies the message database and may raise macOS's question, also
+    /// at a hidden start at login.
+    func testALaunchReadsTheSavedFolderOnlyForAChatThatIsOn() async throws {
+        let picking = AppModel()
+        picking.settings.automatic = false
+        let whatsApp = try folder()
+        try whatsApp.chat("Secret Club", files: [("alpha-1.jpg", "alpha")])
+        await picking.whatsApp.choose(whatsApp.url).value
+
+        let gate = Gate()
+        gate.open()
+        let idle = AppModel()
+        idle.whatsApp.willScan = { gate.pass() }
+        await idle.launch()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(gate.reads, 0, "every chat is off")
+        XCTAssertNil(idle.whatsApp.status)
+        // Settings reads it when the WhatsApp group appears.
+        idle.whatsApp.restore()
+        await until("read for Settings") { idle.whatsApp.chats.count == 1 }
+
+        idle.whatsApp.set(idle.whatsApp.chats.map(\.key), on: true)
+        let wanted = AppModel()
+        wanted.whatsApp.willScan = { gate.pass() }
+        let before = gate.reads
+        await wanted.launch()
+        await until("read at launch") { wanted.whatsApp.chats.count == 1 }
+        XCTAssertEqual(gate.reads, before + 1)
+    }
+
     func testWhatsAppChatsFollowPhotosIntoOneAlbumEachForEveryAccount() async throws {
         let emails = [Self.first, "e2e.second@example.com"]
         try scenario(["per_account": true])

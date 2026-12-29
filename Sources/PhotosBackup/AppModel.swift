@@ -741,7 +741,10 @@ final class AppModel {
         replicate.discardLeftovers()
         conditions.onChange = { [weak self] in self?.conditionsChanged() }
         conditions.start(settings: settings)
-        whatsApp.restore()
+        // A read copies the message database and may raise macOS's question,
+        // also at a hidden start at login: only for a chat that is on.
+        // Settings reads it otherwise, when its WhatsApp group appears.
+        if whatsApp.isWanted { whatsApp.restore() }
         if library.isAuthorized { await connectLibrary() }
         if hasAuthData { await checkAccounts() }
         startAutomaticTriggers()

@@ -15,7 +15,15 @@ public struct WhatsAppFolderBookmark {
         // security scope, and `.withSecurityScope` exists only on the Mac.
         self.init(defaults: defaults, make: { try $0.bookmarkData() }, open: { data in
             var stale = false
-            let url = try URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale)
+            #if os(macOS)
+            // Finding the folder mounts nothing and shows no login window:
+            // measured 2026-12-29, with no options a detached disk image was
+            // attached again by resolving alone.
+            let options: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
+            #else
+            let options: URL.BookmarkResolutionOptions = []
+            #endif
+            let url = try URL(resolvingBookmarkData: data, options: options, bookmarkDataIsStale: &stale)
             return (url, stale)
         })
     }
