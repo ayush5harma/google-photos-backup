@@ -228,6 +228,17 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome(archived: 1, refused: 2))
     }
 
+    /// A missing file would be written off if the chat's records were read.
+    @Test func aChatTurnedOffMidStepIsLeftAndItsFilesNotLookedAt() async throws {
+        let run = try ArchiveFixture(files: [("one", ["a"]), ("two", ["b"])])
+        try run.delete("two")
+        run.answer = { _, _ throws(GooglePhotosError) in run.on = ["a"] }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.keys) == [[run.key("one")]])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 1))
+        #expect(run.states["p"]?.uploaded[run.id("two")]?.unarchivable == nil)
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         run.keepHashes()
@@ -247,6 +258,7 @@ import Testing
     var states: [String: BackupState] = [:]
     var isOn = true
     var isHalting = false
+    var on: Set<String> = ["a", "b"]
     var held: Set<String> = []
     var whileAskingHold: @MainActor () -> Void = {}
     var complete = true
@@ -323,6 +335,7 @@ import Testing
                 self.whileAskingHold()
                 return self.held.contains($0)
             },
+            chatsOn: { self.on },
             record: { self.states[$0] ?? BackupState() },
             keep: { account, change in
                 var state = self.states[account] ?? BackupState()
@@ -337,7 +350,7 @@ import Testing
 
     @discardableResult
     func archive(photos: Set<Data> = [], now: Date = Date()) async -> WhatsAppArchive.Outcome {
-        await WhatsAppArchive.run(accounts: accounts, on: ["a", "b"], source: source, photos: photos, now: now, host: host)
+        await WhatsAppArchive.run(accounts: accounts, source: source, photos: photos, now: now, host: host)
     }
 
     /// Google refuses any call that carries one of these files.

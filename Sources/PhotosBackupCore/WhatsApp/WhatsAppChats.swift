@@ -143,7 +143,7 @@ public struct WhatsAppChoices: Sendable {
     /// The archive switch is kept: forgetting a folder must not start
     /// archiving again for someone who turned it off.
     public mutating func forget() {
-        let archives = isUnreadable || state.archivesFiled
+        let archives = state.archivesFiled
         store?.remove()
         state = WhatsAppState()
         isUnreadable = false

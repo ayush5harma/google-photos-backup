@@ -76,6 +76,8 @@ public final class WhatsAppFolderModel {
     public var chatsOn: Int { chats.count { state.isOn($0.key) } }
     /// Whether a backup has anything to look for in the folder.
     public var isWanted: Bool { hasFolder && state.isWanted }
+    /// Whether an archive step may go on, asked throughout it.
+    public var archivesNow: Bool { isWanted && state.archivesFiled }
 
     /// The remembered folder, read once a launch without asking for it again,
     /// and again while a backup is owed what it could not read.
