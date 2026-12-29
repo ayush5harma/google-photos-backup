@@ -425,6 +425,7 @@ final class NativeBackupEngine: BackupEngine {
             }
             return
         }
+        model.whatsApp.taken()
         closeWhatsApp()
         chatSource = model.whatsApp.source
         if folder.startAccessingSecurityScopedResource() { chatFolder = folder }

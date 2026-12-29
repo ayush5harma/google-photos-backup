@@ -40,6 +40,9 @@ public final class WhatsAppFolderModel {
     @ObservationIgnored public var hasNewWork: () -> Void = {}
     @ObservationIgnored private let log: WhatsAppLog
     @ObservationIgnored private let temporaryDirectory: URL
+    /// Tests hold a read here: before it starts, and before its result is used.
+    @ObservationIgnored var willScan: @Sendable () -> Void = {}
+    @ObservationIgnored var didScan: @Sendable () -> Void = {}
     /// Both nil in fixture mode, which reads and writes nothing of the person's.
     @ObservationIgnored private let bookmark: WhatsAppFolderBookmark?
     @ObservationIgnored private let hashes: WhatsAppHashStore
@@ -49,6 +52,8 @@ public final class WhatsAppFolderModel {
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var lastGoodRead: Date?
     @ObservationIgnored private var restored = false
+    /// The status line from before the read going now, for one called off.
+    @ObservationIgnored private var statusBeforeRead: WhatsAppFolderStatus?
 
     public init(bookmark: WhatsAppFolderBookmark?, directory: URL?,
                 temporaryDirectory: URL = FileManager.default.temporaryDirectory, log: WhatsAppLog = WhatsAppLog()) {
@@ -100,7 +105,7 @@ public final class WhatsAppFolderModel {
             await settle()
             if Task.isCancelled {
                 // Stopped: nobody else wants this run's own read.
-                if reads == mine { cancelRead() }
+                if reads == mine, scanning != nil { cancelRead() }
                 return false
             }
             // Forgotten or every chat turned off meanwhile.
@@ -122,7 +127,6 @@ public final class WhatsAppFolderModel {
             if background { wait() }
             return false
         }
-        if state.owed == true { change { $0.owed = nil } }
         return true
     }
 
@@ -140,7 +144,16 @@ public final class WhatsAppFolderModel {
         scanning?.cancel()
         scanning = nil
         reads += 1
-        status = nil
+        status = statusBeforeRead
+        // Nothing was ever read, as when a refresh task launched the app and
+        // ran out of time: opening the app has to try again.
+        if folder == nil { restored = false }
+    }
+
+    /// A run has the chats in hand, so nothing is owed any more. A read alone
+    /// does not settle it: a run may still not start.
+    public func taken() {
+        if state.owed == true { change { $0.owed = nil } }
     }
 
     /// A run in the background could not read the folder or one of its files.
@@ -164,6 +177,7 @@ public final class WhatsAppFolderModel {
     /// starts with everything off.
     public func forget() {
         cancelRead()
+        status = nil
         bookmark?.forget()
         choices.forget()
         hashes.remove()
@@ -219,13 +233,17 @@ public final class WhatsAppFolderModel {
         scanning?.cancel()
         reads += 1
         let number = reads
+        if status != .reading { statusBeforeRead = status }
         status = .reading
         // Held until the bookmark is made, which needs it.
         let accessing = folder.startAccessingSecurityScopedResource()
         let choices = state, hashes = hashes, session = hashes.session()
         let log = log, temporaryDirectory = temporaryDirectory
+        let willScan = willScan, didScan = didScan
         let scan = Task.detached(priority: .userInitiated) {
-            Self.scan(folder, choices: choices, hashes: hashes, session: session, temporaryDirectory: temporaryDirectory, log: log)
+            willScan()
+            defer { didScan() }
+            return Self.scan(folder, choices: choices, hashes: hashes, session: session, temporaryDirectory: temporaryDirectory, log: log)
         }
         scanning = scan
         return Task {
