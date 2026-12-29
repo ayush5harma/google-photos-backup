@@ -45,6 +45,38 @@ public struct WhatsAppSource: Equatable, Sendable {
     }
 }
 
+/// What a run does about WhatsApp once it has tried to read it.
+public enum WhatsAppReadOutcome: Equatable, Sendable {
+    case take
+    /// Stopped, forgotten or switched off meanwhile: nothing to say.
+    case quiet
+    case unreadable
+
+    public init(ready: Bool, stopped: Bool, wanted: Bool) {
+        self = stopped || !wanted ? .quiet : ready ? .take : .unreadable
+    }
+
+    /// With about half a minute in all, a run starts no read of its own.
+    public static func mayRead(shortTurn: Bool, ready: Bool) -> Bool { !shortTurn || ready }
+}
+
+/// Photos are planned and sent first, so that reading a large WhatsApp folder
+/// never holds them up: chats join a run when Photos have nothing left, or can
+/// do no more.
+public struct WhatsAppTurn: Equatable, Sendable {
+    public private(set) var includesChats = false
+
+    public init() {}
+
+    /// Asked after a pass that had nothing to send, or sent nothing: whether
+    /// to go round again with the chats.
+    public mutating func bringInChats() -> Bool {
+        guard !includesChats else { return false }
+        includesChats = true
+        return true
+    }
+}
+
 /// The WhatsApp source, counted in items.
 public struct WhatsAppCounts: Equatable, Sendable {
     /// In every account a run goes to.

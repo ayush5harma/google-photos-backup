@@ -20,8 +20,14 @@ public enum WhatsAppChatList {
         }
     }
 
+    private static func wanted(_ search: String) -> String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Turn On All and Turn Off All reach every chat, so they are not shown
+    /// over a search, where they would read as the ones found.
+    public static func offersAll(search: String) -> Bool { wanted(search).isEmpty }
+
     public static func matching(_ search: String, in chats: [WhatsAppChat]) -> [WhatsAppChat] {
-        let wanted = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted = wanted(search)
         guard !wanted.isEmpty else { return chats }
         return chats.filter { $0.displayName.range(of: wanted, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
@@ -32,7 +38,9 @@ public enum WhatsAppChatList {
 /// read are in WhatsAppHashStore.
 public struct WhatsAppState: Codable, Equatable, Sendable {
     /// Whether a chat seen for the first time is on.
-    public var includeNewChats = false
+    public var includeNewChats = false {
+        didSet { dropDebt() }
+    }
     /// Every chat seen so far, by key, and whether it is on. Turning a chat
     /// off only stops new uploads.
     public private(set) var choices: [String: Bool] = [:]
@@ -58,6 +66,56 @@ public struct WhatsAppState: Codable, Equatable, Sendable {
 
     public mutating func set(_ keys: [String], on: Bool) {
         for key in keys { choices[key] = on }
+        dropDebt()
+    }
+
+    /// Every chat ever seen, also one that is no longer listed.
+    public mutating func turnAllOff() {
+        set(Array(choices.keys), on: false)
+    }
+
+    /// Whether a backup has anything to look for.
+    public var isWanted: Bool { !chatsOn.isEmpty || includeNewChats }
+    /// Whether opening the app should start the backup that was left.
+    public var owesARun: Bool { owed == true && isWanted }
+
+    private mutating func dropDebt() {
+        if !isWanted { owed = nil }
+    }
+}
+
+/// The choices and the file they live in. One that is there and cannot be read
+/// is never written over, as for the app's settings.
+public struct WhatsAppChoices: Sendable {
+    private let store: WhatsAppStore?
+    public private(set) var state = WhatsAppState()
+    public private(set) var isUnreadable = false
+
+    public static let unreadableNotice = "The saved WhatsApp choices cannot be read, so nothing is saved over them. "
+        + "Forget Folder starts again."
+
+    /// Without a store nothing is read or written.
+    public init(store: WhatsAppStore?) {
+        self.store = store
+        do {
+            state = try store?.load() ?? WhatsAppState()
+        } catch {
+            isUnreadable = true
+        }
+    }
+
+    public mutating func change(_ body: (inout WhatsAppState) -> Void) throws {
+        var changed = state
+        body(&changed)
+        guard changed != state else { return }
+        state = changed
+        if !isUnreadable { try store?.save(state) }
+    }
+
+    public mutating func forget() {
+        store?.remove()
+        state = WhatsAppState()
+        isUnreadable = false
     }
 }
 
