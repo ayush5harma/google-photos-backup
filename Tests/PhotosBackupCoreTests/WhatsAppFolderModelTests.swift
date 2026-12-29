@@ -148,4 +148,21 @@ private final class Harness {
         let hashes = harness.support.appendingPathComponent("whatsapp-hashes.json")
         #expect(WhatsAppHashStore(url: hashes).known().isEmpty)
     }
+
+    @Test func aChatTurnedOnWhileTheFolderIsReadIsReadAfterwards() async throws {
+        let harness = try Harness()
+        let model = harness.launch()
+        await model.choose(harness.fixture.data).value
+
+        let gate = harness.gate
+        gate.close()
+        model.didScan = { gate.pass() }
+        model.set([harness.firstKey], on: true)
+        await harness.until("the first read is done, its result not yet used") { gate.isHolding }
+        model.set([harness.secondKey], on: true)
+        gate.open()
+
+        await harness.until("both chats are read") { model.isReady }
+        #expect(model.albums.count == 2)
+    }
 }

@@ -279,6 +279,8 @@ public final class WhatsAppFolderModel {
             leftOutChats = report.leftOutChats
             change { $0.meet(report.listedChats.map(\.key)) }
             makeAlbums()
+            // A chat turned on during this read was out of its reach.
+            if isWanted, !source.covers(state.chatsOn) { self.read(folder, picked: false) }
         }
     }
 
