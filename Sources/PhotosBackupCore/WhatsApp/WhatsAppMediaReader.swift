@@ -47,6 +47,14 @@ public struct WhatsAppChat: Equatable, Sendable {
     public internal(set) var photos: Int
     public internal(set) var videos: Int
     public internal(set) var skipped: WhatsAppSkips
+    public internal(set) var isArchived = false
+    public internal(set) var isHidden = false
+    public internal(set) var isRemoved = false
+
+    /// Hidden and removed chats are left out of everything: their files are
+    /// not read and their names not carried out of the database. An archived
+    /// chat is a chat like any other.
+    public var isLeftOut: Bool { isHidden || isRemoved }
 }
 
 /// One photo or video by its content, however many chats it was sent in: it
@@ -80,6 +88,11 @@ public struct WhatsAppScanReport: Equatable, Sendable {
     public let known: [WhatsAppFileStamp: String]
     /// Files hashed by this read, the rest having been known.
     public let hashed: Int
+
+    /// The chats a person can choose from.
+    public var listedChats: [WhatsAppChat] { WhatsAppChatList.listed(chats) }
+    /// Hidden and removed chats that have media.
+    public var leftOutChats: Int { chats.count(where: \.isLeftOut) }
 }
 
 public enum WhatsAppDataFolder {
@@ -138,6 +151,9 @@ public struct WhatsAppMediaReader: Sendable {
         let type: Int64
         let date: Double?
         let path: String?
+        let isArchived: Bool
+        let isHidden: Bool
+        let isRemoved: Bool
     }
 
     private static let stickerType: Int64 = 15
@@ -162,9 +178,11 @@ public struct WhatsAppMediaReader: Sendable {
             try Task.checkCancellation()
             let key = AccountLibrary.reference(for: row.address ?? "session:\(row.session)")
             if chats[key] == nil {
-                chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips())
+                chats[key] = WhatsAppChat(key: key, name: nil, albumTitle: "", photos: 0, videos: 0, skipped: WhatsAppSkips(),
+                                          isArchived: row.isArchived, isHidden: row.isHidden, isRemoved: row.isRemoved)
                 chatOrder.append(key)
             }
+            if row.isHidden || row.isRemoved { continue }
             if chats[key]?.name == nil { chats[key]?.name = WhatsAppAlbumTitle.cleaned(row.name) }
             func skip(_ reason: WritableKeyPath<WhatsAppSkips, Int>) {
                 total[keyPath: reason] += 1
@@ -216,7 +234,7 @@ public struct WhatsAppMediaReader: Sendable {
             }
         }
 
-        let titles = WhatsAppAlbumTitle.titles(for: chats.mapValues(\.name))
+        let titles = WhatsAppAlbumTitle.titles(for: chats.filter { !$0.value.isLeftOut }.mapValues(\.name))
         for (key, title) in titles { chats[key]?.albumTitle = title }
         return WhatsAppScanReport(chats: chatOrder.compactMap { chats[$0] }, items: itemOrder.compactMap { items[$0] },
                                   skipped: total, known: seen, hashed: hashed)
@@ -255,14 +273,16 @@ public struct WhatsAppMediaReader: Sendable {
         do {
             let connection = try SQLiteDatabase(readOnly: database)
             try connection.query("""
-            SELECT s.Z_PK, s.ZCONTACTJID, s.ZPARTNERNAME, m.ZMESSAGETYPE, m.ZMESSAGEDATE, i.ZMEDIALOCALPATH
+            SELECT s.Z_PK, s.ZCONTACTJID, s.ZPARTNERNAME, m.ZMESSAGETYPE, m.ZMESSAGEDATE, i.ZMEDIALOCALPATH,
+                s.ZARCHIVED, s.ZHIDDEN, s.ZREMOVED
             FROM ZWAMEDIAITEM i
             JOIN ZWAMESSAGE m ON i.ZMESSAGE = m.Z_PK
             JOIN ZWACHATSESSION s ON m.ZCHATSESSION = s.Z_PK
             ORDER BY i.Z_PK
             """) { row in
                 rows.append(Row(session: row.int(0), address: row.string(1), name: row.string(2), type: row.int(3),
-                                date: row.optionalDouble(4), path: row.string(5)))
+                                date: row.optionalDouble(4), path: row.string(5), isArchived: row.int(6) != 0,
+                                isHidden: row.int(7) != 0, isRemoved: row.int(8) != 0))
             }
         } catch { throw WhatsAppReadError.databaseUnreadable }
         return rows

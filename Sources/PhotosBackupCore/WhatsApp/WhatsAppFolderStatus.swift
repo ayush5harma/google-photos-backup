@@ -28,6 +28,12 @@ public enum WhatsAppFolderStatus: Equatable, Sendable {
         }
     }
 
+    /// Whether the folder this is about may take the saved one's place: a
+    /// wrong or unreadable pick never does.
+    public var mayBeKept: Bool {
+        if case .read = self { true } else { false }
+    }
+
     public var text: String {
         switch self {
         case .reading: "Reading the folder…"

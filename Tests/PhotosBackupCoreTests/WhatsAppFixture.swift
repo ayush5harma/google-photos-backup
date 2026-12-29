@@ -51,10 +51,12 @@ final class WhatsAppFixture {
     func close() { database = nil }
 
     @discardableResult
-    func chat(_ name: String?, jid: String) throws -> Int {
+    func chat(_ name: String?, jid: String, archived: Bool = false, hidden: Bool = false, removed: Bool = false) throws -> Int {
         sessions += 1
-        try sql("INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME) VALUES (\(sessions), ?, \(name == nil ? "NULL" : "?"))",
-                [.text(jid)] + (name.map { [.text($0)] } ?? []))
+        try sql("""
+        INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZARCHIVED, ZHIDDEN, ZREMOVED) \
+        VALUES (\(sessions), ?, \(name == nil ? "NULL" : "?"), \(archived ? 1 : 0), \(hidden ? 1 : 0), \(removed ? 1 : 0))
+        """, [.text(jid)] + (name.map { [.text($0)] } ?? []))
         return sessions
     }
 
