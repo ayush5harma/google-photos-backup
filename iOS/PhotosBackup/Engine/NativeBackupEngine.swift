@@ -98,6 +98,9 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var lowOnSpace = false
     /// This run's time by part, and what has been logged of it.
     @ObservationIgnored private var timer = RunTimer()
+    /// Pauses asked for, so a pass interrupted by one is known even when the
+    /// run was resumed before the pass ended.
+    @ObservationIgnored private var pauses = 0
     @ObservationIgnored private var uplink = UplinkMeter()
     @ObservationIgnored private var loggedTiming = RunTiming().totals(at: .now)
     @ObservationIgnored private(set) var lanes: [EngineLane] = []
@@ -241,7 +244,10 @@ final class NativeBackupEngine: BackupEngine {
     }
 
     func pause() {
-        if status.phase == .running || status.phase.isWaiting { status.phase = .pausing }
+        if status.phase == .running || status.phase.isWaiting {
+            status.phase = .pausing
+            pauses += 1
+        }
     }
 
     func resume() {
@@ -387,6 +393,7 @@ final class NativeBackupEngine: BackupEngine {
         // Passes repeat because one pass can make work for the next: a photo
         // uploaded for All Photos may also belong to a mirrored album.
         var chats = WhatsAppTurn()
+        var interrupted = false
         while !shouldHalt, lanes.contains(where: { !$0.halted }) {
             if takesAlbums {
                 await model.reloadAlbums()
@@ -396,16 +403,27 @@ final class NativeBackupEngine: BackupEngine {
             let working = lanes.filter { !$0.halted }
             let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0, withChats: chats.includesChats)) },
                                   batchSize: Self.batchSize)
-            for lane in working { lane.tally.planned(pass.uploads[lane.account] ?? 0) }
+            for lane in working {
+                let pending = pass.uploads[lane.account] ?? 0
+                if interrupted { lane.tally.replanned(pending) } else { lane.tally.planned(pending) }
+            }
+            interrupted = false
             syncStatus()
             announce()
             if pass.isEmpty {
                 if takesAlbums, chats.bringInChats(wanted: model.whatsApp.isWanted) { continue }
                 break
             }
+            let pausesBefore = pauses
             let progressed = await execute(pass)
             saveAll()
             if shouldHalt { break }
+            // Paused and resumed within the pass: what it gave up is planned
+            // again rather than read as a pass that could do nothing.
+            if pauses != pausesBefore {
+                interrupted = true
+                continue
+            }
             if !progressed, !(takesAlbums && chats.bringInChats(wanted: model.whatsApp.isWanted)) { break }
         }
         await archiveChats()
@@ -679,7 +697,8 @@ final class NativeBackupEngine: BackupEngine {
                     feed.publish(batch, staged: staged, for: wanted)
                 } else {
                     staged.remove()
-                    guard await sleepUnlessHalted(0.05) else { return }
+                    // Nothing fitted beside what is held: wait for some to go.
+                    guard await waitForFiles(toGoFrom: feed) else { return }
                 }
                 left = rest
                 if lowOnSpace { return }
@@ -691,12 +710,26 @@ final class NativeBackupEngine: BackupEngine {
     private func waitForRoom(_ feed: StagedFeed) async -> Bool {
         var waiting = false
         defer { if waiting { timer.end(.waitForUploads) } }
-        while !feed.window.mayPrepare(freeSpace: Self.availableSpace()), !feed.accounts.isEmpty {
+        while !feed.accounts.isEmpty {
+            // Free space is read only once the counts allow a batch, and then
+            // once a second: a read took 86 ms on a busy Mac (2026-12-29).
+            let counted = feed.window.mayPrepare(freeSpace: nil)
+            if counted, feed.window.mayPrepare(freeSpace: Self.availableSpace()) { break }
             if !waiting { timer.begin(.waitForUploads) }
             waiting = true
-            guard await sleepUnlessHalted(0.05) else { return false }
+            guard await sleepUnlessHalted(counted ? 1 : 0.05) else { return false }
         }
         return !shouldHalt && !feed.accounts.isEmpty
+    }
+
+    private func waitForFiles(toGoFrom feed: StagedFeed) async -> Bool {
+        let freed = feed.freed
+        timer.begin(.waitForUploads)
+        defer { timer.end(.waitForUploads) }
+        repeat {
+            guard await sleepUnlessHalted(0.05) else { return false }
+        } while feed.freed == freed && !feed.window.isEmpty
+        return true
     }
 
     private func chunk(_ index: Int, of feed: StagedFeed) async -> StagedChunk? {
@@ -901,6 +934,10 @@ final class NativeBackupEngine: BackupEngine {
     private func albumStep(_ assetIDs: [String], albumID: String, title: String, lane: EngineLane) async -> Bool {
         await lane.filing.take()
         defer { lane.filing.give() }
+        // Another batch of this account may have been refused meanwhile.
+        if let hold = await lane.upload.hold(at: Date()) {
+            guard await waitUntilClear(retryAt: hold, waiter: lane.account) else { return false }
+        }
         // The step before may have ended the account's part or lost the album.
         guard !lane.halted, !lane.failedAlbums.contains(albumID) else { return false }
         let state = record(lane)
@@ -1187,6 +1224,8 @@ final class NativeBackupEngine: BackupEngine {
         defer { endWait(for: waiter) }
         var offlineSince: Date?
         while !shouldHalt {
+            // The account's other batch may have ended its part.
+            if lane(for: waiter)?.halted == true { return false }
             let now = Date()
             let reason: WaitReason
             if let condition = holdingCondition() {

@@ -28,6 +28,8 @@ final class StagedFeed {
     private(set) var accounts: Set<String>
     /// Nothing more will be published.
     var closed = false
+    /// Counts the times staged files were deleted.
+    private(set) var freed = 0
 
     init(accounts: Set<String>) {
         self.accounts = accounts
@@ -46,12 +48,16 @@ final class StagedFeed {
     func finished(_ chunk: StagedChunk, by account: String) -> Bool {
         guard window.finished(chunk.id, by: account) else { return false }
         chunk.staged.remove()
+        freed += 1
         return true
     }
 
     func drop(_ account: String) {
         accounts.remove(account)
-        for id in window.drop(account) { chunks[id].staged.remove() }
+        for id in window.drop(account) {
+            chunks[id].staged.remove()
+            freed += 1
+        }
     }
 
     func clear() {
