@@ -52,6 +52,11 @@ public final class WhatsAppFolderModel {
     /// finished read that is no longer the latest is dropped.
     @ObservationIgnored private var scanning: Task<(WhatsAppFolderStatus, WhatsAppScanReport?), Never>?
     @ObservationIgnored private var reads = 0
+    /// Reads that have not returned (number to folder path), and those of them
+    /// a run gave up on: a called-off read can stay in the system (a permission
+    /// question nobody answers), and a second one would stick the same way.
+    @ObservationIgnored private var out: [Int: String] = [:]
+    @ObservationIgnored private var overdue: Set<Int> = []
     @ObservationIgnored private var lastGoodRead: Date?
     @ObservationIgnored private var restored = false
     /// The status line from before the read going now, for one called off.
@@ -84,6 +89,11 @@ public final class WhatsAppFolderModel {
         restored = true
         do {
             guard let folder = try bookmark.resolve() else { return }
+            // One merely called off is returning; only a stuck one is left.
+            guard !isStuck(folder) else {
+                restored = false
+                return
+            }
             let reading = read(folder, picked: false)
             Task {
                 await reading.value
@@ -114,11 +124,21 @@ public final class WhatsAppFolderModel {
             }
             // Forgotten or every chat turned off meanwhile.
             if !isWanted { return false }
+            // The one going now was given up on by an earlier run.
+            if scanning != nil, overdue.contains(reads) { break }
             // This run's own read failed. One that worked and is not enough
             // had a chat turned on during it, and is made again.
             if isReady || (reads == mine && !isFresh) { break }
             do {
                 guard let folder = try bookmark.resolve() else { break }
+                // Called off and not back: no second read beside it, and one
+                // a run has given up on is not waited for again.
+                let stillOut = self.reads(of: folder)
+                if !stillOut.isEmpty {
+                    if !overdue.isDisjoint(with: stillOut) { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    continue
+                }
                 restored = true
                 read(folder, picked: false)
                 mine = reads
@@ -141,7 +161,7 @@ public final class WhatsAppFolderModel {
     /// Waits for the read going now. Polled, so that stopping the run returns
     /// at once, which awaiting the read's task would not.
     private func settle() async {
-        while scanning != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        while scanning != nil, !overdue.contains(reads), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     private func cancelRead() {
@@ -167,9 +187,27 @@ public final class WhatsAppFolderModel {
         change { $0.owed = true }
     }
 
+    /// A read a run gave up on has not come back yet.
+    public var isOverdue: Bool { !overdue.isEmpty }
+
+    /// A run waited long enough for the read going now (the Mac's time limit).
+    /// Until it comes back, no run waits for it or starts one beside it.
+    public func giveUp() {
+        overdue = Set(out.keys)
+    }
+
+    /// The reads of `folder` that have not returned.
+    private func reads(of folder: URL) -> Set<Int> {
+        Set(out.filter { $0.value == folder.path }.keys)
+    }
+
+    /// A run gave up on a read of `folder` that is still out.
+    private func isStuck(_ folder: URL) -> Bool { !overdue.isDisjoint(with: reads(of: folder)) }
+
     @discardableResult
     public func choose(_ folder: URL) -> Task<Void, Never> {
         restored = true
+        // The person's own pick is read whatever is still out.
         return read(folder, picked: true)
     }
 
@@ -201,7 +239,8 @@ public final class WhatsAppFolderModel {
         guard on else { return }
         // Its files have not been opened: read before a run can take it. A read
         // going now may be a pick, so it is left to finish; a run reads again.
-        if scanning == nil, !source.covers(state.chatsOn), let folder = (try? bookmark?.resolve()) ?? folder {
+        if scanning == nil, !source.covers(state.chatsOn), let folder = (try? bookmark?.resolve()) ?? folder,
+           !isStuck(folder) {
             read(folder, picked: false)
         }
         hasNewWork()
@@ -252,9 +291,12 @@ public final class WhatsAppFolderModel {
             return Self.scan(folder, switches: switches, hashes: hashes, session: session, temporaryDirectory: temporaryDirectory, log: log)
         }
         scanning = scan
+        out[number] = folder.path
         return Task {
             defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
             let (result, report) = await scan.value
+            out[number] = nil
+            overdue.remove(number)
             guard number == reads else { return }
             scanning = nil
             status = result

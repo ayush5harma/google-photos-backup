@@ -29,6 +29,13 @@ private final class Gate: @unchecked Sendable {
     }
 }
 
+private final class Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
+}
+
 /// The folder model over a made-up folder, with a bookmark that is the path.
 @MainActor
 private final class Harness {
@@ -113,6 +120,64 @@ private final class Harness {
         run.cancel()
         _ = await run.value
         #expect(model.status == good)
+    }
+
+    /// A read can stay in the system after it is called off (a permission
+    /// question nobody answers): no run starts a second one beside it, or
+    /// waits for it again.
+    @Test func aReadARunGaveUpOnIsNotStartedAgainWhileItIsOut() async throws {
+        let harness = try Harness()
+        let picking = harness.launch()
+        picking.includeNewChats(true)
+        await picking.choose(harness.fixture.data).value
+
+        let model = harness.launch()
+        let gate = harness.gate
+        let reads = Count()
+        gate.close()
+        model.willScan = { reads.add(); gate.pass() }
+        let run = Task { await model.prepareForRun(background: false) }
+        await harness.until("the run reads") { gate.isHolding }
+        model.giveUp()
+        run.cancel()
+        #expect(await run.value == false)
+        #expect(model.isOverdue)
+
+        #expect(await model.prepareForRun(background: false) == false)
+        model.restore()
+        model.set([harness.firstKey], on: true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(reads.value == 1)
+
+        gate.open()
+        await harness.until("the read comes back") { !model.isOverdue }
+        #expect(await model.prepareForRun(background: false))
+        #expect(reads.value == 2)
+    }
+
+    /// Stop or Pause calls a read off; it may not have returned by the next run.
+    @Test func aCalledOffReadThatIsStillOutIsWaitedForNotDoubled() async throws {
+        let harness = try Harness()
+        let picking = harness.launch()
+        picking.includeNewChats(true)
+        await picking.choose(harness.fixture.data).value
+
+        let model = harness.launch()
+        let gate = harness.gate
+        let reads = Count()
+        gate.close()
+        model.willScan = { reads.add(); gate.pass() }
+        let stopped = Task { await model.prepareForRun(background: false) }
+        await harness.until("the run reads") { gate.isHolding }
+        stopped.cancel()
+        _ = await stopped.value
+
+        let next = Task { await model.prepareForRun(background: false) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(reads.value == 1)
+        gate.open()
+        #expect(await next.value)
+        #expect(reads.value == 2)
     }
 
     /// A refresh task can read the folder and then start no run, its backlog
