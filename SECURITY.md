@@ -39,11 +39,15 @@ but a way to leak or misuse the credential on your device is.
   shared location, whoever can read that location can read your messages. It is
   never uploaded by this app. The Messages features need Full Disk Access.
 - **WhatsApp data (iPhone and iPad).** When you choose a WhatsApp data folder,
-  the app keeps access to it and reads the chats' names and the media files of
-  the chats you turn on; it never reads message text and writes nothing there.
-  Its database is copied to a private temporary folder and the copy deleted
-  after reading. The app's own records hold hashes of chat addresses, file
-  paths and bytes, not the addresses or names. Chat names leave the device only
+  the app asks iOS to keep access to it and reads from its database the chats'
+  names and each media message's type, date and file path; it never reads
+  message text and writes nothing there. It opens and reads only the files of
+  chats that are on (with **Include New Chats**, also chats that appear later);
+  of other chats it checks that each file is there, to count it, without opening
+  it. The database is copied to a private temporary folder first, and the copy,
+  which holds every message, is deleted after reading (one left by a killed app,
+  at the next launch or read). The app's own records hold hashes of chat
+  addresses, file paths and bytes, not the addresses or names. Chat names leave the device only
   as album titles in your Google Photos, and are kept out of the timeline, logs
   and notifications. The chat hashes are not salted: someone who holds the
   app's files and guesses a phone number can confirm it.

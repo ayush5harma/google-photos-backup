@@ -74,9 +74,10 @@ inside the app.
 
 ## WhatsApp
 
-**Settings > WhatsApp** backs up the photos and videos of the chats you choose,
-one Google Photos album per chat, named "WhatsApp – <chat name>". iPhone and
-iPad only for now.
+**Settings > WhatsApp** is for backing up the photos and videos of the chats you
+choose, one Google Photos album per chat, named "WhatsApp – <chat name>".
+iPhone and iPad only for now, and so far run only in the simulator with a
+made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
 
 - You need a WhatsApp whose data folder shows in the Files app. The App Store
   WhatsApp's does not. Choose that folder, or the one that contains it.
@@ -85,9 +86,13 @@ iPad only for now.
   removed. It never reads message text. It works on a temporary copy of
   WhatsApp's database and changes nothing in the folder. A chat is remembered
   as a short hash, not by its number.
+- Only the files of chats that are on are opened and read. For every other chat
+  the app checks that each file is there, to count it, without opening it.
 - **Chats** lists every chat with its own switch. All are off until you turn
-  them on; **Include New Chats** turns on chats that appear later. Chat names
-  are shown on that screen, and in the album names in Google Photos.
+  them on; **Include New Chats** turns on chats that appear later. Turning a
+  chat on reads its files first, so its counts can then drop where the same
+  file was there twice. Chat names are shown on that screen, and in the album
+  names in Google Photos.
 - Backed up: photos, videos and GIFs that are on the device. Skipped: voice
   messages, stickers, other documents, media WhatsApp never downloaded, and
   hidden and removed chats. Archived chats count like any other.
@@ -97,8 +102,12 @@ iPad only for now.
   files for an album that already exists wait for **Add Them** or **Skip**, as
   for any album; the Overview calls it "a WhatsApp chat", so two waiting chats
   look alike there.
-- If a background backup cannot read the folder, it leaves WhatsApp for later
-  and Settings says it is waiting for the app to be opened.
+- A backup sends Photos first and reads WhatsApp after. A background task or the
+  **Back Up Photos** action reads it only when the battery and network settings
+  allow a backup, and gives the read ten seconds of a short turn.
+- A background backup that cannot read the folder, or has no time to, is meant
+  to leave WhatsApp for later: Settings says it is waiting for the app to be
+  opened, and opening the app starts it.
 - Like any backup, it needs access to Photos: without it neither **Back Up
   Now** nor an automatic backup runs, so WhatsApp alone cannot be backed up.
 
@@ -311,6 +320,11 @@ available on this platform"), hence the stand-in. `swift test` covers the upload
 (`Sources/PhotosBackupCore/NativeUpload`). A WhatsApp scenario uses a made-up
 data folder that a debug hook picks: two chats on, one off and one hidden, a
 file sent in both, a later photo after a rename, and an unreadable folder.
+
+Not verified for WhatsApp: the real Files picker, keeping access to the folder
+after a relaunch (the bookmark), a real WhatsApp folder, reading it in the
+background, how long a large one takes, and the Chats page's buttons on a
+device.
 
 Not verified: a real Google sign-in followed by a real upload, real
 background tasks (processing, app refresh and, on iOS 26, continued

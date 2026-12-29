@@ -782,11 +782,19 @@ folder.
 
 What it backs up and how to set it up: [iOS README](../iOS/README.md#whatsapp).
 The app copies `ChatStorage.sqlite` (with its `-wal` and `-shm`) to a private
-temporary folder, reads it there and deletes the copy. It selects each chat's
-address (kept only as a hash), name and hidden, archived and removed flags, and
-each media message's type, date and file path; never message text. It needs a
-WhatsApp whose data folder shows in Files. Skipped: voice messages, stickers,
-other documents, files not on the device, and hidden and removed chats.
+temporary folder, again if either file moved during the copy, reads it there and
+deletes the copy; one left by a killed app is deleted at the next launch or
+read. It selects each chat's address (kept only as a hash), name and hidden,
+archived and removed flags, and each media message's type, date and file path;
+never message text. It needs a WhatsApp whose data folder shows in Files, with
+its `Message` folder. Skipped: voice messages, stickers, other documents, files
+not on the device, and hidden and removed chats (an address is left out only
+when every one of its sessions is).
+
+Only the files of chats that are on are opened and hashed. Other chats are
+counted by file, from what is there, without opening any. The hashes are kept in
+`whatsapp-hashes.json`, saved every 50 files and when a read is cut off, so the
+next one carries on. A run sends Photos first, then reads WhatsApp.
 
 Each chat that is on goes through the same plan, record and more-than-25 hold as
 a Photos album, to the accounts a backup goes to, whether or not **Recreate my
