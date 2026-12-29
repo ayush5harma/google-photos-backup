@@ -72,11 +72,14 @@ public enum WhatsAppArchive {
                 for start in stride(from: 0, to: chat.count, by: GooglePhotosClient.albumBatchSize) {
                     // A held step is left for the next run: waiting here
                     // would keep a finished backup from ending.
-                    if await host.isHeld(account) { break attempt }
+                    // Pause cancels nothing, so it is asked for, also after
+                    // the answer about holds, which suspends.
+                    if host.isHalting() { break attempt }
+                    if await host.isHeld(account) || host.isHalting() { break attempt }
                     let batch = chat[start..<min(start + GooglePhotosClient.albumBatchSize, chat.count)]
                     var ids: [String] = [], keys: [String] = []
                     for id in batch {
-                        if Task.isCancelled { break }
+                        if Task.isCancelled || host.isHalting() { break attempt }
                         guard let hash = await hash(source.item(id)) else {
                             outcome.failed += 1
                             continue
@@ -85,7 +88,7 @@ public enum WhatsAppArchive {
                         ids.append(id)
                         keys.append(dedupKey(sha1: hash))
                     }
-                    if Task.isCancelled { break attempt }
+                    if Task.isCancelled || host.isHalting() { break attempt }
                     left -= batch.count
                     guard !ids.isEmpty else { continue }
                     do {

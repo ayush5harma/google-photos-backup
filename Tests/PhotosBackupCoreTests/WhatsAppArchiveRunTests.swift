@@ -62,6 +62,25 @@ import Testing
         #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
     }
 
+    /// Pause sets a flag and cancels nothing, so the step has to ask.
+    @Test func pauseOrStopEndsTheStepBeforeTheNextRequest() async throws {
+        let run = try ArchiveFixture(accounts: ["p", "q"])
+        run.answer = { _, _ throws(GooglePhotosError) in run.isHalting = true }
+        let outcome = await run.archive()
+        #expect(run.calls.map(\.account) == ["p"])
+        #expect(run.archived("p") == ["one", "two"])
+        #expect(outcome == WhatsAppArchive.Outcome(archived: 2))
+    }
+
+    /// Pause while the step looks at a file: nothing more is asked of Google.
+    @Test func pauseWhileAHoldIsAskedSendsNothing() async throws {
+        let run = try ArchiveFixture()
+        run.whileAskingHold = { run.isHalting = true }
+        let outcome = await run.archive()
+        #expect(run.calls.isEmpty)
+        #expect(outcome == WhatsAppArchive.Outcome())
+    }
+
     @Test func aLargeChatGoesInCallsOfFiveHundred() async throws {
         let run = try ArchiveFixture(files: (0..<1_100).map { ("f\($0)", ["a"]) })
         let outcome = await run.archive()
@@ -81,6 +100,7 @@ import Testing
     var isOn = true
     var isHalting = false
     var held: Set<String> = []
+    var whileAskingHold: @MainActor () -> Void = {}
     /// Every archive request, in order.
     private(set) var calls: [(account: String, keys: [String])] = []
     /// What Google says to a request; runs after it is noted.
@@ -133,7 +153,10 @@ import Testing
         WhatsAppArchiveHost(
             isOn: { self.isOn },
             isHalting: { self.isHalting },
-            isHeld: { self.held.contains($0) },
+            isHeld: {
+                self.whileAskingHold()
+                return self.held.contains($0)
+            },
             record: { self.states[$0] ?? BackupState() },
             keep: { account, change in
                 var state = self.states[account] ?? BackupState()
