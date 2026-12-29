@@ -61,9 +61,12 @@ final class WhatsAppFixture {
     }
 
     /// One message with its media row. `path` is ZMEDIALOCALPATH.
-    func media(chat: Int, path: String?, type: Int = 1, date: Double = 700_000_000) throws {
+    func media(chat: Int, path: String?, type: Int = 1, date: Double? = 700_000_000) throws {
         messages += 1
-        try sql("INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZMESSAGEDATE, ZMESSAGETYPE) VALUES (\(messages), \(chat), \(date), \(type))")
+        try sql("""
+        INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZMESSAGEDATE, ZMESSAGETYPE) \
+        VALUES (\(messages), \(chat), \(date.map { "\($0)" } ?? "NULL"), \(type))
+        """)
         try sql("INSERT INTO ZWAMEDIAITEM (ZMEDIALOCALPATH, ZMESSAGE) VALUES (\(path == nil ? "NULL" : "?"), \(messages))",
                 path.map { [.text($0)] } ?? [])
     }

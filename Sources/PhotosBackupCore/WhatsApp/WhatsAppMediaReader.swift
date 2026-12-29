@@ -67,9 +67,32 @@ public struct WhatsAppMediaItem: Equatable, Sendable {
     public let kind: WhatsAppMediaKind
     /// The earliest message that carried these bytes.
     public internal(set) var date: Date?
+    /// The file's own time, for a message that has no date.
+    public let modified: Date
+    public let bytes: Int64
     public internal(set) var chatKeys: Set<String>
 
     public var contentHash: String { String(id.dropFirst("whatsapp:".count)) }
+    /// What the item is dated in Google Photos.
+    public var timestamp: Date { date ?? modified }
+
+    public enum FileCheck: Equatable, Sendable {
+        /// The bytes that were read; ready to send.
+        case ready
+        /// WhatsApp removed it since.
+        case gone
+        /// Other bytes now: they are not this item.
+        case changed
+        case unreadable
+    }
+
+    /// Looks at the file again just before it is sent. The id is a hash of
+    /// what was read, so other bytes must never be recorded under it.
+    public func check() -> FileCheck {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .gone }
+        guard let hash = MessagesMediaScanner.contentHash(of: url) else { return .unreadable }
+        return hash == contentHash ? .ready : .changed
+    }
 }
 
 /// A file as it was when it was hashed. A change of size or modification time
@@ -226,7 +249,8 @@ public struct WhatsAppMediaReader: Sendable {
                 if let date, item.date.map({ date < $0 }) ?? true { item.date = date }
                 items[id] = item
             } else {
-                items[id] = WhatsAppMediaItem(id: id, url: file, kind: kind, date: date, chatKeys: [key])
+                items[id] = WhatsAppMediaItem(id: id, url: file, kind: kind, date: date, modified: modified,
+                                              bytes: Int64(bytes), chatKeys: [key])
                 itemOrder.append(id)
             }
             if seenInChat[key, default: []].insert(id).inserted {
