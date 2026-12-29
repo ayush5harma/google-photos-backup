@@ -145,7 +145,7 @@ description: Install and use Photos Backup on iOS 17 or later: add its source to
 
     <h2 id="limits">Good to know</h2>
     <ul>
-      <li><strong>Not yet used for a real backup on a device.</strong> The app passes its end-to-end test in the iOS Simulator against a fake Google server: a first backup into an album, a repeat run that uploads nothing, a background launch, and a run against refused requests. A real Google sign-in and upload from an iPhone or iPad, and real background runs, have not been verified. Start small and check the result.</li>
+      <li><strong>Run once against a real account, on one iPhone.</strong> On 29 December 2026 a test build backed up about 700 photos and four WhatsApp chats from an iPhone to a real Google account, and the result was checked in Google Photos. The sign-in itself was made with an earlier version. Real background runs, an iPad with a real account and two accounts have not been verified. The app also passes its end-to-end test in the iOS Simulator against a fake Google server. Start small and check the result.</li>
       <li>Backups use no Python: the app speaks the same Google Photos protocol as <a href="https://github.com/xob0t/gpmc">gpmc</a> in Swift, and its requests are checked byte for byte against gpmc's. Replicate alone runs the Mac app's engine, which is Python, inside the app; that is why the download grew from about 4 MB to about 16 MB in 0.11.0.</li>
       <li>Upload quality is Original (the default), Storage saver, or Original that counts against your storage. Google alone decides storage accounting.</li>
     </ul>

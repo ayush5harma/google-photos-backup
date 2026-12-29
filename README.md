@@ -31,7 +31,7 @@ Files are on the [latest release](https://github.com/ayush5harma/google-photos-b
 | Shortcuts | `photosbackup://` links | No | No | **Back Up Photos** action and links |
 | Diagnostic report | Yes | No | No | Yes |
 | Updates | In the app | In the app | In the app | Through [Eider](https://github.com/ayush5harma/eider) or your signing tool |
-| Run against a real account | Backup and Replicate | Backup, 16 October 2026 | Backup, 16 October 2026 | Not yet |
+| Run against a real account | Backup and Replicate | Backup, 16 October 2026 | Backup, 16 October 2026 | Backup, 29 December 2026 |
 
 The Windows app is installed as **Google Photos Backup**. Several accounts, Replicate and automatic backups on Windows and Android are tested on synthetic data only, and no Android version since 0.10.0 has been taken through a backup, Replicate or an automatic backup on a phone. The iOS app, WhatsApp included, is tested in the iOS Simulator against a fake Google, and has not read a real WhatsApp folder on a device; 0.13.1, signed with a development certificate and installed from a Mac, opened on one iPad and Replicate's engine started there; no device has run it with a real Google account.
 

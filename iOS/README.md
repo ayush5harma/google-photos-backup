@@ -335,12 +335,17 @@ available on this platform"), hence the stand-in. `swift test` covers the upload
 data folder that a debug hook picks: two chats on, one off and one hidden, a
 file sent in both, a later photo after a rename, and an unreadable folder.
 
-Not verified for WhatsApp: the real Files picker, keeping access to the folder
-after a relaunch (the bookmark), a real WhatsApp folder, reading it in the
-background, how long a large one takes, and the Chats page's buttons on a
-device.
+Run on one iPhone (iOS 27.4) on 29 December 2026 with test builds and a real
+Google account: the Files picker and a real WhatsApp folder (2,644 photos and
+videos in 54 chats, counted in about six seconds), the folder kept after a
+relaunch, four chats into four albums dated by message, the archive step, and
+about 700 Photos items sent first.
 
-Not verified: a real Google sign-in followed by a real upload, real
+Not verified for WhatsApp: reading the folder in the background or after the
+phone restarts, the All On and All Off buttons on a device, an iPad, and the
+last fixes to the archive step on a device.
+
+Not verified: a real Google sign-in made with this version, real
 background tasks (processing, app refresh and, on iOS 26, continued
 processing) on a physical device, how long iOS lets the Back Up Photos action
 run, how much a refresh task's time really sends, an app suspended with a run
