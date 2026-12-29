@@ -715,7 +715,8 @@ final class NativeBackupEngine: BackupEngine {
         let end = await lane.upload.send(items, wait: { [weak self] until in
             await self?.waitUntilClear(retryAt: until, waiter: lane.account) ?? false
         }, report: { [weak self] id, outcome in
-            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: items.first { $0.assetID == id }?.size ?? 0)
+            let item = items.first { $0.assetID == id }
+            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: item?.size ?? 0, sha1: item?.sha1)
         })
         let committed = lane.committedInSend
         save(lane)
@@ -748,11 +749,11 @@ final class NativeBackupEngine: BackupEngine {
         model.log(.photos, "\(Self.photos(queued.count)) not sent\(to(lane)): hidden photos go to the first account only.")
     }
 
-    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64) {
+    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64, sha1: Data?) {
         let row = Self.row(lane.account, id)
         switch outcome {
         case let .committed(mediaKey, existing):
-            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp) }
+            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp, sha1: sha1) }
             lane.tally.confirmed(id, existing: existing, bytes: size)
             lane.committedInSend.append(id)
             lane.failedAssets.remove(id)

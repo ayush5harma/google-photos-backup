@@ -24,10 +24,12 @@ public enum WhatsAppArchive {
 
     /// What an account has left to archive, chat by chat: each item Google
     /// confirmed in every chat album of `albums` that holds it, not archived
-    /// yet, and not also a Photos item. The same bytes get the same media key,
-    /// so a camera-roll photo that was sent in a chat too stays where it is.
+    /// yet, and new to the account when the chat sent it. What Google already
+    /// had stays as it was there, and so does anything that is also a Photos
+    /// item, by its bytes or by its media key.
     public static func due(albums: [AlbumSnapshot], state: BackupState) -> [[String]] {
-        let photos = Set(state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value.mediaKey))
+        let others = state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value)
+        let photoKeys = Set(others.map(\.mediaKey)), photoBytes = Set(others.compactMap(\.sha1))
         var unfiled: Set<String> = []
         for album in albums {
             // Only what Google confirmed: members held, skipped or taken as
@@ -39,8 +41,9 @@ public enum WhatsAppArchive {
         var listed: Set<String> = []
         return albums.compactMap { album in
             let ids = album.assetIDs.filter { id in
-                guard let record = state.uploaded[id], record.archived != true,
-                      !photos.contains(record.mediaKey), !unfiled.contains(id) else { return false }
+                guard let record = state.uploaded[id], record.archived != true, !record.existing,
+                      !photoKeys.contains(record.mediaKey), record.sha1.map({ !photoBytes.contains($0) }) ?? true,
+                      !unfiled.contains(id) else { return false }
                 return listed.insert(id).inserted
             }
             return ids.isEmpty ? nil : ids

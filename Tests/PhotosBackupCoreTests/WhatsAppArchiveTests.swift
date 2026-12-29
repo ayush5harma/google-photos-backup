@@ -58,6 +58,27 @@ import Testing
         #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
     }
 
+    /// What was in Google before the chat sent it stays as it was there: it
+    /// may be a camera-roll photo another app or device backed up.
+    @Test func whatGoogleAlreadyHadIsNeverDue() {
+        var state = filed
+        state.recordUpload(assetID: "whatsapp:1", mediaKey: "key-whatsapp:1", existing: true)
+        state.recordAlbum(a, googleAlbumID: "A", added: ["whatsapp:1"])
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+    }
+
+    /// The request names bytes, so the bytes are what is compared.
+    @Test func aPhotosItemWithTheSameBytesUnderAnotherKeyIsNeverDue() {
+        var state = BackupState()
+        for id in ["whatsapp:1", "whatsapp:2", "whatsapp:3"] {
+            state.recordUpload(assetID: id, mediaKey: "key-\(id)", existing: false, sha1: sha(id))
+        }
+        state.recordAlbum(a, googleAlbumID: "A", added: ["whatsapp:1", "whatsapp:2"], members: albums[0].assetIDs)
+        state.recordAlbum(b, googleAlbumID: "B", added: ["whatsapp:2", "whatsapp:3"], members: albums[1].assetIDs)
+        state.recordUpload(assetID: "8F0C/L0/001", mediaKey: "another-key", existing: false, sha1: sha("whatsapp:1"))
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+    }
+
     @Test func theSwitchIsOnForChoicesSavedBeforeItAndOffStaysOff() throws {
         let old = Data(#"{"includeNewChats":false,"choices":{"a":true}}"#.utf8)
         var state = try JSONDecoder().decode(WhatsAppState.self, from: old)
