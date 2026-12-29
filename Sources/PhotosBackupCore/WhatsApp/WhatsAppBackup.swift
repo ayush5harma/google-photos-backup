@@ -6,17 +6,22 @@ public struct WhatsAppSource: Equatable, Sendable {
     public let items: [WhatsAppMediaItem]
     /// The chats whose files this read opened.
     private let covered: Set<String>
+    /// No file of those chats failed to open, so an item that is not here is
+    /// not in the folder.
+    public let isComplete: Bool
     private let index: [String: Int]
 
-    public init(chats: [WhatsAppChat], items: [WhatsAppMediaItem], covered: Set<String>? = nil) {
+    public init(chats: [WhatsAppChat], items: [WhatsAppMediaItem], covered: Set<String>? = nil, isComplete: Bool = true) {
         self.chats = chats
         self.items = items
         self.covered = covered ?? Set(chats.map(\.key))
+        self.isComplete = isComplete
         index = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
     }
 
     public init(report: WhatsAppScanReport) {
-        self.init(chats: report.listedChats, items: report.items, covered: report.covered)
+        self.init(chats: report.listedChats, items: report.items, covered: report.covered,
+                  isComplete: report.openFailures == 0)
     }
 
     /// Whether every chat that is on, of those there are, has its items here:

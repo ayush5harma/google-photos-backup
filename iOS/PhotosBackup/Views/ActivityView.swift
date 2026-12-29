@@ -117,7 +117,7 @@ private struct RunPanel: View {
             if engine.isActive || engine.phase == .paused {
                 ProgressView(value: engine.runFraction)
                 HStack {
-                    Text("\(engine.runDone.formatted()) of \(engine.runTotal.formatted())").monospacedDigit()
+                    Text(RunWording.progress(done: engine.runDone, total: engine.runTotal, activity: engine.activity)).monospacedDigit()
                     Spacer()
                     if let name = engine.currentFilename { Text(name).lineLimit(1).truncationMode(.middle) }
                 }
@@ -131,7 +131,8 @@ private struct RunPanel: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
-                                Text("\(lane.done.formatted()) of \(lane.total.formatted())").monospacedDigit().foregroundStyle(.secondary)
+                                Text(RunWording.progress(done: lane.done, total: lane.total, activity: engine.activity))
+                                    .monospacedDigit().foregroundStyle(.secondary)
                             }
                             ProgressView(value: lane.fraction)
                         }

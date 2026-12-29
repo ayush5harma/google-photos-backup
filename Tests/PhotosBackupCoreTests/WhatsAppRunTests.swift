@@ -55,6 +55,21 @@ import Testing
         #expect(try store.load().isOn("a"))
     }
 
+    /// Forgetting a folder turns the chats off, not archiving back on.
+    @Test func forgetFolderKeepsTheArchiveSwitchAsItWas() throws {
+        let fixture = try WhatsAppFixture()
+        let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))
+        var choices = WhatsAppChoices(store: store)
+        try choices.change {
+            $0.set(["a"], on: true)
+            $0.archivesFiled = false
+        }
+        choices.forget()
+        #expect(!choices.state.archivesFiled && !choices.state.isOn("a"))
+        #expect(try !store.load().archivesFiled)
+        #expect(!WhatsAppChoices(store: store).state.isOn("a"))
+    }
+
     @Test func choicesAreWrittenOnlyWhenTheyChange() throws {
         let fixture = try WhatsAppFixture()
         let store = WhatsAppStore(url: fixture.root.appendingPathComponent("whatsapp.json"))

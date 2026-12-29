@@ -142,7 +142,7 @@ private struct OverviewHero: View {
             ProgressView(value: engine.runTotal > 0 ? engine.runFraction : 0)
                 .progressViewStyle(.linear)
             HStack {
-                Text("\(engine.runDone.formatted()) of \(engine.runTotal.formatted())")
+                Text(RunWording.progress(done: engine.runDone, total: engine.runTotal, activity: engine.activity))
                     .monospacedDigit()
                 Spacer()
                 if let name = engine.currentFilename {
@@ -216,8 +216,11 @@ private struct AccountsOverview: View {
 
     private func row(_ account: BackupAccount) -> some View {
         let summary = model.summary(of: account.id)
-        let running = model.status.accounts.first { $0.account == account.id }
-        let fraction = running?.fraction ?? (summary.total == 0 ? 0 : Double(summary.backedUp) / Double(summary.total))
+        let running = model.status.isActive ? model.status.accounts.first { $0.account == account.id } : nil
+        let line = RunWording.accountLine(isActive: model.status.isActive, counts: running.map { ($0.done, $0.total) },
+                                          activity: model.status.activity)
+        let coverage = summary.total == 0 ? 0 : Double(summary.backedUp) / Double(summary.total)
+        let fraction = running.flatMap { $0.total > 0 ? $0.fraction : nil } ?? coverage
         // An account a run skips (left out, or before its storage check) is drawn dimmed.
         let included = model.isIncluded(account.id) && account.storageChecked
         return HStack(spacing: 12) {
@@ -229,7 +232,7 @@ private struct AccountsOverview: View {
                     .progressViewStyle(.linear)
                     .tint(included ? .accentColor : .secondary)
                     .opacity(included ? 1 : 0.5)
-                Text(state(account, summary: summary, running: running))
+                Text(line ?? state(account, summary: summary))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -239,8 +242,7 @@ private struct AccountsOverview: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func state(_ account: BackupAccount, summary: BackupSummary, running: BackupEngineStatus.AccountProgress?) -> String {
-        if let running { return "Backing up · \(running.done.formatted()) of \(running.total.formatted())" }
+    private func state(_ account: BackupAccount, summary: BackupSummary) -> String {
         if !account.storageChecked { return "Waiting for its storage check" }
         if !model.isIncluded(account.id) { return "Not included" }
         switch model.status(of: account.id) {

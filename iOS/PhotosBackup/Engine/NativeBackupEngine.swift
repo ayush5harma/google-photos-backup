@@ -419,7 +419,9 @@ final class NativeBackupEngine: BackupEngine {
             model.log(.photos, "WhatsApp was left for later: there was no time to read its folder.")
             return
         }
+        status.activity = .readingWhatsApp
         let ready = await model.whatsApp.prepareForRun(background: inBackground)
+        status.activity = nil
         let outcome = WhatsAppReadOutcome(ready: ready, stopped: Task.isCancelled || status.phase == .stopping,
                                           wanted: model.whatsApp.isWanted)
         guard outcome == .take, let folder = model.whatsApp.folder else {
@@ -715,7 +717,8 @@ final class NativeBackupEngine: BackupEngine {
         let end = await lane.upload.send(items, wait: { [weak self] until in
             await self?.waitUntilClear(retryAt: until, waiter: lane.account) ?? false
         }, report: { [weak self] id, outcome in
-            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: items.first { $0.assetID == id }?.size ?? 0)
+            let item = items.first { $0.assetID == id }
+            await self?.recordOutcome(id, outcome, lane: lane, stamp: stamps[id], size: item?.size ?? 0, sha1: item?.sha1)
         })
         let committed = lane.committedInSend
         save(lane)
@@ -748,11 +751,11 @@ final class NativeBackupEngine: BackupEngine {
         model.log(.photos, "\(Self.photos(queued.count)) not sent\(to(lane)): hidden photos go to the first account only.")
     }
 
-    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64) {
+    private func recordOutcome(_ id: String, _ outcome: ItemOutcome, lane: EngineLane, stamp: EditStamp?, size: Int64, sha1: Data?) {
         let row = Self.row(lane.account, id)
         switch outcome {
         case let .committed(mediaKey, existing):
-            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp) }
+            change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: stamp, sha1: sha1) }
             lane.tally.confirmed(id, existing: existing, bytes: size)
             lane.committedInSend.append(id)
             lane.failedAssets.remove(id)
@@ -842,27 +845,37 @@ final class NativeBackupEngine: BackupEngine {
     /// albums leave the main view, also ones filed by an earlier run. Nothing
     /// here fails the run.
     private func archiveChats() async {
-        guard takesAlbums, model.whatsApp.state.archivesFiled else { return }
-        for lane in lanes where !lane.halted {
-            let due = WhatsAppArchive.due(albums: chatAlbums, state: record(lane))
-            guard !due.isEmpty, !shouldHalt,
-                  await waitUntilClear(retryAt: await lane.upload.hold(at: Date()), waiter: lane.account) else { continue }
-            let client = lane.client, source = chatSource
-            let outcome = await WhatsAppArchive.send(due, excluding: photoHashes, sha1: { id in
-                guard let item = source?.item(id) else { return nil }
-                return await Task.detached(priority: .utility) {
-                    item.check() == .ready ? try? ContentHash.sha1(of: item.url) : nil
-                }.value
-            }, archive: { keys throws(GooglePhotosError) in
-                try await client.archive(dedupKeys: keys)
-            }, confirmed: { ids in
-                change(lane) { $0.markArchived(ids) }
-                save(lane)
+        guard takesAlbums, model.whatsApp.state.archivesFiled, let chatSource else { return }
+        let host = WhatsAppArchiveHost(
+            isOn: { self.model.whatsApp.state.archivesFiled },
+            isHalting: { self.shouldHalt },
+            isHeld: { account in
+                guard let lane = self.lane(for: account), self.holdingCondition() == nil else { return true }
+                return await lane.upload.hold(at: Date()) != nil
+            },
+            record: { self.lane(for: $0).map(self.record) ?? BackupState() },
+            keep: { account, body in
+                guard let lane = self.lane(for: account) else { return }
+                self.change(lane, body)
+                self.save(lane)
+            },
+            archive: { account, keys throws(GooglePhotosError) in
+                try await self.lane(for: account)?.client.archive(dedupKeys: keys)
             })
-            if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
-            if outcome.failed > 0, !shouldHalt {
-                model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
-            }
+        status.activity = .archiving
+        defer { status.activity = nil }
+        let outcome = await WhatsAppArchive.run(accounts: lanes.filter { !$0.halted }.map(\.account),
+                                                on: model.whatsApp.state.chatsOn, source: chatSource,
+                                                photos: photoHashes, host: host)
+        if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
+        if outcome.unarchivable > 0 {
+            model.log(.photos, "WhatsApp items that cannot be archived, their files being gone: \(outcome.unarchivable).")
+        }
+        if outcome.refused > 0 {
+            model.log(.photos, "WhatsApp items Google would not archive, asked again in a week: \(outcome.refused).")
+        }
+        if outcome.failed > 0, !shouldHalt {
+            model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
         }
     }
 
@@ -1188,8 +1201,11 @@ final class NativeBackupEngine: BackupEngine {
         saveAll()
         waits = [:]
         status.currentFilename = nil
+        status.activity = nil
         let stopping = status.phase == .stopping
         let paused = status.phase == .pausing || status.phase == .paused
+        // A paused run still shows how far each account got.
+        if !paused { status.accounts = [] }
         if lanes.isEmpty, let reason = unstartedReason {
             let record = RunRecord(kind: .photos, trigger: trigger, finishedAt: Date(), outcome: .failed(Redactor().redact(reason)),
                                    conditions: model.conditions.summary)
