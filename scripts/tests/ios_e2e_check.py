@@ -77,6 +77,11 @@ def check_whatsapp(folder: Path, albums: dict, library: dict, puts: list, state:
     check(not [path for path in manifest["absent"] if digest(path, "sha1") in library],
           "nothing of a chat that is off or hidden went up")
     check(len(puts) == len(library), f"each item's bytes went up once ({len(puts)} uploads, {len(library)} items)")
+    # In the order the fake took them: False for a Photos item, True for a chat's.
+    chats = {digest(path, "sha1") for paths in wanted.values() for path in paths}
+    order = [entry["body"]["sha1"] in chats for entry in puts]
+    check(order.count(False) > 0 and order == sorted(order),
+          f"all {order.count(False)} Photos uploads went before the {order.count(True)} from chats")
     ids = {"whatsapp:" + digest(path, "sha256") for paths in wanted.values() for path in paths}
     check(ids <= set(state.get("uploaded", {})), f"the record has all {len(ids)} chat items")
     linked = [key for key in state.get("mirrors", {}) if key.startswith("whatsapp-chat:")]
