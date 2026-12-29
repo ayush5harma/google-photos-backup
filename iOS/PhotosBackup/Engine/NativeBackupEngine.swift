@@ -376,21 +376,27 @@ final class NativeBackupEngine: BackupEngine {
         }
         // Passes repeat because one pass can make work for the next: a photo
         // uploaded for All Photos may also belong to a mirrored album.
+        var chats = WhatsAppTurn()
         while !shouldHalt, lanes.contains(where: { !$0.halted }) {
             if takesAlbums {
                 await model.reloadAlbums()
                 // Each pass, as for albums: a chat may be turned on mid-run.
-                await openWhatsApp()
+                if chats.includesChats { await openWhatsApp() }
             }
             let working = lanes.filter { !$0.halted }
-            let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0)) }, batchSize: Self.batchSize)
+            let pass = SharedPass(plans: working.map { ($0.account, plan(for: $0, withChats: chats.includesChats)) },
+                                  batchSize: Self.batchSize)
             for lane in working { lane.tally.planned(pass.uploads[lane.account] ?? 0) }
             syncStatus()
             announce()
-            guard !pass.isEmpty else { break }
+            if pass.isEmpty {
+                if takesAlbums, chats.bringInChats() { continue }
+                break
+            }
             let progressed = await execute(pass)
             saveAll()
-            if shouldHalt || !progressed { break }
+            if shouldHalt { break }
+            if !progressed, !(takesAlbums && chats.bringInChats()) { break }
         }
     }
 
@@ -402,10 +408,21 @@ final class NativeBackupEngine: BackupEngine {
         guard !chatsLeft, model.whatsApp.isWanted else { return }
         // Read again only for a chat turned on since the last read.
         if let chatSource, chatSource.covers(model.whatsApp.state.chatsOn) { return }
-        let background = inBackground
-        guard await model.whatsApp.prepareForRun(background: background), let folder = model.whatsApp.folder else {
+        guard WhatsAppReadOutcome.mayRead(shortTurn: BackgroundCoordinator.shared.isShortTurn,
+                                          ready: model.whatsApp.isReady) else {
             chatsLeft = true
-            model.log(.photos, "WhatsApp was left for later: its folder could not be read.")
+            model.whatsApp.wait()
+            model.log(.photos, "WhatsApp was left for later: there was no time to read its folder.")
+            return
+        }
+        let ready = await model.whatsApp.prepareForRun(background: inBackground)
+        let outcome = WhatsAppReadOutcome(ready: ready, stopped: Task.isCancelled || status.phase == .stopping,
+                                          wanted: model.whatsApp.isWanted)
+        guard outcome == .take, let folder = model.whatsApp.folder else {
+            if outcome == .unreadable {
+                chatsLeft = true
+                model.log(.photos, "WhatsApp was left for later: its folder could not be read.")
+            }
             return
         }
         closeWhatsApp()
@@ -542,7 +559,7 @@ final class NativeBackupEngine: BackupEngine {
     /// One account's pass, as the Mac plans it: its picks first, then the
     /// selected albums when the run takes them. What this run already
     /// confirmed is never planned again in it.
-    private func plan(for lane: EngineLane) -> [PlannedStep] {
+    private func plan(for lane: EngineLane, withChats: Bool) -> [PlannedStep] {
         let settings = model.settings
         let done = lane.failedAssets.union(lane.tally.confirmedIDs)
         let picked = BackupPlanner.plan(picked: picks.plan(for: lane.account, excluding: done), state: record(lane),
@@ -559,7 +576,7 @@ final class NativeBackupEngine: BackupEngine {
             keepHeld(BackupPlanner.heldAlbumAdds(albums: albums, state: record(lane), albumAddsThisRun: lane.albumAddsThisRun),
                      lane: lane)
         }
-        return picked + steps + planChats(for: lane, done: done)
+        return picked + steps + (withChats ? planChats(for: lane, done: done) : [])
     }
 
     /// Every batch of the pass, each sent to its accounts side by side, then

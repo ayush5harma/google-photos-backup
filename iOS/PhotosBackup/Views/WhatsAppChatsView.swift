@@ -33,11 +33,13 @@ struct WhatsAppChatsView: View {
     private var controls: some View {
         let folder = model.whatsApp
         let all = folder.chats.map(\.key)
-        Section {
-            Button("Turn On All") { folder.set(all, on: true) }
-                .accessibilityIdentifier("whatsapp.allOn")
-            Button("Turn Off All") { folder.set(all, on: false) }
-                .accessibilityIdentifier("whatsapp.allOff")
+        if WhatsAppChatList.offersAll(search: search) {
+            Section {
+                Button("Turn On All") { folder.set(all, on: true) }
+                    .accessibilityIdentifier("whatsapp.allOn")
+                Button("Turn Off All") { folder.turnAllOff() }
+                    .accessibilityIdentifier("whatsapp.allOff")
+            }
         }
         Section {
             Toggle("Include New Chats", isOn: Binding(get: { folder.state.includeNewChats },

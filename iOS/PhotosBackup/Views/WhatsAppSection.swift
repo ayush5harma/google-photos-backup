@@ -23,6 +23,11 @@ struct WhatsAppSection: View {
                 }
             }
             .onAppear { folder.restore() }
+            if folder.choicesUnreadable {
+                Text(WhatsAppChoices.unreadableNotice)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("whatsapp.unreadableChoices")
+            }
             if folder.waitingForApp {
                 Text("WhatsApp is waiting for the app to be opened")
                     .foregroundStyle(.secondary)
@@ -41,7 +46,7 @@ struct WhatsAppSection: View {
                 }
                 .accessibilityIdentifier("whatsapp.chats")
             }
-            if folder.hasFolder {
+            if folder.hasFolder || folder.choicesUnreadable {
                 Button("Forget Folder", role: .destructive) { folder.forget() }
                     .accessibilityIdentifier("whatsapp.forget")
             }

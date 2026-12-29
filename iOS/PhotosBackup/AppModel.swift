@@ -790,9 +790,18 @@ final class AppModel {
         accountSummaries = [:]
     }
 
-    /// Reads the WhatsApp folder ahead of a run that has to size its backlog.
-    func prepareWhatsApp() async {
-        _ = await whatsApp.prepareForRun(background: UIApplication.shared.applicationState != .active)
+    /// Reads the WhatsApp folder ahead of a run that has to size its backlog
+    /// inside a short window. A read that takes longer than `limit` is cut
+    /// off; what it hashed is kept, so the next one carries on.
+    func prepareWhatsApp(within limit: Duration) async {
+        let background = UIApplication.shared.applicationState != .active
+        let reading = Task { await whatsApp.prepareForRun(background: background) }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled { reading.cancel() }
+        }
+        _ = await reading.value
+        timer.cancel()
     }
 
     /// One account's upload history; the next backup checks everything again.
