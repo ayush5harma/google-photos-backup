@@ -16,6 +16,9 @@ struct ExportedAsset: Equatable {
     /// Hidden when exported, or only the picker's copy: whatever was queued,
     /// no account but the primary may have it.
     var primaryOnly = false
+    /// SHA-1 of the file, taken as soon as it was written; nil when it could
+    /// not be read back.
+    var sha1: Data?
 }
 
 struct ExportError: LocalizedError, Equatable {
@@ -54,6 +57,11 @@ enum StagingArea {
 /// iCloud ("Optimize iPhone Storage") are downloaded. Used by NativeBackupEngine.
 @MainActor
 struct AssetExporter {
+    /// Originals written at once. PhotoKit and iCloud downloads tolerate a
+    /// few; more would mostly add files on disk ahead of the uploads. Chosen
+    /// 2026-12-29, not measured.
+    static let parallelExports = 3
+
     /// Burst frames filed in an album one by one are dropped by default
     /// lookups (Mac, 2026-10-27: 195 frames failed every run as "No longer
     /// in the Photos library"); hidden photos are looked up for picks alone.
@@ -64,80 +72,110 @@ struct AssetExporter {
         return options
     }
 
+    /// Up to `parallelExports` at once, each hashed before its slot takes the
+    /// next (ExportQueue).
+    ///
     /// - Parameters:
-    ///   - mayStart: asked before each asset, in order; the first refusal ends
-    ///     the call. An export in progress (an iCloud download) cannot be
-    ///     interrupted.
+    ///   - mayStart: asked before each asset, in order, with those still
+    ///     exporting; the first refusal ends the call. An export in progress
+    ///     (an iCloud download) cannot be interrupted.
     ///   - started: each asset's upload filename, before its export.
-    ///   - finished: each asset's result as soon as it has one.
+    ///   - written: each file's size as soon as it is there.
+    ///   - finished: each started asset's result, in the order asked for.
     ///   - pickedFiles: the picker's copies of picks PhotoKit cannot see
     ///     (PickedFile), used only when the lookup misses.
+    /// - Returns: how many of `assetIDs` were started, all from the front.
     func export(_ assetIDs: [String], includingHidden: Bool = false, pickedFiles: [String: URL] = [:],
-                into directory: URL = StagingArea.root,
-                mayStart: (String) -> Bool,
-                started: (String, String) -> Void,
-                finished: (String, Result<ExportedAsset, Error>) -> Void) async {
+                into directory: URL = StagingArea.root, timer: RunTimer,
+                mayStart: (_ id: String, _ exporting: Set<String>) -> Bool,
+                started: @escaping @MainActor (String, String) -> Void,
+                written: @escaping @MainActor (Int64) -> Void,
+                finished: (String, Result<ExportedAsset, Error>) -> Void) async -> Int {
         do {
             try StagingArea.prepare(directory)
         } catch {
             for id in assetIDs { finished(id, .failure(ExportError(errorDescription: "Could not prepare the upload folder: \(error.localizedDescription)"))) }
-            return
+            return assetIDs.count
         }
         var assets: [String: PHAsset] = [:]
         PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: Self.lookup(includingHidden: includingHidden))
             .enumerateObjects { asset, _, _ in assets[asset.localIdentifier] = asset }
+        let found = assets
+        var exporting: Set<String> = []
+        return await ExportQueue.run(assetIDs, width: Self.parallelExports, mayStart: { _, id in
+            guard mayStart(id, exporting) else { return false }
+            exporting.insert(id)
+            return true
+        }, export: { @MainActor position, id in
+            timer.begin(.export)
+            let result: Result<ExportedAsset, Error> = if let asset = found[id] {
+                await Self.export(asset, as: id, position: position, into: directory, started: started)
+            } else {
+                await Self.exportPicked(pickedFiles[id], as: id, includingHidden: includingHidden, position: position,
+                                        into: directory, started: started)
+            }
+            timer.end(.export)
+            if case let .success(asset) = result { written(asset.size) }
+            exporting.remove(id)
+            return result
+        }, hash: { result in
+            guard case var .success(asset) = result else { return result }
+            let url = asset.url
+            timer.begin(.hash)
+            asset.sha1 = await Task.detached(priority: .utility) { try? ContentHash.sha1(of: url) }.value
+            timer.end(.hash)
+            return Result<ExportedAsset, Error>.success(asset)
+        }, deliver: finished)
+    }
 
-        for (position, id) in assetIDs.enumerated() {
-            if !mayStart(id) { return }
-            guard let asset = assets[id] else {
-                if let file = pickedFiles[id] {
-                    let captured = await PickedFile.capturedDate(of: file)
-                    let name = PickedFile.uploadName(file.lastPathComponent, captured: captured)
-                    started(id, name)
-                    finished(id, Self.stage(file, as: id, named: name, captured: captured,
-                                            in: ExportRendition.folder(for: position, in: directory)))
-                } else if includingHidden {
-                    // A pick PhotoKit cannot see whose file the picker did
-                    // not hand over.
-                    finished(id, .failure(ExportError(errorDescription: "Photos did not hand over this item; choose it again")))
-                } else {
-                    finished(id, .failure(ExportError(errorDescription: "No longer in the Photos library")))
-                }
-                continue
+    /// The picker's copy of an asset PhotoKit cannot see, or why there is none.
+    private static func exportPicked(_ file: URL?, as id: String, includingHidden: Bool, position: Int, into directory: URL,
+                                     started: @MainActor (String, String) -> Void) async -> Result<ExportedAsset, Error> {
+        guard let file else {
+            // With hidden ones looked for, it is a pick PhotoKit cannot see
+            // whose file the picker did not hand over.
+            return .failure(ExportError(errorDescription: includingHidden ? "Photos did not hand over this item; choose it again"
+                                                                          : "No longer in the Photos library"))
+        }
+        let captured = await PickedFile.capturedDate(of: file)
+        let name = PickedFile.uploadName(file.lastPathComponent, captured: captured)
+        started(id, name)
+        return stage(file, as: id, named: name, captured: captured, in: ExportRendition.folder(for: position, in: directory))
+    }
+
+    private static func export(_ asset: PHAsset, as id: String, position: Int, into directory: URL,
+                               started: @MainActor (String, String) -> Void) async -> Result<ExportedAsset, Error> {
+        let resources = PHAssetResource.assetResources(for: asset)
+        let kinds = resources.map(kind)
+        guard let chosen = ExportRendition.choose(media(asset.mediaType), among: kinds) else {
+            return .failure(ExportError(errorDescription: "Photos has no file for this item"))
+        }
+        let resource = resources[chosen]
+        let original = ExportRendition.original(among: kinds).map { resources[$0].originalFilename }
+        let filename = ExportNaming.uploadFilename(original: original, rendition: resource.originalFilename)
+        // Read before the export: an edit made while it runs then shows up
+        // as newer than the stamp, and is picked up next time.
+        let edited = ExportRendition.isEdited(kinds[chosen])
+        let modified = asset.modificationDate
+        started(id, filename)
+        let identity = edited ? await editIdentity(in: resources) : nil
+        let stamp = modified.map { EditStamp(modified: $0, edited: edited, editIdentity: identity) }
+        do {
+            let folder = ExportRendition.folder(for: position, in: directory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(filename)
+            try await write(resource, to: url)
+            // The uploader sends the file's date as the item's timestamp,
+            // which Google Photos falls back on when the file has no EXIF
+            // date (screenshots, many videos).
+            if let date = asset.creationDate {
+                try? FileManager.default.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: url.path)
             }
-            let resources = PHAssetResource.assetResources(for: asset)
-            let kinds = resources.map(Self.kind)
-            guard let chosen = ExportRendition.choose(Self.media(asset.mediaType), among: kinds) else {
-                finished(id, .failure(ExportError(errorDescription: "Photos has no file for this item")))
-                continue
-            }
-            let resource = resources[chosen]
-            let original = ExportRendition.original(among: kinds).map { resources[$0].originalFilename }
-            let filename = ExportNaming.uploadFilename(original: original, rendition: resource.originalFilename)
-            // Read before the export: an edit made while it runs then shows
-            // up as newer than the stamp, and is picked up next time.
-            let edited = ExportRendition.isEdited(kinds[chosen])
-            let modified = asset.modificationDate
-            started(id, filename)
-            let identity = edited ? await Self.editIdentity(in: resources) : nil
-            let stamp = modified.map { EditStamp(modified: $0, edited: edited, editIdentity: identity) }
-            do {
-                let folder = ExportRendition.folder(for: position, in: directory)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let url = folder.appendingPathComponent(filename)
-                try await Self.write(resource, to: url)
-                // The uploader sends the file's date as the item's timestamp,
-                // which Google Photos falls back on when the file has no EXIF
-                // date (screenshots, many videos).
-                if let date = asset.creationDate {
-                    try? FileManager.default.setAttributes([.modificationDate: date, .creationDate: date], ofItemAtPath: url.path)
-                }
-                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-                finished(id, .success(ExportedAsset(assetID: id, url: url, filename: filename, size: size, stamp: stamp,
-                                                    created: asset.creationDate, primaryOnly: asset.isHidden)))
-            } catch {
-                finished(id, .failure(ExportError(errorDescription: "Export failed: \(error.localizedDescription)")))
-            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            return .success(ExportedAsset(assetID: id, url: url, filename: filename, size: size, stamp: stamp,
+                                          created: asset.creationDate, primaryOnly: asset.isHidden))
+        } catch {
+            return .failure(ExportError(errorDescription: "Export failed: \(error.localizedDescription)"))
         }
     }
 

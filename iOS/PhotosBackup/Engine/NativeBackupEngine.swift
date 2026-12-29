@@ -1061,15 +1061,14 @@ final class NativeBackupEngine: BackupEngine {
 
     // MARK: - Export
 
-    /// Exports the front of `assetIDs` into a private folder, hashing each
-    /// file as soon as it is written, for as long as `held` leaves room; the
-    /// second value is what is left for the next time. What is not exported
-    /// is not sent and never counted failed.
+    /// Exports the front of `assetIDs` into a private folder, a few at a time
+    /// and each hashed as soon as it is written, for as long as `held` leaves
+    /// room; the second value is what is left for the next time. What is not
+    /// exported is not sent and never counted failed.
     private func stage(_ assetIDs: [String], includingHidden: Bool,
                        held: @escaping @MainActor () -> StagedWindow) async -> (StagedBatch, [String]) {
         let directory = StagingArea.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var batch = StagedBatch(directory: directory)
-        var exported: [(asset: ExportedAsset, hash: Task<Data?, Never>)] = []
         let chatIDs = assetIDs.filter(WhatsAppBackup.isItem)
         if !chatIDs.isEmpty {
             status.currentFilename = nil
@@ -1079,50 +1078,40 @@ final class NativeBackupEngine: BackupEngine {
         guard !photoIDs.isEmpty else { return (batch, []) }
         let picked = includingHidden ? pickedFiles : [:]
         let sizes = AssetExporter.likelySizes(of: photoIDs, picked: picked)
-        var taken = 0
         var bytes: Int64 = 0
-        let timer = timer
-        timer.begin(.export)
-        await AssetExporter().export(photoIDs, includingHidden: includingHidden, pickedFiles: picked, into: directory,
-                                     mayStart: { [weak self] id in
-                                         guard let self, !Task.isCancelled, !self.shouldHalt else { return false }
-                                         switch held().mayExport(building: bytes, inFlight: 0, next: sizes[id],
-                                                                 freeSpace: Self.availableSpace()) {
-                                         case .go:
-                                             taken += 1
-                                             return true
-                                         case .enough:
-                                             return false
-                                         case .outOfSpace:
-                                             self.lowOnSpace = true
-                                             return false
-                                         }
-                                     },
-                                     started: { [weak self] _, name in self?.status.currentFilename = name },
-                                     finished: { id, result in
-                                         switch result {
-                                         case let .success(asset):
-                                             bytes += asset.size
-                                             timer.begin(.hash)
-                                             exported.append((asset, Task.detached(priority: .utility) {
-                                                 defer { timer.end(.hash) }
-                                                 return try? ContentHash.sha1(of: asset.url)
-                                             }))
-                                         case let .failure(error): batch.failures[id] = error.localizedDescription
-                                         }
-                                     })
-        timer.end(.export)
-        for (asset, hashing) in exported {
-            guard let hash = await hashing.value else {
-                batch.failures[asset.assetID] = "The exported file could not be read."
-                continue
-            }
-            if asset.primaryOnly { batch.primaryOnly.insert(asset.assetID) }
-            batch.items[asset.assetID] = StagedItem(assetID: asset.assetID, file: asset.url, fileName: asset.filename, sha1: hash,
-                                                    timestamp: asset.created ?? Date(), size: asset.size)
-            if let stamp = asset.stamp { batch.stamps[asset.assetID] = stamp }
-            batch.bytes += asset.size
-        }
+        let taken = await AssetExporter().export(
+            photoIDs, includingHidden: includingHidden, pickedFiles: picked, into: directory, timer: timer,
+            mayStart: { id, exporting in
+                guard !Task.isCancelled, !shouldHalt else { return false }
+                let inFlight = exporting.reduce(Int64(0)) { $0 + (sizes[$1] ?? 0) }
+                switch held().mayExport(building: bytes, inFlight: inFlight, next: sizes[id], freeSpace: Self.availableSpace()) {
+                case .go:
+                    return true
+                case .enough:
+                    return false
+                case .outOfSpace:
+                    lowOnSpace = true
+                    return false
+                }
+            },
+            started: { [weak self] _, name in self?.status.currentFilename = name },
+            written: { bytes += $0 },
+            finished: { id, result in
+                switch result {
+                case let .success(asset):
+                    guard let hash = asset.sha1 else {
+                        batch.failures[asset.assetID] = "The exported file could not be read."
+                        return
+                    }
+                    if asset.primaryOnly { batch.primaryOnly.insert(asset.assetID) }
+                    batch.items[asset.assetID] = StagedItem(assetID: asset.assetID, file: asset.url, fileName: asset.filename,
+                                                            sha1: hash, timestamp: asset.created ?? Date(), size: asset.size)
+                    if let stamp = asset.stamp { batch.stamps[asset.assetID] = stamp }
+                    batch.bytes += asset.size
+                case let .failure(error):
+                    batch.failures[id] = error.localizedDescription
+                }
+            })
         return (batch, Array(photoIDs.dropFirst(taken)))
     }
 
