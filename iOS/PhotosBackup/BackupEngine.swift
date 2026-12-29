@@ -40,6 +40,8 @@ struct BackupEngineStatus: Equatable {
     var failedCount = 0
     /// The file being worked on now, for "Uploading IMG_0042.HEIC".
     var currentFilename: String?
+    /// Set while the run does something with no item count.
+    var activity: RunActivity?
     var accounts: [AccountProgress] = []
     var lastError: String?
     var lastRun: Date?

@@ -419,7 +419,9 @@ final class NativeBackupEngine: BackupEngine {
             model.log(.photos, "WhatsApp was left for later: there was no time to read its folder.")
             return
         }
+        status.activity = .readingWhatsApp
         let ready = await model.whatsApp.prepareForRun(background: inBackground)
+        status.activity = nil
         let outcome = WhatsAppReadOutcome(ready: ready, stopped: Task.isCancelled || status.phase == .stopping,
                                           wanted: model.whatsApp.isWanted)
         guard outcome == .take, let folder = model.whatsApp.folder else {
@@ -860,6 +862,8 @@ final class NativeBackupEngine: BackupEngine {
             archive: { account, keys throws(GooglePhotosError) in
                 try await self.lane(for: account)?.client.archive(dedupKeys: keys)
             })
+        status.activity = .archiving
+        defer { status.activity = nil }
         let outcome = await WhatsAppArchive.run(accounts: lanes.filter { !$0.halted }.map(\.account),
                                                 on: model.whatsApp.state.chatsOn, source: chatSource,
                                                 photos: photoHashes, host: host)
@@ -1197,8 +1201,11 @@ final class NativeBackupEngine: BackupEngine {
         saveAll()
         waits = [:]
         status.currentFilename = nil
+        status.activity = nil
         let stopping = status.phase == .stopping
         let paused = status.phase == .pausing || status.phase == .paused
+        // A paused run still shows how far each account got.
+        if !paused { status.accounts = [] }
         if lanes.isEmpty, let reason = unstartedReason {
             let record = RunRecord(kind: .photos, trigger: trigger, finishedAt: Date(), outcome: .failed(Redactor().redact(reason)),
                                    conditions: model.conditions.summary)

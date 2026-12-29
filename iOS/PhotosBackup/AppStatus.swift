@@ -127,6 +127,9 @@ extension AppModel {
             if accounts.count > 1, let only = targets.first { return "\(count) photos and videos are in \(only.title)." }
             return "\(count) photos and videos are in Google Photos."
         case .backingUp:
+            if let activity = engine.activity {
+                return RunWording.progress(done: engine.runDone, total: engine.runTotal, activity: activity) + "…"
+            }
             return engine.remaining > 0 ? "\(engine.remaining.formatted()) items left in this backup." : "Looking for new photos and videos…"
         case .ready:
             return summary.total == 0 ? "Turn on albums in Albums, or start with All Photos."
