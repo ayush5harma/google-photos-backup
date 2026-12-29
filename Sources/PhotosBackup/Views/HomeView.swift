@@ -534,7 +534,9 @@ struct HeldAlbumBanners: View {
                 .foregroundStyle(.orange)
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(photos) waiting to be added to \u{201C}\(notice.held.title)\u{201D}").font(.headline)
+                // A chat's name is for the Chats list and Google Photos only.
+                Text("\(photos) waiting to be added to \(WhatsAppBackup.spokenTitle(albumID: notice.held.albumID, title: notice.held.title))")
+                    .font(.headline)
                 Text("More than \(BackupPlanner.linkedAlbumAddLimit) photos would have gone at once into a Google album that "
                      + "already exists\(account), so none were sent. If the album is shared, everyone in it would see them.")
                     .foregroundStyle(.secondary)

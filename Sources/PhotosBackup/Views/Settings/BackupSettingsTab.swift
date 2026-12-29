@@ -40,6 +40,8 @@ struct BackupSettingsTab: View {
                 FormNote("Automatically, a backup starts with 4 uploads at once and adds more while that is faster, up to \(UploadParallelism.automaticCap); when Google asks it to slow down, it uses fewer for the rest of the backup. Otherwise a backup uses the number you choose from the start, and fewer only when Google asks it to slow down. Larger batches need more free disk space while they upload. Edited photos are uploaded again as edited, the way Google Photos would back them up.")
             }
 
+            WhatsAppSettingsSection()
+
             Section {
                 Toggle("On a metered network, like an iPhone hotspot", isOn: $model.settings.pauseOnExpensiveNetwork)
                 Toggle("In Low Data Mode", isOn: $model.settings.pauseInLowDataMode)
