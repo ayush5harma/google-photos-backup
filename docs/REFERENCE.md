@@ -805,6 +805,12 @@ never takes over an album by its title. It does not ask for an album twice in
 one step, but when Google does not answer a create, the next backup creates the
 album again, so Google Photos can end up with a second, empty or partial one.
 
+With **Archive after adding to the album** on (the default), a run ends by
+archiving, per account, each chat item Google confirmed in every chat album on
+that holds it, unless another record there (a Photos item) has the same media
+key or a Photos item of the run has the same bytes; one call a chat, up to 500
+items, by the item's SHA-1, tried again next run if it fails.
+
 ## History, timeline and report
 
 | File (Application Support) | Holds | Limit |

@@ -49,7 +49,8 @@ but a way to leak or misuse the credential on your device is.
   at the next launch or read). The app's own records hold hashes of chat
   addresses, file paths and bytes, not the addresses or names. Chat names leave the device only
   as album titles in your Google Photos, and are kept out of the timeline, logs
-  and notifications. The chat hashes are not salted: someone who holds the
+  and notifications. After a chat item is in its album, the app can ask Google
+  to archive it, naming it only by a hash of its bytes (the dedup key). The chat hashes are not salted: someone who holds the
   app's files and guesses a phone number can confirm it.
 - **Logs and reports.** The timeline and the diagnostic report redact tokens,
   addresses, phone numbers, staging paths and your home folder's name, but read a
