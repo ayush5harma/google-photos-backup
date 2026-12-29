@@ -79,6 +79,36 @@ import Testing
         #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
     }
 
+    /// The chat sends a photo, Photos backs the same one up, the owner edits it:
+    /// the Photos record now holds the edit, and the original must still stay.
+    @Test func aPhotosItemEditedSinceStillKeepsTheChatCopyOfTheOriginal() throws {
+        var state = filed
+        state.recordUpload(assetID: "8F0C/L0/001", mediaKey: "key-whatsapp:1", existing: true)
+        state.recordUpload(assetID: "8F0C/L0/001", mediaKey: "key-edit", existing: false, sha1: sha("edit9"))
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+        // It is kept with the record, and clearing the history keeps it too.
+        let again = try JSONDecoder().decode(BackupState.self, from: try JSONEncoder().encode(state))
+        #expect(again == state && again.clearingHistory().neverArchived == ["whatsapp:1"])
+    }
+
+    @Test func aPhotosRecordGoogleLostStillKeepsTheChatCopy() {
+        var state = filed
+        state.recordUpload(assetID: "8F0C/L0/001", mediaKey: "key-whatsapp:1", existing: false)
+        state.forgetUploads(withMediaKeys: ["key-whatsapp:1"], among: ["8F0C/L0/001"], reportedBy: nil)
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+    }
+
+    /// Google lost the key and the file went up again as new: it was still
+    /// there before the chat first sent it.
+    @Test func aForcedReUploadDoesNotMakeWhatGoogleHadBeforeDue() {
+        var state = filed
+        state.recordUpload(assetID: "whatsapp:1", mediaKey: "key-whatsapp:1", existing: true)
+        state.forgetUploads(withMediaKeys: ["key-whatsapp:1"], among: ["whatsapp:1"], reportedBy: a)
+        state.recordUpload(assetID: "whatsapp:1", mediaKey: "key-new", existing: false)
+        state.recordAlbum(a, googleAlbumID: "A", added: ["whatsapp:1"])
+        #expect(WhatsAppArchive.due(albums: albums, state: state) == [["whatsapp:2"], ["whatsapp:3"]])
+    }
+
     @Test func theSwitchIsOnForChoicesSavedBeforeItAndOffStaysOff() throws {
         let old = Data(#"{"includeNewChats":false,"choices":{"a":true}}"#.utf8)
         var state = try JSONDecoder().decode(WhatsAppState.self, from: old)

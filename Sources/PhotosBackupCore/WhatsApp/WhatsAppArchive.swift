@@ -56,6 +56,7 @@ public enum WhatsAppArchive {
             let gone = (state.mirrors[album.id]?.addedAssetIDs ?? []).subtracting(album.assetIDs).sorted()
             let ids = (album.assetIDs + gone).filter { id in
                 guard let record = state.uploaded[id], record.archived != true, record.unarchivable != true, !record.existing,
+                      state.neverArchived?.contains(id) != true,
                       record.archiveRefused.map({ now.timeIntervalSince($0) >= refusedRetry }) ?? true,
                       !photoKeys.contains(record.mediaKey), record.sha1.map({ !photoBytes.contains($0) }) ?? true,
                       !unfiled.contains(id) else { return false }
@@ -97,6 +98,9 @@ public enum WhatsAppArchive {
             let chats = due(albums: albums, state: host.record(account), now: now)
             guard !chats.isEmpty, !stopped else { continue }
             var left = chats.reduce(0) { $0 + $1.count }
+            // An item Google refused alone is marked only if it took another
+            // call of this attempt, so a refusal of everything marks nothing.
+            var accepted = false, refusedAlone: [String] = [], refusedInARow = 0
             attempt: for chat in chats {
                 let record = host.record(account)
                 let kept = chat.filter { record.uploaded[$0]?.sha1 != nil }
@@ -133,17 +137,26 @@ public enum WhatsAppArchive {
                     let photoBytes = photos.union(host.record(account).photoHashes)
                     let sent = hashed.filter { !photoBytes.contains($0.sha1) }
                     guard !sent.isEmpty else { continue }
-                    var call = Call(account: account, host: host, now: now, stopped: { stopped })
+                    var call = Call(account: account, host: host, stopped: { stopped })
                     await call.settle(sent.map { ($0.id, dedupKey(sha1: $0.sha1)) })
                     outcome.archived += call.archived.count
-                    outcome.refused += call.refused
+                    refusedAlone += call.refused
+                    accepted = accepted || !call.archived.isEmpty
                     if stopped { break attempt }
-                    outcome.failed += sent.count - call.archived.count - call.refused
-                    if call.ended {
+                    outcome.failed += sent.count - call.archived.count - call.refused.count
+                    refusedInARow = call.archived.isEmpty && !call.ended ? refusedInARow + 1 : 0
+                    // Each wholly refused batch costs up to six calls.
+                    if call.ended || refusedInARow == 2 {
                         outcome.failed += left
                         break attempt
                     }
                 }
+            }
+            if accepted, !refusedAlone.isEmpty {
+                host.keep(account) { $0.markArchiveRefused(refusedAlone, at: now) }
+                outcome.refused += refusedAlone.count
+            } else if !stopped {
+                outcome.failed += refusedAlone.count
             }
         }
         return outcome
@@ -159,16 +172,17 @@ public enum WhatsAppArchive {
     /// One batch against one account. A refused call is halved down to single
     /// items, as Bridge/replicate.py does, so one bad key does not keep its
     /// neighbours in the main view. When the batch, both halves and three
-    /// single keys are all refused, the refusal is not about a key: nothing is
-    /// marked, and 500 items do not cost a thousand calls.
+    /// single keys are all refused, the refusal is not about a key, and 500
+    /// items do not cost a thousand calls. Three items or fewer are all asked
+    /// for on their own.
     @MainActor
     private struct Call {
         let account: String
         let host: WhatsAppArchiveHost
-        let now: Date
         let stopped: @MainActor () -> Bool
         var archived: Set<String> = []
-        var refused = 0
+        /// Refused on their own, for the attempt to judge.
+        var refused: [String] = []
         /// Stopped, held, or the account cannot be asked any more.
         var ended = false
 
@@ -195,15 +209,9 @@ public enum WhatsAppArchive {
             return .ended
         }
 
-        private mutating func refuse(_ item: Item) {
-            refused += 1
-            let date = now
-            host.keep(account) { $0.markArchiveRefused([item.id], at: date) }
-        }
-
         mutating func settle(_ items: [Item]) async {
             guard await ask(items) == .refused else { return }
-            if items.count == 1 { refuse(items[0]) } else { await halve(items, first: true) }
+            if items.count == 1 { refused.append(items[0].id) } else { await halve(items, first: true) }
         }
 
         private mutating func halve(_ items: [Item], first: Bool) async {
@@ -212,17 +220,22 @@ public enum WhatsAppArchive {
             var answers: [Answer] = []
             for part in parts { answers.append(await ask(part)) }
             if ended { return }
-            if first, answers.allSatisfy({ $0 == .refused }) {
+            // Of two items the halves were the single keys.
+            if first, items.count > 2, answers.allSatisfy({ $0 == .refused }) {
                 var one = false
                 for item in [items[0], items[half], items[items.count - 1]] {
                     if await ask([item]) == .done { one = true; break }
                 }
-                if ended || !one { return }
+                if ended { return }
+                if !one {
+                    if items.count == 3 { refused += items.map(\.id) }
+                    return
+                }
                 answers = []
                 for part in parts { answers.append(await ask(part)) }
             }
             for (part, answer) in zip(parts, answers) where answer == .refused && !ended {
-                if part.count == 1 { refuse(part[0]) } else { await halve(part, first: false) }
+                if part.count == 1 { refused.append(part[0].id) } else { await halve(part, first: false) }
             }
         }
     }
