@@ -46,6 +46,13 @@ struct WhatsAppSection: View {
                 }
                 .accessibilityIdentifier("whatsapp.chats")
             }
+            if folder.hasFolder {
+                Toggle(isOn: Binding(get: { folder.state.archivesFiled }, set: { folder.archiveFiled($0) })) {
+                    Text("Archive after adding to the album")
+                    Text("Chat photos show in their albums, not in your main Google Photos view.")
+                }
+                .accessibilityIdentifier("whatsapp.archive")
+            }
             if folder.hasFolder || folder.choicesUnreadable {
                 Button("Forget Folder", role: .destructive) { folder.forget() }
                     .accessibilityIdentifier("whatsapp.forget")

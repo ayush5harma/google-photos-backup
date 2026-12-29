@@ -115,6 +115,8 @@ final class NativeBackupEngine: BackupEngine {
     @ObservationIgnored private var chatFolder: URL?
     /// The folder could not be read: not tried again in this run.
     @ObservationIgnored private var chatsLeft = false
+    /// SHA-1s of the Photos items this run had in hand: never archived.
+    @ObservationIgnored private var photoHashes: Set<Data> = []
     @ObservationIgnored private var chatCache: (on: Set<String>, albums: [AlbumSnapshot])?
     /// Whether this run takes the selected albums, or the picks alone.
     @ObservationIgnored private var takesAlbums = true
@@ -370,6 +372,7 @@ final class NativeBackupEngine: BackupEngine {
         }
         for lane in lanes { await lane.upload.runStarted() }
         chatsLeft = false
+        photoHashes = []
         if model.photosStatus == .limited, !limitedNoted {
             limitedNoted = true
             model.log(.photos, "Photos access is limited to the photos you chose: only those are backed up.")
@@ -398,6 +401,7 @@ final class NativeBackupEngine: BackupEngine {
             if shouldHalt { break }
             if !progressed, !(takesAlbums && chats.bringInChats(wanted: model.whatsApp.isWanted)) { break }
         }
+        await archiveChats()
     }
 
     // MARK: - WhatsApp
@@ -705,6 +709,7 @@ final class NativeBackupEngine: BackupEngine {
             .filter { !lane.failedAssets.contains($0.assetID) }
             .map { $0.forced(state.forcedUploads?.contains($0.assetID) == true) }
         guard !items.isEmpty else { return false }
+        photoHashes.formUnion(items.lazy.filter { !WhatsAppBackup.isItem($0.assetID) }.map(\.sha1))
         lane.committedInSend = []
         let stamps = staged.stamps
         let end = await lane.upload.send(items, wait: { [weak self] until in
@@ -831,6 +836,34 @@ final class NativeBackupEngine: BackupEngine {
             if left.isEmpty || !moved, await lane.upload.hold(at: Date()) == nil { break }
         }
         return progressed
+    }
+
+    /// Last, once everything that could be filed is: chat items in their
+    /// albums leave the main view, also ones filed by an earlier run. Nothing
+    /// here fails the run.
+    private func archiveChats() async {
+        guard takesAlbums, model.whatsApp.state.archivesFiled else { return }
+        for lane in lanes where !lane.halted {
+            let due = WhatsAppArchive.due(albums: chatAlbums, state: record(lane))
+            guard !due.isEmpty, !shouldHalt,
+                  await waitUntilClear(retryAt: await lane.upload.hold(at: Date()), waiter: lane.account) else { continue }
+            let client = lane.client, source = chatSource
+            let outcome = await WhatsAppArchive.send(due, excluding: photoHashes, sha1: { id in
+                guard let item = source?.item(id) else { return nil }
+                return await Task.detached(priority: .utility) {
+                    item.check() == .ready ? try? ContentHash.sha1(of: item.url) : nil
+                }.value
+            }, archive: { keys throws(GooglePhotosError) in
+                try await client.archive(dedupKeys: keys)
+            }, confirmed: { ids in
+                change(lane) { $0.markArchived(ids) }
+                save(lane)
+            })
+            if outcome.archived > 0 { model.log(.photos, "WhatsApp items archived in Google Photos: \(outcome.archived).") }
+            if outcome.failed > 0, !shouldHalt {
+                model.log(.photos, "WhatsApp items not archived, to be tried by the next backup: \(outcome.failed).")
+            }
+        }
     }
 
     private func logForgotten(_ forgotten: [String], lane: EngineLane) {

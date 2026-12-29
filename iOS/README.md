@@ -98,6 +98,11 @@ made-up folder (see [Tested, and not yet](#tested-and-not-yet)).
   hidden and removed chats. Archived chats count like any other.
 - A file sent in two chats is uploaded once and added to both albums. Turning a
   chat off stops new uploads and removes nothing.
+- **Archive after adding to the album** (on unless you turn it off) keeps chat
+  photos out of your main Google Photos view: once Google confirms an item is in
+  its chat album, the app archives it, including ones filed by an earlier
+  backup. An item that is also one of your Photos items is left as it is.
+  Turning the switch off unarchives nothing.
 - Chat albums are made even with **Recreate my albums** off. More than 25 new
   files for an album that already exists wait for **Add Them** or **Skip**, as
   for any album; the Overview calls it "a WhatsApp chat", so two waiting chats

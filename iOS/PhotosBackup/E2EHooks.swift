@@ -50,6 +50,8 @@ extension AppEnvironment {
 /// - PHOTOS_BACKUP_E2E_WHATSAPP=<folder> turns "Mirror albums" off, picks that
 ///   made-up WhatsApp folder (the system picker cannot be driven by simctl)
 ///   and turns on every chat whose name does not say "Off".
+/// - PHOTOS_BACKUP_E2E_WHATSAPP_ARCHIVE=off|on moves "Archive after adding to
+///   the album".
 /// - PHOTOS_BACKUP_E2E_REPLICATE=1 drives the Replicate engine inside the app
 ///   (Engine/E2EReplicateHook.swift) and nothing else.
 @MainActor
@@ -98,6 +100,7 @@ enum E2EHooks {
                 model.log(.app, "E2E: could not make the album (\(error.localizedDescription))", problem: true)
             }
         }
+        if let archive = value("PHOTOS_BACKUP_E2E_WHATSAPP_ARCHIVE") { model.whatsApp.archiveFiled(archive == "on") }
         if let folder = value("PHOTOS_BACKUP_E2E_WHATSAPP") { await chooseWhatsApp(folder, in: model) }
         if run { model.backUpNow(to: .chosen, trigger: .automation) }
         if let held {
