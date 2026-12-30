@@ -96,16 +96,21 @@ public struct AlbumTarget: Codable, Equatable, Sendable {
     /// taken out of a shared album by hand. An album request carries no key
     /// but the ones it adds.
     public var splitMissing: Bool?
+    /// false: the bridge does not try a failed create again in place (its
+    /// `retry_create`). Left out for a Photos album, which keeps the retry.
+    public var retryCreate: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name
         case splitMissing = "split_missing"
+        case retryCreate = "retry_create"
     }
 
-    public init(id: String? = nil, name: String? = nil, splitMissing: Bool? = nil) {
+    public init(id: String? = nil, name: String? = nil, splitMissing: Bool? = nil, retryCreate: Bool? = nil) {
         self.id = id
         self.name = name
         self.splitMissing = splitMissing
+        self.retryCreate = retryCreate
     }
 }
 
@@ -119,6 +124,8 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
     public var timeout: Int?
     public var album: AlbumTarget?
     public var mediaKeys: [String]?
+    /// archive only: URL-safe base64 of each file's SHA-1, without padding.
+    public var dedupKeys: [String]?
     public var verificationItems: [OriginalVerificationItem]?
     // The Replicate commands (docs/REPLICATE.md): paths are absolute, and
     // nothing here is a credential except `sourceAuthData`, which travels in
@@ -139,6 +146,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
         case command, items, quality, threads, force, timeout, album
         case authData = "auth_data"
         case mediaKeys = "media_keys"
+        case dedupKeys = "dedup_keys"
         case sourceAuthData = "source_auth_data"
         case out, source, target, ledger, plan, scopes
         case workDir = "work_dir"
@@ -163,6 +171,14 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
 
     public static func addToAlbum(_ authData: String, mediaKeys: [String], album: AlbumTarget) -> BridgeRequest {
         BridgeRequest(command: "add-to-album", authData: authData, album: album, mediaKeys: mediaKeys)
+    }
+
+    /// Takes items out of the main view; the bridge sends 500 keys a call
+    /// and answers each call with `archived` or `archive_failed`.
+    public static func archive(_ authData: String, dedupKeys: [String]) -> BridgeRequest {
+        var request = BridgeRequest(command: "archive", authData: authData)
+        request.dedupKeys = dedupKeys
+        return request
     }
 
     public static func verifyOriginal(_ authData: String, items: [OriginalVerificationItem]) -> BridgeRequest {
@@ -221,6 +237,7 @@ public struct BridgeRequest: Encodable, Equatable, Sendable {
         try values.encodeIfPresent(timeout, forKey: .timeout)
         try values.encodeIfPresent(album, forKey: .album)
         try values.encodeIfPresent(mediaKeys, forKey: .mediaKeys)
+        try values.encodeIfPresent(dedupKeys, forKey: .dedupKeys)
         try values.encodeIfPresent(sourceAuthData, forKey: .sourceAuthData)
         try values.encodeIfPresent(out, forKey: .out)
         try values.encodeIfPresent(source, forKey: .source)
@@ -272,6 +289,10 @@ public enum BridgeEvent: Equatable, Sendable {
     /// Media keys an album call found Google no longer has; sent before the
     /// album event, and those keys are not among its `added`.
     case missingMedia(mediaKeys: [String])
+    /// One archive call's keys, once Google accepted them.
+    case archived(dedupKeys: [String])
+    /// Google refused one archive call's keys; the request goes on.
+    case archiveFailed(dedupKeys: [String], message: String)
     case done(uploaded: Int, existing: Int, failed: Int)
     /// The bridge honoured a SIGTERM; files not yet reported were abandoned.
     case stopped
@@ -337,6 +358,12 @@ public enum BridgeEvent: Equatable, Sendable {
         case "missing_media":
             guard let keys = object["media_keys"] as? [String] else { break }
             return .missingMedia(mediaKeys: keys)
+        case "archived":
+            guard let keys = object["dedup_keys"] as? [String] else { break }
+            return .archived(dedupKeys: keys)
+        case "archive_failed":
+            guard let keys = object["dedup_keys"] as? [String] else { break }
+            return .archiveFailed(dedupKeys: keys, message: string("message") ?? "archiving failed")
         case "done":
             return .done(uploaded: int("uploaded"), existing: int("existing"), failed: int("failed"))
         case "stopped":

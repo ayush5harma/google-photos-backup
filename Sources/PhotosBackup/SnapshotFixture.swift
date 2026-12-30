@@ -47,6 +47,16 @@ enum SnapshotFixture {
         NSApp.appearance = nil
     }
 
+    /// Nobody's conversations: names from a phone book that does not exist.
+    private static let conversations: [MessagesChat] = [
+        ("Maya Example", false, 412, 38, 0), ("Weekend Hikers", true, 1_204, 96, 17), ("Jon Sample", false, 87, 4, 2),
+        ("+1 (555) 010-0142", false, 9, 0, 0), ("Family", true, 2_310, 141, 0), ("Priya Placeholder", false, 31, 2, 0),
+    ].enumerated().map { index, row in
+        MessagesChat(key: String(repeating: String(index, radix: 16), count: 16), name: row.0, albumTitle: "\(row.0) – iMessage",
+                     isGroup: row.1, photos: row.2, videos: row.3, skipped: MessagesChatSkips(notOnThisMac: row.4),
+                     latest: Date(timeIntervalSince1970: 1_790_000_000 - Double(index) * 86_400))
+    }
+
     static func run(_ model: AppModel, into output: URL) async {
         // Every setting from scratch: the sandbox's defaults suite is named
         // after the bundle id, not the sandbox folder, so another sandboxed
@@ -107,6 +117,11 @@ enum SnapshotFixture {
             if wanted("settings") {
                 apply(.upToDate, to: model)
                 AppRouter.shared.mainWindow?.orderOut(nil)
+                // Conversation albums in use, with made-up people.
+                model.showMessagesChatsFixture(conversations)
+                model.settings.messagesChats = [conversations[0].key, conversations[2].key]
+                await render(MessagesChatsSheet().environment(model).environment(\.controlActiveState, .active), size: nil,
+                             appearance: appearance, to: output.appendingPathComponent("settings-messages-conversations-\(name).png"))
                 for tab in AutomationCommand.SettingsTab.allCases {
                     await captureSettings(tab: tab, to: output.appendingPathComponent("settings-\(tab.rawValue)-\(name).png"))
                 }

@@ -45,7 +45,7 @@ public enum WhatsAppArchive {
     /// `due`, each list with the album it was found in.
     private static func dueByAlbum(_ albums: [AlbumSnapshot], state: BackupState,
                                    now: Date) -> [(album: String, ids: [String])] {
-        let others = state.uploaded.filter { !WhatsAppBackup.isItem($0.key) }.map(\.value)
+        let others = state.uploaded.filter { !ChatItems.isItem($0.key) }.map(\.value)
         let photoKeys = Set(others.map(\.mediaKey)), photoBytes = Set(others.compactMap(\.sha1))
         var unfiled: Set<String> = []
         for album in albums {
@@ -89,7 +89,6 @@ public enum WhatsAppArchive {
     @MainActor
     public static func run(accounts: [String], source: WhatsAppSource, photos: Set<Data>,
                            now: Date = Date(), host: WhatsAppArchiveHost) async -> Outcome {
-        var outcome = Outcome()
         let on = host.chatsOn()
         // A chat whose files are all gone has no album from the read; what
         // was filed there is still due.
@@ -99,6 +98,18 @@ public enum WhatsAppArchive {
             albums.append(AlbumSnapshot(id: WhatsAppBackup.albumID(for: chat.key), title: chat.albumTitle, kind: .user, assetIDs: []))
         }
         let wholeRead = source.isComplete && source.covers(on)
+        let chats = ChatArchiveChats(albums: albums, chatKey: { WhatsAppBackup.chatKey(of: $0) },
+                                     sha1: { await verify(source.item($0), wholeRead: wholeRead) })
+        return await run(accounts: accounts, chats: chats, photos: photos, now: now, host: host)
+    }
+
+    /// The same step for the chats of any app: a WhatsApp folder on iOS, the
+    /// conversations of Messages on the Mac (2026-12-31).
+    @MainActor
+    public static func run(accounts: [String], chats source: ChatArchiveChats, photos: Set<Data>,
+                           now: Date = Date(), host: WhatsAppArchiveHost) async -> Outcome {
+        var outcome = Outcome()
+        let albums = source.albums
         var stopped: Bool { host.isHalting() || !host.isOn() || Task.isCancelled }
         for account in accounts {
             let chats = dueByAlbum(albums, state: host.record(account), now: now)
@@ -110,7 +121,7 @@ public enum WhatsAppArchive {
             attempt: for (album, chat) in chats {
                 // Turned off since: nothing more is sent from it, and none of
                 // its files is opened.
-                let key = WhatsAppBackup.chatKey(of: album) ?? ""
+                let key = source.chatKey(album) ?? ""
                 var chatOff: Bool { !host.chatsOn().contains(key) }
                 let record = host.record(account)
                 let kept = chat.filter { record.uploaded[$0]?.sha1 != nil }
@@ -134,7 +145,7 @@ public enum WhatsAppArchive {
                             hashed.append((id, sha1))
                             continue
                         }
-                        switch await verify(source.item(id), wholeRead: wholeRead) {
+                        switch await source.sha1(id) {
                         case .read(let sha1):
                             found[id] = sha1
                             hashed.append((id, sha1))
@@ -255,16 +266,9 @@ public enum WhatsAppArchive {
         }
     }
 
-    private enum Verified: Sendable {
-        case read(Data)
-        /// Deleted from WhatsApp, or other bytes now.
-        case gone
-        case unreadable
-    }
-
-    private static func verify(_ item: WhatsAppMediaItem?, wholeRead: Bool) async -> Verified {
+    private static func verify(_ item: WhatsAppMediaItem?, wholeRead: Bool) async -> ChatArchiveRead {
         guard let item else { return wholeRead ? .gone : .unreadable }
-        return await Task.detached(priority: .utility) { () -> Verified in
+        return await Task.detached(priority: .utility) { () -> ChatArchiveRead in
             switch item.verifiedSHA1() {
             case (.ready, let sha1?): .read(sha1)
             case (.gone, _), (.changed, _): .gone
@@ -282,6 +286,34 @@ extension WhatsAppMediaItem {
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard hash == contentHash else { return (.changed, nil) }
         return (.ready, Data(Insecure.SHA1.hash(data: data)))
+    }
+}
+
+/// What reading a chat item's file gave the archive step.
+public enum ChatArchiveRead: Equatable, Sendable {
+    /// The SHA-1 of the bytes that were uploaded.
+    case read(Data)
+    /// Deleted from the chat, or other bytes now: nothing to archive it by.
+    case gone
+    case unreadable
+}
+
+/// The chats the archive step works through, whatever app they are of.
+@MainActor
+public struct ChatArchiveChats {
+    /// One album a chat that is on, also a chat nothing could be read of:
+    /// what was filed in its album is still due.
+    public var albums: [AlbumSnapshot]
+    /// The chat an album is of, by the key `WhatsAppArchiveHost.chatsOn` uses.
+    public var chatKey: @MainActor (String) -> String?
+    /// The SHA-1 of an item whose record kept none, from its file.
+    public var sha1: @MainActor (String) async -> ChatArchiveRead
+
+    public init(albums: [AlbumSnapshot], chatKey: @escaping @MainActor (String) -> String?,
+                sha1: @escaping @MainActor (String) async -> ChatArchiveRead) {
+        self.albums = albums
+        self.chatKey = chatKey
+        self.sha1 = sha1
     }
 }
 

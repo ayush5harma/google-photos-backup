@@ -161,7 +161,7 @@ cat >"$CONTENTS/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPhotoLibraryUsageDescription</key><string>Photos Backup reads the albums you select and uploads their photos and videos to your Google Photos account.</string>
-  <key>NSContactsUsageDescription</key><string>Photos Backup shows contact names in your Messages archive. Names stay on this Mac.</string>
+  <key>NSContactsUsageDescription</key><string>Photos Backup shows contact names in your Messages archive and in the list of conversations. A name leaves this Mac only as the title of the Google Photos album of a conversation you turn on.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

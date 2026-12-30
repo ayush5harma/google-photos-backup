@@ -403,7 +403,7 @@ private struct MessagesMediaPanel: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            if model.settings.messagesMedia {
+            if model.settings.backsUpMessages {
                 Button("Back Up Now") { model.backUpMessages() }
                     .disabled(model.isMessagesScanning || !model.hasAuthData)
             }

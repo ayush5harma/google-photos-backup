@@ -23,6 +23,10 @@ Requests (every field not marked optional is required):
    "timeout": 60,                                 optional, seconds per request
    "album": {"id": "..."} | {"name": "..."}}      optional
   {"command": "add-to-album", "auth_data": "...", "media_keys": [...], "album": {...}}
+  {"command": "archive", "auth_data": "...", "dedup_keys": [...]}
+
+  A dedup key is the URL-safe base64, without padding, of a file's SHA-1.
+  archive sends each key once, 500 a call.
 
   {"command": "snapshot", "auth_data": "...", "out": "/abs/file.json"}
   {"command": "replicate-plan", "source": "/abs", "target": "/abs", "ledger": "/abs", "out": "/abs",
@@ -41,10 +45,11 @@ Requests (every field not marked optional is required):
   not adding.
 
 Events all carry "type" and "v" (PROTOCOL_VERSION): version, auth, progress,
-item, item_failed, album, missing_media, album_failed, done, stopped, fatal,
-and served in a serve session; Replicate adds snapshot_progress, snapshot,
-plan, replicate_progress, replicate_item, replicate_item_failed,
-replicate_album, replicate_album_failed and replicate_done.
+item, item_failed, album, missing_media, album_failed, archived,
+archive_failed, done, stopped, fatal, and served in a serve session;
+Replicate adds snapshot_progress, snapshot, plan, replicate_progress,
+replicate_item, replicate_item_failed, replicate_album,
+replicate_album_failed and replicate_done.
 Each item is reported as soon as Google confirms it. A fatal or stopped event
 is always the last line and the exit status names its kind (EXIT_*).
 
@@ -56,6 +61,12 @@ is always the last line and the exit status names its kind (EXIT_*).
   missing_media {"media_keys"}   split_missing only, before album: keys Google
       no longer has. Both come before album_failed or fatal when the album
       step stops part-way, so an album it made is never lost.
+  archived {"dedup_keys"}   one call's keys, as soon as Google accepts them;
+      archive has no done event.
+  archive_failed {"dedup_keys", "message"}   Google refused one call's keys
+      (an HTTP 4xx other than 401, 403, 408 and 429); the run goes on. Any
+      other failure is fatal with its own kind, and the keys already reported
+      stay archived.
   fatal {"kind", "message"}   kind: auth | network | rate_limit | request |
       internal. rate_limit is Google's HTTP 429. ("storage_full" is reserved:
       gpmc 0.9.0 drops the response body that tells a full account apart from
@@ -228,6 +239,8 @@ class FailureLog(logging.Handler):
 
 # Google takes at most 500 media keys per add-to-album call (gpmc's batch).
 ALBUM_BATCH = 500
+# 2026-12-30: flag calls (set_archived) go in the size Replicate already sends.
+ARCHIVE_BATCH = ALBUM_BATCH
 
 # Every gpmc name the bridge calls, held against the fakes by
 # tests/test_gpmc_surface.py and against the bundled gpmc by
@@ -1645,6 +1658,38 @@ def _verify_originals(request: Event, client: Any, emit: Emit, stop: StopSignal)
     emit(_event("done", **counts))
     return EXIT_OK if not counts["failed"] else EXIT_INTERNAL
 
+
+def _archive(request: Event, client: Any, emit: Emit, stop: StopSignal) -> int:
+    """Archive the keys, a chunk at a time, reporting each chunk as Google
+    accepts it. Not held in stop.critical(): archiving twice is harmless, so
+    a stop need not wait for a call in flight."""
+    keys = list(dict.fromkeys(request["dedup_keys"]))
+    for start in range(0, len(keys), ARCHIVE_BATCH):
+        if stop.requested:
+            raise StopRequested
+        chunk = keys[start:start + ARCHIVE_BATCH]
+        try:
+            client.api.set_archived(chunk, True)
+        except Exception as error:
+            status = _http_status(error)
+            kind, code = _classify(error)
+            # A refusal is about these keys. Sign-in, rate limit, a timed-out
+            # request (408) and a server in trouble are about the account or
+            # the path to Google, would fail every chunk after this one, and
+            # are told apart so the app does not take them for a bridge fault.
+            # The class and the status only: Google's own words stay out of
+            # the log.
+            if kind != "internal" or status is None or not 400 <= status < 500:
+                logging.getLogger(__name__).error("archive stopped: %s, status %s", type(error).__name__, status)
+                emit(_event("fatal", kind=kind, message=str(error)))
+                return code
+            logging.getLogger(__name__).error("Google refused to archive %d items: %s, status %s", len(chunk), type(error).__name__, status)
+            emit(_event("archive_failed", dedup_keys=chunk, message=str(error)))
+        else:
+            emit(_event("archived", dedup_keys=chunk))
+    return EXIT_OK
+
+
 REPLICATE_COMMANDS = ("snapshot", "replicate-plan", "replicate-apply")
 
 
@@ -1664,7 +1709,7 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
         if command == "version":
             emit(_event("version", protocol=PROTOCOL_VERSION, gpmc=_gpmc_version(), python=platform.python_version()))
             return EXIT_OK
-        if command not in ("check-auth", "upload", "add-to-album", "verify-original", *REPLICATE_COMMANDS):
+        if command not in ("check-auth", "upload", "add-to-album", "archive", "verify-original", *REPLICATE_COMMANDS):
             raise RequestError(f"unknown command {command!r}")
 
         # Validate everything that needs no network before authenticating.
@@ -1684,6 +1729,9 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
             if not all(isinstance(key, str) and key for key in _require(request, "media_keys", list)):
                 raise RequestError("`media_keys` must be non-empty strings")
             _album(request, required=True)
+        elif command == "archive":
+            if not all(isinstance(key, str) and key for key in _require(request, "dedup_keys", list)):
+                raise RequestError("`dedup_keys` must be non-empty strings")
 
         try:
             client = _connect(request, client_factory)
@@ -1717,6 +1765,9 @@ def run(request: Any, emit: Emit, client_factory: ClientFactory = default_client
             with _kept_sessions(client, keep_sessions), stop.critical():
                 _album_step(client, request["media_keys"], request["album"], emit, stop)
             return EXIT_OK
+        if command == "archive":
+            with _kept_sessions(client, keep_sessions):
+                return _archive(request, client, emit, stop)
         return _upload(request, client, emit, failures, stop, keep_sessions)
     except StopRequested:
         emit(_event("stopped"))

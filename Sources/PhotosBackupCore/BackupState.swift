@@ -169,7 +169,7 @@ public struct BackupState: Codable, Equatable, Sendable {
                 if mirror.googleAlbumID != nil { mirrors[albumID]?.knownAssetIDs = (mirror.knownAssetIDs ?? []).union([assetID]) }
             }
         }
-        if let previous = uploaded[assetID], !WhatsAppBackup.isItem(assetID),
+        if let previous = uploaded[assetID], !ChatItems.isItem(assetID),
            previous.mediaKey != mediaKey || previous.sha1 != sha1 {
             keepChatCopies(of: previous)
         }
@@ -182,7 +182,7 @@ public struct BackupState: Codable, Equatable, Sendable {
     /// only then, as every upload scanning every record would be too slow.
     private mutating func keepChatCopies(of record: BackupRecord) {
         let copies = uploaded.filter { id, chat in
-            WhatsAppBackup.isItem(id) && (chat.mediaKey == record.mediaKey || (record.sha1 != nil && chat.sha1 == record.sha1))
+            ChatItems.isItem(id) && (chat.mediaKey == record.mediaKey || (record.sha1 != nil && chat.sha1 == record.sha1))
         }
         if !copies.isEmpty { neverArchived = (neverArchived ?? []).union(copies.keys) }
     }
@@ -194,9 +194,11 @@ public struct BackupState: Codable, Equatable, Sendable {
         for id in gone { uploaded[id]?.unarchivable = true }
     }
 
-    /// SHA-1s of the records that are not WhatsApp items.
+    /// SHA-1s of the records that are not chat items. 2026-12-31: the Mac
+    /// keeps a Messages item's SHA-1 since conversation albums; counted here
+    /// it would have kept that item itself in the main view.
     var photoHashes: Set<Data> {
-        Set(uploaded.lazy.filter { !WhatsAppBackup.isItem($0.key) }.compactMap(\.value.sha1))
+        Set(uploaded.lazy.filter { !ChatItems.isItem($0.key) }.compactMap(\.value.sha1))
     }
 
     public mutating func markArchiveRefused(_ assetIDs: [String], at date: Date) {
@@ -230,7 +232,7 @@ public struct BackupState: Codable, Equatable, Sendable {
         let forgotten = Set(assetIDs).filter { uploaded[$0].map { gone.contains($0.mediaKey) } ?? false }.sorted()
         for assetID in forgotten {
             if let record = uploaded[assetID] {
-                if !WhatsAppBackup.isItem(assetID) {
+                if !ChatItems.isItem(assetID) {
                     keepChatCopies(of: record)
                 } else if record.existing {
                     // The next upload records it as new.
@@ -362,6 +364,9 @@ public struct BackupState: Codable, Equatable, Sendable {
     public func splittingAlbumTarget(for albumID: String, title: String) -> AlbumTarget {
         var target = albumTarget(for: albumID, title: title)
         target.splitMissing = true
+        // A chat's album is made once a step: an unanswered create may have
+        // made it, and a second album of a chat cannot be told from the first.
+        if ChatItems.isChatAlbum(albumID) { target.retryCreate = false }
         return target
     }
 }

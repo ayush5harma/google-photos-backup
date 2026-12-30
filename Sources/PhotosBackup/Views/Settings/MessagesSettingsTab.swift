@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MessagesSettingsTab: View {
     @Environment(AppModel.self) private var model
+    @State private var showingChats = false
 
     var body: some View {
         @Bindable var model = model
@@ -16,7 +17,7 @@ struct MessagesSettingsTab: View {
                 }
                 HStack {
                     Button("Back Up Messages Media Now") { model.backUpMessages() }
-                        .disabled(!model.settings.messagesMedia || !model.hasAuthData || model.engine.isActive || model.isMessagesScanning)
+                        .disabled(!model.settings.backsUpMessages || !model.hasAuthData || model.engine.isActive || model.isMessagesScanning)
                     Spacer()
                     Button("Full Disk Access…") { model.openFullDiskAccess() }
                 }
@@ -25,6 +26,24 @@ struct MessagesSettingsTab: View {
             } footer: {
                 FormNote("Off unless you turn it on. Uploads copies of the images and videos on this Mac from your conversations; never message text, chat names or contacts, and it never changes Messages. macOS needs Full Disk Access for Photos Backup before it can read them.")
             }
+
+            Section {
+                LabeledContent(chosenText) {
+                    Button("Conversations…") { showingChats = true }
+                        .accessibilityIdentifier("messages.chats")
+                }
+                Toggle("Archive after adding to the album", isOn: $model.settings.messagesChatsArchive)
+                    .disabled(model.settings.messagesChats.isEmpty)
+            } header: {
+                Text("Conversation albums")
+            } footer: {
+                FormNote("Off unless you choose conversations. The photos and videos of each one go into its own Google Photos album in "
+                         + "your primary account, named after the conversation and dated by their messages. Archiving takes them out of "
+                         + "the main Google Photos view once they are in the album; what Google already had, and what this app also "
+                         + "backed up from your Photos library, stays where it is. The name is used only as the album's title. Message "
+                         + "text is never read, and Messages is never changed.")
+            }
+            .sheet(isPresented: $showingChats) { MessagesChatsSheet() }
 
             Section {
                 // 2026-10-15: Through the controller: off cancels a run in progress, on
@@ -107,6 +126,11 @@ struct MessagesSettingsTab: View {
         }
     }
 
+    private var chosenText: String {
+        let count = model.settings.messagesChats.count
+        return count == 0 ? "No conversations chosen" : "\(count.formatted()) \(count == 1 ? "conversation" : "conversations") chosen"
+    }
+
     private var messagesMediaStatus: String {
         switch model.visibleMessagesStatus {
         case .off: "Off"
@@ -121,5 +145,93 @@ struct MessagesSettingsTab: View {
     private func abbreviated(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+}
+
+/// Every conversation with a photo or video, and its switch: the one screen
+/// that shows who a conversation is with.
+struct MessagesChatsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var contacts = ContactsDirectory.access
+
+    var body: some View {
+        let chats = model.messagesChatList
+        let shown = MessagesChatList.matching(search, in: chats)
+        let on = Set(model.settings.messagesChats)
+        VStack(spacing: 0) {
+            TextField("Search conversations", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding([.horizontal, .top], 16)
+            Form {
+                // First: it decides what every row below, and its album, is called.
+                if contacts == .notDetermined, !chats.isEmpty {
+                    Section {
+                        Button("Show Contact Names…") {
+                            Task {
+                                await model.nameMessagesChats()
+                                contacts = ContactsDirectory.access
+                            }
+                        }
+                    } footer: {
+                        FormNote("Without Contacts access a conversation, and its album, is named by its number or address. With it, "
+                                 + "a contact's name becomes the title of the album in Google Photos for each conversation you turn on.")
+                    }
+                }
+                if chats.isEmpty {
+                    Section { empty }
+                } else {
+                    Section {
+                        ForEach(shown) { chat in
+                            Toggle(isOn: Binding(get: { on.contains(chat.key) }, set: { model.setMessagesChat(chat.key, on: $0) })) {
+                                Text(chat.displayName)
+                                Text(chat.countsText).monospacedDigit()
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("\(on.intersection(chats.map(\.key)).count.formatted()) of \(chats.count.formatted()) on")
+                            Spacer()
+                            if search.isEmpty {
+                                Button("Turn On All") { model.setMessagesChats(on.union(chats.map(\.key))) }
+                                Button("Turn Off All") { model.setMessagesChats([]) }
+                                    .disabled(on.isEmpty)
+                            }
+                        }
+                    } footer: {
+                        FormNote("Turning a conversation on backs up its photos and videos with your next backup, into an album in "
+                                 + "Google Photos titled with the name shown here. Turning it off stops new uploads; its album and what "
+                                 + "was archived stay as they are. \"Not on this Mac\" are photos Messages has not downloaded here: "
+                                 + "they are not sent.")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            HStack {
+                if model.messagesChatListState == .loading { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
+        }
+        .frame(width: 480, height: 580)
+        .task { await model.loadMessagesChats() }
+    }
+
+    @ViewBuilder
+    private var empty: some View {
+        switch model.messagesChatListState {
+        case .idle, .loading:
+            Text("Reading your conversations\u{2026}").foregroundStyle(.secondary)
+        case .loaded:
+            Text("No conversation has a photo or video on this Mac.").foregroundStyle(.secondary)
+        case let .failed(reason):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(reason.prefix(1).uppercased() + reason.dropFirst() + ".").foregroundStyle(.orange)
+                Button("Full Disk Access\u{2026}") { model.openFullDiskAccess() }
+            }
+        }
     }
 }

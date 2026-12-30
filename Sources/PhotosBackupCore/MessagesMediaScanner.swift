@@ -7,11 +7,20 @@ public struct MessagesMediaItem: Equatable, Sendable {
     public let id: String
     public let path: String
     public let filename: String
+    /// When the message that carried it was sent: what Google Photos dates
+    /// the item by. Known only for an item read with its conversation.
+    public let date: Date?
+    /// The conversations it was read for, by chat key; empty for an item of
+    /// all Messages media. It travels with the item through the queue, a
+    /// pause and Retry, so a conversation turned off is never sent from.
+    public let chats: Set<String>
 
-    public init(id: String, path: String, filename: String) {
+    public init(id: String, path: String, filename: String, date: Date? = nil, chats: Set<String> = []) {
         self.id = id
         self.path = path
         self.filename = filename
+        self.date = date
+        self.chats = chats
     }
 
     public var contentHash: String? {
@@ -192,6 +201,20 @@ public struct MessagesMediaScanner: Sendable {
     public static func contentHash(of file: URL) -> String? {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `contentHash` and the SHA-1 Google dedupes by, from one read: what a
+    /// conversation's item is archived by once its album holds it.
+    public static func contentHashes(of file: URL) -> (sha256: String, sha1: Data)? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        return (SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), Data(Insecure.SHA1.hash(data: data)))
+    }
+
+    /// A message date Google is given as the photo's: not before 1971 and not
+    /// more than a day ahead, the rule Android's CaptureTime keeps (#118). A
+    /// damaged date would file the photo under 2001 or the far future.
+    public static func isBelievable(_ date: Date, now: Date = Date()) -> Bool {
+        date.timeIntervalSince1970 > 31_536_000 && date < now.addingTimeInterval(86_400)
     }
 }
 

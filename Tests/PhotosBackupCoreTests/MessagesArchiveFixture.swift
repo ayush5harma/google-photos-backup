@@ -118,10 +118,11 @@ final class MessagesArchiveFixture {
     }
 
     func addAttachment(_ rowID: Int64, message: Int64, filename: String?, name: String, mime: String = "image/jpeg",
-                       sticker: Bool = false) throws {
+                       sticker: Bool = false, hidden: Bool = false) throws {
         try sql("""
-        INSERT INTO attachment (ROWID, guid, filename, mime_type, transfer_name, total_bytes, is_sticker)
-        VALUES (\(rowID), 'att-\(rowID)', \(Self.quoted(filename)), \(Self.quoted(mime)), \(Self.quoted(name)), 0, \(sticker ? 1 : 0))
+        INSERT INTO attachment (ROWID, guid, filename, mime_type, transfer_name, total_bytes, is_sticker, hide_attachment)
+        VALUES (\(rowID), 'att-\(rowID)', \(Self.quoted(filename)), \(Self.quoted(mime)), \(Self.quoted(name)), 0, \(sticker ? 1 : 0),
+            \(hidden ? 1 : 0))
         """)
         try sql("INSERT INTO message_attachment_join VALUES (\(message), \(rowID))")
     }

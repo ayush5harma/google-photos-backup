@@ -129,6 +129,21 @@ struct ChatStats: Equatable, Sendable {
     var lastDate: Int64
 }
 
+/// An attachment as one conversation carried it, with that conversation's row.
+struct ChatAttachmentRow: Equatable, Sendable {
+    var chatRowID: Int64
+    var identifier: String?
+    var displayName: String?
+    var style: Int64
+    var filename: String?
+    var transferName: String?
+    var isSticker: Bool
+    var isHidden: Bool
+    /// The earliest and latest message of the chat that carried it.
+    var firstDate: Int64?
+    var lastDate: Int64?
+}
+
 struct MessageRow: Equatable, Sendable {
     var rowID: Int64
     var guid: String
@@ -217,6 +232,32 @@ final class MessagesDatabase {
             participants[row.int(0), default: []].append(row.int(1))
         }
         return participants
+    }
+
+    /// Every attachment of every conversation, one row per pair, in
+    /// attachment order. No column of a message but its date is selected.
+    func chatAttachments() throws -> [ChatAttachmentRow] {
+        let c = { self.column("c", "chat", $0) }
+        let a = { self.column("a", "attachment", $0) }
+        let date = "nullif(\(column("m", "message", "date")), 0)"
+        let sql = """
+        SELECT c.ROWID, \(c("chat_identifier")), \(c("display_name")), \(c("style")), \(a("filename")), \(a("transfer_name")),
+               \(a("is_sticker")), \(a("hide_attachment")), min(\(date)), max(\(date))
+        FROM attachment a JOIN message_attachment_join ma ON ma.attachment_id = a.ROWID
+        JOIN message m ON m.ROWID = ma.message_id
+        JOIN chat_message_join j ON j.message_id = m.ROWID
+        JOIN chat c ON c.ROWID = j.chat_id
+        GROUP BY a.ROWID, c.ROWID ORDER BY a.ROWID, c.ROWID
+        """
+        var rows: [ChatAttachmentRow] = []
+        try run(sql) { row in
+            try Task.checkCancellation()
+            rows.append(ChatAttachmentRow(chatRowID: row.int(0), identifier: row.string(1), displayName: row.string(2),
+                                          style: row.int(3), filename: row.string(4), transferName: row.string(5),
+                                          isSticker: row.int(6) != 0, isHidden: row.int(7) != 0,
+                                          firstDate: row.optionalInt(8), lastDate: row.optionalInt(9)))
+        }
+        return rows
     }
 
     func stats() throws -> [Int64: ChatStats] {

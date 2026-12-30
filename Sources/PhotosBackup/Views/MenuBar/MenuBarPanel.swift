@@ -448,7 +448,7 @@ private struct PanelMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.settings.messagesMedia {
+            if model.settings.backsUpMessages {
                 PanelMenuRow(title: model.isMessagesScanning ? "Looking for Messages Media…" : "Back Up Messages Media",
                              symbol: "photo.on.rectangle") {
                     model.backUpMessages()

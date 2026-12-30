@@ -108,7 +108,7 @@ final class AccountRunner {
         case let .only(id): id == primary
         case .chosen, .every: true
         }
-        let withMessages = messages && messagesGo && model.settings.messagesMedia
+        let withMessages = messages && messagesGo && model.settings.backsUpMessages
         return ready.compactMap { id in
             let turn = Turn(account: id, photos: photos.contains(id), messages: withMessages && id == primary)
             return turn.photos || turn.messages ? turn : nil

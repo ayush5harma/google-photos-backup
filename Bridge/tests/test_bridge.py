@@ -83,15 +83,19 @@ class FakeApi:
         if self.client.album_gone or set(media_keys) & self.client.dead_keys:
             raise FakeHTTPError(404)
 
+    def set_archived(self, dedup_keys, is_archived):
+        self.client.archive_calls.append((list(dedup_keys), is_archived))
+        error = self.client.archive_errors.pop(0) if self.client.archive_errors else None
+        if error:
+            raise error
+        return {}
+
     # Replicate's calls: the bridge tests of those use fakes of their own
     # (test_replicate_*.py); these exist so the declared surface is held here too.
     def get_library_state(self, sync_token=""):
         raise NotImplementedError
 
     def get_library_page_init(self, resume_token=""):
-        raise NotImplementedError
-
-    def set_archived(self, dedup_keys, is_archived):
         raise NotImplementedError
 
     def set_favorite(self, dedup_key, is_favorite):
@@ -121,10 +125,14 @@ class FakeClient:
     """Behaves like gpmc.Client for the calls the bridge makes."""
 
     def __init__(self, existing=(), failing=(), auth_error=None, album_error=None, on_album=None, odd_keys=None,
-                 dead_keys=(), album_gone=False, append_error=None, on_append=None, flaky=(), read_error=None):
+                 dead_keys=(), album_gone=False, append_error=None, on_append=None, flaky=(), read_error=None,
+                 archive_errors=()):
         self.api = FakeApi(auth_error)
         self.read_calls = []
         self.read_error = read_error
+        # One entry per set_archived call, in order: an error to raise or None.
+        self.archive_errors = list(archive_errors)
+        self.archive_calls = []
         self.dead_keys = set(dead_keys)
         self.album_gone = album_gone
         self.append_error = append_error
@@ -826,6 +834,102 @@ class OtherCommandTests(unittest.TestCase):
             code, events, _ = run(request, FakeClient())
             self.assertEqual(code, gpmc_bridge.EXIT_REQUEST, request)
             self.assertEqual(events[0]["kind"], "request", request)
+
+
+def archive(keys):
+    return {"command": "archive", "auth_data": AUTH, "dedup_keys": keys}
+
+
+# 2026-12-30: one more than Google's 500 a call, so there is a second chunk.
+TWO_CHUNKS = [f"dedup-{i}" for i in range(501)]
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_keys_are_archived_and_reported(self):
+        client = FakeClient()
+        code, events, _ = run(archive(["a", "b"]), client)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual(client.archive_calls, [(["a", "b"], True)])
+        self.assertEqual(events, [{"type": "archived", "v": 1, "dedup_keys": ["a", "b"]}])
+
+    def test_keys_go_in_chunks_of_500_each_reported_on_its_own(self):
+        client = FakeClient()
+        code, events, _ = run(archive(TWO_CHUNKS), client)
+
+        self.assertEqual(code, gpmc_bridge.EXIT_OK)
+        self.assertEqual([keys for keys, _ in client.archive_calls], [TWO_CHUNKS[:500], TWO_CHUNKS[500:]])
+        self.assertEqual([e["dedup_keys"] for e in of_type(events, "archived")], [TWO_CHUNKS[:500], TWO_CHUNKS[500:]])
+
+    def test_a_repeated_key_is_sent_once_in_the_order_given(self):
+        client = FakeClient()
+        run(archive(["b", "a", "b", "c", "a"]), client)
+
+        self.assertEqual(client.archive_calls, [(["b", "a", "c"], True)])
+
+    def test_a_refused_chunk_is_reported_and_the_next_one_still_goes(self):
+        for status in (400, 404):
+            with self.subTest(status):
+                client = FakeClient(archive_errors=[FakeHTTPError(status)])
+                with self.assertLogs("gpmc_bridge", "ERROR") as log:
+                    code, events, _ = run(archive(TWO_CHUNKS), client)
+
+                self.assertEqual(code, gpmc_bridge.EXIT_OK)
+                self.assertEqual(of_type(events, "archive_failed"),
+                                 [{"type": "archive_failed", "v": 1, "dedup_keys": TWO_CHUNKS[:500], "message": f"{status} Client Error"}])
+                self.assertEqual([e["dedup_keys"] for e in of_type(events, "archived")], [TWO_CHUNKS[500:]])
+                self.assertEqual(of_type(events, "fatal"), [])
+                self.assertNotIn("dedup-", "\n".join(log.output))
+
+    def test_any_other_failure_ends_the_run_and_keeps_what_was_reported(self):
+        cases = [
+            (FakeHTTPError(429), "rate_limit", gpmc_bridge.EXIT_RATE_LIMIT),
+            (FakeHTTPError(401), "auth", gpmc_bridge.EXIT_AUTH),
+            (FakeHTTPError(403), "auth", gpmc_bridge.EXIT_AUTH),
+            # 408 is a request that timed out, not a no to these keys.
+            (FakeHTTPError(408), "network", gpmc_bridge.EXIT_NETWORK),
+            (FakeHTTPError(503), "network", gpmc_bridge.EXIT_NETWORK),
+            (ConnectionError("Connection aborted."), "network", gpmc_bridge.EXIT_NETWORK),
+            (RuntimeError("unexpected"), "internal", gpmc_bridge.EXIT_INTERNAL),
+        ]
+        keys = [f"dedup-{i}" for i in range(1001)]
+        for error, kind, exit_code in cases:
+            with self.subTest(str(error)):
+                client = FakeClient(archive_errors=[None, error])
+                with self.assertLogs("gpmc_bridge", "ERROR"):
+                    code, events, _ = run(archive(keys), client)
+
+                self.assertEqual(code, exit_code)
+                self.assertEqual(len(client.archive_calls), 2)
+                self.assertEqual([e["dedup_keys"] for e in of_type(events, "archived")], [keys[:500]])
+                self.assertEqual(of_type(events, "archive_failed"), [])
+                self.assertEqual((events[-1]["type"], events[-1]["kind"]), ("fatal", kind))
+
+    def test_bad_keys_are_a_request_error_before_signing_in(self):
+        bad = [{"command": "archive", "auth_data": AUTH}, archive([]), archive("a"), archive(["a", 1]), archive(["a", ""])]
+        for request in bad:
+            with self.subTest(request.get("dedup_keys", "missing")):
+                code, events, calls = run(request, FakeClient())
+
+                self.assertEqual(code, gpmc_bridge.EXIT_REQUEST)
+                self.assertEqual(events[0]["kind"], "request")
+                self.assertEqual(calls, [])
+
+    def test_a_stop_before_the_next_chunk_ends_in_stopped(self):
+        # What SIGTERM does between calls raises at once; a stop only noted
+        # (no raise reached the loop) must still send nothing more.
+        for name, ask in (("raised", gpmc_bridge.StopSignal.request),
+                          ("noted", lambda stop: setattr(stop, "requested", True))):
+            with self.subTest(name):
+                stop = gpmc_bridge.StopSignal()
+                client = FakeClient()
+                code, events, _ = run(archive(TWO_CHUNKS), client, stop=stop,
+                                      on_event=lambda event: event["type"] == "archived" and ask(stop))
+
+                self.assertEqual(code, gpmc_bridge.EXIT_STOPPED)
+                self.assertEqual(len(client.archive_calls), 1)
+                self.assertEqual([e["dedup_keys"] for e in of_type(events, "archived")], [TWO_CHUNKS[:500]])
+                self.assertEqual(events[-1], {"type": "stopped", "v": 1})
 
 
 class ProcessTests(unittest.TestCase):

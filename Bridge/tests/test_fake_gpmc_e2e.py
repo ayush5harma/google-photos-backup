@@ -6,6 +6,8 @@ what Google "holds" in a ledger file, so these runs also prove that state
 carries from one bridge process to the next.
 """
 
+import base64
+import hashlib
 import json
 import os
 import signal
@@ -175,6 +177,20 @@ class FakeGpmcEndToEndTests(unittest.TestCase):
         albums = self.ledger_data()["albums"]
         self.assertEqual(list(albums), [album_id])
         self.assertEqual(len(albums[album_id]["media_keys"]), 3)
+
+    def test_a_serve_session_archives_what_it_uploaded(self):
+        self.given()
+        items = self.stage("a.jpg", "b.jpg")
+        digests = [hashlib.sha1(Path(item["path"]).read_bytes()) for item in items]
+        keys = [base64.urlsafe_b64encode(digest.digest()).decode().rstrip("=") for digest in digests]
+        code, events, err = self.serve(self.request(items),
+                                       {"command": "archive", "auth_data": AUTH, "dedup_keys": keys[:1]})
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual([e["code"] for e in self.of_type(events, "served")], [0, 0])
+        self.assertEqual([e["dedup_keys"] for e in self.of_type(events, "archived")], [keys[:1]])
+        held = self.ledger_data()["items"]
+        self.assertEqual([held[digest.hexdigest()]["archived"] for digest in digests], [1, 0])
 
     def test_stop_keeps_what_was_confirmed(self):
         self.given(delay=0.4)

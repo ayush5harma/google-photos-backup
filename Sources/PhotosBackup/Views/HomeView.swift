@@ -171,7 +171,7 @@ private struct OverviewHero: View {
             case .idle:
                 if model.hasAuthData {
                     BackUpNowButton(prominent: true)
-                        .disabled(!model.canReadPhotos && !model.settings.messagesMedia)
+                        .disabled(!model.canReadPhotos && !model.settings.backsUpMessages)
                 } else {
                     Button { model.beginSignIn() } label: { Label("Sign In with Google…", systemImage: "person.crop.circle") }
                         .buttonStyle(.borderedProminent)
