@@ -163,11 +163,3 @@ on subsequent passes. A completed pass wraps to the beginning so attachments
 downloaded later can be discovered. This reconciliation rehashes older local
 files; large libraries can therefore incur recurring disk work even when no
 new upload is needed.
-
-With conversations chosen (Conversation albums), the same pass first reads the
-snapshot by conversation (`MessagesChatReader`): only the chosen conversations'
-files are opened, their hashes are cached by file stamp so a later pass opens
-only what is new, and each item carries the date of its message. The engine
-uploads them through the Messages queue, then adds each conversation's uploaded
-items to its album and archives what the album confirmed (`WhatsAppArchive`,
-the rule shared with WhatsApp chats on iOS).

@@ -703,9 +703,6 @@ The conversations chosen for **Conversation albums** are kept as `messagesChats`
 (a short hash of each conversation's identifier, never a name, number or
 address) and **Archive after adding to the album** as `messagesChatsArchive`
 (on by default).
-The conversations chosen for **Conversation albums** are kept as `messagesChats`
-(a hash of each conversation's identifier, never a name, number or address), and
-**Archive after adding to the album** as `messagesChatsArchive` (on).
 
 ### Account
 
@@ -748,7 +745,8 @@ uploaded once.
   it (**Show Contact Names…** on the list), else it is the number or address
   Messages shows. It is used on that list and as the album's title, and nowhere
   else: settings, the backup record, the timeline, logs and reports carry only
-  the hash and counts.
+  the hash and counts, and the timeline says "a conversation's album". Two
+  conversations with the same name get a short mark after the title.
 - Each item is dated by the message that carried it. The file on disk is dated
   when Messages downloaded it to this Mac, so the copy that is uploaded gets
   the message's date instead. A date before 1971 or more than a day ahead is
@@ -763,6 +761,7 @@ uploaded once.
   A photo or video that Messages has not downloaded to this Mac is counted as
   "not on this Mac": it is not sent, not a failure, and is found by a later run
   once it is here.
+  Media of messages in Recently Deleted is not read.
 - With **Archive after adding to the album** on, an item leaves the main Google
   Photos view once its album confirmed it. An item Google Photos already had,
   and one the app also backed up from your Photos library, is added to the
@@ -773,49 +772,12 @@ uploaded once.
 - An album is created once and found again by the id the app recorded, never by
   its title. If the answer to a create is lost, the next run may create a
   second album with the same title; the first can be deleted in Google Photos.
-- Turning a conversation off stops new uploads from it. Its album and what was
-  archived stay. Changing the primary account clears the choices.
+- Turning a conversation off stops new uploads from it at once, also in a
+  backup that is running. Its album and what was archived stay. Changing the
+  primary account clears the choices.
 - Nothing is ever removed from Messages or from Google Photos.
 
 Windows, Android, iPhone and iPad have no Messages source.
-
-### Conversation albums
-
-Mac only. **Settings > Messages > Conversations…** lists every conversation that
-has a photo or video, with a switch each; none is on until you turn it on, and
-it works with or without the Messages media switch above. For a conversation
-that is on:
-
-- Its photos and videos on this Mac are uploaded to the primary account, each
-  once however many conversations carried it, and dated by its message (the
-  staged copy's modified time is set to the message's date; a date before 1971
-  or more than a day ahead is not believed, and the file's own date is used).
-- They go into one Google Photos album, titled with the conversation's name
-  and " – iMessage". The album is created once and found again by its recorded
-  id, never by its title. Two conversations with the same name get a short mark
-  after the title. Without Contacts access the name is the number or address.
-- With **Archive after adding to the album** on, an item is archived once its
-  album has confirmed it, so it shows in the album and not in the main Google
-  Photos view. What Google Photos already had, and what the app knows is also
-  in your Photos library, is never archived. Turning the switch off archives
-  nothing more and unarchives nothing.
-- A photo Messages has not downloaded to this Mac is counted as "not on this
-  Mac" on the list and in the status: it is not sent and is not a failure.
-- Stickers, hidden attachments, link previews, audio and documents are skipped.
-  Recently Deleted messages are not read.
-
-Message text is never selected from the database. A conversation's name is
-shown on the list and used as the album's title, and nowhere else: settings and
-the backup record keep a hash, and the timeline says "a conversation's album".
-Only the files of conversations that are on are opened. Messages itself is
-never changed: nothing is removed from a conversation after it is backed up.
-
-Items the Messages media switch uploaded before a conversation was turned on
-are not sent again: they are added to its album from the record, and archived
-by the same rule. When the primary account changes, the chosen conversations
-are cleared together with Messages media. If an album could not be created
-because Google gave no answer, the next backup creates it again; an album from
-the unanswered attempt may then be left empty in Google Photos.
 
 ## Messages archive
 
