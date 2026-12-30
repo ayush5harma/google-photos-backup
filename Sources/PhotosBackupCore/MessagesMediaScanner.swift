@@ -7,11 +7,15 @@ public struct MessagesMediaItem: Equatable, Sendable {
     public let id: String
     public let path: String
     public let filename: String
+    /// When the message that carried it was sent: what Google Photos dates
+    /// the item by. Known only for an item read with its conversation.
+    public let date: Date?
 
-    public init(id: String, path: String, filename: String) {
+    public init(id: String, path: String, filename: String, date: Date? = nil) {
         self.id = id
         self.path = path
         self.filename = filename
+        self.date = date
     }
 
     public var contentHash: String? {
