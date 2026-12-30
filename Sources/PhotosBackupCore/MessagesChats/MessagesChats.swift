@@ -79,6 +79,26 @@ public struct MessagesChat: Equatable, Sendable, Identifiable {
     }
 }
 
+extension MessagesChat {
+    /// The row's name on the Conversations list.
+    public var displayName: String { name ?? "Conversation \(key.prefix(6))" }
+
+    /// What the row says it holds. What is not on this Mac is said apart:
+    /// it is neither sent nor a failure.
+    public var countsText: String {
+        let held = "\(photos.formatted()) \(photos == 1 ? "photo" : "photos"), \(videos.formatted()) \(videos == 1 ? "video" : "videos")"
+        return skipped.notOnThisMac > 0 ? "\(held), \(skipped.notOnThisMac.formatted()) not on this Mac" : held
+    }
+}
+
+public enum MessagesChatList {
+    public static func matching(_ search: String, in chats: [MessagesChat]) -> [MessagesChat] {
+        let wanted = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return chats }
+        return chats.filter { $0.displayName.range(of: wanted, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+}
+
 /// One photo or video by its content, however many conversations carried it.
 public struct MessagesChatItem: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case photo, video }

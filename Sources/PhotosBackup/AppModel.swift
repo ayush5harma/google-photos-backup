@@ -340,6 +340,13 @@ final class AppModel {
     /// Where Messages keeps its library: the user's home, or a made-up one
     /// in a test.
     @ObservationIgnored var messagesHome = UserHome.directory
+    /// Asks for Contacts, so the list and the albums carry names in place
+    /// of numbers, and reads the list again with them.
+    func nameMessagesChats() async {
+        _ = await ContactsDirectory.requestAccess()
+        await loadMessagesChats()
+    }
+
     /// Who the conversations are with: Contacts, when access was given.
     @ObservationIgnored var messagesContactNames: @MainActor () async -> HandleNames = { await ContactsDirectory.names() }
     /// Content hashes of the conversations' files already read, so the next
@@ -1122,7 +1129,9 @@ final class AppModel {
             return Result {
                 let report = try MessagesChatReader(configuration: configuration, wants: { wanted.contains($0) },
                                                     checkpoint: { store.merge($0, session: session) }).scan()
-                store.replace(report.known, session: session)
+                // A read for the list hashes nothing, and may end after a
+                // scan that did: it must not put an older cache back.
+                if !wanted.isEmpty { store.replace(report.known, session: session) }
                 return report
             }
         }.value
@@ -1145,11 +1154,13 @@ final class AppModel {
         #if DEBUG
         if Snapshots.isRequested { return }
         #endif
-        guard messagesChatListState != .loading else { return }
+        guard messagesChatListState != .loading, !isMessagesScanning else { return }
         messagesChatListState = .loading
         switch await readMessagesChats(wanted: []) {
         case let .success(report):
-            messagesChatList = report.chats
+            // A scan that ended meanwhile counted the chosen conversations
+            // by content; this read counted them by file.
+            if messagesChatListState == .loading { messagesChatList = report.chats }
             messagesChatListState = .loaded
         case let .failure(error):
             messagesChatListState = .failed(Self.describe(error))

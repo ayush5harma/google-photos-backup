@@ -699,6 +699,9 @@ storage is guaranteed. The tab also shows the conditions right now, such as
 | Database copies to keep | `archiveSnapshotsToKeep` | 7 | 0 to 30; 0 keeps none |
 
 The cursor of the last bounded Messages media scan is kept as `messagesCursor`.
+The conversations chosen for **Conversation albums** are kept as `messagesChats`
+(a hash of each conversation's identifier, never a name, number or address), and
+**Archive after adding to the album** as `messagesChatsArchive` (on).
 
 ### Account
 
@@ -726,6 +729,44 @@ a temporary database snapshot, checks that local files stay inside the
 attachment directory, and identifies media by SHA-256. Messages needs Full Disk
 Access for Photos Backup. Back Up Messages Media Now and
 `photosbackup://backup/messages-media` run only this source.
+
+### Conversation albums
+
+Mac only. **Settings > Messages > Conversations…** lists every conversation that
+has a photo or video, with a switch each; none is on until you turn it on, and
+it works with or without the Messages media switch above. For a conversation
+that is on:
+
+- Its photos and videos on this Mac are uploaded to the primary account, each
+  once however many conversations carried it, and dated by its message (the
+  staged copy's modified time is set to the message's date; a date before 1971
+  or more than a day ahead is not believed, and the file's own date is used).
+- They go into one Google Photos album, titled with the conversation's name
+  and " – iMessage". The album is created once and found again by its recorded
+  id, never by its title. Two conversations with the same name get a short mark
+  after the title. Without Contacts access the name is the number or address.
+- With **Archive after adding to the album** on, an item is archived once its
+  album has confirmed it, so it shows in the album and not in the main Google
+  Photos view. What Google Photos already had, and what the app knows is also
+  in your Photos library, is never archived. Turning the switch off archives
+  nothing more and unarchives nothing.
+- A photo Messages has not downloaded to this Mac is counted as "not on this
+  Mac" on the list and in the status: it is not sent and is not a failure.
+- Stickers, hidden attachments, link previews, audio and documents are skipped.
+  Recently Deleted messages are not read.
+
+Message text is never selected from the database. A conversation's name is
+shown on the list and used as the album's title, and nowhere else: settings and
+the backup record keep a hash, and the timeline says "a conversation's album".
+Only the files of conversations that are on are opened. Messages itself is
+never changed: nothing is removed from a conversation after it is backed up.
+
+Items the Messages media switch uploaded before a conversation was turned on
+are not sent again: they are added to its album from the record, and archived
+by the same rule. When the primary account changes, the chosen conversations
+are cleared together with Messages media. If an album could not be created
+because Google gave no answer, the next backup creates it again; an album from
+the unanswered attempt may then be left empty in Google Photos.
 
 ## Messages archive
 

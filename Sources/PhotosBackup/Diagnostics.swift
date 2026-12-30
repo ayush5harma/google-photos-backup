@@ -165,6 +165,8 @@ final class Diagnostics {
             .init("Pause on battery", onOff(settings.pauseOnBattery)),
             .init("Pause in Low Power Mode", onOff(settings.pauseInLowPowerMode)),
             .init("Messages media", onOff(settings.messagesMedia)),
+            // A count: a conversation is never named in a report.
+            .init("Conversation albums", "\(settings.messagesChats.count)"),
             .init("Messages archive", onOff(settings.messagesArchive)),
             .init("Selected albums", "\(model.state.selectedAlbumIDs.count)"),
         ]
@@ -187,7 +189,7 @@ final class Diagnostics {
         case .restricted: .restricted
         default: .notDetermined
         }
-        snapshot.messagesFeatureOn = settings.messagesMedia || settings.messagesArchive
+        snapshot.messagesFeatureOn = settings.backsUpMessages || settings.messagesArchive
         if snapshot.messagesFeatureOn { snapshot.fullDiskAccess = Self.hasFullDiskAccess() }
         snapshot.automaticBackups = settings.automatic
         snapshot.backedUp = summary.backedUp
