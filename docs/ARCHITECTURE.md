@@ -153,9 +153,13 @@ With conversations chosen, the pass first reads the library by conversation
 (`MessagesChatReader`): one query joins attachments to their messages and
 chats, selecting of a message only its date, and only the files of chosen
 conversations are opened and hashed. Those items carry the date of their
-message and the engine files them into one album per conversation after they
-upload, then archives what the album confirmed (`WhatsAppArchive`, the rule
-WhatsApp chats use on iPhone). Hashes of files already read are cached by path
+message and the keys of the conversations they were read for, so an item whose
+conversations are all off is dropped before every batch, also after a pause or
+Retry. The engine files them into one album per conversation after they upload,
+500 a request, and archives what the albums hold as the last step of the run,
+after the Photos passes (`WhatsAppArchive`, the rule WhatsApp chats use on
+iPhone): a Photos item with the same bytes has its record by then and keeps
+the item in the main view. Hashes of files already read are cached by path
 hash, size and modified time, so a later pass opens only new files.
 
 Scans have a five-minute budget and persist a row cursor to reach later files
