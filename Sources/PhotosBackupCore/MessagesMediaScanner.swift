@@ -10,12 +10,17 @@ public struct MessagesMediaItem: Equatable, Sendable {
     /// When the message that carried it was sent: what Google Photos dates
     /// the item by. Known only for an item read with its conversation.
     public let date: Date?
+    /// The conversations it was read for, by chat key; empty for an item of
+    /// all Messages media. It travels with the item through the queue, a
+    /// pause and Retry, so a conversation turned off is never sent from.
+    public let chats: Set<String>
 
-    public init(id: String, path: String, filename: String, date: Date? = nil) {
+    public init(id: String, path: String, filename: String, date: Date? = nil, chats: Set<String> = []) {
         self.id = id
         self.path = path
         self.filename = filename
         self.date = date
+        self.chats = chats
     }
 
     public var contentHash: String? {

@@ -14,9 +14,6 @@ public enum MessagesChatBackup {
     }
 
     public static func isItem(_ id: String) -> Bool { id.hasPrefix(itemPrefix) }
-
-    /// What a log line says in place of a conversation's name.
-    public static let spokenTitle = "a Messages conversation"
 }
 
 /// Why the library could not be read. No case carries a path, a name or an

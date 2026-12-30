@@ -46,6 +46,8 @@ final class MessagesConversationRunTests: XCTestCase {
         Keychain.refusedDeletesForTesting = []
         for account in Keychain.app.accounts() { try? Keychain.app.delete(account: account) }
         try? FileManager.default.removeItem(at: support)
+        // The made-up Messages library: each test builds its own.
+        try? FileManager.default.removeItem(at: support.deletingLastPathComponent().appendingPathComponent("home", isDirectory: true))
         try? FileManager.default.removeItem(at: ledgerURL)
         try? FileManager.default.removeItem(at: runtime.appendingPathComponent("fake_gpmc_scenario.json"))
         AppEnvironment.defaults.removePersistentDomain(forName: AppEnvironment.bundleID + ".sandbox")
@@ -70,7 +72,7 @@ final class MessagesConversationRunTests: XCTestCase {
     }
 
     /// Made-up attachments, each with the date of the message that carried it.
-    private func media(_ names: [String], sent: Date?) throws -> [MessagesMediaItem] {
+    private func media(_ names: [String], sent: Date?, chat: String? = nil) throws -> [MessagesMediaItem] {
         let folder = support.deletingLastPathComponent().appendingPathComponent("conversation", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return try names.enumerated().map { index, name in
@@ -79,7 +81,7 @@ final class MessagesConversationRunTests: XCTestCase {
             let url = folder.appendingPathComponent("\(name).jpg")
             try bytes.write(to: url)
             return MessagesMediaItem(id: "messages:\(digest)", path: url.path, filename: "Messages-\(digest.prefix(12)).jpg",
-                                     date: sent?.addingTimeInterval(Double(index) * 60))
+                                     date: sent?.addingTimeInterval(Double(index) * 60), chats: [chat ?? Self.chat])
         }
     }
 
@@ -220,7 +222,7 @@ final class MessagesConversationRunTests: XCTestCase {
     /// Two conversations as they were read, the second turned off since.
     private func twoConversations() throws -> (kept: [MessagesMediaItem], off: [MessagesMediaItem], albums: ConversationAlbums) {
         let sent = Date(timeIntervalSince1970: 1_600_000_000)
-        let kept = try media(["kept"], sent: sent), off = try media(["off"], sent: sent)
+        let kept = try media(["kept"], sent: sent), off = try media(["off"], sent: sent, chat: "fedcba9876543210")
         let other = MessagesChatBackup.albumID(for: "fedcba9876543210")
         let albums = ConversationAlbums(albums: [
             AlbumSnapshot(id: albumID, title: Self.title, kind: .user, assetIDs: kept.map(\.id)),
@@ -261,6 +263,89 @@ final class MessagesConversationRunTests: XCTestCase {
         let stored = try XCTUnwrap(google["items"] as? [String: [String: Any]])
         XCTAssertEqual((stored[try Self.sha1(read.off[0])]?["archived"] as? NSNumber)?.intValue ?? 0, 0)
         XCTAssertEqual((stored[try Self.sha1(read.kept[0])]?["archived"] as? NSNumber)?.intValue, 1)
+    }
+
+    /// What a pause, a halted run or Retry leaves queued carries no album
+    /// with it: the item itself must say which conversation it was read for.
+    func testAQueuedItemOfAConversationTurnedOffIsNotSentWhateverBroughtItBack() async throws {
+        let model = try await signedIn()
+        let off = try media(["left-queued"], sent: Date(timeIntervalSince1970: 1_600_000_000), chat: "fedcba9876543210")
+
+        model.engine.backUp(messages: off, includingPhotos: false)
+        try await settle(model)
+
+        XCTAssertNil(model.state.uploaded[off[0].id], "its conversation is off")
+        XCTAssertEqual((try? counter("uploads")) ?? 0, 0, "nothing was sent")
+    }
+
+    /// The rule that keeps a photo of yours in the main view, through the
+    /// engine: an item whose bytes the Photos library also backed up is filed
+    /// and never archived. (That the Photos passes of a run come before the
+    /// archive step cannot be shown here: a Photos export needs PhotoKit.)
+    func testAnItemThatIsAlsoBackedUpFromPhotosIsFiledAndStaysInTheMainView() async throws {
+        let model = try await signedIn()
+        let items = try media(["also-in-photos", "only-here"], sent: Date(timeIntervalSince1970: 1_600_000_000))
+        let key = "fake-" + (try Self.sha1(items[0])).prefix(24)
+        model.state.recordUpload(assetID: "photos-asset", mediaKey: String(key), existing: true)
+
+        model.engine.backUp(messages: items, conversations: conversation(items), includingPhotos: false)
+        try await settle(model)
+
+        XCTAssertEqual(model.state.mirrors[albumID]?.addedAssetIDs, Set(items.map(\.id)))
+        let stored = try XCTUnwrap(try ledger()["items"] as? [String: [String: Any]])
+        XCTAssertEqual((stored[try Self.sha1(items[0])]?["archived"] as? NSNumber)?.intValue ?? 0, 0)
+        XCTAssertEqual((stored[try Self.sha1(items[1])]?["archived"] as? NSNumber)?.intValue, 1)
+    }
+
+    /// Backed up, then cleared from Messages: what the album holds is still
+    /// archived by the hash its record kept, with no file left to read.
+    func testWhatTheAlbumHoldsIsArchivedAfterItsFilesLeftMessages() async throws {
+        let model = try await signedIn()
+        model.settings.messagesChatsArchive = false
+        let items = try media(["a", "b"], sent: Date(timeIntervalSince1970: 1_600_000_000))
+        model.engine.backUp(messages: items, conversations: conversation(items), includingPhotos: false)
+        try await settle(model)
+        XCTAssertEqual(try counter("flag_calls"), 0)
+        for item in items { try FileManager.default.removeItem(atPath: item.path) }
+
+        model.settings.messagesChatsArchive = true
+        model.engine.backUp(messages: [], conversations: ConversationAlbums(), includingPhotos: false)
+        try await settle(model)
+
+        let stored = try XCTUnwrap(try ledger()["items"] as? [String: [String: Any]])
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertTrue(stored.values.allSatisfy { ($0["archived"] as? NSNumber)?.intValue == 1 })
+        XCTAssertEqual(try counter("uploads"), 2, "nothing was sent again")
+    }
+
+    /// More than Google takes in one album call: filed 500 at a time, each
+    /// step recorded, so a run cut short leaves an album the app knows.
+    func testALargeConversationIsFiledFiveHundredAtATime() async throws {
+        let model = try await signedIn()
+        let items = try media((0..<501).map { "n\($0)" }, sent: Date(timeIntervalSince1970: 1_600_000_000))
+
+        model.engine.backUp(messages: items, conversations: conversation(items), includingPhotos: false)
+        try await settle(model, timeout: 300)
+
+        XCTAssertEqual(model.state.mirrors[albumID]?.addedAssetIDs.count, 501)
+        let albums = try XCTUnwrap(try ledger()["albums"] as? [String: [String: Any]])
+        XCTAssertEqual(albums.count, 1)
+        XCTAssertEqual((albums.values.first?["media_keys"] as? [String])?.count, 501)
+        let filed = model.diagnostics.events.map(\.message).filter { $0.contains("to a conversation's album") }
+        XCTAssertEqual(filed.count, 2, "one line a step: 500, then 1")
+        XCTAssertTrue(filed.contains { $0.contains("500 items") } && filed.contains { $0.contains("1 item ") })
+    }
+
+    /// The account the choices were made for is gone: they go with it, so a
+    /// sign-in to another account sends nothing unasked.
+    func testRemovingTheOnlyAccountClearsTheChosenConversations() async throws {
+        let model = try await signedIn()
+        XCTAssertEqual(model.settings.messagesChats, [Self.chat])
+
+        await model.removeAccount(account)
+
+        XCTAssertEqual(model.settings.messagesChats, [])
+        XCTAssertEqual(model.visibleMessagesStatus, .off)
     }
 
     // MARK: - From the owner's choice
@@ -361,6 +446,50 @@ final class MessagesConversationRunTests: XCTestCase {
         XCTAssertEqual(try counter("uploads"), 2)
     }
 
+    /// A switch turned on while the library is being read must not throw the
+    /// read away: it may be the Messages part of a whole backup.
+    func testTurningAnotherConversationOnDuringTheReadDoesNotAbandonIt() async throws {
+        let chosen = "+15550100", other = "+15550199"
+        let library = try library(chosen: chosen, other: other, sent: Date(timeIntervalSince1970: 1_600_000_000))
+        let model = try await signedIn()
+        model.messagesHome = library.home
+        model.setMessagesChats([AccountLibrary.reference(for: chosen)])
+        // Runs inside the scan, before the files are read.
+        model.messagesContactNames = {
+            model.setMessagesChat(AccountLibrary.reference(for: other), on: true)
+            return HandleNames()
+        }
+
+        await model.scanMessages(includingPhotos: false, trigger: .manual)
+        try await settle(model)
+
+        let stored = try XCTUnwrap(try ledger()["items"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(stored.keys), Set(try library.chosen.map(Self.sha1)), "the conversation chosen before the read is backed up")
+    }
+
+    /// A switch turned off while the library is being read: that
+    /// conversation's files are not opened from then on, and the rest go on.
+    func testAConversationTurnedOffDuringTheReadIsNotOpened() async throws {
+        let chosen = "+15550100", other = "+15550199"
+        let library = try library(chosen: chosen, other: other, sent: Date(timeIntervalSince1970: 1_600_000_000))
+        let model = try await signedIn()
+        model.messagesHome = library.home
+        model.setMessagesChats([AccountLibrary.reference(for: chosen), AccountLibrary.reference(for: other)])
+        model.messagesContactNames = {
+            model.setMessagesChat(AccountLibrary.reference(for: chosen), on: false)
+            return HandleNames()
+        }
+
+        await model.scanMessages(includingPhotos: false, trigger: .manual)
+        try await settle(model)
+
+        let stored = try XCTUnwrap(try ledger()["items"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(stored.keys), [try Self.sha1(library.other)], "only the conversation still on")
+        let cache = try JSONDecoder().decode([WhatsAppFileStamp: String].self,
+                                             from: Data(contentsOf: support.appendingPathComponent("messages-chat-hashes.json")))
+        XCTAssertEqual(cache.count, 1, "the other conversation's two files were never opened")
+    }
+
     /// Google refusing the album must not name the conversation anywhere, and
     /// nothing is archived that is not in its album.
     func testARefusedAlbumNamesNoConversationAndArchivesNothing() async throws {
@@ -378,6 +507,7 @@ final class MessagesConversationRunTests: XCTestCase {
         XCTAssertEqual(try counter("flag_calls"), 0)
         XCTAssertTrue(model.diagnostics.events.contains { $0.isProblem && $0.message.contains("conversation") })
         XCTAssertFalse(model.diagnostics.events.contains { $0.message.contains("Someone") || $0.message.contains("Private") })
-        XCTAssertFalse(model.engine.lastError?.contains("Someone") ?? false)
+        let said = try XCTUnwrap(model.engine.lastError, "the failure is told")
+        XCTAssertFalse(said.contains("Someone") || said.contains("Private"))
     }
 }

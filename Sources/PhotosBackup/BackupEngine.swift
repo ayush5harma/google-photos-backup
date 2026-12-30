@@ -255,10 +255,12 @@ final class BackupEngine {
     /// The conversations the Messages queue is filed into: the primary's
     /// alone, like the queue itself.
     @ObservationIgnored private var conversations = ConversationAlbums()
-    /// The albums an add was asked for in this run, and whether its archive
-    /// step ran: each once a run, so a refusal cannot keep the run going.
+    /// The albums an add was asked for since the last read: each once, so a
+    /// refusal cannot keep the run going.
     @ObservationIgnored private var conversationsTried: Set<String> = []
-    @ObservationIgnored private var conversationsArchived = false
+    /// A Messages read was handed to this run: its end archives what the
+    /// conversations' albums hold.
+    @ObservationIgnored private var conversationsRead = false
     /// The rows being exported or sent; Retry leaves these alone.
     @ObservationIgnored private var inFlight = Set<String>()
     /// Lives across runs: Google's hold does not end because a run did. One
@@ -374,6 +376,7 @@ final class BackupEngine {
         let dropped = messages.count + deviceItems.count
         messages = []
         conversations = ConversationAlbums()
+        conversationsRead = false
         deviceItems = []
         deviceSource?.releaseSelectedDeviceAfterImport()
         deviceSource = nil
@@ -506,15 +509,28 @@ final class BackupEngine {
     func backUp(messages items: [MessagesMediaItem], conversations albums: ConversationAlbums = ConversationAlbums(),
                 includingPhotos: Bool, trigger: RunTrigger = .manual) {
         guard !refusedByReplicate(trigger) else { return }
+        // A queued item read again takes what the newer read knows of it:
+        // the date of its message and the conversations it is in.
+        let read = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        messages = messages.map { read[$0.id] ?? $0 }
         let queued = Set(messages.map(\.id))
         let pending = items.filter { model.state.uploaded[$0.id] == nil && !queued.contains($0.id) }
         messages.append(contentsOf: pending)
-        // The newest read stands: a conversation turned off since is not in it.
+        // The newest read stands, and each album gets its one try again.
         conversations = albums
+        conversationsTried = []
         dropConversationsTurnedOff()
         // Items a primary's part that ended early left queued start the run
         // as new ones would: the scan finds them again, already queued.
-        guard !messages.isEmpty || hasConversationWork(in: model.state) else { return }
+        guard !messages.isEmpty || hasConversationWork(in: model.state) || hasArchiveWork(in: model.state) else {
+            // Nothing to do, and no run to hand it to: nothing is kept.
+            if task == nil {
+                conversations = ConversationAlbums()
+                conversationsRead = false
+            }
+            return
+        }
+        conversationsRead = true
         // A run already going keeps its photos: Messages-only may narrow a
         // run that is about to start, never one in progress.
         if task == nil {
@@ -567,6 +583,7 @@ final class BackupEngine {
         discardPickedFiles()
         messages = []
         conversations = ConversationAlbums()
+        conversationsRead = false
         deviceItems = []
         nextPlans = nil
         retryAccounts = []
@@ -780,7 +797,7 @@ final class BackupEngine {
         meter = ThroughputMeter()
         rateLimits.runStarted()
         unstartedRecord = nil
-        let messagesAlone = (!messages.isEmpty || !conversations.isEmpty) && picked.isEmpty && deviceItems.isEmpty
+        let messagesAlone = (!messages.isEmpty || conversationsRead) && picked.isEmpty && deviceItems.isEmpty
         lanes = plans.map { plan in
             let lane = makeLane(plan)
             let messagesPart = messagesAlone && plan.account == model.primaryAccount?.id && !plan.photos
@@ -857,6 +874,16 @@ final class BackupEngine {
         // The primary's part ended early: its queues wait for its next run
         // rather than make this one start again at once.
         if primaryLane?.halted == true, hasQueuedPrimaryOnlyWork { return .halted }
+        // Photos go first (#148): the archive step runs once this run's
+        // Photos passes have nothing left. A conversation's item that is also
+        // a Photos item has its Photos record by then and stays in the main
+        // view; archived before it, it could not be brought back (Google
+        // keeps one copy, and the app has no unarchive).
+        if conversationsRead, let primary = primaryLane, !primary.halted {
+            await archiveConversations(primary)
+            if phase == .pausing { phase = .paused }
+            if phase == .stopping || phase == .paused { return .halted }
+        }
         return .ranOut
     }
 
@@ -898,18 +925,16 @@ final class BackupEngine {
 
     // MARK: - Conversation albums
 
-    /// Off means off at once, also for what was read before the switch was
-    /// turned: the album is not filled, and its items are not sent unless
-    /// all Messages media is on, when they are Messages media like any other.
+    /// Off means off at once, whatever brought the item here: read before
+    /// the switch was turned, kept over a pause, left by a run that ended
+    /// early or put back by Retry. The album is not filled, and an item read
+    /// only for conversations that are now off is not sent, unless all
+    /// Messages media is on, when it is Messages media like any other.
     private func dropConversationsTurnedOff() {
-        guard !conversations.isEmpty else { return }
         let on = Set(model.settings.messagesChats)
-        let kept = conversations.albums.filter { MessagesChatBackup.chatKey(of: $0.id).map(on.contains) ?? false }
-        guard kept.count != conversations.albums.count else { return }
-        let wanted = Set(kept.flatMap(\.assetIDs))
-        let dropped = Set(conversations.albums.flatMap(\.assetIDs)).subtracting(wanted)
-        conversations.albums = kept
-        if !model.settings.messagesMedia { messages.removeAll { dropped.contains($0.id) } }
+        conversations.albums.removeAll { !(MessagesChatBackup.chatKey(of: $0.id).map(on.contains) ?? false) }
+        guard !model.settings.messagesMedia else { return }
+        messages.removeAll { !$0.chats.isEmpty && $0.chats.isDisjoint(with: on) }
     }
 
     /// A conversation's items that are uploaded and not yet in its album.
@@ -918,40 +943,56 @@ final class BackupEngine {
         return album.assetIDs.filter { state.uploaded[$0] != nil && !filed.contains($0) }
     }
 
-    /// Whether a run has anything left to do for the conversations: an
-    /// uploaded item not in its album yet, or one in its album to archive.
+    /// Whether the queue has album work left: an uploaded item not yet in
+    /// its conversation's album.
     private func hasConversationWork(in state: BackupState) -> Bool {
-        guard !conversations.isEmpty else { return false }
-        if conversations.albums.contains(where: { !conversationsTried.contains($0.id) && !conversationAdds($0, state).isEmpty }) {
-            return true
+        conversations.albums.contains { !conversationsTried.contains($0.id) && !conversationAdds($0, state).isEmpty }
+    }
+
+    /// What the archive step looks at: each conversation that is on, with
+    /// what was read of it now and what its album already holds. The second
+    /// part lets an item be archived after its file left Messages (backed
+    /// up, then cleared there): its record kept the SHA-1.
+    private func archiveAlbums(_ state: BackupState) -> [AlbumSnapshot] {
+        let read = Dictionary(conversations.albums.map { ($0.id, $0.assetIDs) }, uniquingKeysWith: { first, _ in first })
+        return model.settings.messagesChats.sorted().compactMap { key in
+            let id = MessagesChatBackup.albumID(for: key)
+            let members = Set(read[id] ?? []).union(state.mirrors[id]?.addedAssetIDs ?? [])
+            return members.isEmpty ? nil : AlbumSnapshot(id: id, title: "", kind: .user, assetIDs: members.sorted())
         }
-        return !conversationsArchived && model.settings.messagesChatsArchive
-            && !WhatsAppArchive.due(albums: conversations.albums, state: state).isEmpty
+    }
+
+    private func hasArchiveWork(in state: BackupState) -> Bool {
+        model.settings.messagesChatsArchive && !WhatsAppArchive.due(albums: archiveAlbums(state), state: state).isEmpty
     }
 
     /// The conversations' part of the primary's queue, once its uploads are
-    /// through: each album's new members in one call, then the archive step.
-    /// No hold on many adds here, unlike a linked Photos album: the album is
-    /// the app's own and nobody takes a photo out of it by hand unseen.
+    /// through: each album's new members, 500 a request as for a Photos
+    /// album. The album's id is recorded after each request, so a run cut
+    /// short leaves an album the app knows and fills further. No hold on many
+    /// adds here, unlike a linked Photos album: the album is the app's own.
     private func fileConversations(_ lane: AccountLane) async -> Outcome {
         for album in conversations.albums where !conversationsTried.contains(album.id) {
             let adds = conversationAdds(album, record(lane))
             guard !adds.isEmpty else { continue }
             conversationsTried.insert(album.id)
-            let before = record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0
-            let outcome = await addToAlbum(adds, albumID: album.id, albumTitle: album.title, lane: lane)
-            let filed = (record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0) - before
-            // Counts only: a conversation is never named in the timeline.
-            if filed > 0 { model.log(.messages, "Added \(Self.items(filed)) to a conversation's album\(to(lane)).") }
-            switch outcome {
-            case .halt: return endPart(lane)
-            case .progressed: return .progressed
-            case .nothing: continue
+            var outcome = Outcome.nothing
+            for start in stride(from: 0, to: adds.count, by: BackupPlanner.albumBatchSize) {
+                let before = record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0
+                let step = await addToAlbum(Array(adds[start..<min(start + BackupPlanner.albumBatchSize, adds.count)]),
+                                            albumID: album.id, albumTitle: album.title, lane: lane)
+                let filed = (record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0) - before
+                // Counts only: a conversation is never named in the timeline.
+                if filed > 0 { model.log(.messages, "Added \(Self.items(filed)) to a conversation's album\(to(lane)).") }
+                if step == .halt { return endPart(lane) }
+                // Refused, or none of it could be added: the rest of this
+                // album waits for the next backup.
+                guard step == .progressed else { break }
+                outcome = .progressed
             }
+            if outcome == .progressed { return .progressed }
         }
-        guard !conversationsArchived, model.settings.messagesChatsArchive, !shouldHalt, !lane.halted else { return .nothing }
-        conversationsArchived = true
-        return await archiveConversations(lane)
+        return .nothing
     }
 
     private static func items(_ count: Int) -> String {
@@ -962,9 +1003,10 @@ final class BackupEngine {
     /// the rule WhatsApp chats follow (WhatsAppArchive): never what Google
     /// already had, never what is also a Photos item. What fails is due
     /// again next run.
-    private func archiveConversations(_ lane: AccountLane) async -> Outcome {
-        let albums = conversations.albums
-        guard !WhatsAppArchive.due(albums: albums, state: record(lane)).isEmpty else { return .nothing }
+    private func archiveConversations(_ lane: AccountLane) async {
+        guard model.settings.messagesChatsArchive, !shouldHalt else { return }
+        let albums = archiveAlbums(record(lane))
+        guard !WhatsAppArchive.due(albums: albums, state: record(lane)).isEmpty else { return }
         let files = conversations.items
         let chats = ChatArchiveChats(albums: albums, chatKey: { MessagesChatBackup.chatKey(of: $0) }, sha1: { id in
             // Not read this time: deleted from Messages since it was filed.
@@ -991,8 +1033,6 @@ final class BackupEngine {
         if left > 0, phase != .stopping {
             model.log(.messages, "\(Self.items(left)) in a conversation's album could not be archived; the next backup tries again.")
         }
-        if phase == .stopping { return .halt }
-        return outcome.archived > 0 ? .progressed : .nothing
     }
 
     /// One archive call. Google refusing these keys is told apart from the
@@ -1169,9 +1209,13 @@ final class BackupEngine {
         picked.removeAll { state.uploaded[$0] != nil || failed.contains($0) }
         discardPickedFiles()
         messages.removeAll { state.uploaded[$0.id] != nil || failed.contains($0.id) }
-        conversations = ConversationAlbums()
+        // A paused run keeps what it was filing: Resume carries on with the
+        // albums and the archive step, not with the uploads alone.
+        if phase != .paused {
+            conversations = ConversationAlbums()
+            conversationsRead = false
+        }
         conversationsTried = []
-        conversationsArchived = false
         deviceItems.removeAll { state.uploaded[$0.id] != nil || failed.contains($0.id) }
         if deviceItems.isEmpty {
             deviceSource?.releaseSelectedDeviceAfterImport()
