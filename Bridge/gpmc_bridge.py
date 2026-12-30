@@ -1677,11 +1677,13 @@ def _archive(request: Event, client: Any, emit: Emit, stop: StopSignal) -> int:
             # request (408) and a server in trouble are about the account or
             # the path to Google, would fail every chunk after this one, and
             # are told apart so the app does not take them for a bridge fault.
+            # The class and the status only: Google's own words stay out of
+            # the log.
             if kind != "internal" or status is None or not 400 <= status < 500:
-                logging.getLogger(__name__).exception("archive stopped")
+                logging.getLogger(__name__).error("archive stopped: %s, status %s", type(error).__name__, status)
                 emit(_event("fatal", kind=kind, message=str(error)))
                 return code
-            logging.getLogger(__name__).exception("Google refused to archive %d items", len(chunk))
+            logging.getLogger(__name__).error("Google refused to archive %d items: %s, status %s", len(chunk), type(error).__name__, status)
             emit(_event("archive_failed", dedup_keys=chunk, message=str(error)))
         else:
             emit(_event("archived", dedup_keys=chunk))
