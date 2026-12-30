@@ -217,6 +217,104 @@ final class MessagesConversationRunTests: XCTestCase {
         XCTAssertTrue(items.allSatisfy { record.uploaded[$0.id]?.archived == true })
     }
 
+    // MARK: - From the owner's choice
+
+    /// A made-up Messages library under a home folder: two conversations,
+    /// with the real table and column names. Built with the system sqlite3,
+    /// as the app's own Messages scanner reads with it.
+    private func library(chosen: String, other: String, sent: Date) throws -> (home: URL, chosen: [URL], other: URL) {
+        let home = support.deletingLastPathComponent().appendingPathComponent("home", isDirectory: true)
+        let attachments = home.appendingPathComponent("Library/Messages/Attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
+        func file(_ name: String) throws -> URL {
+            let url = attachments.appendingPathComponent(name)
+            try Data("\(name)-\(UUID().uuidString)".utf8).write(to: url)
+            return url
+        }
+        let files = try [file("a1.jpg"), file("a2.mov")], off = try file("b1.jpg")
+        func nanos(_ date: Date) -> Int64 { Int64(date.timeIntervalSinceReferenceDate) * 1_000_000_000 }
+        let sql = """
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, style INTEGER, chat_identifier TEXT, service_name TEXT, display_name TEXT);
+        CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT, service TEXT);
+        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, date INTEGER);
+        CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, transfer_name TEXT, is_sticker INTEGER DEFAULT 0,
+            hide_attachment INTEGER DEFAULT 0);
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER DEFAULT 0);
+        CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+        CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+        INSERT INTO chat VALUES (1, 'any;-;\(chosen)', 45, '\(chosen)', 'iMessage', NULL), (2, 'any;-;\(other)', 45, '\(other)', 'iMessage', NULL);
+        INSERT INTO handle VALUES (1, '\(chosen)', 'iMessage'), (2, '\(other)', 'iMessage');
+        INSERT INTO chat_handle_join VALUES (1, 1), (2, 2);
+        INSERT INTO message VALUES (1, 'm1', 'never read', \(nanos(sent))), (2, 'm2', 'never read', \(nanos(sent.addingTimeInterval(60)))),
+            (3, 'm3', 'never read', \(nanos(sent)));
+        INSERT INTO chat_message_join VALUES (1, 1, 0), (1, 2, 0), (2, 3, 0);
+        INSERT INTO attachment (ROWID, guid, filename, transfer_name) VALUES
+            (1, 'a1', '~/Library/Messages/Attachments/a1.jpg', 'IMG_1.jpg'),
+            (2, 'a2', '~/Library/Messages/Attachments/a2.mov', 'IMG_2.mov'),
+            (3, 'b1', '~/Library/Messages/Attachments/b1.jpg', 'IMG_3.jpg'),
+            (4, 'gone', '~/Library/Messages/Attachments/never-downloaded.jpg', 'IMG_4.jpg');
+        INSERT INTO message_attachment_join VALUES (1, 1), (2, 2), (3, 3), (2, 4);
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [home.appendingPathComponent("Library/Messages/chat.db").path, sql]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "the fixture database was made")
+        return (home, files, off)
+    }
+
+    private static func sha1(_ url: URL) throws -> String {
+        Insecure.SHA1.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// From the switch to Google: only the chosen conversation's files are
+    /// sent, into an album titled after it, and the other is only listed.
+    func testOnlyTheChosenConversationIsSentFromALibrary() async throws {
+        let chosen = "+15550100", other = "+15550199"
+        let sent = Date(timeIntervalSince1970: 1_600_000_000)
+        let library = try library(chosen: chosen, other: other, sent: sent)
+        let model = try await signedIn()
+        model.messagesHome = library.home
+        // Never the Contacts of the Mac the test runs on (reading them from
+        // the test process also took 74 s, measured 2026-12-31).
+        model.messagesContactNames = { HandleNames() }
+        model.setMessagesChat(AccountLibrary.reference(for: chosen), on: true)
+        model.setMessagesChat(Self.chat, on: false)
+        XCTAssertEqual(model.settings.messagesChats, [AccountLibrary.reference(for: chosen)])
+        XCTAssertFalse(model.settings.messagesMedia, "all Messages media stays off")
+
+        await model.scanMessages(includingPhotos: false, trigger: .manual)
+        try await settle(model)
+
+        XCTAssertEqual(Set(model.messagesChatList.map(\.key)), [AccountLibrary.reference(for: chosen), AccountLibrary.reference(for: other)])
+        XCTAssertEqual(model.messagesChatList.first { $0.key == AccountLibrary.reference(for: chosen) }?.skipped.notOnThisMac, 1)
+        let google = try ledger()
+        let stored = try XCTUnwrap(google["items"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(stored.keys), Set(try library.chosen.map(Self.sha1)), "only the chosen conversation's two files")
+        XCTAssertNil(stored[try Self.sha1(library.other)])
+        XCTAssertEqual((stored[try Self.sha1(library.chosen[1])]?["time"] as? NSNumber)?.int64Value, Int64((sent.timeIntervalSince1970 + 60) * 1000))
+        XCTAssertTrue(stored.values.allSatisfy { ($0["archived"] as? NSNumber)?.intValue == 1 })
+        let albums = try XCTUnwrap(google["albums"] as? [String: [String: Any]])
+        XCTAssertEqual(albums.values.map { $0["name"] as? String }, ["\(chosen) – iMessage"])
+        XCTAssertEqual((albums.values.first?["media_keys"] as? [String])?.count, 2)
+        XCTAssertFalse(model.diagnostics.events.contains { $0.message.contains(chosen) || $0.message.contains(other) },
+                       "no conversation is named in the timeline")
+        if case let .ready(found, skipped, _) = model.visibleMessagesStatus {
+            XCTAssertEqual(found, 2)
+            XCTAssertEqual(skipped, 1, "the photo that is not on this Mac is its own count")
+        } else {
+            XCTFail("the scan did not end ready")
+        }
+
+        // Turned off: nothing more is read or sent, and nothing is unarchived.
+        model.setMessagesChat(AccountLibrary.reference(for: chosen), on: false)
+        XCTAssertEqual(model.visibleMessagesStatus, .off)
+        await model.scanMessages(includingPhotos: false, trigger: .manual)
+        try await settle(model)
+        XCTAssertEqual(try counter("uploads"), 2)
+    }
+
     /// Google refusing the album must not name the conversation anywhere, and
     /// nothing is archived that is not in its album.
     func testARefusedAlbumNamesNoConversationAndArchivesNothing() async throws {

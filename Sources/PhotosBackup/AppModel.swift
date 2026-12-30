@@ -31,6 +31,9 @@ struct BackupSettings: Codable, Equatable {
     /// "Archive after adding to the album": on by default, as for WhatsApp
     /// chats; turning it off unarchives nothing.
     var messagesChatsArchive = true
+    /// Whether anything of Messages goes to Google Photos: all its media, or
+    /// the conversations chosen.
+    var backsUpMessages: Bool { messagesMedia || !messagesChats.isEmpty }
 
     // General
     var showInDock = true
@@ -173,6 +176,11 @@ struct AppPaths {
                         logs: support.appendingPathComponent("Logs", isDirectory: true),
                         staging: AppEnvironment.cachesDirectory.appendingPathComponent("Staging", isDirectory: true))
     }()
+}
+
+enum MessagesChatListState: Equatable {
+    case idle, loading, loaded
+    case failed(String)
 }
 
 enum MessagesStatus: Equatable {
@@ -325,6 +333,20 @@ final class AppModel {
     var showingSignIn = false
     private(set) var runtimeDescription = "Checking..."
     private(set) var messagesStatus: MessagesStatus = .off
+    /// The conversations last read, for the Conversations list. Their names
+    /// live here only: never in settings, the record or the timeline.
+    private(set) var messagesChatList: [MessagesChat] = []
+    private(set) var messagesChatListState: MessagesChatListState = .idle
+    /// Where Messages keeps its library: the user's home, or a made-up one
+    /// in a test.
+    @ObservationIgnored var messagesHome = UserHome.directory
+    /// Who the conversations are with: Contacts, when access was given.
+    @ObservationIgnored var messagesContactNames: @MainActor () async -> HandleNames = { await ContactsDirectory.names() }
+    /// Content hashes of the conversations' files already read, so the next
+    /// scan opens only what is new (a 14 GB conversation took minutes to
+    /// hash, measured 2026-12-30).
+    @ObservationIgnored private lazy var messagesHashes =
+        WhatsAppHashStore(url: paths.support.appendingPathComponent("messages-chat-hashes.json"))
     @ObservationIgnored lazy var engine = BackupEngine(model: self)
     /// Takes each backup through the accounts one after another.
     @ObservationIgnored lazy var runner = AccountRunner(model: self)
@@ -659,7 +681,7 @@ final class AppModel {
         return summary
     }
 
-    var visibleMessagesStatus: MessagesStatus { settings.messagesMedia ? messagesStatus : .off }
+    var visibleMessagesStatus: MessagesStatus { settings.backsUpMessages ? messagesStatus : .off }
     var isMessagesScanning: Bool { messagesStatus == .scanning }
 
     var selectedAlbums: [LibraryAlbum] { albums.filter { state.selectedAlbumIDs.contains($0.id) } }
@@ -870,7 +892,7 @@ final class AppModel {
         if changed || (old.automatic && !settings.automatic) { updateScheduleMarks { $0.forget() } }
         if settings.automatic, changed || !old.automatic { keepScheduleSlot() }
         guard changed || settings.automatic != old.automatic || settings.onboardingCompleted != old.onboardingCompleted
-            || settings.messagesMedia != old.messagesMedia else { return }
+            || settings.backsUpMessages != old.backsUpMessages else { return }
         syncScheduleAgent()
         // As the Android app does: a choice that is due as it is made starts.
         // A running backup is left to finish.
@@ -887,7 +909,7 @@ final class AppModel {
     /// primary.
     private var canBackUp: Bool {
         let albums = library.isAuthorized && !targetAccounts.isEmpty
-        let messages = settings.messagesMedia && runnableAccounts.contains { $0.id == primaryAccount?.id }
+        let messages = settings.backsUpMessages && runnableAccounts.contains { $0.id == primaryAccount?.id }
         return albums || messages
     }
 
@@ -1000,7 +1022,7 @@ final class AppModel {
         // persisted settings. They render the UI without touching private data.
         if Snapshots.isRequested { return }
         #endif
-        guard settings.messagesMedia else {
+        guard settings.backsUpMessages else {
             messagesStatus = .off
             return
         }
@@ -1015,35 +1037,150 @@ final class AppModel {
         }
         messagesStatus = .scanning
         let generation = messagesScanGeneration
-        let root = MessagesMediaScanner.defaultConfiguration()
-        let configuration = MessagesMediaScanner.Configuration(attachmentsRoot: root.attachmentsRoot, database: root.database,
-                                                               homeDirectory: root.homeDirectory, cursor: settings.messagesCursor)
-        let result = await Task.detached(priority: .utility) {
-            Result { try MessagesMediaScanner(configuration: configuration).scan() }
-        }.value
-        guard messagesScanGeneration == generation, settings.messagesMedia, hasAuthData else { return }
-        switch result {
-        case let .success(report):
-            // Messages media goes to the primary account only; while a pass
-            // is on another account, the items wait for the next one.
-            guard activeAccountID == primaryAccount?.id else {
-                messagesStatus = .idle
-                return
+        var failure: String?
+        var unavailable = 0
+
+        // The chosen conversations first: their items carry the dates of
+        // their messages, and win over the same bytes found without one.
+        var conversations = ConversationAlbums()
+        var dated: [MessagesMediaItem] = []
+        let chatsOn = Set(settings.messagesChats)
+        if !chatsOn.isEmpty {
+            switch await readMessagesChats(wanted: chatsOn) {
+            case let .success(report):
+                guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+                messagesChatList = report.chats
+                messagesChatListState = .loaded
+                // Asked again: one turned off during the read is left out.
+                let albums = report.albums(on: Set(settings.messagesChats))
+                let members = Set(albums.flatMap(\.assetIDs))
+                dated = report.items.filter { members.contains($0.id) }.sorted { $0.timestamp > $1.timestamp }
+                    .map { MessagesMediaItem(id: $0.id, path: $0.url.path, filename: $0.filename, date: $0.date) }
+                conversations = ConversationAlbums(albums: albums, items: dated)
+                unavailable = report.chats.filter { chatsOn.contains($0.key) }.reduce(0) { $0 + $1.skipped.notOnThisMac }
+            case let .failure(error):
+                guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+                failure = Self.describe(error)
             }
-            let pending = report.items.filter { state.uploaded[$0.id] == nil }
-            // 2026-10-14: after reaching the tail, rescan from row zero so an
-            // attachment skipped while iCloud had not downloaded it can be found later.
-            settings.messagesCursor = report.nextCursor ?? 0
-            messagesStatus = .ready(found: pending.count, skipped: report.skipped, partial: report.nextCursor != nil)
-            engine.backUp(messages: pending, includingPhotos: includingPhotos, trigger: trigger)
-            if includingPhotos, pending.isEmpty, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
-        case let .failure(error):
-            messagesStatus = .failed(MessagesMediaScanner.describe(error))
+        }
+
+        var loose: [MessagesMediaItem] = []
+        var partial = false
+        if settings.messagesMedia {
+            let root = MessagesMediaScanner.defaultConfiguration()
+            let configuration = MessagesMediaScanner.Configuration(attachmentsRoot: root.attachmentsRoot, database: root.database,
+                                                                   homeDirectory: root.homeDirectory, cursor: settings.messagesCursor)
+            let result = await Task.detached(priority: .utility) {
+                Result { try MessagesMediaScanner(configuration: configuration).scan() }
+            }.value
+            guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+            switch result {
+            case let .success(report):
+                loose = report.items
+                // 2026-10-14: after reaching the tail, rescan from row zero so an
+                // attachment skipped while iCloud had not downloaded it can be found later.
+                settings.messagesCursor = report.nextCursor ?? 0
+                unavailable += report.skipped
+                partial = report.nextCursor != nil
+            case let .failure(error):
+                failure = failure ?? MessagesMediaScanner.describe(error)
+            }
+        }
+
+        if let failure, conversations.isEmpty, loose.isEmpty {
+            messagesStatus = .failed(failure)
             // A Messages scan is additive. Its failure must never prevent
             // a selected Photos-library backup from running.
             if includingPhotos, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
+            return
+        }
+        // Messages media goes to the primary account only; while a pass
+        // is on another account, the items wait for the next one.
+        guard activeAccountID == primaryAccount?.id else {
+            messagesStatus = .idle
+            return
+        }
+        let datedIDs = Set(dated.map(\.id))
+        let pending = (dated + loose.filter { !datedIDs.contains($0.id) }).filter { state.uploaded[$0.id] == nil }
+        messagesStatus = .ready(found: pending.count, skipped: unavailable, partial: partial)
+        engine.backUp(messages: pending, conversations: conversations, includingPhotos: includingPhotos, trigger: trigger)
+        if includingPhotos, pending.isEmpty, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
+    }
+
+    // MARK: - Conversation albums
+
+    /// Reads the library by conversation, opening only the files of `wanted`.
+    /// Contact names are used when Contacts access was given; without it a
+    /// conversation shows by its address, as it does in Messages.
+    private func readMessagesChats(wanted: Set<String>) async -> Result<MessagesChatReport, any Error> {
+        let names = await messagesContactNames()
+        let store = messagesHashes
+        let home = messagesHome
+        let result = await Task.detached(priority: .utility) { () -> Result<MessagesChatReport, any Error> in
+            let session = store.session()
+            let configuration = MessagesChatReader.Configuration.standard(home: home, names: names, known: store.known())
+            return Result {
+                let report = try MessagesChatReader(configuration: configuration, wants: { wanted.contains($0) },
+                                                    checkpoint: { store.merge($0, session: session) }).scan()
+                store.replace(report.known, session: session)
+                return report
+            }
+        }.value
+        return result
+    }
+
+    /// The same words the Messages scanner uses for no access, which the
+    /// status views turn into the Full Disk Access prompt.
+    private static func describe(_ error: any Error) -> String {
+        switch error as? MessagesChatReadError {
+        case .needsFullDiskAccess, .databaseMissing: MessagesMediaScanner.describe(MessagesMediaScanner.ScanError.attachmentsUnavailable)
+        case .snapshotFailed: MessagesMediaScanner.describe(MessagesMediaScanner.ScanError.snapshotFailed)
+        default: MessagesMediaScanner.describe(MessagesMediaScanner.ScanError.databaseUnavailable)
         }
     }
+
+    /// For the Conversations list: which conversations there are. No
+    /// attachment is opened, because none is wanted.
+    func loadMessagesChats() async {
+        #if DEBUG
+        if Snapshots.isRequested { return }
+        #endif
+        guard messagesChatListState != .loading else { return }
+        messagesChatListState = .loading
+        switch await readMessagesChats(wanted: []) {
+        case let .success(report):
+            messagesChatList = report.chats
+            messagesChatListState = .loaded
+        case let .failure(error):
+            messagesChatListState = .failed(Self.describe(error))
+        }
+    }
+
+    func setMessagesChat(_ key: String, on: Bool) {
+        setMessagesChats(on ? Set(settings.messagesChats).union([key]) : Set(settings.messagesChats).subtracting([key]))
+    }
+
+    /// Off: nothing more of the conversation is read or sent. Its album and
+    /// what was archived stay as they are.
+    func setMessagesChats(_ keys: Set<String>) {
+        guard keys != Set(settings.messagesChats) else { return }
+        messagesScanGeneration += 1
+        settings.messagesChats = keys.sorted()
+        if !settings.backsUpMessages {
+            messagesStatus = .off
+            engine.stop()
+        } else if messagesStatus == .off || messagesStatus == .scanning {
+            messagesStatus = .idle
+        }
+    }
+
+    #if DEBUG
+    /// Fixture screenshots: a made-up list, never the real library.
+    func showMessagesChatsFixture(_ chats: [MessagesChat]) {
+        messagesChatList = chats
+        messagesChatListState = .loaded
+    }
+    #endif
 
     /// Also re-applied after every photosbackup:// link: LaunchServices
     /// turns an app it delivers a URL to back into a Dock app (measured
@@ -1064,7 +1201,7 @@ final class AppModel {
     func setMessagesMedia(_ enabled: Bool) {
         messagesScanGeneration += 1
         settings.messagesMedia = enabled
-        messagesStatus = enabled ? .idle : .off
+        messagesStatus = settings.backsUpMessages ? .idle : .off
         if !enabled {
             settings.messagesCursor = 0
             engine.stop()
@@ -1073,7 +1210,7 @@ final class AppModel {
 
     func cancelMessagesScan() {
         messagesScanGeneration += 1
-        if settings.messagesMedia { messagesStatus = .idle }
+        if settings.backsUpMessages { messagesStatus = .idle }
     }
 
     /// Stops the run and the rest of the pass: no other account starts.
@@ -1363,8 +1500,10 @@ final class AppModel {
         cancelMessagesScan()
         settings.messagesCursor = 0
         guard previous != nil, let primary = primaryAccount else { return }
-        if settings.messagesMedia {
+        if settings.backsUpMessages {
             settings.messagesMedia = false
+            // A conversation's album belongs to the account it was made in.
+            settings.messagesChats = []
             messagesStatus = .off
             log(.messages, "Messages media is off: the primary account is now \(primary.title), and Messages media goes only where it was "
                 + "turned on. Turn it on again in Settings to send it there.")
