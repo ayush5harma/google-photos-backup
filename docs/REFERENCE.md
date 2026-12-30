@@ -772,7 +772,8 @@ uploaded once.
   album and stays in the main view. Turning the switch off unarchives nothing.
 - The archive step is the last thing a backup does, after the photos of your
   Photos library, so a photo that is in a conversation and in an album you back
-  up from Photos has its Photos record by then and stays in the main view.
+  up from Photos has its Photos record by then and stays in the main view,
+  unless its upload from Photos failed in that backup.
   Known limit: a photo archived from a conversation and backed up from your
   Photos library only by a later backup stays archived, because Google Photos
   keeps one copy of it; unarchive it in Google Photos to see it in the main
@@ -780,7 +781,8 @@ uploaded once.
 - What an album holds is archived by the hash the upload record kept, so it is
   still archived after its file has left Messages. An item uploaded by a
   version before 0.15.0 has no kept hash: it is archived while its file is
-  still in Messages, and left in the main view once the file is gone.
+  still in Messages, and left in the main view once a whole read of its
+  conversation no longer finds the file.
 - Items that **Back up photos and videos from Messages** uploaded before their
   conversation was chosen are added to its album from the record, without a
   second upload, and are then archived like the rest.
@@ -789,10 +791,12 @@ uploaded once.
   step, so a backup cut short goes on with the same album. If the answer to
   the create itself is lost, the next run may create a second album with the
   same title; the first, with up to 500 items, can be deleted in Google Photos.
-- Turning a conversation off stops new uploads from it at once: in a backup
-  that is running or paused, for what Retry would put back, and in a read in
-  progress, which opens no more of its files. Turning a conversation on or off
-  never stops a backup that is running. Its album and what was archived stay.
+- Turning a conversation off stops new uploads from it: in a backup that is
+  running, paused or waiting (offline, on battery, held by Google), for what
+  Retry would put back, and in a read in progress, which opens no more of its
+  files. Only a batch already on its way to Google finishes (20 items by
+  default). Turning a conversation on or off, also the last one, never stops a
+  backup that is running. Its album and what was archived stay.
 - The choices belong to the primary account. Changing it, or removing the only
   account, clears them; choose them again for the new account.
 - Reading the chosen conversations has no five-minute budget, unlike the scan

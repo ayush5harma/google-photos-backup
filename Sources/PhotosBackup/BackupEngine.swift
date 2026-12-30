@@ -79,12 +79,16 @@ struct ConversationAlbums {
     /// Those items by id. The archive step reads the file of a record that
     /// kept no SHA-1 (an upload from before 2026-12-31).
     var items: [String: MessagesMediaItem] = [:]
+    /// The conversations read whole this time, by chat key. Only for those
+    /// does "not among the items" mean the file has left Messages.
+    var covered: Set<String> = []
 
     init() {}
 
-    init(albums: [AlbumSnapshot], items: [MessagesMediaItem]) {
+    init(albums: [AlbumSnapshot], items: [MessagesMediaItem], covered: Set<String>? = nil) {
         self.albums = albums
         self.items = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.covered = covered ?? Set(albums.compactMap { MessagesChatBackup.chatKey(of: $0.id) })
     }
 
     var isEmpty: Bool { albums.isEmpty }
@@ -937,6 +941,16 @@ final class BackupEngine {
         messages.removeAll { !$0.chats.isEmpty && $0.chats.isDisjoint(with: on) }
     }
 
+    /// Of these ids, the queued items read only for conversations that are
+    /// off now. Asked again after every wait: offline, on battery or held by
+    /// Google a batch can wait for hours, and the switch can be turned
+    /// meanwhile.
+    private func turnedOff(_ ids: [String]) -> Set<String> {
+        guard !model.settings.messagesMedia else { return [] }
+        let on = Set(model.settings.messagesChats), asked = Set(ids)
+        return Set(messages.lazy.filter { asked.contains($0.id) && !$0.chats.isEmpty && $0.chats.isDisjoint(with: on) }.map(\.id))
+    }
+
     /// A conversation's items that are uploaded and not yet in its album.
     private func conversationAdds(_ album: AlbumSnapshot, _ state: BackupState) -> [String] {
         let filed = state.mirrors[album.id]?.addedAssetIDs ?? []
@@ -1008,10 +1022,20 @@ final class BackupEngine {
         let albums = archiveAlbums(record(lane))
         guard !WhatsAppArchive.due(albums: albums, state: record(lane)).isEmpty else { return }
         let files = conversations.items
+        let covered = conversations.covered
+        let holders = albums.reduce(into: [String: Set<String>]()) { holders, album in
+            guard let key = MessagesChatBackup.chatKey(of: album.id) else { return }
+            for id in album.assetIDs { holders[id, default: []].insert(key) }
+        }
         let chats = ChatArchiveChats(albums: albums, chatKey: { MessagesChatBackup.chatKey(of: $0) }, sha1: { id in
-            // Not read this time: deleted from Messages since it was filed.
-            guard let item = files[id] else { return .gone }
-            return await Task.detached(priority: .utility) { item.archiveRead() }.value
+            if let item = files[id] { return await Task.detached(priority: .utility) { item.archiveRead() }.value }
+            // Not among what was read. Its file has left Messages only if
+            // every conversation that holds it was read whole this time.
+            // Otherwise nobody looked (the read failed, or the conversation
+            // was turned on since) and it is asked again next time: written
+            // off, it would stay in the main view for good.
+            let held = holders[id] ?? []
+            return !held.isEmpty && held.isSubset(of: covered) ? .gone : .unreadable
         })
         let host = WhatsAppArchiveHost(
             isOn: { self.model.settings.messagesChatsArchive },
@@ -1804,6 +1828,10 @@ final class BackupEngine {
     private func upload(messages items: [MessagesMediaItem], lane: AccountLane, settings: BackupSettings) async -> Outcome {
         // Rows appear once the batch may go, not while it is held offline.
         if let outcome = await clearance(retryAt: nil, holding: [], category: .messages, waiter: lane.account) { return outcome }
+        // The queue drops them before its next batch.
+        let off = turnedOff(items.map(\.id))
+        let items = items.filter { !off.contains($0.id) }
+        guard !items.isEmpty else { return .progressed }
         items.forEach { show(Self.row(lane.account, $0.id), account: lane.account, filename: $0.filename, status: .hashing) }
         let batch = model.paths.staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let rows = items.map { Self.row(lane.account, $0.id) }
@@ -1991,6 +2019,14 @@ final class BackupEngine {
                 return outcome == .nothing && progressed ? .progressed : outcome
             }
             retryAt = nil
+            if category == .messages {
+                let off = turnedOff(pending)
+                if !off.isEmpty {
+                    pending.removeAll(where: off.contains)
+                    for id in off { update(Self.row(account, id)) { if !$0.status.isFinished { $0.status = .stopped } } }
+                    if pending.isEmpty { break }
+                }
+            }
             holdAwake()
 
             // Resolved now, not at planning: an earlier batch of this run may
@@ -2253,6 +2289,11 @@ final class BackupEngine {
         var progressed = false
         while true {
             if let outcome = await clearance(retryAt: nil, holding: [], category: .photos, waiter: lane.account) { return outcome }
+            // A conversation turned off during the wait gets no album and no
+            // more members.
+            if let key = MessagesChatBackup.chatKey(of: albumID), !model.settings.messagesChats.contains(key) {
+                return progressed ? .progressed : .nothing
+            }
             holdAwake()
             // Worked out again on every try: a call that stopped part-way has
             // already filed some of these, and found others gone.

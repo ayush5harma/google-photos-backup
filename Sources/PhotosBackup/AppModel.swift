@@ -1069,9 +1069,9 @@ final class AppModel {
         let chatsOn = Set(settings.messagesChats)
         messagesChoice.set(chatsOn)
         if !chatsOn.isEmpty {
-            switch await readMessagesChats(wanted: chatsOn) {
+            switch await readMessagesChats(wanted: chatsOn, scan: generation) {
             case let .success(report):
-                guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+                guard !scanIsOver(generation, includingPhotos: includingPhotos, trigger: trigger) else { return }
                 messagesChatList = report.chats
                 messagesChatListState = .loaded
                 // Asked again: one turned off during the read is left out.
@@ -1081,10 +1081,17 @@ final class AppModel {
                 dated = report.items.filter { members.contains($0.id) }.sorted { $0.timestamp > $1.timestamp }.map {
                     MessagesMediaItem(id: $0.id, path: $0.url.path, filename: $0.filename, date: $0.date, chats: $0.chatKeys.intersection(on))
                 }
-                conversations = ConversationAlbums(albums: albums, items: dated)
+                conversations = ConversationAlbums(albums: albums, items: dated, covered: report.covered)
                 unavailable = report.chats.filter { chatsOn.contains($0.key) }.reduce(0) { $0 + $1.skipped.notOnThisMac }
             case let .failure(error):
-                guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+                guard !scanIsOver(generation, includingPhotos: includingPhotos, trigger: trigger) else { return }
+                if error is CancellationError {
+                    // The last conversation was turned off and one on again
+                    // during the read: the next scan reads it.
+                    messagesStatus = .idle
+                    if includingPhotos, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
+                    return
+                }
                 failure = Self.describe(error)
             }
         }
@@ -1098,7 +1105,7 @@ final class AppModel {
             let result = await Task.detached(priority: .utility) {
                 Result { try MessagesMediaScanner(configuration: configuration).scan() }
             }.value
-            guard messagesScanGeneration == generation, settings.backsUpMessages, hasAuthData else { return }
+            guard !scanIsOver(generation, includingPhotos: includingPhotos, trigger: trigger) else { return }
             switch result {
             case let .success(report):
                 loose = report.items
@@ -1134,13 +1141,27 @@ final class AppModel {
         if includingPhotos, pending.isEmpty, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
     }
 
+    /// Whether a scan's result is no longer wanted. Stop, sign-out and
+    /// Messages media turned off end it outright. The last conversation
+    /// turned off ends only its Messages part: the photos it was to start
+    /// still start, or a daily backup would be skipped until its next time.
+    private func scanIsOver(_ generation: Int, includingPhotos: Bool, trigger: RunTrigger) -> Bool {
+        guard messagesScanGeneration == generation, hasAuthData else { return true }
+        guard !settings.backsUpMessages else { return false }
+        if includingPhotos, library.isAuthorized, engine.phase == .idle { engine.start(trigger: trigger) }
+        return true
+    }
+
     // MARK: - Conversation albums
 
     /// Reads the library by conversation, opening only the files of `wanted`.
     /// Contact names are used when Contacts access was given; without it a
     /// conversation shows by its address, as it does in Messages.
-    private func readMessagesChats(wanted: Set<String>) async -> Result<MessagesChatReport, any Error> {
+    private func readMessagesChats(wanted: Set<String>, scan generation: Int? = nil) async -> Result<MessagesChatReport, any Error> {
         let names = await messagesContactNames()
+        // Stopped while the names were fetched: no file is opened for a scan
+        // that is already over.
+        if let generation, generation != messagesScanGeneration { return .failure(CancellationError()) }
         let store = messagesHashes
         let home = messagesHome
         let choice = messagesChoice
@@ -1209,14 +1230,15 @@ final class AppModel {
         guard keys != Set(settings.messagesChats) else { return }
         settings.messagesChats = keys.sorted()
         messagesChoice.set(keys)
-        // The cache of what was read is of no use with nothing chosen.
-        if keys.isEmpty { messagesHashes.remove() }
         if !settings.backsUpMessages {
-            // Nothing of Messages is backed up any more: as when Messages
-            // media is turned off.
-            cancelMessagesScan()
+            // Nothing of Messages is backed up any more. This is not Stop:
+            // the read in progress ends, its scan goes on to start the photos
+            // it was to start, and a backup that is running keeps the rest of
+            // its work. What it had queued from Messages is dropped before
+            // its next batch.
+            messagesRead?.cancel()
+            messagesRead = nil
             messagesStatus = .off
-            engine.stop()
         } else if messagesStatus == .off {
             messagesStatus = .idle
         }
