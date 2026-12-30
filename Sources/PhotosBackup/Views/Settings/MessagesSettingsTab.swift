@@ -39,9 +39,9 @@ struct MessagesSettingsTab: View {
             } footer: {
                 FormNote("Off unless you choose conversations. The photos and videos of each one go into its own Google Photos album in "
                          + "your primary account, named after the conversation and dated by their messages. Archiving takes them out of "
-                         + "the main Google Photos view once they are in the album; what Google already had, and what is also in your "
-                         + "Photos library, stays where it is. The name is used only as the album's title. Message text is never read, "
-                         + "and Messages is never changed.")
+                         + "the main Google Photos view once they are in the album; what Google already had, and what this app also "
+                         + "backed up from your Photos library, stays where it is. The name is used only as the album's title. Message "
+                         + "text is never read, and Messages is never changed.")
             }
             .sheet(isPresented: $showingChats) { MessagesChatsSheet() }
 
@@ -175,7 +175,8 @@ struct MessagesChatsSheet: View {
                             }
                         }
                     } footer: {
-                        FormNote("Without Contacts access a conversation, and its album, is named by its number or address.")
+                        FormNote("Without Contacts access a conversation, and its album, is named by its number or address. With it, "
+                                 + "a contact's name becomes the title of the album in Google Photos for each conversation you turn on.")
                     }
                 }
                 if chats.isEmpty {
@@ -199,9 +200,10 @@ struct MessagesChatsSheet: View {
                             }
                         }
                     } footer: {
-                        FormNote("Turning a conversation on backs up its photos and videos with your next backup. Turning it off stops "
-                                 + "new uploads; its album and what was archived stay as they are. \"Not on this Mac\" are photos "
-                                 + "Messages has not downloaded here: they are not sent.")
+                        FormNote("Turning a conversation on backs up its photos and videos with your next backup, into an album in "
+                                 + "Google Photos titled with the name shown here. Turning it off stops new uploads; its album and what "
+                                 + "was archived stay as they are. \"Not on this Mac\" are photos Messages has not downloaded here: "
+                                 + "they are not sent.")
                     }
                 }
             }
