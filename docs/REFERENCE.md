@@ -700,6 +700,10 @@ storage is guaranteed. The tab also shows the conditions right now, such as
 
 The cursor of the last bounded Messages media scan is kept as `messagesCursor`.
 The conversations chosen for **Conversation albums** are kept as `messagesChats`
+(a short hash of each conversation's identifier, never a name, number or
+address) and **Archive after adding to the album** as `messagesChatsArchive`
+(on by default).
+The conversations chosen for **Conversation albums** are kept as `messagesChats`
 (a hash of each conversation's identifier, never a name, number or address), and
 **Archive after adding to the album** as `messagesChatsArchive` (on).
 
@@ -729,6 +733,51 @@ a temporary database snapshot, checks that local files stay inside the
 attachment directory, and identifies media by SHA-256. Messages needs Full Disk
 Access for Photos Backup. Back Up Messages Media Now and
 `photosbackup://backup/messages-media` run only this source.
+
+### Conversation albums
+
+**Settings > Messages > Conversations…** lists every conversation that has a
+photo or video, with a switch each; none is on until you turn it on. The photos
+and videos of a conversation that is on go into one Google Photos album, in the
+primary account only, titled with the conversation's name and "– iMessage". It
+works with or without **Back up photos and videos from Messages**, which sends
+every conversation's media without albums; the same file found both ways is
+uploaded once.
+
+- The name comes from the group's own name, else from Contacts when you allow
+  it (**Show Contact Names…** on the list), else it is the number or address
+  Messages shows. It is used on that list and as the album's title, and nowhere
+  else: settings, the backup record, the timeline, logs and reports carry only
+  the hash and counts.
+- Each item is dated by the message that carried it. The file on disk is dated
+  when Messages downloaded it to this Mac, so the copy that is uploaded gets
+  the message's date instead. A date before 1971 or more than a day ahead is
+  not believed, and the file keeps its own.
+- An SMS thread and an iMessage thread with the same person are one
+  conversation. A file sent in two conversations is uploaded once and added to
+  both albums.
+- Only the files of conversations that are on are opened. For the others the
+  list counts attachment rows and opens nothing. Message text is never
+  selected from the database.
+- Stickers, hidden attachments, link previews, audio and documents are skipped.
+  A photo or video that Messages has not downloaded to this Mac is counted as
+  "not on this Mac": it is not sent, not a failure, and is found by a later run
+  once it is here.
+- With **Archive after adding to the album** on, an item leaves the main Google
+  Photos view once its album confirmed it. An item Google Photos already had,
+  and one the app also backed up from your Photos library, is added to the
+  album and stays in the main view. Turning the switch off unarchives nothing.
+- Items that **Back up photos and videos from Messages** uploaded before their
+  conversation was chosen are added to its album from the record, without a
+  second upload, and are then archived like the rest.
+- An album is created once and found again by the id the app recorded, never by
+  its title. If the answer to a create is lost, the next run may create a
+  second album with the same title; the first can be deleted in Google Photos.
+- Turning a conversation off stops new uploads from it. Its album and what was
+  archived stay. Changing the primary account clears the choices.
+- Nothing is ever removed from Messages or from Google Photos.
+
+Windows, Android, iPhone and iPad have no Messages source.
 
 ### Conversation albums
 

@@ -149,6 +149,15 @@ by SHA-256. Only privately staged copies with verified hashes reach the uploader
 Confirmed upload IDs are scoped to the connected account. Stop, account changes,
 and disabling Messages invalidate pending scan results.
 
+With conversations chosen, the pass first reads the library by conversation
+(`MessagesChatReader`): one query joins attachments to their messages and
+chats, selecting of a message only its date, and only the files of chosen
+conversations are opened and hashed. Those items carry the date of their
+message and the engine files them into one album per conversation after they
+upload, then archives what the album confirmed (`WhatsAppArchive`, the rule
+WhatsApp chats use on iPhone). Hashes of files already read are cached by path
+hash, size and modified time, so a later pass opens only new files.
+
 Scans have a five-minute budget and persist a row cursor to reach later files
 on subsequent passes. A completed pass wraps to the beginning so attachments
 downloaded later can be discovered. This reconciliation rehashes older local
