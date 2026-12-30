@@ -884,9 +884,11 @@ class ArchiveTests(unittest.TestCase):
     def test_any_other_failure_ends_the_run_and_keeps_what_was_reported(self):
         cases = [
             (FakeHTTPError(429), "rate_limit", gpmc_bridge.EXIT_RATE_LIMIT),
-            (FakeHTTPError(401), "internal", gpmc_bridge.EXIT_INTERNAL),
-            (FakeHTTPError(403), "internal", gpmc_bridge.EXIT_INTERNAL),
-            (FakeHTTPError(503), "internal", gpmc_bridge.EXIT_INTERNAL),
+            (FakeHTTPError(401), "auth", gpmc_bridge.EXIT_AUTH),
+            (FakeHTTPError(403), "auth", gpmc_bridge.EXIT_AUTH),
+            # 408 is a request that timed out, not a no to these keys.
+            (FakeHTTPError(408), "network", gpmc_bridge.EXIT_NETWORK),
+            (FakeHTTPError(503), "network", gpmc_bridge.EXIT_NETWORK),
             (ConnectionError("Connection aborted."), "network", gpmc_bridge.EXIT_NETWORK),
             (RuntimeError("unexpected"), "internal", gpmc_bridge.EXIT_INTERNAL),
         ]

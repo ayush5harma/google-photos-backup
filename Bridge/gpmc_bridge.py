@@ -64,8 +64,9 @@ is always the last line and the exit status names its kind (EXIT_*).
   archived {"dedup_keys"}   one call's keys, as soon as Google accepts them;
       archive has no done event.
   archive_failed {"dedup_keys", "message"}   Google refused one call's keys
-      (an HTTP 4xx other than 401, 403 and 429); the run goes on. Any other
-      failure is fatal, and the keys already reported stay archived.
+      (an HTTP 4xx other than 401, 403, 408 and 429); the run goes on. Any
+      other failure is fatal with its own kind, and the keys already reported
+      stay archived.
   fatal {"kind", "message"}   kind: auth | network | rate_limit | request |
       internal. rate_limit is Google's HTTP 429. ("storage_full" is reserved:
       gpmc 0.9.0 drops the response body that tells a full account apart from
@@ -1671,10 +1672,15 @@ def _archive(request: Event, client: Any, emit: Emit, stop: StopSignal) -> int:
             client.api.set_archived(chunk, True)
         except Exception as error:
             status = _http_status(error)
-            # A refusal is about these keys; sign-in and rate limit are about
-            # the account, and would refuse every chunk after this one.
-            if status is None or not 400 <= status < 500 or status in _REFUSED_STATUSES or status == 429:
-                raise
+            kind, code = _classify(error)
+            # A refusal is about these keys. Sign-in, rate limit, a timed-out
+            # request (408) and a server in trouble are about the account or
+            # the path to Google, would fail every chunk after this one, and
+            # are told apart so the app does not take them for a bridge fault.
+            if kind != "internal" or status is None or not 400 <= status < 500:
+                logging.getLogger(__name__).exception("archive stopped")
+                emit(_event("fatal", kind=kind, message=str(error)))
+                return code
             logging.getLogger(__name__).exception("Google refused to archive %d items", len(chunk))
             emit(_event("archive_failed", dedup_keys=chunk, message=str(error)))
         else:
