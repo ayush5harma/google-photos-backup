@@ -14,6 +14,17 @@ public enum MessagesChatBackup {
     }
 
     public static func isItem(_ id: String) -> Bool { id.hasPrefix(itemPrefix) }
+
+    /// Of a waiting batch's ids, the ones that may no longer go: read only
+    /// for conversations that are off now, or no longer queued at all. A
+    /// newer read drops an off conversation's items from the queue while
+    /// their batch waits, so "not queued" must not read as "still on". With
+    /// all Messages media on every item goes.
+    public static func turnedOff(_ ids: [String], queued: [MessagesMediaItem], on: Set<String>, allMedia: Bool) -> Set<String> {
+        guard !allMedia else { return [] }
+        let wanted = Set(queued.lazy.filter { $0.chats.isEmpty || !$0.chats.isDisjoint(with: on) }.map(\.id))
+        return Set(ids).subtracting(wanted)
+    }
 }
 
 /// Why the library could not be read. No case carries a path, a name or an
