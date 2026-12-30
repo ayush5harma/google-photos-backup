@@ -62,10 +62,10 @@ the others in the same release, or that platform's README says how it differs.
 - Automatic runs keep their guards: Android's 25-photo guard, held albums,
   the busy, Replicate and update holds, accounts that need sign-in left out,
   and a newly added account NOT included until the person includes it.
-- WhatsApp (#148): never read message text or open a file of an off chat; a
-  chat is a hash of its address, named only on Chats and as album title. Its
-  albums ignore "Mirror albums", create once a step, never match by title.
-  Photos go first. Archive only what its album confirmed and Google lacked.
+- Chats (WhatsApp #148, Mac Messages #157): never read message text or an off
+  chat's file, asked per batch and after a wait; a chat is a hash, named only
+  on its list and as album title. Albums ignore "Mirror albums", create once a
+  step, never match by title. Photos first, archive last: only what its album confirmed and Google lacked.
 
 ## Replicate
 
