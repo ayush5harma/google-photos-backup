@@ -511,6 +511,7 @@ final class BackupEngine {
         messages.append(contentsOf: pending)
         // The newest read stands: a conversation turned off since is not in it.
         conversations = albums
+        dropConversationsTurnedOff()
         // Items a primary's part that ended early left queued start the run
         // as new ones would: the scan finds them again, already queued.
         guard !messages.isEmpty || hasConversationWork(in: model.state) else { return }
@@ -881,6 +882,7 @@ final class BackupEngine {
                             settings: model.settings) == .halt { return endPart(lane) }
             return .progressed
         }
+        dropConversationsTurnedOff()
         messages.removeAll { record(lane).uploaded[$0.id] != nil || lane.failedAssets.contains($0.id) }
         if !messages.isEmpty {
             let batch = Array(messages.prefix(model.settings.batchSize))
@@ -895,6 +897,20 @@ final class BackupEngine {
     }
 
     // MARK: - Conversation albums
+
+    /// Off means off at once, also for what was read before the switch was
+    /// turned: the album is not filled, and its items are not sent unless
+    /// all Messages media is on, when they are Messages media like any other.
+    private func dropConversationsTurnedOff() {
+        guard !conversations.isEmpty else { return }
+        let on = Set(model.settings.messagesChats)
+        let kept = conversations.albums.filter { MessagesChatBackup.chatKey(of: $0.id).map(on.contains) ?? false }
+        guard kept.count != conversations.albums.count else { return }
+        let wanted = Set(kept.flatMap(\.assetIDs))
+        let dropped = Set(conversations.albums.flatMap(\.assetIDs)).subtracting(wanted)
+        conversations.albums = kept
+        if !model.settings.messagesMedia { messages.removeAll { dropped.contains($0.id) } }
+    }
 
     /// A conversation's items that are uploaded and not yet in its album.
     private func conversationAdds(_ album: AlbumSnapshot, _ state: BackupState) -> [String] {

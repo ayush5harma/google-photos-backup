@@ -217,6 +217,52 @@ final class MessagesConversationRunTests: XCTestCase {
         XCTAssertTrue(items.allSatisfy { record.uploaded[$0.id]?.archived == true })
     }
 
+    /// Two conversations as they were read, the second turned off since.
+    private func twoConversations() throws -> (kept: [MessagesMediaItem], off: [MessagesMediaItem], albums: ConversationAlbums) {
+        let sent = Date(timeIntervalSince1970: 1_600_000_000)
+        let kept = try media(["kept"], sent: sent), off = try media(["off"], sent: sent)
+        let other = MessagesChatBackup.albumID(for: "fedcba9876543210")
+        let albums = ConversationAlbums(albums: [
+            AlbumSnapshot(id: albumID, title: Self.title, kind: .user, assetIDs: kept.map(\.id)),
+            AlbumSnapshot(id: other, title: "Another Private – iMessage", kind: .user, assetIDs: off.map(\.id)),
+        ], items: kept + off)
+        return (kept, off, albums)
+    }
+
+    /// Off means off at once: what was read of a conversation before its
+    /// switch was turned off is neither sent nor filed by the run that follows.
+    func testAConversationTurnedOffAfterItWasReadIsNeitherSentNorFiled() async throws {
+        let model = try await signedIn()
+        let read = try twoConversations()
+
+        model.engine.backUp(messages: read.kept + read.off, conversations: read.albums, includingPhotos: false)
+        try await settle(model)
+
+        XCTAssertNotNil(model.state.uploaded[read.kept[0].id])
+        XCTAssertNil(model.state.uploaded[read.off[0].id], "its switch is off")
+        let google = try ledger()
+        XCTAssertEqual(try counter("uploads"), 1)
+        XCTAssertEqual((google["albums"] as? [String: [String: Any]])?.values.map { $0["name"] as? String }, [Self.title])
+    }
+
+    /// With all Messages media on, the same item is still Messages media: it
+    /// is sent, into no album, and stays in the main view.
+    func testWithAllMessagesMediaOnAnOffConversationIsSentWithoutAnAlbum() async throws {
+        let model = try await signedIn()
+        model.settings.messagesMedia = true
+        let read = try twoConversations()
+
+        model.engine.backUp(messages: read.kept + read.off, conversations: read.albums, includingPhotos: false)
+        try await settle(model)
+
+        XCTAssertNotNil(model.state.uploaded[read.off[0].id])
+        let google = try ledger()
+        XCTAssertEqual((google["albums"] as? [String: [String: Any]])?.values.map { $0["name"] as? String }, [Self.title])
+        let stored = try XCTUnwrap(google["items"] as? [String: [String: Any]])
+        XCTAssertEqual((stored[try Self.sha1(read.off[0])]?["archived"] as? NSNumber)?.intValue ?? 0, 0)
+        XCTAssertEqual((stored[try Self.sha1(read.kept[0])]?["archived"] as? NSNumber)?.intValue, 1)
+    }
+
     // MARK: - From the owner's choice
 
     /// A made-up Messages library under a home folder: two conversations,
