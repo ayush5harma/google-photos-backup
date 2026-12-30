@@ -946,9 +946,7 @@ final class BackupEngine {
     /// Google a batch can wait for hours, and the switch can be turned
     /// meanwhile.
     private func turnedOff(_ ids: [String]) -> Set<String> {
-        guard !model.settings.messagesMedia else { return [] }
-        let on = Set(model.settings.messagesChats), asked = Set(ids)
-        return Set(messages.lazy.filter { asked.contains($0.id) && !$0.chats.isEmpty && $0.chats.isDisjoint(with: on) }.map(\.id))
+        MessagesChatBackup.turnedOff(ids, queued: messages, on: Set(model.settings.messagesChats), allMedia: model.settings.messagesMedia)
     }
 
     /// A conversation's items that are uploaded and not yet in its album.
