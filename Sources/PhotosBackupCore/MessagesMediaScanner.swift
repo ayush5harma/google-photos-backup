@@ -197,6 +197,20 @@ public struct MessagesMediaScanner: Sendable {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// `contentHash` and the SHA-1 Google dedupes by, from one read: what a
+    /// conversation's item is archived by once its album holds it.
+    public static func contentHashes(of file: URL) -> (sha256: String, sha1: Data)? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        return (SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), Data(Insecure.SHA1.hash(data: data)))
+    }
+
+    /// A message date Google is given as the photo's: not before 1971 and not
+    /// more than a day ahead, the rule Android's CaptureTime keeps (#118). A
+    /// damaged date would file the photo under 2001 or the far future.
+    public static func isBelievable(_ date: Date, now: Date = Date()) -> Bool {
+        date.timeIntervalSince1970 > 31_536_000 && date < now.addingTimeInterval(86_400)
+    }
 }
 
 private extension Data {

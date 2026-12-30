@@ -24,6 +24,13 @@ struct BackupSettings: Codable, Equatable {
     var messagesMedia = false
     /// The attachment ROWID reached by the last bounded Messages scan.
     var messagesCursor = 0
+    /// Conversations whose photos and videos go into an album each, by chat
+    /// key (a hash of the chat's identifier, never the identifier). None by
+    /// default: each is the owner's choice, whatever `messagesMedia` says.
+    var messagesChats: [String] = []
+    /// "Archive after adding to the album": on by default, as for WhatsApp
+    /// chats; turning it off unarchives nothing.
+    var messagesChatsArchive = true
 
     // General
     var showInDock = true
@@ -67,6 +74,7 @@ struct BackupSettings: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case quality, threads, threadsAutomatic, batchSize, mirrorAlbums, automatic, schedule, messagesMedia, messagesCursor
+        case messagesChats, messagesChatsArchive
         case showInDock, menuBarShowsProgress, notifyWhenFinished, notifyAboutProblems, onboardingCompleted
         case pauseOnExpensiveNetwork, pauseInLowDataMode, pauseOnBattery, pauseInLowPowerMode
         case reuploadEdits
@@ -92,6 +100,8 @@ struct BackupSettings: Codable, Equatable {
         schedule = try value(.schedule, schedule)
         messagesMedia = try value(.messagesMedia, messagesMedia)
         messagesCursor = max(0, try value(.messagesCursor, messagesCursor))
+        messagesChats = try value(.messagesChats, messagesChats)
+        messagesChatsArchive = try value(.messagesChatsArchive, messagesChatsArchive)
         showInDock = try value(.showInDock, showInDock)
         menuBarShowsProgress = try value(.menuBarShowsProgress, menuBarShowsProgress)
         notifyWhenFinished = try value(.notifyWhenFinished, notifyWhenFinished)

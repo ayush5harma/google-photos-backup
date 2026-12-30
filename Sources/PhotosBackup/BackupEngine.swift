@@ -70,6 +70,26 @@ private enum FailureSource {
     case device(DeviceMediaItem)
 }
 
+/// What a Messages run files into albums: the conversations that are on, as
+/// they were last read.
+struct ConversationAlbums {
+    /// One album a conversation: its id is MessagesChatBackup.albumID, its
+    /// members every item read of it, uploaded or not.
+    var albums: [AlbumSnapshot] = []
+    /// Those items by id. The archive step reads the file of a record that
+    /// kept no SHA-1 (an upload from before 2026-12-31).
+    var items: [String: MessagesMediaItem] = [:]
+
+    init() {}
+
+    init(albums: [AlbumSnapshot], items: [MessagesMediaItem]) {
+        self.albums = albums
+        self.items = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    var isEmpty: Bool { albums.isEmpty }
+}
+
 /// A failed item and the account whose run it failed in. Retry queues it for
 /// that account again: a failure of another account's run once retried on
 /// the primary went to the wrong account (PR #53 review).
@@ -86,6 +106,9 @@ private struct BatchItem {
     /// Present only for connected-device staging. This binds the deletion
     /// decision to the exact bytes Google later reads back.
     let fingerprint: SourceFingerprint?
+    /// Messages items only: the SHA-1 of the staged bytes, kept with the
+    /// record so the item can be archived once its conversation's album holds it.
+    var sha1: Data? = nil
 
     var id: String { bridgeItem.id }
 }
@@ -229,6 +252,13 @@ final class BackupEngine {
     @ObservationIgnored private var deviceReclaimRequested = false
     @ObservationIgnored private var reclaimGeneration = 0
     @ObservationIgnored private var messagesOnly = false
+    /// The conversations the Messages queue is filed into: the primary's
+    /// alone, like the queue itself.
+    @ObservationIgnored private var conversations = ConversationAlbums()
+    /// The albums an add was asked for in this run, and whether its archive
+    /// step ran: each once a run, so a refusal cannot keep the run going.
+    @ObservationIgnored private var conversationsTried: Set<String> = []
+    @ObservationIgnored private var conversationsArchived = false
     /// The rows being exported or sent; Retry leaves these alone.
     @ObservationIgnored private var inFlight = Set<String>()
     /// Lives across runs: Google's hold does not end because a run did. One
@@ -343,6 +373,7 @@ final class BackupEngine {
         picked = []
         let dropped = messages.count + deviceItems.count
         messages = []
+        conversations = ConversationAlbums()
         deviceItems = []
         deviceSource?.releaseSelectedDeviceAfterImport()
         deviceSource = nil
@@ -468,14 +499,21 @@ final class BackupEngine {
     /// Messages attachments are outside PhotoKit. Their content-hash ids share
     /// the confirmed-upload state, while their separate queue lets this run
     /// without Photos permission or a selected album.
-    func backUp(messages items: [MessagesMediaItem], includingPhotos: Bool, trigger: RunTrigger = .manual) {
+    ///
+    /// `albums` are the conversations that are on, as just read: their items
+    /// go into an album each once uploaded, also the ones uploaded earlier,
+    /// so a run can have album work and nothing to upload.
+    func backUp(messages items: [MessagesMediaItem], conversations albums: ConversationAlbums = ConversationAlbums(),
+                includingPhotos: Bool, trigger: RunTrigger = .manual) {
         guard !refusedByReplicate(trigger) else { return }
         let queued = Set(messages.map(\.id))
         let pending = items.filter { model.state.uploaded[$0.id] == nil && !queued.contains($0.id) }
         messages.append(contentsOf: pending)
+        // The newest read stands: a conversation turned off since is not in it.
+        conversations = albums
         // Items a primary's part that ended early left queued start the run
         // as new ones would: the scan finds them again, already queued.
-        guard !messages.isEmpty else { return }
+        guard !messages.isEmpty || hasConversationWork(in: model.state) else { return }
         // A run already going keeps its photos: Messages-only may narrow a
         // run that is about to start, never one in progress.
         if task == nil {
@@ -527,6 +565,7 @@ final class BackupEngine {
         picked = []
         discardPickedFiles()
         messages = []
+        conversations = ConversationAlbums()
         deviceItems = []
         nextPlans = nil
         retryAccounts = []
@@ -740,7 +779,7 @@ final class BackupEngine {
         meter = ThroughputMeter()
         rateLimits.runStarted()
         unstartedRecord = nil
-        let messagesAlone = !messages.isEmpty && picked.isEmpty && deviceItems.isEmpty
+        let messagesAlone = (!messages.isEmpty || !conversations.isEmpty) && picked.isEmpty && deviceItems.isEmpty
         lanes = plans.map { plan in
             let lane = makeLane(plan)
             let messagesPart = messagesAlone && plan.account == model.primaryAccount?.id && !plan.photos
@@ -793,7 +832,7 @@ final class BackupEngine {
         while !shouldHalt, lanes.contains(where: { !$0.halted }) {
             retryRequested = false
             let primary = primaryLane.flatMap { $0.halted ? nil : $0 }
-            let queued = primary != nil && (!messages.isEmpty || !deviceItems.isEmpty)
+            let queued = primary.map { !messages.isEmpty || !deviceItems.isEmpty || hasConversationWork(in: record($0)) } ?? false
             // Messages media alone (a Messages-only run, or the primary's
             // part of a pass whose photos go nowhere): no pass over the albums.
             let albums = lanes.contains { !$0.halted && takesAlbums($0) } || !picked.isEmpty
@@ -852,7 +891,129 @@ final class BackupEngine {
             if await upload(messages: batch, lane: lane, settings: model.settings) == .halt { return endPart(lane) }
             return .progressed
         }
-        return .nothing
+        return await fileConversations(lane)
+    }
+
+    // MARK: - Conversation albums
+
+    /// A conversation's items that are uploaded and not yet in its album.
+    private func conversationAdds(_ album: AlbumSnapshot, _ state: BackupState) -> [String] {
+        let filed = state.mirrors[album.id]?.addedAssetIDs ?? []
+        return album.assetIDs.filter { state.uploaded[$0] != nil && !filed.contains($0) }
+    }
+
+    /// Whether a run has anything left to do for the conversations: an
+    /// uploaded item not in its album yet, or one in its album to archive.
+    private func hasConversationWork(in state: BackupState) -> Bool {
+        guard !conversations.isEmpty else { return false }
+        if conversations.albums.contains(where: { !conversationsTried.contains($0.id) && !conversationAdds($0, state).isEmpty }) {
+            return true
+        }
+        return !conversationsArchived && model.settings.messagesChatsArchive
+            && !WhatsAppArchive.due(albums: conversations.albums, state: state).isEmpty
+    }
+
+    /// The conversations' part of the primary's queue, once its uploads are
+    /// through: each album's new members in one call, then the archive step.
+    /// No hold on many adds here, unlike a linked Photos album: the album is
+    /// the app's own and nobody takes a photo out of it by hand unseen.
+    private func fileConversations(_ lane: AccountLane) async -> Outcome {
+        for album in conversations.albums where !conversationsTried.contains(album.id) {
+            let adds = conversationAdds(album, record(lane))
+            guard !adds.isEmpty else { continue }
+            conversationsTried.insert(album.id)
+            let before = record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0
+            let outcome = await addToAlbum(adds, albumID: album.id, albumTitle: album.title, lane: lane)
+            let filed = (record(lane).mirrors[album.id]?.addedAssetIDs.count ?? 0) - before
+            // Counts only: a conversation is never named in the timeline.
+            if filed > 0 { model.log(.messages, "Added \(Self.items(filed)) to a conversation's album\(to(lane)).") }
+            switch outcome {
+            case .halt: return endPart(lane)
+            case .progressed: return .progressed
+            case .nothing: continue
+            }
+        }
+        guard !conversationsArchived, model.settings.messagesChatsArchive, !shouldHalt, !lane.halted else { return .nothing }
+        conversationsArchived = true
+        return await archiveConversations(lane)
+    }
+
+    private static func items(_ count: Int) -> String {
+        "\(count.formatted()) item\(count == 1 ? "" : "s")"
+    }
+
+    /// Takes out of the main view what its conversation's album holds, by
+    /// the rule WhatsApp chats follow (WhatsAppArchive): never what Google
+    /// already had, never what is also a Photos item. What fails is due
+    /// again next run.
+    private func archiveConversations(_ lane: AccountLane) async -> Outcome {
+        let albums = conversations.albums
+        guard !WhatsAppArchive.due(albums: albums, state: record(lane)).isEmpty else { return .nothing }
+        let files = conversations.items
+        let chats = ChatArchiveChats(albums: albums, chatKey: { MessagesChatBackup.chatKey(of: $0) }, sha1: { id in
+            // Not read this time: deleted from Messages since it was filed.
+            guard let item = files[id] else { return .gone }
+            return await Task.detached(priority: .utility) { item.archiveRead() }.value
+        })
+        let host = WhatsAppArchiveHost(
+            isOn: { self.model.settings.messagesChatsArchive },
+            isHalting: { self.shouldHalt || lane.halted },
+            isHeld: { _ in self.holdingCondition() != nil || self.rateLimits.hold(lane.account, at: Date()) != nil },
+            chatsOn: { Set(self.model.settings.messagesChats) },
+            record: { _ in self.record(lane) },
+            keep: { _, change in
+                self.change(lane, change)
+                self.save(lane)
+            },
+            archive: { _, keys throws(GooglePhotosError) in try await self.archive(keys, lane: lane) })
+        holdAwake()
+        let outcome = await WhatsAppArchive.run(accounts: [lane.account], chats: chats, photos: [], host: host)
+        if outcome.archived > 0 {
+            model.log(.messages, "Archived \(Self.items(outcome.archived)) now in a conversation's album\(to(lane)).")
+        }
+        let left = outcome.failed + outcome.refused
+        if left > 0, phase != .stopping {
+            model.log(.messages, "\(Self.items(left)) in a conversation's album could not be archived; the next backup tries again.")
+        }
+        if phase == .stopping { return .halt }
+        return outcome.archived > 0 ? .progressed : .nothing
+    }
+
+    /// One archive call. Google refusing these keys is told apart from the
+    /// account or the network failing, which ends the step for this run.
+    private func archive(_ keys: [String], lane: AccountLane) async throws(GooglePhotosError) {
+        guard let runtime else { throw .network("no bridge") }
+        var accepted = false, refused = false
+        var fatal: (FatalKind, String)?
+        do {
+            _ = try await lane.bridge.run(.archive(lane.auth, dedupKeys: keys), runtime: runtime,
+                                          workDirectory: model.paths.logs, log: model.paths.bridgeLog) { event in
+                switch event {
+                case .archived: accepted = true
+                case .archiveFailed: refused = true
+                case let .fatal(kind, message): fatal = (kind, message)
+                default: break
+                }
+            }
+        } catch {
+            throw .network("the bridge ended")
+        }
+        if let (kind, message) = fatal {
+            switch kind {
+            case .rateLimit:
+                throw .rateLimited
+            case .auth:
+                halt(lane, AppModel.describe(kind, message))
+                model.log(.account, AppModel.describe(kind, message), problem: true)
+                throw .auth("refused")
+            case .network:
+                throw .network("no answer")
+            default:
+                throw .invalidResponse("archive")
+            }
+        }
+        if refused { throw .http(status: 400, message: "refused") }
+        guard accepted else { throw .invalidResponse("archive") }
     }
 
     /// A part that answered `.halt`: the whole run on Stop, else this
@@ -959,7 +1120,8 @@ final class BackupEngine {
     /// album passes its visible members, which may all follow uncounted.
     private func recordAlbum(_ albumID: String, googleAlbumID: String, added: [String], lane: AccountLane) {
         let members = record(lane).mirrors[albumID]?.googleAlbumID == nil
-            ? model.albums.first { $0.id == albumID }?.snapshot.visibleAssetIDs ?? []
+            ? conversations.albums.first { $0.id == albumID }?.assetIDs
+                ?? model.albums.first { $0.id == albumID }?.snapshot.visibleAssetIDs ?? []
             : []
         let counted = change(lane) { $0.recordAlbum(albumID, googleAlbumID: googleAlbumID, added: added, members: members) } ?? 0
         if counted > 0 { lane.albumAddsThisRun[albumID, default: 0] += counted }
@@ -991,6 +1153,9 @@ final class BackupEngine {
         picked.removeAll { state.uploaded[$0] != nil || failed.contains($0) }
         discardPickedFiles()
         messages.removeAll { state.uploaded[$0.id] != nil || failed.contains($0.id) }
+        conversations = ConversationAlbums()
+        conversationsTried = []
+        conversationsArchived = false
         deviceItems.removeAll { state.uploaded[$0.id] != nil || failed.contains($0.id) }
         if deviceItems.isEmpty {
             deviceSource?.releaseSelectedDeviceAfterImport()
@@ -1599,10 +1764,18 @@ final class BackupEngine {
             return items.compactMap { item in
                 let staged = batch.appendingPathComponent(item.filename)
                 guard (try? files.copyItem(at: URL(fileURLWithPath: item.path), to: staged)) != nil,
-                      MessagesMediaScanner.contentHash(of: staged) == item.contentHash else { return nil }
+                      let hashes = MessagesMediaScanner.contentHashes(of: staged), hashes.sha256 == item.contentHash else { return nil }
+                // The uploader sends the file's modified time as the photo's
+                // date (#118): the copy gets the date of its message, since a
+                // Messages file is dated when it was downloaded to this Mac.
+                // An item read without its conversation keeps the file's own.
+                if let date = item.date, MessagesMediaScanner.isBelievable(date) {
+                    try? files.setAttributes([.modificationDate: date], ofItemAtPath: staged.path)
+                }
                 let attributes = try? files.attributesOfItem(atPath: staged.path)
                 let size = (attributes?[.size] as? NSNumber)?.int64Value
-                return BatchItem(bridgeItem: BridgeItem(id: item.id, path: staged.path, filename: item.filename), size: size, stamp: nil, fingerprint: nil)
+                return BatchItem(bridgeItem: BridgeItem(id: item.id, path: staged.path, filename: item.filename), size: size, stamp: nil,
+                                 fingerprint: nil, sha1: hashes.sha1)
             }
         }.value
         if phase == .stopping {
@@ -2075,8 +2248,16 @@ final class BackupEngine {
                 return .halt
             default:
                 lane.failedAlbums.insert(albumID)
-                lastError = "Could not add photos to a Google Photos album: \(message)"
-                logAlbumRefused(albumTitle, message, lane: lane)
+                if ChatItems.isChatAlbum(albumID) {
+                    // Neither the conversation's name nor Google's words,
+                    // which can quote it.
+                    lastError = "Could not add photos to a conversation's Google Photos album."
+                    model.log(.messages, "Google Photos refused to add photos to a conversation's album; nothing was sent again, "
+                              + "and the next backup tries once more.", problem: true)
+                } else {
+                    lastError = "Could not add photos to a Google Photos album: \(message)"
+                    logAlbumRefused(albumTitle, message, lane: lane)
+                }
                 return progressed ? .progressed : .nothing
             }
         }
@@ -2228,7 +2409,7 @@ final class BackupEngine {
     }
 
     private func confirm(_ id: String, lane: AccountLane, mediaKey: String, existing: Bool, item: BatchItem?) {
-        change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: item?.stamp) }
+        change(lane) { $0.recordUpload(assetID: id, mediaKey: mediaKey, existing: existing, stamp: item?.stamp, sha1: item?.sha1) }
         if isPrimary(lane), let file = pickedFiles.removeValue(forKey: id) { PickedFile.discard(file) }
         // A confirmation overrides an earlier failure of the same item.
         lane.tally.confirmed(id, existing: existing, bytes: item?.size ?? 0)

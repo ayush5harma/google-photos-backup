@@ -66,6 +66,20 @@ import Testing
         #expect(MessagesMediaItem(id: "messages:aa", path: "/x", filename: "f.jpg", date: date).date == date)
     }
 
+    @Test func aStagedCopyGivesBothHashesAndADamagedDateIsNotBelieved() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("hashes-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("one".utf8).write(to: file)
+        let hashes = try #require(MessagesMediaScanner.contentHashes(of: file))
+        #expect(hashes.sha256 == MessagesMediaScanner.contentHash(of: file))
+        #expect(hashes.sha1 == Self.sha1("one"))
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(MessagesMediaScanner.isBelievable(Date(timeIntervalSince1970: 1_600_000_000), now: now))
+        #expect(!MessagesMediaScanner.isBelievable(Date(timeIntervalSince1970: 1000), now: now))
+        #expect(!MessagesMediaScanner.isBelievable(now.addingTimeInterval(2 * 86_400), now: now))
+    }
+
     /// 2026-12-31: a Messages item's own SHA-1, once kept, must not read as a
     /// Photos item's and keep the item in the main view for good.
     @Test func aMessagesItemsHashIsNotAPhotosHash() {
@@ -81,6 +95,18 @@ import Testing
         // conversation's copy in the main view is about to go.
         state.recordUpload(assetID: "photo-1", mediaKey: "other", existing: false)
         #expect(state.neverArchived == [Self.id("one")])
+    }
+
+    @Test func anOlderRecordsFileIsReadForItsHashOnlyWhileItHoldsTheSameBytes() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("read-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("one".utf8).write(to: file)
+        let item = MessagesMediaItem(id: Self.id("one"), path: file.path, filename: "f.jpg")
+        #expect(item.archiveRead() == .read(Self.sha1("one")))
+        try Data("other".utf8).write(to: file)
+        #expect(item.archiveRead() == .gone, "other bytes are not this item")
+        try FileManager.default.removeItem(at: file)
+        #expect(item.archiveRead() == .gone)
     }
 
     // MARK: - What is due

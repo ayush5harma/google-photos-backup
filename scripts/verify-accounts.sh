@@ -1,7 +1,8 @@
 #!/bin/bash
 # Several Google accounts through the real app model, engine and bridge,
 # against the fake gpmc (Tests/E2E/fake_gpmc), with no Photos library and no
-# running app: MultiAccountRunTests, which `swift test` alone skips.
+# running app: MultiAccountRunTests and MessagesConversationRunTests, which
+# `swift test` alone skips.
 #
 #   scripts/verify-accounts.sh
 #
@@ -31,4 +32,4 @@ cd "$repo"
 PHOTOS_BACKUP_SANDBOX="$scratch/sandbox" \
 PHOTOS_BACKUP_PYTHON="$(command -v python3)" \
 PHOTOS_BACKUP_BRIDGE="$scratch/runtime/gpmc_bridge.py" \
-    swift test --filter MultiAccountRunTests "$@"
+    swift test --filter 'MultiAccountRunTests|MessagesConversationRunTests' "$@"
