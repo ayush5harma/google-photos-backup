@@ -16,6 +16,16 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "0.15.0",
+          "buildVersion": "53",
+          "date": "2026-12-31",
+          "localizedDescription": "No change on iPhone and iPad beyond the version number. New on the Mac: the photos and videos of the Messages conversations you choose go into a Google Photos album each.",
+          "downloadURL": "https://github.com/ayush5harma/google-photos-backup/releases/download/v0.15.0/Photos-Backup-0.15.0-iOS.ipa",
+          "size": 16610723,
+          "sha256": "22a37f79d1732a14710e27ce7ddf224c6da70757f20d78bf197b030da4c83251",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.14.1",
           "buildVersion": "51",
           "date": "2026-12-30",

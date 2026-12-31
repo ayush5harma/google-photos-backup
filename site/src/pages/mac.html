@@ -20,6 +20,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       <li>iCloud Photos, straight from your Apple Account</li>
       <li>Media from a connected iPhone or camera</li>
       <li>Messages photos and videos (off by default)</li>
+      <li>Messages conversations you choose, one album each, from 0.15.0 (off by default)</li>
       <li>A readable Messages archive kept on the Mac, never uploaded (off by default)</li>
     </ul></div>
     <div class="card"><h3>Google accounts and albums</h3><ul>
@@ -102,6 +103,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       <li><strong>Your Photos library or chosen albums.</strong> All Photos, smart albums (Favorites, Recently Added, Videos, Selfies, Live Photos, Portrait, Panoramas, Screenshots, Bursts, Slo-mo, Time-lapse, Cinematic, RAW) and your own albums. Photos kept only in iCloud ("Optimize Mac Storage") are downloaded by Photos when the app exports them. Edited photos go up as edited; a photo you edit later is uploaded again unless you turn <strong>Back up edits again</strong> off, so Google Photos may hold both versions.</li>
       <li><strong>Hidden photos.</strong> They go up only when you pick them yourself with <strong>Choose Photos</strong>. They go to the first account only and never into an album.</li>
       <li><strong>Messages media.</strong> Off by default. Locally available images and videos from Messages are uploaded like any other item. It needs Full Disk Access.</li>
+      <li><strong>Conversation albums.</strong> From 0.15.0, off by default. In <strong>Settings > Messages > Conversations…</strong> turn on the conversations you want. The photos and videos of each one go into its own Google Photos album in the first account, named after the conversation, and are archived once they are in the album unless you turn that off. Message text is never read and nothing is removed from Messages. A contact's name becomes an album's title only if you allow Contacts access; otherwise the title is the number or address. It needs Full Disk Access. New: not yet used with a real Google account.</li>
       <li><strong>A Messages archive.</strong> Off by default. A private, readable copy of your conversations in a folder on the Mac (default <code>~/Messages Archive</code>), refreshed once a day. It is never uploaded by the app. It needs Full Disk Access, and contact names need Contacts access. If you put the folder in a synced location, that service gets it too.</li>
       <li><strong>iCloud Photos.</strong> Backs up straight from iCloud with your Apple Account, without signing in to iCloud on the Mac. It works with Apple two-factor authentication, may not work with Advanced Data Protection, and is started by hand. It always uploads at Original quality, to the first account, and sends the motion part of a Live Photo as a separate video. An experimental clean-up, off by default, can move checked items to Recently Deleted after asking you.</li>
       <li><strong>A connected iPhone or camera.</strong> Unlock and trust the device, and the app imports the originals it exposes through Image Capture. It does not browse your Photos albums or cloud-only items. The originals stay on the device unless you turn on <strong>Remove verified originals from this device after backup</strong> (off by default, confirmed each time; that removal has not been run on a real device).</li>
@@ -128,7 +130,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
     <ul>
       <li><strong>Back up to</strong> decides where backups go: all accounts (the default) or only the accounts you tick. The arrow next to <strong>Back Up Now</strong> backs up once to one account without changing the choice.</li>
       <li>An account added next to another waits for a storage check. Settings shows how many selected items it lacks, roughly how large they are, whether the chosen quality counts against its storage, and a link to Google One. Google does not tell the app an account's free space.</li>
-      <li>Messages media, chosen photos, device imports and iCloud go to the first (primary) account only.</li>
+      <li>Messages media, conversation albums, chosen photos, device imports and iCloud go to the first (primary) account only.</li>
       <li><strong>Remove</strong> signs one account out and deletes its keychain item without touching the others.</li>
     </ul>
     <figure class="shot">
@@ -177,7 +179,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
       <tbody>
         <tr><td>General</td><td>Open at login, Show in Dock, progress in the menu bar, automatic backups, When, notifications, the welcome guide.</td></tr>
         <tr><td>Backup</td><td>Upload quality, parallel uploads, items per batch, album mirroring, edits, the four pause conditions.</td></tr>
-        <tr><td>Messages</td><td>Messages media, the archive, its folder, daily runs, attachments, contact names, how many database copies to keep.</td></tr>
+        <tr><td>Messages</td><td>Messages media, conversations and their albums, the archive, its folder, daily runs, attachments, contact names, how many database copies to keep.</td></tr>
         <tr><td>Account</td><td>Sign in, add or remove accounts, Back up to, other ways to connect, Forget Album Links, Re-check Backups.</td></tr>
         <tr><td>Advanced</td><td>Storage use and Clean Up, Export Report, logs and timeline, Check for Updates and its daily-check switch, the version.</td></tr>
       </tbody>

@@ -85,7 +85,7 @@ From the Photos library, Live Photos upload as their still image only (the iClou
 
 ### By app
 
-- **[Mac](https://ayush5harma.github.io/google-photos-backup/mac.html#features):** window and menu bar panel, smart and own albums, **Choose Photos**, iCloud Photos, Messages media and a local Messages archive, connected-device import, open at login, shortcuts and links, welcome guide, diagnostic report.
+- **[Mac](https://ayush5harma.github.io/google-photos-backup/mac.html#features):** window and menu bar panel, smart and own albums, **Choose Photos**, iCloud Photos, Messages media, an album for each Messages conversation you choose, a local Messages archive, connected-device import, open at login, shortcuts and links, welcome guide, diagnostic report.
 - **[Windows](https://ayush5harma.github.io/google-photos-backup/windows.html#features):** folders with an optional album each, iCloud Photos, connected phones and cameras (and Android over adb), a notification-area icon, a scheduled task for timed backups, open at sign-in.
 - **[Android](https://ayush5harma.github.io/google-photos-backup/android.html#features):** picked media and watched device folders, background backups that survive a restart, progress notification, sends each photo's capture time.
 - **[iPhone and iPad](https://ayush5harma.github.io/google-photos-backup/ios.html#features):** smart and own albums, **Choose Photos**, [WhatsApp chats](iOS/README.md#whatsapp), background backup, a Shortcuts action, history and diagnostic report, a two-column iPad layout.
