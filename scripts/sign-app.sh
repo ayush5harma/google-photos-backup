@@ -23,12 +23,17 @@ sign() {
   fi
 }
 
+# Listed into a file first: a find that fails (no Resources folder) must stop
+# the run, and inside "< <(...)" its status is lost.
+LIST="$(mktemp)"
+trap 'rm -f "$LIST"' EXIT
+find "$APP/Contents/Resources" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 > "$LIST"
 count=0
 while IFS= read -r -d '' file; do
   case "$(file -b "$file")" in
     *Mach-O*) sign "$file"; count=$((count + 1)) ;;
   esac
-done < <(find "$APP/Contents/Resources" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0)
+done < "$LIST"
 sign --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --deep --strict "$APP"
 printf 'Signed %s nested files and the bundle\n' "$count"

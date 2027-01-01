@@ -18,10 +18,10 @@ import tempfile
 from pathlib import Path
 
 BUNDLE_ID = "io.github.ayush5harma.PhotosBackup"
-# The public half of the project's one Mac signing certificate. macOS ties a
-# permission (Full Disk Access, Photos, the keychain item) to the signer: ad hoc
-# builds had a new identity each (cdhash), so every update lost its grants
-# (measured 2027-01-01 on 0.14.1 and 0.15.0).
+# The public half of the project's one Mac signing certificate. macOS ties
+# Full Disk Access and Photos access to the signer, and ad hoc builds had a new
+# identity each (a cdhash: measured 2027-01-01 on 0.14.1 and 0.15.0), so an
+# update was a new app to it.
 CERTIFICATE = Path(__file__).resolve().parent / "mac-signing-certificate.pem"
 
 
@@ -82,6 +82,10 @@ def check_signer(app, certificate=CERTIFICATE, identifier=BUNDLE_ID):
     # --deep accepts a program inside that anyone signed, ad hoc included.
     inside = list(mach_o_files(app / "Contents"))
     for path in inside:
+        # The bundle's seal treats a program under Resources as a plain file, so one changed after it
+        # was signed passes the check above and still shows its certificate: verify each one itself.
+        own = subprocess.run(["codesign", "--verify", "--strict", str(path)], capture_output=True, text=True)
+        assert own.returncode == 0, f"The signature of {path.relative_to(app)} does not verify: {own.stderr.strip()[-200:]}"
         assert signer(path)[0] == pinned, f"Not signed with the project's certificate: {path.relative_to(app)}"
     print(f"Signed with the project's certificate, SHA-256 {hashlib.sha256(pinned).hexdigest()}: the bundle and the {len(inside)} programs in it")
 

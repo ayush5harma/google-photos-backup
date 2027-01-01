@@ -7,37 +7,41 @@
 #
 # The certificate is self-made, not an Apple developer certificate: it does not
 # make macOS trust the app, it only gives every release the same signer, so a
-# permission granted once still fits the next version. Its private half exists
-# only as the secrets MAC_SIGNING_P12 (base64) and MAC_SIGNING_PASSWORD of the
-# "mac-signing" environment, which only release tags may use; its public half
-# is scripts/mac-signing-certificate.pem. Without the secret (a fork, a branch)
+# permission granted once should still fit the next version. Its private half
+# exists only as the secrets MAC_SIGNING_P12 (base64) and MAC_SIGNING_PASSWORD
+# of the "mac-signing" environment, which only release tags may use and only
+# once the owner approved the run; its public half is
+# scripts/mac-signing-certificate.pem. Without the secret (a fork, a branch)
 # the app keeps the ad hoc signature it was built with.
 #
-# This runs in a job of its own that installs nothing: the job that builds the
-# app runs packages from PyPI, and none of that may run beside the key.
+# This runs in a job of its own that installs nothing and starts nothing from
+# the app: the job before it builds with packages from PyPI and the job after
+# it runs the bundled Python, and neither may run in a job that holds the key.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${1:?usage: ci-sign-app.sh <app>}"
-: "${GITHUB_ENV:?runs in a GitHub Actions job}" "${RUNNER_TEMP:?}"
+: "${RUNNER_TEMP:?runs in a GitHub Actions job}"
 
 if [ -z "${MAC_SIGNING_P12:-}" ]; then
   if [ "${GITHUB_REPOSITORY:-}" = "ayush5harma/google-photos-backup" ] && [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
     echo "A release of this project is signed with its certificate, and the secret is missing." >&2
     exit 1
   fi
-  echo "SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
   echo "No signing secret here: the app keeps its ad hoc signature."
   exit 0
 fi
 
 KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
 P12="$RUNNER_TEMP/signing.p12"
+# Into a file first, so a list that cannot be read stops the run: put back
+# empty, it would drop every keychain from the search list.
+security list-keychains -d user > "$RUNNER_TEMP/keychain-search-list.txt"
 SEARCH_LIST=()
 while IFS= read -r line; do
   line="${line#"${line%%[![:space:]]*}"}"
   line="${line#\"}"
   SEARCH_LIST+=("${line%\"}")
-done < <(security list-keychains -d user)
+done < "$RUNNER_TEMP/keychain-search-list.txt"
 cleanup() {
   rm -f "$P12"
   security list-keychains -d user -s ${SEARCH_LIST[@]+"${SEARCH_LIST[@]}"} > /dev/null 2>&1 || true
@@ -65,8 +69,6 @@ security find-identity -p codesigning "$KEYCHAIN" > "$RUNNER_TEMP/signing-identi
 grep -c "$IDENTITY" "$RUNNER_TEMP/signing-identities.txt" > /dev/null \
   || { echo "The secret does not hold the certificate pinned in scripts/mac-signing-certificate.pem." >&2; exit 1; }
 SIGNING_KEYCHAIN="$KEYCHAIN" "$ROOT/scripts/sign-app.sh" "$APP" "$IDENTITY"
-{
-  echo "SIGNING_IDENTITY=$IDENTITY"
-  echo "EXPECT_CERTIFICATE=scripts/mac-signing-certificate.pem"
-} >> "$GITHUB_ENV"
-echo "Signed with the project's certificate; its keychain is gone again."
+# Reads signatures only; the packaging job makes the same check again.
+python3 "$ROOT/scripts/verify-app.py" --signer "$APP"
+echo "Signed with the project's certificate; its keychain goes when this script ends."

@@ -59,8 +59,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  package:
-    name: macOS ${{ matrix.arch }}
+  sign:
+    name: macOS ${{ matrix.arch }} signing
     needs: build
     strategy:
       fail-fast: false
@@ -71,15 +71,16 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    # The signing key is in this environment, which only release tags may
-    # use. Any other run (a branch, a fork) packages the ad hoc build.
+    timeout-minutes: 15
+    # The signing key is in this environment. Only release tags may use it,
+    # and only after the owner approved the run. Any other run (a branch, a
+    # fork) has no key and passes the ad hoc build on.
     environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'mac-signing' || '' }}
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
-      # Nothing is installed here and the two actions are GitHub's own, held
-      # to a commit (v4 on 2027-01-01): this is the one job that sees the key.
+      # The one job that sees the key. It installs nothing and starts nothing
+      # from the app: the three actions are GitHub's own, held to a commit (v4
+      # on 2027-01-01), and a job keeps its secrets in memory to its end, so
+      # the checks that run the bundled Python are in the next job.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -89,13 +90,49 @@ jobs:
         run: |
           mkdir -p build
           tar -C build -xf "$RUNNER_TEMP/built/app.tar"
-          echo "RELEASE_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Sign with the project's certificate
         env:
           MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
           MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
         run: scripts/ci-sign-app.sh 'build/Photos Backup.app'
-      # From here on the key is gone: the checks below run the bundled Python.
+      - name: Pack the signed app
+        run: tar -C build -cf "$RUNNER_TEMP/signed.tar" 'Photos Backup.app'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/signed.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: macOS ${{ matrix.arch }}
+    needs: sign
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # A release of this project must carry its certificate: the check fails
+      # on an ad hoc build. A branch or a fork is packaged as it was built.
+      EXPECT_CERTIFICATE: ${{ startsWith(github.ref, 'refs/tags/v') && github.repository == 'ayush5harma/google-photos-backup' && 'scripts/mac-signing-certificate.pem' || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/signed
+      - name: Unpack the app
+        run: |
+          mkdir -p build
+          tar -C build -xf "$RUNNER_TEMP/signed/signed.tar"
+          echo "RELEASE_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Verify and package relocated bundle
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -108,7 +145,7 @@ jobs:
           retention-days: 14
       - name: State signing status
         run: |
-          if [ "${SIGNING_IDENTITY:--}" = - ]; then
+          if [ -z "$EXPECT_CERTIFICATE" ]; then
             echo 'Artifacts are ad-hoc signed: not the project certificate, not Developer ID, not notarized. Publication is a separate step.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Artifacts are signed with the project's own certificate (self-made, checked against scripts/mac-signing-certificate.pem); not Developer ID signed or notarized. Publication is a separate step." >> "$GITHUB_STEP_SUMMARY"

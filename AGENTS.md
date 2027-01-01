@@ -188,8 +188,8 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
 
 1. A release commit (`VERSION`, `Android/VERSION`, `CHANGELOG.md` with what
    was tested and what was not) goes through a pull request and CI.
-2. Tag `vX.Y.Z` on `main` only after checking that the tree of `main` equals
-   the tested tree. The tag starts "Desktop release artifacts".
+2. Tag `vX.Y.Z` on `main` only once its tree equals the tested tree. The tag
+   starts "Desktop release artifacts": approve its two `mac-signing` jobs.
 3. Seven files: two Windows installers, two Mac disk images, the unsigned IPA,
    the signed APK, `SHA256SUMS.txt`. Before publishing check the APK's release
    certificate and version code (`major*10000 + minor*100 + patch`) and each

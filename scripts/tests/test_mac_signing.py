@@ -87,15 +87,19 @@ class SignedAppTests(unittest.TestCase):
             source.write_text(f"int main(void) {{ return {status}; }}\n")
             built = subprocess.run(["/usr/bin/cc", "-o", str(cls.programs / name), str(source)], capture_output=True, text=True)
             if built.returncode != 0:
+                # On the build machines a skip here would leave the signing path untested with a green mark.
+                if os.environ.get("GITHUB_ACTIONS"):
+                    raise AssertionError(f"The test program did not compile: {built.stderr.strip()[-300:]}")
                 raise unittest.SkipTest("no C compiler to build the test program")
         cls.TRUE, cls.FALSE = cls.programs / "true", cls.programs / "false"
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.keychains = []
-        self.search_list = [line.strip().strip('"') for line in
-                            subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True, text=True).stdout.splitlines()
-                            if line.strip()]
+        listed = subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True, text=True)
+        # An unread list would be put back as an empty one, and the login keychain would drop off it.
+        assert listed.returncode == 0, f"The keychain search list could not be read: {listed.stderr.strip()[-200:]}"
+        self.search_list = [line.strip().strip('"') for line in listed.stdout.splitlines() if line.strip()]
         self.addCleanup(self.clean)
 
     def clean(self):
@@ -201,8 +205,10 @@ class SignedAppTests(unittest.TestCase):
 
     def test_an_app_changed_after_signing_fails(self):
         keychain, certificate = self.certificate("first")
-        for name, change in (("resource", "Contents/Info.plist"), ("program", "Contents/MacOS/test")):
+        for name, change in (("resource", "Contents/Resources/data.txt"), ("list", "Contents/Info.plist"), ("program", "Contents/MacOS/test")):
             app = self.app(name, self.TRUE)
+            (app / "Contents/Resources").mkdir()
+            (app / "Contents/Resources/data.txt").write_text("as signed\n")
             self.sign(app, keychain, certificate)
             verify_app.check_signer(app, certificate, IDENTIFIER)
             with (app / change).open("ab") as handle:
@@ -223,6 +229,20 @@ class SignedAppTests(unittest.TestCase):
         self.sign(self.helper(app), keychain, certificate)
         self.sign(app, keychain, certificate)
         verify_app.check_signer(app, certificate, IDENTIFIER)
+
+    def test_a_program_inside_changed_after_it_was_signed_fails(self):
+        # The bundle's seal is made afterwards, so it covers the changed file, and the file still shows the
+        # certificate it was signed with: only verifying the file itself finds it. macOS would kill it on load.
+        keychain, certificate = self.certificate("first")
+        app = self.app("stale", self.TRUE)
+        helper = self.helper(app)
+        self.sign(helper, keychain, certificate)
+        with helper.open("ab") as handle:
+            handle.write(b"\n")
+        self.sign(app, keychain, certificate)
+        self.assertEqual(verify_app.signer(helper)[0], verify_app.pem_der(certificate.read_text()))
+        with self.assertRaises(AssertionError):
+            verify_app.check_signer(app, certificate, IDENTIFIER)
 
     def test_a_build_signed_with_another_certificate_fails(self):
         _, pinned = self.certificate("first")
