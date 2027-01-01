@@ -28,5 +28,8 @@ jobs:
           uv python install 3.13
           uv pip install --python 3.13 --target "$RUNNER_TEMP/gpmc" -r Bridge/requirements.txt
           GPMC_SITE_PACKAGES="$RUNNER_TEMP/gpmc" uv run --python 3.13 --no-project python -m unittest discover -s Bridge/tests
+      # Signs a two-file app with a throwaway certificate in a keychain of its own.
+      - name: Mac signing check
+        run: python3 -B -m unittest discover -s scripts/tests -p 'test_mac_signing.py'
       - name: Build app executable
         run: swift build

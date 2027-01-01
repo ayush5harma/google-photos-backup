@@ -1,15 +1,69 @@
 #!/usr/bin/env python3
-"""Verify a release bundle without opening the app or accessing user data."""
+"""Verify a release bundle without opening the app or accessing user data.
+
+    verify-app.py <app> <arm64|x86_64>   the whole bundle; with EXPECT_CERTIFICATE
+                                         set to a PEM file, also its signer
+    verify-app.py --signer <app> [pem]   only that it is signed with the
+                                         project's certificate
+"""
+import base64
+import hashlib
 import json
+import os
 import plistlib
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+BUNDLE_ID = "io.github.ayush5harma.PhotosBackup"
+# The public half of the project's one Mac signing certificate. macOS ties a
+# permission (Full Disk Access, Photos, the keychain item) to the signer: ad hoc
+# builds had a new identity each (cdhash), so every update lost its grants
+# (measured 2027-01-01 on 0.14.1 and 0.15.0).
+CERTIFICATE = Path(__file__).resolve().parent / "mac-signing-certificate.pem"
 
 
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
+
+
+def pem_der(text):
+    body = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", text, re.DOTALL)
+    assert body, "No certificate in the file"
+    return base64.b64decode("".join(body.group(1).split()))
+
+
+def names_certificate(requirement, identifier, der):
+    """True when a designated requirement is this identifier signed with this certificate, and nothing else.
+
+    codesign writes "certificate root" when the certificate names an
+    organisation and "certificate leaf" when it does not (measured 2027-01-01).
+    The caller has checked that the signing certificate is this one, which
+    signs itself, so the two name the same certificate.
+    """
+    digest = hashlib.sha1(der).hexdigest()
+    return requirement.strip() in {f'identifier "{identifier}" and certificate {slot} = H"{digest}"' for slot in ("leaf", "root")}
+
+
+def signer(app):
+    """The certificate the app is signed with (DER; None for ad hoc) and its designated requirement."""
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["codesign", "-d", f"--extract-certificates={folder}/certificate", str(app)], check=True, capture_output=True)
+        leaf = Path(folder, "certificate0")
+        der = leaf.read_bytes() if leaf.is_file() else None
+    shown = subprocess.run(["codesign", "-d", "-r-", str(app)], check=True, capture_output=True, text=True)
+    requirement = re.search(r"designated => (.+)", shown.stdout + shown.stderr)
+    return der, requirement.group(1).strip() if requirement else ""
+
+
+def check_signer(app, certificate=CERTIFICATE, identifier=BUNDLE_ID):
+    pinned = pem_der(Path(certificate).read_text())
+    der, requirement = signer(app)
+    assert der == pinned, "Not signed with the project's certificate" + (" (ad hoc)" if der is None else "")
+    assert names_certificate(requirement, identifier, pinned), f"The designated requirement is not the certificate's: {requirement}"
+    print(f"Signed with the project's certificate, SHA-256 {hashlib.sha256(pinned).hexdigest()}")
 
 
 def verify(app, architecture):
@@ -17,7 +71,7 @@ def verify(app, architecture):
     contents = app / "Contents"
     with (contents / "Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
-    assert info["CFBundleIdentifier"] == "io.github.ayush5harma.PhotosBackup"
+    assert info["CFBundleIdentifier"] == BUNDLE_ID
     version = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
     assert info["CFBundleShortVersionString"] == version
     assert info["LSMinimumSystemVersion"] == "14.0"
@@ -64,7 +118,13 @@ def verify(app, architecture):
     subprocess.run([str(python), "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ssl, sqlite3; from gpmc import Client", str(bridge.parent / "site-packages")], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     print(f"Verified {len(binaries)} Mach-O files for {architecture}, macOS 14, bridge imports and bundle signature")
+    expected = os.environ.get("EXPECT_CERTIFICATE")
+    if expected:
+        check_signer(app, Path(expected) if Path(expected).is_absolute() else Path(__file__).resolve().parent.parent / expected)
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).resolve(), sys.argv[2])
+    if sys.argv[1] == "--signer":
+        check_signer(Path(sys.argv[2]).resolve(), *(Path(arg) for arg in sys.argv[3:4]))
+    else:
+        verify(Path(sys.argv[1]).resolve(), sys.argv[2])

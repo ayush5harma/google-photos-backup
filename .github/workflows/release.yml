@@ -45,10 +45,15 @@ jobs:
         run: |
           swift test
           python3 -B -m unittest discover -s Bridge/tests
+      - name: Import the project's signing certificate
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
+        run: scripts/ci-signing-keychain.sh
       - name: Build native app with bundled Python
         env:
           REQUIRE_APPEARANCE_ICON: "1"
-        run: scripts/build-app.sh --identity -
+        run: scripts/build-app.sh --identity "$SIGNING_IDENTITY"
       - name: Verify and package relocated bundle
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -59,8 +64,17 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
       - name: State signing status
-        run: echo 'Artifacts are ad-hoc signed, not Developer ID signed or notarized. Publication is a separate step.' >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ "${SIGNING_IDENTITY:--}" = - ]; then
+            echo 'Artifacts are ad-hoc signed: not the project certificate, not Developer ID, not notarized. Publication is a separate step.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Artifacts are signed with the project's own certificate (self-made, checked against scripts/mac-signing-certificate.pem); not Developer ID signed or notarized. Publication is a separate step." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   windows:
     uses: ./.github/workflows/windows.yml
