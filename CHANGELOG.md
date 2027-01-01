@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
+## Unreleased
+
+- Mac: every release is now signed with the project's own certificate, the same one each time, instead of a new throwaway signature per build. macOS ties Full Disk Access, Photos access and the keychain item to the signature, so until now each update lost them (measured 2027-01-01: 0.14.1 and 0.15.0 each had an identity of their own). **This update asks one last time**: turn Full Disk Access on again, allow Photos, and choose **Always Allow** for the keychain item. The certificate is self-made, not from Apple: the app is still not notarized, and macOS still asks before the first open of a downloaded copy.
+- Tested: a throwaway certificate signs two different builds, and macOS's own check accepts the second build against the first one's recorded identity and refuses an ad hoc build (`scripts/tests/test_mac_signing.py`, also in CI). A full build of the app signed with the real certificate passes the release checks as built, from the ZIP and from the disk image. The release build fails if the app is not signed with exactly the pinned certificate.
+- Not tested: a real update from one signed release to the next with the permissions watched. The first chance is the update after this one.
+
 ## 0.15.0 (2026-12-31)
 
 - Mac, new: **Conversation albums**. In **Settings > Messages**, press **Conversations…** and turn on the conversations you want. The photos and videos of each one are backed up into its own Google Photos album in your primary account, named after the conversation with "– iMessage", each dated by its message. By default each one is archived once it is in its album, so it shows there and not in the main Google Photos view (**Archive after adding to the album**); a photo Google Photos already had, or one that is also backed up from your Photos library, is left in the main view. A photo sent in two conversations is uploaded once and added to both albums. Photos that Messages has not downloaded to this Mac are counted as "not on this Mac" and are not sent. Stickers, link previews, audio and documents are skipped. Message text is never read, and nothing is removed from Messages or from Google Photos. It needs Full Disk Access, as Messages media does. Windows, Android, iPhone and iPad have no Messages source.

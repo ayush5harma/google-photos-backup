@@ -41,10 +41,10 @@ description: Answers about storage, first-launch warnings on Mac and Windows, si
 
     <h2 id="mac">Mac</h2>
     <details id="blocked"><summary>macOS says the app cannot be opened.</summary>
-      <p>The app is signed ad hoc and not notarized. Open <strong>System Settings > Privacy &amp; Security</strong>, scroll to the message about Photos Backup and choose <strong>Open Anyway</strong>, after checking you trust the download (compare it with SHA256SUMS.txt).</p>
+      <p>The app is signed with the project's own certificate, not one from Apple, and is not notarized. Open <strong>System Settings > Privacy &amp; Security</strong>, scroll to the message about Photos Backup and choose <strong>Open Anyway</strong>, after checking you trust the download (compare it with SHA256SUMS.txt).</p>
     </details>
-    <details id="asks-again"><summary>macOS asks for Photos or keychain access again after an update.</summary>
-      <p>macOS ties both to the app's signature, and release builds have no developer certificate to keep it stable. Allow Photos access again. If you update from a version before 0.6.0, macOS may also ask whether the app may use its keychain item: choose <strong>Always Allow</strong>.</p>
+    <details id="asks-again"><summary>macOS asks for Full Disk Access, Photos or keychain access again after an update.</summary>
+      <p>macOS ties each of them to the app's signature. Releases up to 0.15.0 had a different signature each, so every update lost them. From 0.15.1 every Mac release is signed with the project's one certificate. The update that takes you from 0.15.0 or earlier to a signed release asks one last time: turn Full Disk Access on again in <strong>System Settings > Privacy &amp; Security</strong>, allow Photos access, and choose <strong>Always Allow</strong> if macOS asks about the keychain item. Later updates should not ask. If one does, please <a href="https://github.com/ayush5harma/google-photos-backup/issues">open an issue</a>.</p>
     </details>
     <details id="nothing"><summary>Nothing is backing up automatically.</summary>
       <p>Automatic backups need the welcome guide to be finished or skipped, and wait while a pause condition applies: a metered network, Low Data Mode, Low Power Mode, and battery power if you chose that. The window says why it is waiting. With a timed <strong>When</strong> choice (Settings > General), new photos also wait until a backup is due. <strong>Back Up Now</strong> ignores all of these.</p>

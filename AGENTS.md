@@ -190,10 +190,10 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
    was tested and what was not) goes through a pull request and CI.
 2. Tag `vX.Y.Z` on `main` only after checking that the tree of `main` equals
    the tested tree. The tag starts "Desktop release artifacts".
-3. A release has seven files: two Windows installers, two Mac disk images, the
-   unsigned IPA, the signed APK and `SHA256SUMS.txt`. The APK is signed with
-   the project's one release key; check the certificate and the version code
-   (`major*10000 + minor*100 + patch`) before publishing.
+3. Seven files: two Windows installers, two Mac disk images, the unsigned IPA,
+   the signed APK, `SHA256SUMS.txt`. Before publishing check the APK's release
+   certificate and version code (`major*10000 + minor*100 + patch`) and each
+   Mac app's signer (`verify-app.py --signer`, the pinned `.pem`; never ad hoc).
 4. Then add the IPA to the iOS source list (`scripts/ios-source.py`, then
    `--check`) and rebuild the site (`scripts/build-site.py`), by pull request.
 5. Merged branches are deleted: open a stacked pull request against `main`.

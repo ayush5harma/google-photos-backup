@@ -533,7 +533,7 @@ The prebuilt app requires macOS 14 or later and needs no developer tools.
 Open the DMG, drag **Photos Backup.app** to Applications, eject the image, and
 open the app. Each release publishes Apple silicon and Intel DMGs, two Windows
 installers, an unsigned iOS IPA and `SHA256SUMS.txt`, and an Android APK when
-Android has a new signed version; source builds also create ZIP archives. The macOS app is signed ad hoc and is not notarized. If macOS blocks it, use **System Settings
+Android has a new signed version; source builds also create ZIP archives. The macOS app is signed with the project's own certificate (from 0.15.1; ad hoc before) and is not notarized. If macOS blocks it, use **System Settings
 > Privacy & Security > Open Anyway** after checking that you trust the download.
 
 Building from source requires macOS 14 or later, Xcode 26 or later (Xcode or
@@ -560,9 +560,22 @@ ARM64 executable installers and portable ZIPs; see the [Windows build guide](../
 
 Signing uses the first Apple Development / iPhone Developer / Developer ID
 identity in your keychain; `--identity -` (or `CODESIGN_IDENTITY`) overrides
-it. A real identity matters because macOS ties both the Photos permission and
-the keychain item to the signature. With ad hoc signing, every rebuild asks
-for both again.
+it. A real identity matters because macOS ties Full Disk Access, the Photos
+permission and the keychain item to the signature. With ad hoc signing, every
+rebuild asks for them again.
+
+Releases are signed with the project's own certificate, a self-made one whose
+public half is `scripts/mac-signing-certificate.pem` (valid to 2051). It does
+not make macOS trust the app and is no substitute for notarization: it gives
+every release the same signer, so a permission granted once still fits the next
+version. The private half is only in the repository secrets `MAC_SIGNING_P12`
+(base64 of a PKCS#12 file) and `MAC_SIGNING_PASSWORD`, which
+`scripts/ci-signing-keychain.sh` imports into a keychain that lasts one job.
+`scripts/verify-app.py` then refuses a release bundle that is not signed with
+exactly that certificate (`verify-app.py --signer <app>` checks any copy). A
+fork or a pull request has no secret and builds ad hoc. If the private half is
+ever lost, make a new certificate, replace the `.pem` and the secrets, and say
+in the changelog that the next update asks for the permissions once more.
 
 On first launch the seven-page welcome guide walks through Photos access,
 choosing albums (All Photos starts selected), Google sign-in, Messages, and menu bar and
@@ -643,8 +656,9 @@ Platform details:
 Honest limits. The checksum is the one GitHub publishes, so it guards against a
 damaged or swapped download but is no stronger than fetching the file from the
 release page yourself. Mac releases are not signed with an Apple developer
-certificate, so after an update macOS may ask again for Photos access and for
-the keychain item. Windows releases are unsigned too, so SmartScreen may ask.
+certificate. From 0.15.1 they carry the project's own certificate, so macOS
+should keep Full Disk Access, Photos access and the keychain item across
+updates; the update from 0.15.0 or earlier asks one last time. Windows releases are unsigned too, so SmartScreen may ask.
 Android's version can trail the desktop's: it offers the newest release that
 carries an Android APK.
 
@@ -997,9 +1011,9 @@ shortcuts.
   until Messages has downloaded them to this Mac.
 - Google caps an album at 20,000 items. gpmc splits a larger new album into
   "Name 1", "Name 2" and so on, but the app only remembers the first.
-- macOS release builds are signed ad hoc and are not notarized, so macOS may ask
-  for Photos access again after an update (see [Updating](#updating)). Windows remains an unsigned
-  preview.
+- macOS release builds are not notarized, and the update from 0.15.0 or earlier
+  to a release signed with the project's certificate asks for the permissions
+  once more (see [Updating](#updating)). Windows remains an unsigned preview.
 - If the response to creating a Google album is lost (a timeout, a crash, or
   a quit that outlasts the 15-second stop), the album exists but the app never
   learned its id, and the next run creates another. gpmc cannot list albums,
