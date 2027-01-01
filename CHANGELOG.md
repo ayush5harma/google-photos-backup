@@ -2,11 +2,12 @@
 
 What changed in each release, newest first. Downloads and full notes are on the [releases page](https://github.com/ayush5harma/google-photos-backup/releases). Numbers like #49 are GitHub issues.
 
-## Unreleased
+## 0.15.1 (2027-01-01)
 
 - Mac: every release is now signed with the project's own certificate, the same one each time, instead of a new throwaway signature per build. macOS ties Full Disk Access and Photos access to the app's signer, and until now each release had an identity of its own (measured 2027-01-01 on 0.14.1 and 0.15.0), so an update was a new app to it. **This update asks once more**: turn Full Disk Access on again and allow Photos. The keychain item follows another rule in macOS and may still ask after an update: choose **Always Allow**. The certificate is self-made, not from Apple: the app is still not notarized, and macOS still asks before the first open of a downloaded copy.
-- Mac, how a release is built: the app is built in one job, signed in a second that installs nothing and starts nothing from the app, and checked and packaged in a third that has no key. The key is in a GitHub environment that only release tags may use, after the owner's approval. The release fails unless the signature verifies and the bundle and every program in it are signed with exactly the pinned certificate.
+- Mac, how a release is built: the app is built in one job, signed in a second that installs nothing and starts nothing from the app, and checked and packaged in a third that has no key. The key is in a GitHub environment that only release tags may use, after the owner's approval. The release fails unless the signature verifies and the bundle and every program in it are signed with exactly the pinned certificate. The Mac build jobs no longer repeat the test suites; those run on the release commit before it is tagged.
 - Tested: a throwaway certificate signs two different builds, and macOS's own check (`codesign --verify -R`) accepts the second build against the first one's recorded identity and refuses an ad hoc build; an app changed after signing, a program inside it changed after it was signed, and a program inside signed by anyone else are refused (`scripts/tests/test_mac_signing.py`, also in CI).
+- Tested on GitHub before this release: two trial builds went through the signing jobs on Apple silicon and Intel. Downloaded to a Mac, each is signed with the certificate on the app and the 66 programs in it, the builds count as one app to `codesign --verify -R`, and the ad hoc 0.15.0 does not.
 - Not tested: a real update from one signed release to the next with the permissions watched on a Mac; the first chance is the update after this one. Whether the keychain item asks again between two signed releases.
 
 ## 0.15.0 (2026-12-31)
