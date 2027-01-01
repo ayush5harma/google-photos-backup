@@ -232,7 +232,7 @@ class SignedAppTests(unittest.TestCase):
 
     def test_a_program_inside_changed_after_it_was_signed_fails(self):
         # The bundle's seal is made afterwards, so it covers the changed file, and the file still shows the
-        # certificate it was signed with: only verifying the file itself finds it. macOS would kill it on load.
+        # certificate it was signed with: only verifying the file itself finds it.
         keychain, certificate = self.certificate("first")
         app = self.app("stale", self.TRUE)
         helper = self.helper(app)
@@ -241,7 +241,7 @@ class SignedAppTests(unittest.TestCase):
             handle.write(b"\n")
         self.sign(app, keychain, certificate)
         self.assertEqual(verify_app.signer(helper)[0], verify_app.pem_der(certificate.read_text()))
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, "Contents/Resources/helper does not verify"):
             verify_app.check_signer(app, certificate, IDENTIFIER)
 
     def test_a_build_signed_with_another_certificate_fails(self):
