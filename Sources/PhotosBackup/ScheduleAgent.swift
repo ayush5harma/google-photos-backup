@@ -59,7 +59,7 @@ final class ScheduleAgent {
 
     /// 2026-12-28: switched off for now, so nothing is registered and the
     /// check is never run by macOS. Two things come first. Registration has
-    /// never run with launchd: releases are ad-hoc signed, and whether
+    /// never run with launchd: releases were ad-hoc signed then, and whether
     /// SMAppService takes that, and what an in-app update or the Trash leave
     /// behind, is unproven. And review found that the check, which knows no
     /// network or power condition, would open a quit app again every hour

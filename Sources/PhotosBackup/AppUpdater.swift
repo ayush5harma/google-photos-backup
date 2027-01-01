@@ -52,8 +52,9 @@ enum AppUpdateFailure: Error, Equatable, CustomStringConvertible {
 /// is Photos Backup at the expected version for this Mac with a valid
 /// signature, move the old bundle to the Trash and the new one into its place.
 ///
-/// What this can and cannot promise: releases are ad hoc signed, so there is
-/// no developer identity to pin. The checks tie the image to what GitHub lists
+/// What this can and cannot promise: releases carry the project's self-made
+/// certificate from 0.15.1 (ad hoc before) and an update is not yet checked
+/// against it, so no identity is pinned here. The checks tie the image to what GitHub lists
 /// for the release (github.com over https, and the SHA-256 GitHub recorded at
 /// upload), the same trust as downloading the image from the release page.
 struct AppUpdateInstaller: Sendable {

@@ -29,9 +29,9 @@ the others in the same release, or that platform's README says how it differs.
   line never claims more than was measured: "fixed" needs a run that shows it.
 - Have a fresh reviewer read the diff before merging; fix medium and above.
 - Tests use fixtures and a fake Google. Never use a real account, read a
-  keychain or credential store, or send requests to Google or Apple from a
-  test or an agent run. About twenty sign-in first steps from one address got
-  that address rate-limited by Apple (2026-12-23): do not probe in bursts.
+  keychain or credential store (one a test makes is a fixture), or send
+  requests to Google or Apple from a test or agent run. Twenty sign-in first
+  steps from one address got it rate-limited by Apple (2026-12-23): no bursts.
 - Public text (code, commits, pull requests, release notes, issues) carries no
   account address, host name, personal path or employer name. No emoji.
 - Comments say why and what was measured, with the date; not what the code does.
@@ -188,12 +188,12 @@ Mac, Windows and Android (iOS updates through `scripts/ios-source.py`):
 
 1. A release commit (`VERSION`, `Android/VERSION`, `CHANGELOG.md` with what
    was tested and what was not) goes through a pull request and CI.
-2. Tag `vX.Y.Z` on `main` only after checking that the tree of `main` equals
-   the tested tree. The tag starts "Desktop release artifacts".
-3. A release has seven files: two Windows installers, two Mac disk images, the
-   unsigned IPA, the signed APK and `SHA256SUMS.txt`. The APK is signed with
-   the project's one release key; check the certificate and the version code
-   (`major*10000 + minor*100 + patch`) before publishing.
+2. Tag `vX.Y.Z` on `main` only once its tree equals the tested tree. The tag
+   starts "Desktop release artifacts": approve its two `mac-signing` jobs.
+3. Seven files: two Windows installers, two Mac disk images, the unsigned IPA,
+   the signed APK, `SHA256SUMS.txt`. Before publishing check the APK's release
+   certificate and version code (`major*10000 + minor*100 + patch`) and each
+   Mac app's signer (`verify-app.py --signer`, the pinned `.pem`; never ad hoc).
 4. Then add the IPA to the iOS source list (`scripts/ios-source.py`, then
    `--check`) and rebuild the site (`scripts/build-site.py`), by pull request.
 5. Merged branches are deleted: open a stacked pull request against `main`.

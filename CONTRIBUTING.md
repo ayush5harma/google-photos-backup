@@ -38,7 +38,8 @@ For changes to `scripts/` or the website, also run
 `python3 scripts/build-site.py`.
 
 `scripts/build-app.sh --identity -` builds an ad-hoc-signed app under `build/`;
-it does not install it. Do not run an installer or a real backup merely to
+it does not install it. Only a release build carries the project's signing
+certificate, and only GitHub holds its private half. Do not run an installer or a real backup merely to
 verify a documentation change. The automated tests use fixture data, not a real
 Google account, and none of them needs one.
 
