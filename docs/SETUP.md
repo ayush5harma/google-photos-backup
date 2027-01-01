@@ -4,7 +4,7 @@ For downloads and a quick start, see the [README](../README.md).
 
 ## Set up on macOS
 
-The Mac app needs macOS 14 or later. Download the DMG for your Mac (arm64 for Apple silicon, x86_64 for Intel) from the [latest release](https://github.com/ayush5harma/google-photos-backup/releases/latest), open it and drag **Photos Backup** to Applications. The app is signed with the project's own certificate, not one from Apple, and is not notarized: if macOS blocks it, choose **System Settings > Privacy & Security > Open Anyway** after checking that you trust the download.
+The Mac app needs macOS 14 or later. Download the DMG for your Mac (arm64 for Apple silicon, x86_64 for Intel) from the [latest release](https://github.com/ayush5harma/google-photos-backup/releases/latest), open it and drag **Photos Backup** to Applications. The app is not signed with an Apple developer certificate and is not notarized: if macOS blocks it, choose **System Settings > Privacy & Security > Open Anyway** after checking that you trust the download.
 
 1. Open **Photos Backup.app** and follow the welcome guide. Grant Photos access so the app can read the library and albums you want to back up.
 2. Choose **All Photos** for the whole library, or select albums in **Albums**. You can change the selection later. Photos kept only in iCloud are downloaded by Photos when the app exports them.

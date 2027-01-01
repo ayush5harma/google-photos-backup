@@ -129,7 +129,7 @@ private struct UpdateRow: View {
                 buttons(updates)
             }
             if case .available(_, _, true) = updates.phase {
-                FormNote("Photos Backup downloads the release from GitHub, checks it against the checksum GitHub lists, moves this version to the Trash and reopens. macOS may then ask again for access to Photos and to the keychain: releases are not signed with an Apple developer certificate, so each one is a new app to it.")
+                FormNote("Photos Backup downloads the release from GitHub, checks it against the checksum GitHub lists, moves this version to the Trash and reopens. Releases carry the project's own signature, not an Apple developer certificate: macOS should keep Full Disk Access and Photos access, and may ask again about the keychain item (choose Always Allow).")
             }
         }
         .accessibilityIdentifier("settings.updates")

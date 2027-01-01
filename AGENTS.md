@@ -29,9 +29,9 @@ the others in the same release, or that platform's README says how it differs.
   line never claims more than was measured: "fixed" needs a run that shows it.
 - Have a fresh reviewer read the diff before merging; fix medium and above.
 - Tests use fixtures and a fake Google. Never use a real account, read a
-  keychain or credential store, or send requests to Google or Apple from a
-  test or an agent run. About twenty sign-in first steps from one address got
-  that address rate-limited by Apple (2026-12-23): do not probe in bursts.
+  keychain or credential store (one a test makes is a fixture), or send
+  requests to Google or Apple from a test or agent run. Twenty sign-in first
+  steps from one address got it rate-limited by Apple (2026-12-23): no bursts.
 - Public text (code, commits, pull requests, release notes, issues) carries no
   account address, host name, personal path or employer name. No emoji.
 - Comments say why and what was measured, with the date; not what the code does.

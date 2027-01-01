@@ -3,7 +3,6 @@ name: Desktop release artifacts
 on:
   workflow_dispatch:
   push:
-    branches: [feat/macos-releases]
     tags: ['v*']
 
 permissions:
@@ -11,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: macOS ${{ matrix.arch }}
+    name: macOS ${{ matrix.arch }} build
     strategy:
       fail-fast: false
       matrix:
@@ -40,34 +39,73 @@ jobs:
             # the version it was built from before its suffix.
             [[ "$GITHUB_REF_NAME" == "v$(cat VERSION)" || "$GITHUB_REF_NAME" == "v$(cat VERSION)"-* ]]
           fi
-          echo "RELEASE_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Fixture tests
         run: |
           swift test
           python3 -B -m unittest discover -s Bridge/tests
-      - name: Import the project's signing certificate
-        env:
-          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
-          MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
-        run: scripts/ci-signing-keychain.sh
       - name: Build native app with bundled Python
         env:
           REQUIRE_APPEARANCE_ICON: "1"
-        run: scripts/build-app.sh --identity "$SIGNING_IDENTITY"
+        run: scripts/build-app.sh --identity -
+      # This job runs packages from PyPI, so it never sees the signing key:
+      # the app goes to the next job as it is, signed ad hoc. tar keeps the
+      # links and the modes that an artifact by itself would lose.
+      - name: Pack the built app
+        run: tar -C build -cf "$RUNNER_TEMP/app.tar" 'Photos Backup.app'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/app.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: macOS ${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    # The signing key is in this environment, which only release tags may
+    # use. Any other run (a branch, a fork) packages the ad hoc build.
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'mac-signing' || '' }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      # Nothing is installed here and the two actions are GitHub's own, held
+      # to a commit (v4 on 2027-01-01): this is the one job that sees the key.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: built-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/built
+      - name: Unpack the built app
+        run: |
+          mkdir -p build
+          tar -C build -xf "$RUNNER_TEMP/built/app.tar"
+          echo "RELEASE_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
+      - name: Sign with the project's certificate
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
+        run: scripts/ci-sign-app.sh 'build/Photos Backup.app'
+      # From here on the key is gone: the checks below run the bundled Python.
       - name: Verify and package relocated bundle
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: scripts/package-release.sh 'build/Photos Backup.app' "$EXPECTED_ARCH"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Photos-Backup-${{ env.RELEASE_VERSION }}-macOS-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           retention-days: 14
-      - name: Remove the signing keychain
-        if: always()
-        run: |
-          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
       - name: State signing status
         run: |
           if [ "${SIGNING_IDENTITY:--}" = - ]; then

@@ -47,8 +47,18 @@ def names_certificate(requirement, identifier, der):
     return requirement.strip() in {f'identifier "{identifier}" and certificate {slot} = H"{digest}"' for slot in ("leaf", "root")}
 
 
+def mach_o_files(contents):
+    """Every program and library in the bundle (not followed through links)."""
+    for path in sorted(contents.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as handle:
+                magic = handle.read(4)
+            if magic in (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'):
+                yield path
+
+
 def signer(app):
-    """The certificate the app is signed with (DER; None for ad hoc) and its designated requirement."""
+    """The certificate an app or one file is signed with (DER; None for ad hoc) and its designated requirement."""
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(["codesign", "-d", f"--extract-certificates={folder}/certificate", str(app)], check=True, capture_output=True)
         leaf = Path(folder, "certificate0")
@@ -59,11 +69,21 @@ def signer(app):
 
 
 def check_signer(app, certificate=CERTIFICATE, identifier=BUNDLE_ID):
+    app = Path(app)
     pinned = pem_der(Path(certificate).read_text())
+    # Who signed says nothing about a bundle changed since: 2027-01-01, a
+    # review changed a resource and the program of a signed app and this
+    # check, which then only read the signature, still passed.
+    whole = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], capture_output=True, text=True)
+    assert whole.returncode == 0, f"The signature does not verify: {whole.stderr.strip()[-300:]}"
     der, requirement = signer(app)
     assert der == pinned, "Not signed with the project's certificate" + (" (ad hoc)" if der is None else "")
     assert names_certificate(requirement, identifier, pinned), f"The designated requirement is not the certificate's: {requirement}"
-    print(f"Signed with the project's certificate, SHA-256 {hashlib.sha256(pinned).hexdigest()}")
+    # --deep accepts a program inside that anyone signed, ad hoc included.
+    inside = list(mach_o_files(app / "Contents"))
+    for path in inside:
+        assert signer(path)[0] == pinned, f"Not signed with the project's certificate: {path.relative_to(app)}"
+    print(f"Signed with the project's certificate, SHA-256 {hashlib.sha256(pinned).hexdigest()}: the bundle and the {len(inside)} programs in it")
 
 
 def verify(app, architecture):
@@ -87,24 +107,19 @@ def verify(app, architecture):
     with agent.open("rb") as handle:
         assert (app / plistlib.load(handle)["BundleProgram"]).is_file(), "The schedule agent names no program"
     binaries = []
-    for path in contents.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            with path.open("rb") as handle:
-                magic = handle.read(4)
-            if magic not in (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'):
-                continue
-            arches = output("lipo", "-archs", str(path)).split()
-            assert architecture in arches, f"Wrong architecture: {path}: {arches}"
-            commands = output("otool", "-arch", architecture, "-l", str(path))
-            versions = []
-            for block in re.split(r"Load command \d+", commands):
-                if "cmd LC_BUILD_VERSION" in block:
-                    versions += re.findall(r"^\s*minos\s+(\d+(?:\.\d+)+)\s*$", block, re.MULTILINE)
-                elif "cmd LC_VERSION_MIN_MACOSX" in block:
-                    versions += re.findall(r"^\s*version\s+(\d+(?:\.\d+)+)\s*$", block, re.MULTILINE)
-            assert versions, f"No deployment target: {path}"
-            assert all(tuple(map(int, v.split('.'))) <= (14, 0, 0) for v in versions), f"Requires newer macOS: {path}: {versions}"
-            binaries.append(path)
+    for path in mach_o_files(contents):
+        arches = output("lipo", "-archs", str(path)).split()
+        assert architecture in arches, f"Wrong architecture: {path}: {arches}"
+        commands = output("otool", "-arch", architecture, "-l", str(path))
+        versions = []
+        for block in re.split(r"Load command \d+", commands):
+            if "cmd LC_BUILD_VERSION" in block:
+                versions += re.findall(r"^\s*minos\s+(\d+(?:\.\d+)+)\s*$", block, re.MULTILINE)
+            elif "cmd LC_VERSION_MIN_MACOSX" in block:
+                versions += re.findall(r"^\s*version\s+(\d+(?:\.\d+)+)\s*$", block, re.MULTILINE)
+        assert versions, f"No deployment target: {path}"
+        assert all(tuple(map(int, v.split('.'))) <= (14, 0, 0) for v in versions), f"Requires newer macOS: {path}: {versions}"
+        binaries.append(path)
     assert contents / "MacOS/PhotosBackup" in binaries
     python = contents / "Resources/python/bin/python3"
     assert output(str(python), "-I", "-B", "-c", "import platform; print(platform.machine())") == architecture

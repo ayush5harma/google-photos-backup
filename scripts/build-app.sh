@@ -6,9 +6,8 @@
 #   scripts/build-app.sh                      build into ./build
 #   scripts/build-app.sh --install            ...and copy it to /Applications
 #   scripts/build-app.sh --identity -         sign ad hoc (grants reset per build)
-#   SIGNING_KEYCHAIN=<file> scripts/build-app.sh --identity <sha1>
-#                                             sign with an identity in that keychain
-#                                             (a release: scripts/ci-signing-keychain.sh)
+#                                             (a release is signed afterwards, in a
+#                                             job of its own: scripts/ci-sign-app.sh)
 #   CODESIGN_IDENTITY="Apple Development: ..." scripts/build-app.sh
 #
 # Needs Xcode (or its Command Line Tools) for swift, and uv for the Python
@@ -185,17 +184,7 @@ if [ "$IDENTITY" = auto ]; then
   IDENTITY="${IDENTITY:--}"
 fi
 say "Signing with ${IDENTITY/#-/ad hoc}"
-# A keychain named here need not be on the search list (a release's own one).
-KEYCHAIN=()
-if [ -n "${SIGNING_KEYCHAIN:-}" ]; then KEYCHAIN=(--keychain "$SIGNING_KEYCHAIN"); fi
-# Inside out: every Mach-O in Resources, then the bundle itself.
-find "$RESOURCES" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 \
-  | while IFS= read -r -d '' file; do
-      if file -b "$file" | grep -q Mach-O; then codesign --force --sign "$IDENTITY" ${KEYCHAIN[@]+"${KEYCHAIN[@]}"} "$file" 2>/dev/null; fi
-    done
-codesign --force --sign "$IDENTITY" ${KEYCHAIN[@]+"${KEYCHAIN[@]}"} --identifier "$BUNDLE_ID" "$APP" 2>/dev/null \
-  || { echo "codesign could not sign the app with ${IDENTITY/#-/ad hoc}" >&2; exit 1; }
-codesign --verify --deep --strict "$APP"
+"$ROOT/scripts/sign-app.sh" "$APP" "$IDENTITY"
 
 say "Built $APP ($(du -sh "$APP" | cut -f1))"
 if [ "$INSTALL" -eq 1 ]; then

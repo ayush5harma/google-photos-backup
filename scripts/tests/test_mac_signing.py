@@ -1,13 +1,17 @@
 """The check that a Mac release is signed with the project's one certificate.
 
 The signing part needs macOS: it makes a throwaway certificate in a keychain of
-its own under a temporary folder (the login keychain and the search list are not
-touched; measured 2027-01-01) and signs a two-file app with it.
+its own under a temporary folder and signs a small app with it. On a person's
+Mac the login keychain and the keychain search list are not touched (measured
+2027-01-01 on macOS 27). GitHub's macOS 15 finds a signing identity only in a
+keychain on the search list, so there, and only there, the throwaway keychain
+is put on the list for the length of a test and the list put back.
 """
 
 import base64
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -69,18 +73,30 @@ class RequirementTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "darwin" and all(shutil.which(tool) for tool in ("codesign", "security", OPENSSL)),
                      "signing needs macOS with codesign, security and openssl")
 class SignedAppTests(unittest.TestCase):
+    # A machine that is thrown away after the run, or a person who said so.
+    ON_THE_SEARCH_LIST = bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("SIGNING_TESTS_USE_SEARCH_LIST"))
+
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.keychains = []
+        self.search_list = [line.strip().strip('"') for line in
+                            subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True, text=True).stdout.splitlines()
+                            if line.strip()]
         self.addCleanup(self.clean)
 
     def clean(self):
+        if self.ON_THE_SEARCH_LIST:
+            subprocess.run(["security", "list-keychains", "-d", "user", "-s", *self.search_list], capture_output=True)
         for keychain in self.keychains:
             subprocess.run(["security", "delete-keychain", str(keychain)], capture_output=True)
         shutil.rmtree(self.folder, ignore_errors=True)
 
     def run_tool(self, *args):
-        return subprocess.run([str(a) for a in args], check=True, capture_output=True, text=True)
+        # The limit is for a dialog nobody answers: each of these takes well under a second.
+        result = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=120)
+        if result.returncode != 0:
+            raise AssertionError(f"{Path(str(args[0])).name} {args[1]} failed ({result.returncode}): {result.stderr.strip()[-400:]}")
+        return result
 
     def certificate(self, name, organisation=None):
         """A throwaway signing certificate in a keychain of its own: (keychain, pem file)."""
@@ -101,6 +117,8 @@ class SignedAppTests(unittest.TestCase):
         self.run_tool("security", "unlock-keychain", "-p", "throwaway", keychain)
         self.run_tool("security", "import", base / "identity.p12", "-k", keychain, "-P", "throwaway", "-T", "/usr/bin/codesign")
         self.run_tool("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "throwaway", keychain)
+        if self.ON_THE_SEARCH_LIST:
+            self.run_tool("security", "list-keychains", "-d", "user", "-s", *self.keychains, *self.search_list)
         return keychain, base / "cert.pem"
 
     def app(self, name, program):
@@ -113,12 +131,24 @@ class SignedAppTests(unittest.TestCase):
             "<key>CFBundleExecutable</key><string>test</string></dict></plist>\n")
         return app
 
-    def sign(self, app, keychain=None, certificate=None):
+    def sign(self, target, keychain=None, certificate=None):
+        """Signs an app, or one file inside it, ad hoc or with a certificate."""
+        names = ["--identifier", IDENTIFIER] if target.suffix == ".app" else []
         if keychain is None:
-            self.run_tool("codesign", "--force", "--sign", "-", "--identifier", IDENTIFIER, app)
+            self.run_tool("codesign", "--force", "--sign", "-", *names, target)
             return
         identity = hashlib.sha1(verify_app.pem_der(certificate.read_text())).hexdigest().upper()
-        self.run_tool("codesign", "--force", "--sign", identity, "--keychain", keychain, "--identifier", IDENTIFIER, app)
+        try:
+            self.run_tool("codesign", "--force", "--sign", identity, "--keychain", keychain, *names, target)
+        except AssertionError as error:
+            if not self.ON_THE_SEARCH_LIST and "not found" in str(error):
+                self.skipTest("this macOS signs only from a keychain on the search list: set SIGNING_TESTS_USE_SEARCH_LIST=1 to let the tests put theirs on it")
+            raise
+
+    def helper(self, app):
+        """A second program inside the app, as the bundled Python is in the real one."""
+        (app / "Contents/Resources").mkdir()
+        return Path(shutil.copy("/usr/bin/false", app / "Contents/Resources/helper"))
 
     def test_two_different_builds_signed_with_the_certificate_pass_and_share_one_requirement(self):
         keychain, certificate = self.certificate("first")
@@ -145,11 +175,40 @@ class SignedAppTests(unittest.TestCase):
         self.run_tool("codesign", "--verify", f"-R={verify_app.signer(one)[1]}", two)
 
     def test_an_ad_hoc_build_fails(self):
-        _, certificate = self.certificate("first")
-        app = self.app("adhoc", "/usr/bin/true")
+        keychain, certificate = self.certificate("first")
+        signed, app = self.app("signed", "/usr/bin/true"), self.app("adhoc", "/usr/bin/true")
+        self.sign(signed, keychain, certificate)
         self.sign(app)
         with self.assertRaises(AssertionError):
             verify_app.check_signer(app, certificate, IDENTIFIER)
+        # macOS's own answer to "is this the app the permission was given to": no.
+        refused = subprocess.run(["codesign", "--verify", f"-R={verify_app.signer(signed)[1]}", str(app)], capture_output=True)
+        self.assertNotEqual(refused.returncode, 0)
+
+    def test_an_app_changed_after_signing_fails(self):
+        keychain, certificate = self.certificate("first")
+        for name, change in (("resource", "Contents/Info.plist"), ("program", "Contents/MacOS/test")):
+            app = self.app(name, "/usr/bin/true")
+            self.sign(app, keychain, certificate)
+            verify_app.check_signer(app, certificate, IDENTIFIER)
+            with (app / change).open("ab") as handle:
+                handle.write(b"\n")
+            with self.assertRaises((AssertionError, subprocess.CalledProcessError), msg=name):
+                verify_app.check_signer(app, certificate, IDENTIFIER)
+
+    def test_a_program_inside_signed_by_anyone_else_fails(self):
+        keychain, certificate = self.certificate("first")
+        other_keychain, other = self.certificate("second")
+        for name, how in (("adhoc", (None, None)), ("other", (other_keychain, other))):
+            app = self.app(name, "/usr/bin/true")
+            self.sign(self.helper(app), *how)
+            self.sign(app, keychain, certificate)
+            with self.assertRaises(AssertionError, msg=name):
+                verify_app.check_signer(app, certificate, IDENTIFIER)
+        app = self.app("whole", "/usr/bin/true")
+        self.sign(self.helper(app), keychain, certificate)
+        self.sign(app, keychain, certificate)
+        verify_app.check_signer(app, certificate, IDENTIFIER)
 
     def test_a_build_signed_with_another_certificate_fails(self):
         _, pinned = self.certificate("first")

@@ -67,7 +67,7 @@ description: Install and use Photos Backup on macOS: Apple Photos albums, severa
     <p>Download the disk image for your Mac from the <a href="index.html#download">download section</a>: Apple silicon or Intel.</p>
     <ol class="steps">
       <li>Open the DMG and drag <strong>Photos Backup</strong> to Applications.</li>
-      <li>Open the app. It is signed with the project's own certificate, not an Apple developer certificate, and is not notarized by Apple, so if macOS blocks it, open <strong>System Settings > Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> after checking that you trust the download.</li>
+      <li>Open the app. It is not signed with an Apple developer certificate and not notarized by Apple (from 0.15.1 it carries the project's own certificate, before that an ad hoc signature), so if macOS blocks it, open <strong>System Settings > Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> after checking that you trust the download.</li>
       <li>Follow the welcome guide.</li>
     </ol>
     <p>The app bundles everything it needs, including its own Python. Nothing else has to be installed.</p>

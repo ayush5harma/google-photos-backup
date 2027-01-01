@@ -560,22 +560,34 @@ ARM64 executable installers and portable ZIPs; see the [Windows build guide](../
 
 Signing uses the first Apple Development / iPhone Developer / Developer ID
 identity in your keychain; `--identity -` (or `CODESIGN_IDENTITY`) overrides
-it. A real identity matters because macOS ties Full Disk Access, the Photos
-permission and the keychain item to the signature. With ad hoc signing, every
-rebuild asks for them again.
+it. A real identity matters because macOS ties Full Disk Access and the Photos
+permission to the signer. With ad hoc signing, every rebuild asks for them
+again.
 
 Releases are signed with the project's own certificate, a self-made one whose
 public half is `scripts/mac-signing-certificate.pem` (valid to 2051). It does
 not make macOS trust the app and is no substitute for notarization: it gives
-every release the same signer, so a permission granted once still fits the next
-version. The private half is only in the repository secrets `MAC_SIGNING_P12`
-(base64 of a PKCS#12 file) and `MAC_SIGNING_PASSWORD`, which
-`scripts/ci-signing-keychain.sh` imports into a keychain that lasts one job.
-`scripts/verify-app.py` then refuses a release bundle that is not signed with
-exactly that certificate (`verify-app.py --signer <app>` checks any copy). A
-fork or a pull request has no secret and builds ad hoc. If the private half is
-ever lost, make a new certificate, replace the `.pem` and the secrets, and say
-in the changelog that the next update asks for the permissions once more.
+every release the same signer, so Full Disk Access and Photos access granted
+once still fit the next version. The keychain item is tied to each build by
+another rule in macOS and may still ask after an update.
+
+The private half is only in the secrets `MAC_SIGNING_P12` (base64 of a PKCS#12
+file) and `MAC_SIGNING_PASSWORD` of the GitHub environment `mac-signing`, which
+only tags that start with `v` may use. The release workflow builds the app ad
+hoc in one job, which runs packages from PyPI, and signs it in a second job
+that installs nothing: `scripts/ci-sign-app.sh` imports the key into a keychain
+that lasts as long as that script and signs with `scripts/sign-app.sh`.
+`scripts/verify-app.py` then refuses a release bundle unless its signature
+verifies and the bundle and every program in it are signed with exactly that
+certificate (`verify-app.py --signer <app>` checks any copy). A fork, a branch
+or a pull request has no secret and builds ad hoc.
+
+If the private half is lost, make a new certificate, replace the `.pem` and
+the secrets, and say in the changelog that the next update asks for the
+permissions once more. If it leaks, do the same at once and tell users to
+remove Photos Backup from Full Disk Access and Photos in System Settings before
+they install the release signed with the new one: a stolen key keeps fitting
+the permissions given to the old.
 
 On first launch the seven-page welcome guide walks through Photos access,
 choosing albums (All Photos starts selected), Google sign-in, Messages, and menu bar and
@@ -657,8 +669,9 @@ Honest limits. The checksum is the one GitHub publishes, so it guards against a
 damaged or swapped download but is no stronger than fetching the file from the
 release page yourself. Mac releases are not signed with an Apple developer
 certificate. From 0.15.1 they carry the project's own certificate, so macOS
-should keep Full Disk Access, Photos access and the keychain item across
-updates; the update from 0.15.0 or earlier asks one last time. Windows releases are unsigned too, so SmartScreen may ask.
+should keep Full Disk Access and Photos access across updates; the update from
+0.15.0 or earlier asks one last time, and the keychain item may still ask
+after any update. Windows releases are unsigned too, so SmartScreen may ask.
 Android's version can trail the desktop's: it offers the newest release that
 carries an Android APK.
 
