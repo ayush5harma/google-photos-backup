@@ -39,10 +39,9 @@ jobs:
             # the version it was built from before its suffix.
             [[ "$GITHUB_REF_NAME" == "v$(cat VERSION)" || "$GITHUB_REF_NAME" == "v$(cat VERSION)"-* ]]
           fi
-      - name: Fixture tests
-        run: |
-          swift test
-          python3 -B -m unittest discover -s Bridge/tests
+      # No tests here: they run on the release commit before it is tagged (the
+      # Test workflow, or the same commands on a Mac). Repeating them in both
+      # builds cost 5 to 7 minutes of each (measured 2027-01-01).
       - name: Build native app with bundled Python
         env:
           REQUIRE_APPEARANCE_ICON: "1"
