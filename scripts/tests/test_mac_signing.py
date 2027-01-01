@@ -76,6 +76,20 @@ class SignedAppTests(unittest.TestCase):
     # A machine that is thrown away after the run, or a person who said so.
     ON_THE_SEARCH_LIST = bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("SIGNING_TESTS_USE_SEARCH_LIST"))
 
+    @classmethod
+    def setUpClass(cls):
+        # Programs of our own. A copy of a system program is built for arm64e, and macOS 15 kills that at start
+        # once anyone but Apple has signed it (GitHub's runner, 2027-01-01: exit -9; macOS 27 runs it).
+        cls.programs = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.programs, ignore_errors=True)
+        for name, status in (("true", 0), ("false", 1)):
+            source = cls.programs / f"{name}.c"
+            source.write_text(f"int main(void) {{ return {status}; }}\n")
+            built = subprocess.run(["/usr/bin/cc", "-o", str(cls.programs / name), str(source)], capture_output=True, text=True)
+            if built.returncode != 0:
+                raise unittest.SkipTest("no C compiler to build the test program")
+        cls.TRUE, cls.FALSE = cls.programs / "true", cls.programs / "false"
+
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.keychains = []
@@ -148,11 +162,11 @@ class SignedAppTests(unittest.TestCase):
     def helper(self, app):
         """A second program inside the app, as the bundled Python is in the real one."""
         (app / "Contents/Resources").mkdir()
-        return Path(shutil.copy("/usr/bin/false", app / "Contents/Resources/helper"))
+        return Path(shutil.copy(self.FALSE, app / "Contents/Resources/helper"))
 
     def test_two_different_builds_signed_with_the_certificate_pass_and_share_one_requirement(self):
         keychain, certificate = self.certificate("first")
-        one, two = self.app("one", "/usr/bin/true"), self.app("two", "/usr/bin/false")
+        one, two = self.app("one", self.TRUE), self.app("two", self.FALSE)
         self.sign(one, keychain, certificate)
         self.sign(two, keychain, certificate)
         verify_app.check_signer(one, certificate, IDENTIFIER)
@@ -165,7 +179,7 @@ class SignedAppTests(unittest.TestCase):
 
     def test_a_certificate_that_names_an_organisation_passes_too(self):
         keychain, certificate = self.certificate("first", organisation="Example project")
-        one, two = self.app("one", "/usr/bin/true"), self.app("two", "/usr/bin/false")
+        one, two = self.app("one", self.TRUE), self.app("two", self.FALSE)
         self.sign(one, keychain, certificate)
         self.sign(two, keychain, certificate)
         verify_app.check_signer(one, certificate, IDENTIFIER)
@@ -176,7 +190,7 @@ class SignedAppTests(unittest.TestCase):
 
     def test_an_ad_hoc_build_fails(self):
         keychain, certificate = self.certificate("first")
-        signed, app = self.app("signed", "/usr/bin/true"), self.app("adhoc", "/usr/bin/true")
+        signed, app = self.app("signed", self.TRUE), self.app("adhoc", self.TRUE)
         self.sign(signed, keychain, certificate)
         self.sign(app)
         with self.assertRaises(AssertionError):
@@ -188,7 +202,7 @@ class SignedAppTests(unittest.TestCase):
     def test_an_app_changed_after_signing_fails(self):
         keychain, certificate = self.certificate("first")
         for name, change in (("resource", "Contents/Info.plist"), ("program", "Contents/MacOS/test")):
-            app = self.app(name, "/usr/bin/true")
+            app = self.app(name, self.TRUE)
             self.sign(app, keychain, certificate)
             verify_app.check_signer(app, certificate, IDENTIFIER)
             with (app / change).open("ab") as handle:
@@ -200,12 +214,12 @@ class SignedAppTests(unittest.TestCase):
         keychain, certificate = self.certificate("first")
         other_keychain, other = self.certificate("second")
         for name, how in (("adhoc", (None, None)), ("other", (other_keychain, other))):
-            app = self.app(name, "/usr/bin/true")
+            app = self.app(name, self.TRUE)
             self.sign(self.helper(app), *how)
             self.sign(app, keychain, certificate)
             with self.assertRaises(AssertionError, msg=name):
                 verify_app.check_signer(app, certificate, IDENTIFIER)
-        app = self.app("whole", "/usr/bin/true")
+        app = self.app("whole", self.TRUE)
         self.sign(self.helper(app), keychain, certificate)
         self.sign(app, keychain, certificate)
         verify_app.check_signer(app, certificate, IDENTIFIER)
@@ -213,7 +227,7 @@ class SignedAppTests(unittest.TestCase):
     def test_a_build_signed_with_another_certificate_fails(self):
         _, pinned = self.certificate("first")
         keychain, other = self.certificate("second")
-        app = self.app("other", "/usr/bin/true")
+        app = self.app("other", self.TRUE)
         self.sign(app, keychain, other)
         with self.assertRaises(AssertionError):
             verify_app.check_signer(app, pinned, IDENTIFIER)
